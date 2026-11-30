@@ -1,223 +1,473 @@
-#include "include/bookmark_reader.h"
-#include "gumbo/gumbo.h"
+#include "archive_internal.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
-#include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <memory>
-#include <string>
 #include <stdexcept>
-#include <vector>
 
-namespace {
-struct Link { size_t from, to; std::string url; };
-struct Block { GumboTag tag; std::string text; std::vector<Link> links; };
-
-// 只给离线文档留下可手动打开的网页链接。相对地址依最终响应地址解析。
-std::string destination(const std::string &base, std::string href) {
-    if (href.empty() || href.size() > 8192 || base.size() > 8192) return {};
-    for (unsigned char c : href) if (c <= 32 || c == 127 || c == '<' || c == '>' || c == '\\') return {};
+namespace archive {
+Text lower(Text value) {
+    for (char &c : value)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    return value;
+}
+Text trim(const Text &value) {
+    auto first = value.find_first_not_of(" \t\r\n\f");
+    return first == Text::npos ? "" : value.substr(first, value.find_last_not_of(" \t\r\n\f") - first + 1);
+}
+Text escape(const Text &value) {
+    Text out;
+    for (char c : value) {
+        switch (c) {
+        case '&':
+            out += "&amp;";
+            break;
+        case '<':
+            out += "&lt;";
+            break;
+        case '>':
+            out += "&gt;";
+            break;
+        case '"':
+            out += "&quot;";
+            break;
+        default:
+            out += c;
+        }
+    }
+    return out;
+}
+Text absolute(const Text &base, Text link) {
+    link = trim(link);
+    if (link.empty() || link.size() > 16384)
+        return {};
+    for (unsigned char c : link)
+        if (c < 32 || c == 127 || c == '\\' || c == '<' || c == '>')
+            return {};
     auto scheme = base.find("://");
-    if (scheme == std::string::npos) return {};
-    auto endHost = base.find_first_of("/?#", scheme + 3);
-    auto root = base.substr(0, endHost);
-    auto path = base.substr(0, base.find_first_of("?#"));
-    if (href.compare(0, 2, "//") == 0) href = base.substr(0, scheme + 1) + href;
-    else if (href.front() == '/') href = root + href;
-    else if (href.front() == '?') href = path + href;
-    else if (href.front() == '#') href = base.substr(0, base.find('#')) + href;
-    else {
-        auto split = href.find_first_of(":/?#");
-        if (split == std::string::npos || href[split] != ':')
-            href = (path == root ? root + "/" : path.substr(0, path.rfind('/') + 1)) + href;
-    }
-    auto separator = href.find("://");
-    if (separator == std::string::npos) return {};
-    auto protocol = href.substr(0, separator);
-    std::transform(protocol.begin(), protocol.end(), protocol.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (protocol != "http" && protocol != "https") return {};
-    auto end = href.find_first_of("/?#", separator + 3);
-    auto authority = href.substr(separator + 3, end == std::string::npos ? end : end - separator - 3);
-    return authority.empty() || authority.find('@') != std::string::npos ? std::string() : href;
-}
-
-bool ignored(GumboTag tag) {
-    switch (tag) {
-    case GUMBO_TAG_HEAD: case GUMBO_TAG_SCRIPT: case GUMBO_TAG_STYLE: case GUMBO_TAG_TEMPLATE:
-    case GUMBO_TAG_NOSCRIPT: case GUMBO_TAG_IFRAME: case GUMBO_TAG_FORM: case GUMBO_TAG_OBJECT:
-    case GUMBO_TAG_SVG: case GUMBO_TAG_CANVAS: return true;
-    default: return false;
-    }
-}
-
-bool block(GumboTag tag) {
-    switch (tag) {
-    case GUMBO_TAG_H1: case GUMBO_TAG_H2: case GUMBO_TAG_H3: case GUMBO_TAG_H4:
-    case GUMBO_TAG_H5: case GUMBO_TAG_H6: case GUMBO_TAG_P: case GUMBO_TAG_LI:
-    case GUMBO_TAG_DIV: case GUMBO_TAG_PRE: case GUMBO_TAG_BR: case GUMBO_TAG_HR:
-    case GUMBO_TAG_TR: case GUMBO_TAG_SECTION: case GUMBO_TAG_BLOCKQUOTE: return true;
-    default: return false;
-    }
-}
-
-class Reader {
-public:
-    explicit Reader(const char *address) : base(address) {}
-    std::vector<Block> blocks;
-    void finish() {
-        if (!line.empty()) blocks.push_back({style, std::move(line), std::move(links)});
-        line.clear(); links.clear();
-        space = false;
-    }
-    void visit(const GumboNode *node, unsigned depth) {
-        if (depth > 256) return;
-        if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_WHITESPACE) {
-            auto start = line.size();
-            for (const unsigned char *p = (const unsigned char *)node->v.text.text; *p; ++p) {
-                if (*p <= 32) { space = true; continue; }
-                if (space && !line.empty()) line += ' ';
-                space = false;
-                line += static_cast<char>(*p);
-            }
-            if (!activeLink.empty() && line.size() > start) {
-                if (!links.empty() && links.back().to == start && links.back().url == activeLink) links.back().to = line.size();
-                else {
-                    linkBytes += activeLink.size();
-                    if (linkBytes > 8 * 1024 * 1024) throw std::length_error("网页链接过多");
-                    links.push_back({start, line.size(), activeLink});
-                }
-            }
-            return;
+    if (scheme == Text::npos)
+        return {};
+    auto root = base.substr(0, base.find_first_of("/?#", scheme + 3));
+    Text path = base.substr(0, base.find_first_of("?#"));
+    auto first = link.find_first_of(":/?#");
+    if (link.compare(0, 2, "//") == 0)
+        link = base.substr(0, scheme + 1) + link;
+    else if (link.front() == '/')
+        link = root + link;
+    else if (link.front() == '?')
+        link = path + link;
+    else if (link.front() == '#')
+        link = base.substr(0, base.find('#')) + link;
+    else if (first == Text::npos || link[first] != ':')
+        link = (path == root ? root + "/" : path.substr(0, path.rfind('/') + 1)) + link;
+    auto sep = link.find("://");
+    if (sep == Text::npos || (lower(link.substr(0, sep)) != "http" && lower(link.substr(0, sep)) != "https"))
+        return {};
+    auto start = sep + 3, end = link.find_first_of("/?#", start);
+    auto auth = link.substr(start, end - start);
+    if (auth.empty() || auth.find_first_of("@ %") != Text::npos)
+        return {};
+    // 样式表常用 ../fonts。先按网页地址的路径规则解析，再交给各平台网络栈。
+    if (end != Text::npos && link[end] == '/') {
+        auto next = link.find_first_of("?#", end);
+        auto rawPath = link.substr(end + 1, next == Text::npos ? Text::npos : next - end - 1);
+        std::vector<Text> segments;
+        for (size_t offset = 0;;) {
+            auto slash = rawPath.find('/', offset);
+            auto part = rawPath.substr(offset, slash == Text::npos ? Text::npos : slash - offset);
+            const auto folded = lower(part);
+            bool single = folded == "." || folded == "%2e";
+            bool parent = folded == ".." || folded == ".%2e" || folded == "%2e." || folded == "%2e%2e";
+            if (parent && !segments.empty())
+                segments.pop_back();
+            if ((!single && !parent) || slash == Text::npos)
+                segments.push_back(single || parent ? "" : part);
+            if (slash == Text::npos)
+                break;
+            offset = slash + 1;
         }
-        if (node->type != GUMBO_NODE_ELEMENT) return;
-        const auto &element = node->v.element;
-        auto tag = element.tag;
-        if (ignored(tag) || element.tag_namespace != GUMBO_NAMESPACE_HTML ||
-            gumbo_get_attribute(&element.attributes, "hidden")) return;
-        std::string previousLink;
-        if (tag == GUMBO_TAG_A) {
-            previousLink.swap(activeLink);
-            auto attr = gumbo_get_attribute(&element.attributes, "href");
-            if (attr) activeLink = destination(base, attr->value);
-        }
-        const auto oldStyle = style;
-        if (block(tag)) { finish(); style = tag; }
-        if (tag == GUMBO_TAG_TD || tag == GUMBO_TAG_TH) space = true;
-        for (unsigned i = 0; i < element.children.length; ++i)
-            visit(static_cast<const GumboNode *>(element.children.data[i]), depth + 1);
-        if (block(tag)) { finish(); style = oldStyle; }
-        if (tag == GUMBO_TAG_A) activeLink.swap(previousLink);
+        Text normalized;
+        for (const auto &part : segments)
+            normalized += "/" + part;
+        link.replace(end, next == Text::npos ? Text::npos : next - end, normalized);
     }
-private:
-    std::string base, line, activeLink;
-    std::vector<Link> links;
-    size_t linkBytes = 0;
-    bool space = false;
-    GumboTag style = GUMBO_TAG_P;
-};
-
-std::string escape(const std::string &text, bool html) {
-    std::string result;
-    for (char c : text) {
-        if (c == '&') result += "&amp;";
-        else if (c == '<') result += "&lt;";
-        else if (c == '>') result += "&gt;";
-        else if (html && c == '"') result += "&quot;";
-        else {
-            if (!html && (c == '\\' || c == 96 || (c && std::strchr("*_{}[]()#+-.!|~", c)))) result += '\\';
-            result += c;
-        }
+    Text encoded;
+    for (char c : link) {
+        if (c == ' ')
+            encoded += "%20";
+        else
+            encoded += c;
+    }
+    return encoded;
+}
+Text attribute(const Node *n, const char *key) {
+    if (!n || n->type != GUMBO_NODE_ELEMENT)
+        return {};
+    auto a = gumbo_get_attribute(&n->v.element.attributes, key);
+    return a ? a->value : "";
+}
+std::vector<const Node *> children(const Node *n) {
+    std::vector<const Node *> result;
+    if (n && n->type == GUMBO_NODE_ELEMENT) {
+        auto &v = n->v.element.children;
+        result.reserve(v.length);
+        for (unsigned i = 0; i < v.length; i++)
+            result.push_back(static_cast<const Node *>(v.data[i]));
     }
     return result;
 }
-
-std::string inlineText(const Block &part, bool html, bool markdown) {
-    if (!html && !markdown) return part.text;
-    std::string result;
-    size_t cursor = 0;
-    for (const auto &link : part.links) {
-        result += escape(part.text.substr(cursor, link.from - cursor), html);
-        auto label = escape(part.text.substr(link.from, link.to - link.from), html);
-        auto address = escape(link.url, true);
-        result += html ? "<a href=\"" + address + "\">" + label + "</a>" : "[" + label + "](<" + address + ">)";
-        cursor = link.to;
+Text tag(const Node *n) {
+    if (!n || n->type != GUMBO_NODE_ELEMENT)
+        return {};
+    auto &e = n->v.element;
+    Text name = gumbo_normalized_tagname(e.tag);
+    if (name.empty()) {
+        auto piece = e.original_tag;
+        gumbo_tag_from_original_text(&piece);
+        if (piece.data)
+            name.assign(piece.data, piece.length);
     }
-    return result + escape(part.text.substr(cursor), html);
+    return lower(name);
 }
-
-int heading(GumboTag tag) {
-    switch (tag) {
-    case GUMBO_TAG_H1: return 1; case GUMBO_TAG_H2: return 2; case GUMBO_TAG_H3: return 3;
-    case GUMBO_TAG_H4: return 4; case GUMBO_TAG_H5: return 5; case GUMBO_TAG_H6: return 6;
-    default: return 0;
+Text rawText(const Node *n, unsigned depth) {
+    if (!n || depth > 192)
+        return {};
+    if (n->type == GUMBO_NODE_TEXT || n->type == GUMBO_NODE_WHITESPACE || n->type == GUMBO_NODE_CDATA)
+        return n->v.text.text;
+    if (tag(n) == "br")
+        return "\n";
+    Text result;
+    for (auto c : children(n))
+        result += rawText(c, depth + 1);
+    return result;
+}
+Text imageSource(const Node *n) {
+    for (auto name : {"data-original", "data-src", "data-lazy-src", "data-actualsrc"}) {
+        auto v = trim(attribute(n, name));
+        if (!v.empty())
+            return v;
     }
+    auto src = trim(attribute(n, "src"));
+    auto set = trim(attribute(n, "srcset"));
+    if (set.empty())
+        set = trim(attribute(n, "data-srcset"));
+    if (!set.empty() && (src.empty() || lower(src.substr(0, 5)) == "data:"))
+        return set.substr(0, set.find_first_of(", \t"));
+    if (n->parent && tag(n->parent) == "picture" && (src.empty() || lower(src.substr(0, 5)) == "data:")) {
+        for (auto child : children(n->parent)) {
+            if (tag(child) == "source") {
+                auto candidate = trim(attribute(child, "srcset"));
+                if (!candidate.empty())
+                    return candidate.substr(0, candidate.find_first_of(", \t"));
+            }
+        }
+    }
+    return !src.empty() ? src : set.substr(0, set.find_first_of(", \t"));
 }
+Text base64(const Text &data) {
+    static constexpr char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    Text out;
+    out.reserve(((data.size() + 2) / 3) * 4);
+    for (size_t i = 0; i < data.size(); i += 3) {
+        unsigned x = static_cast<unsigned char>(data[i]) << 16;
+        if (i + 1 < data.size())
+            x |= static_cast<unsigned char>(data[i + 1]) << 8;
+        if (i + 2 < data.size())
+            x |= static_cast<unsigned char>(data[i + 2]);
+        out += chars[x >> 18];
+        out += chars[(x >> 12) & 63];
+        out += i + 1 < data.size() ? chars[(x >> 6) & 63] : '=';
+        out += i + 2 < data.size() ? chars[x & 63] : '=';
+    }
+    return out;
 }
-
-char *pb_read_page(const char *format, const char *title, const char *url,
-                   const char *body, size_t length, int html) {
+static Text host(const Text &url) {
+    auto s = url.find("://");
+    if (s == Text::npos)
+        return {};
+    auto h = lower(url.substr(s + 3, url.find_first_of("/?#", s + 3) - (s + 3)));
+    if (!h.empty() && h.front() == '[')
+        return h.substr(0, h.find(']') + 1);
+    return h.substr(0, h.find(':'));
+}
+static bool publicHost(const Text &h) {
+    if (h.empty() || h.front() == '[' || h.find('.') == Text::npos || h.back() == '.')
+        return false;
+    for (const Text suffix : {".local", ".localhost", ".internal", ".lan"})
+        if (h.size() >= suffix.size() && h.compare(h.size() - suffix.size(), suffix.size(), suffix) == 0)
+            return false;
+    // 跨站资源使用域名。IP 直连只在用户所选页面自己的来源内允许。
+    return h.find_first_not_of("0123456789.") != Text::npos && h.find("localhost") == Text::npos;
+}
+} // namespace archive
+using namespace archive;
+int pb_archive_accepts_url(const char *doc, const char *resource) {
+    Text base(doc), url(resource);
+    if (absolute(base, url) != url ||
+        (lower(base).compare(0, 8, "https://") == 0 && lower(url).compare(0, 8, "https://") != 0))
+        return 0;
+    auto origin = [](const Text &v) {
+        auto s = v.find("://");
+        return lower(v.substr(0, v.find_first_of("/?#", s + 3)));
+    };
+    return origin(base) == origin(url) || publicHost(host(url));
+}
+PBArchive::~PBArchive() {
+    if (tree)
+        gumbo_destroy_output(&options, tree);
+}
+static Text extension(const Text &m) {
+    if (m == "image/jpeg")
+        return "jpg";
+    if (m == "image/svg+xml")
+        return "svg";
+    if (m == "image/x-icon" || m == "image/vnd.microsoft.icon")
+        return "ico";
+    if (m == "image/png" || m == "image/gif" || m == "image/webp" || m == "image/avif" || m == "image/bmp")
+        return m.substr(6);
+    return {};
+}
+Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind) {
+    if (raw.empty())
+        return {};
+    if (raw[0] == '#')
+        return raw;
+    if (lower(raw.substr(0, 5)) == "data:") {
+        auto sep = raw.find_first_of(";,");
+        auto mime = lower(raw.substr(5, sep == Text::npos ? 0 : sep - 5));
+        return !extension(mime).empty() || (kind == Kind::media && mime.compare(0, 5, "font/") == 0) ? raw
+                                                                                                     : Text();
+    }
+    auto dest = absolute(origin, raw);
+    if (dest.empty())
+        return {};
+    if (url.compare(0, 8, "https://") == 0 && dest.compare(0, 7, "http://") == 0)
+        dest.replace(0, 4, "https");
+    auto hash = dest.find('#');
+    Text fragment = hash == Text::npos ? "" : dest.substr(hash);
+    dest = dest.substr(0, hash);
+    if (!pb_archive_accepts_url(url.c_str(), dest.c_str())) {
+        if (discovering)
+            ++refused;
+        return {};
+    }
+    const auto key = std::make_pair(dest, kind);
+    auto found = byURL.find(key);
+    if (found == byURL.end()) {
+        if (discovering && assets.size() < 160) {
+            byURL[key] = assets.size();
+            assets.push_back({dest, dest, "", "", kind, false});
+        } else if (discovering)
+            ++refused;
+        return {};
+    }
+    size_t i = found->second;
+    if (discovering || !assets[i].available)
+        return {};
+    auto &a = assets[i];
+    if (kind == Kind::css) {
+        if (resolving.size() >= 8 || resolving.count(i))
+            return {};
+        auto cached = cssCache.find(i);
+        if (cached != cssCache.end())
+            return cached->second;
+        resolving.insert(i);
+        auto content = css(a.bytes, a.finalURL);
+        resolving.erase(i);
+        return cssCache[i] = "data:text/css;charset=utf-8;base64," + base64(content);
+    }
+    if (format == "md" && kind == Kind::image) {
+        Text name = "image-" + std::to_string(i + 1) + "." + extension(a.mime);
+        imageFiles[i] = name;
+        return imageFolder + "/" + name;
+    }
+    return "data:" + a.mime + ";base64," + base64(a.bytes) + fragment;
+}
+static void discoverRoot(PBArchive &p, const Node *n, unsigned depth, int &best) {
+    if (depth > 192 || n->type != GUMBO_NODE_ELEMENT)
+        return;
+    auto t = tag(n);
+    if (t == "base" && p.base == p.url) {
+        auto u = absolute(p.url, attribute(n, "href"));
+        if (!u.empty())
+            p.base = u;
+    }
+    auto cls = " " + lower(attribute(n, "class")) + " ";
+    auto id = lower(attribute(n, "id"));
+    int score = 0;
+    if (t == "body")
+        score = 1;
+    if (t == "main" || attribute(n, "role") == "main")
+        score = 3;
+    if (t == "article")
+        score = 4;
+    if (cls.find(" entry-content ") != Text::npos || cls.find(" post-content ") != Text::npos ||
+        cls.find(" article-body ") != Text::npos || id == "article-content")
+        score = 5;
+    if (cls.find(" article-intro ") != Text::npos || id == "cnblogs_post_body" ||
+        attribute(n, "itemprop") == "articleBody")
+        score = 6;
+    if (score > best) {
+        best = score;
+        p.content = n;
+    }
+    for (auto c : children(n))
+        discoverRoot(p, c, depth + 1, best);
+}
+Text PBArchive::document() {
+    if (format == "md") {
+        auto body = tree ? markdown(content) : input;
+        return "# " + title + "\n\n来源：<" + url + ">\n\n" + trim(body) + "\n";
+    }
+    Text output = "<!doctype html>\n";
+    if (tree)
+        output += html(tree->root);
+    else
+        output += "<html><head><meta charset=\"utf-8\"></head><body><h1>" + escape(title) +
+                  "</h1><pre style=\"white-space:pre-wrap\">" + escape(input) + "</pre></body></html>";
+    auto head = output.find('>', output.find("<head"));
+    if (head == Text::npos)
+        throw std::runtime_error("缺少文档头");
+    output.insert(
+        head + 1,
+        "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+        "img-src data:; font-src data:; style-src 'unsafe-inline' data:; form-action 'none'; base-uri "
+        "'none'\"><style>html{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style>");
+    auto end = output.rfind("</body>");
+    if (end != Text::npos)
+        output.insert(end, "<footer style=\"display:block;clear:both;font:12px "
+                           "sans-serif;overflow-wrap:anywhere\">来源：<a href=\"" +
+                               escape(url) + "\">" + escape(url) + "</a></footer>");
+    return output;
+}
+PBArchive *pb_archive_new(const char *fmt, const char *title, const char *url, const char *body, size_t length,
+                          int html) {
     try {
-        Reader reader(url);
+        auto p = std::make_unique<PBArchive>();
+        p->format = fmt;
+        p->title = title;
+        p->url = url;
+        p->base = url;
+        p->input.assign(body, length);
         if (html) {
-            auto options = kGumboDefaultOptions;
-            options.max_errors = 0;
-            auto release = [&](GumboOutput *p) { gumbo_destroy_output(&options, p); };
-            std::unique_ptr<GumboOutput, decltype(release)> tree(gumbo_parse_with_options(&options, body, length), release);
-            if (!tree) return nullptr;
-            reader.visit(tree->root, 0);
-            reader.finish();
-        } else {
-            std::string input(body, length);
-            size_t start = 0;
-            while (start < input.size()) {
-                auto end = input.find('\n', start);
-                auto paragraph = input.substr(start, end == std::string::npos ? end : end - start);
-                if (!paragraph.empty() && paragraph.back() == '\r') paragraph.pop_back();
-                if (paragraph.find_first_not_of(" \t\r") != std::string::npos)
-                    reader.blocks.push_back({GUMBO_TAG_P, std::move(paragraph), {}});
-                if (end == std::string::npos) break;
-                start = end + 1;
-            }
-        }
-        if (reader.blocks.empty()) return nullptr;
-        const bool asHTML = !std::strcmp(format, "html"), asMD = !std::strcmp(format, "md");
-        const std::string name = title[0] ? title : url;
-        std::string out;
-        if (asHTML) {
-            out = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" +
-                escape(name, true) + "</title></head><body><article><h1>" + escape(name, true) +
-                "</h1><p>来源：<a href=\"" + escape(url, true) + "\">" + escape(url, true) + "</a></p>\n";
-        } else if (asMD) {
-            out = "# " + escape(name, false) + "\n\n来源：<" + escape(url, true) + ">\n\n";
-        } else out = name + "\n来源：" + url + "\n\n";
-        for (const auto &part : reader.blocks) {
-            auto level = heading(part.tag);
-            bool bullet = part.tag == GUMBO_TAG_LI;
-            if (out.size() > 8 * 1024 * 1024) return nullptr;
-            auto content = inlineText(part, asHTML, asMD);
-            if (asHTML) {
-                std::string tag = level ? "h" + std::to_string(level) : "p";
-                out += "<" + tag + ">" + (bullet ? "• " : "") + content + "</" + tag + ">\n";
-            } else {
-                if (asMD && level) out += std::string(level, '#') + " ";
-                if (bullet) out += asMD ? "- " : "• ";
-                out += content + "\n\n";
-            }
-        }
-        if (asHTML) out += "</article></body></html>\n";
-        auto *copy = static_cast<char *>(std::malloc(out.size() + 1));
-        if (copy) std::memcpy(copy, out.c_str(), out.size() + 1);
-        return copy;
-    } catch (...) { return nullptr; }
+            p->options.max_errors = 0;
+            p->tree = gumbo_parse_with_options(&p->options, p->input.data(), length);
+            if (!p->tree)
+                return nullptr;
+            int best = 0;
+            p->content = p->tree->root;
+            discoverRoot(*p, p->tree->root, 0, best);
+        } else
+            p->meaningful = !trim(p->input).empty();
+        p->document();
+        if (!p->meaningful)
+            return nullptr;
+        return p.release();
+    } catch (...) {
+        return nullptr;
+    }
 }
-void pb_free_page(char *page) { std::free(page); }
-
-const char *pb_http_status(int status) {
-    if (status >= 200 && status < 300) return "可访问";
-    if (status == 404 || status == 410) return "链接失效";
-    if (status == 401 || status == 403 || status == 407) return "访问受限";
-    if (status == 429) return "请求受限，请稍后再试";
-    if (status >= 500) return "网站暂时出错";
-    if (status >= 300 && status < 400) return "重定向未完成";
+void pb_archive_free(PBArchive *p) { delete p; }
+size_t pb_archive_count(const PBArchive *p) { return p->assets.size(); }
+const char *pb_archive_url(const PBArchive *p, size_t i) { return p->assets.at(i).url.c_str(); }
+void pb_archive_supply(PBArchive *p, size_t i, const char *finalURL, const char *mime, const char *data,
+                       size_t size) {
+    try {
+        if (i >= p->assets.size() || !size || size > 6 * 1024 * 1024 || p->bytes + size > 32 * 1024 * 1024 ||
+            !pb_archive_accepts_url(p->url.c_str(), finalURL))
+            return;
+        auto &a = p->assets[i];
+        if (a.available)
+            return;
+        Text type = lower(trim(Text(mime).substr(0, Text(mime).find(';'))));
+        if (a.kind == Kind::css && type != "text/css")
+            return;
+        if (a.kind != Kind::css && extension(type).empty()) {
+            if (a.kind != Kind::media)
+                return;
+            if (size >= 4 && !memcmp(data, "wOF2", 4))
+                type = "font/woff2";
+            else if (size >= 4 && !memcmp(data, "wOFF", 4))
+                type = "font/woff";
+            else if (type.compare(0, 5, "font/") && type.compare(0, 18, "application/x-font") &&
+                     type != "application/vnd.ms-fontobject")
+                return;
+        }
+        a.finalURL = finalURL;
+        a.mime = type;
+        a.bytes.assign(data, size);
+        a.available = true;
+        p->bytes += size;
+        // 发现新的资源时 vector 可能重新分配，所以在扫描前复制 CSS 及其重定向后的基址。
+        if (a.kind == Kind::css) {
+            auto source = a.bytes, base = a.finalURL;
+            p->css(source, base);
+        }
+    } catch (...) {
+    }
+}
+unsigned pb_archive_missing(const PBArchive *p) {
+    return p->refused + static_cast<unsigned>(std::count_if(p->assets.begin(), p->assets.end(),
+                                                            [](const Asset &a) { return !a.available; }));
+}
+char *pb_archive_finish(PBArchive *p, const char *directory, const char *folder) {
+    std::filesystem::path side;
+    bool created = false;
+    try {
+        p->discovering = false;
+        p->imageFolder = folder;
+        auto output = p->document();
+        if (output.size() > 64 * 1024 * 1024)
+            return nullptr;
+        if (!p->imageFiles.empty()) {
+#if defined(__cpp_char8_t)
+            side = std::filesystem::path(reinterpret_cast<const char8_t *>(directory)) /
+                   std::filesystem::path(reinterpret_cast<const char8_t *>(folder));
+#else
+            side = std::filesystem::u8path(directory) / std::filesystem::u8path(folder);
+#endif
+            if (!std::filesystem::create_directory(side))
+                return nullptr;
+            created = true;
+            for (auto &pair : p->imageFiles) {
+                auto &bytes = p->assets[pair.first].bytes;
+                std::ofstream f(side / pair.second, std::ios::binary);
+                f.write(bytes.data(), bytes.size());
+                f.close();
+                if (!f)
+                    throw std::runtime_error("写入图片失败");
+            }
+        }
+        auto copy = static_cast<char *>(std::malloc(output.size() + 1));
+        if (!copy)
+            throw std::bad_alloc();
+        std::memcpy(copy, output.c_str(), output.size() + 1);
+        return copy;
+    } catch (...) {
+        if (created) {
+            std::error_code ignored;
+            std::filesystem::remove_all(side, ignored);
+        }
+        return nullptr;
+    }
+}
+void pb_free_page(char *p) { std::free(p); }
+const char *pb_http_status(int code) {
+    if (code >= 200 && code < 300)
+        return "可访问";
+    if (code == 404 || code == 410)
+        return "链接失效";
+    if (code == 401 || code == 403 || code == 407)
+        return "访问受限";
+    if (code == 429)
+        return "请求受限，请稍后再试";
+    if (code >= 500)
+        return "网站暂时出错";
+    if (code >= 300 && code < 400)
+        return "重定向未完成";
     return "请求未成功";
 }

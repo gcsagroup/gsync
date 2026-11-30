@@ -44,7 +44,7 @@ struct BookmarkWebView: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(job != nil)
             }.listStyle(.plain)
-            Text(notice.isEmpty ? "每批最多同时处理 4 个网址。导出保存静态正文。" : notice)
+            Text(notice.isEmpty ? "每批最多同时处理 4 个网址。HTML 可离线打开，Markdown 图片随文件保存。" : notice)
                 .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 if job != nil {

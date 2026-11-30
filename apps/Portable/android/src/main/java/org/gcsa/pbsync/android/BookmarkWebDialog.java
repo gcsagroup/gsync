@@ -43,7 +43,7 @@ final class BookmarkWebDialog {
     }
     private static void discard(File file) {
         File[] children = file.listFiles();
-        if (children != null) for (File child : children) child.delete();
+        if (children != null) for (File child : children) discard(child);
         file.delete();
     }
     void close() {
@@ -81,7 +81,7 @@ final class BookmarkWebDialog {
         File directory;
         try { directory = Files.createTempDirectory(owner.getCacheDir().toPath(), "bookmark-pages-").toFile(); }
         catch (IOException error) { toast("无法创建导出暂存目录"); return; }
-        BookmarkPages pages = new BookmarkPages();
+        BookmarkPages pages = new BookmarkPages(owner);
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, rows.size()));
         AtomicInteger next = new AtomicInteger();
         List<String> labels = new ArrayList<>();
@@ -92,6 +92,7 @@ final class BookmarkWebDialog {
             .setNegativeButton("关闭", null).setPositiveButton("保存文件…", null).create();
         dialog = progress;
         List<File> files = new ArrayList<>();
+        Map<File,File> imageFolders = new HashMap<>();
         boolean[] closed = {false};
         int[] done = {0};
         cancel = () -> {
@@ -116,7 +117,7 @@ final class BookmarkWebDialog {
                 try {
                     prepared = File.createTempFile("bookmark-save-", ".tmp", owner.getCacheDir());
                     String name, mime;
-                    if (files.size() == 1) {
+                    if (files.size() == 1 && imageFolders.isEmpty()) {
                         File file = files.get(0); name = file.getName();
                         Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                         mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
@@ -125,6 +126,11 @@ final class BookmarkWebDialog {
                         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
                             for (File file : files) {
                                 zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();
+                                File images = imageFolders.get(file);
+                                if (images != null) for (File image : Objects.requireNonNull(images.listFiles())) {
+                                    zip.putNextEntry(new ZipEntry(images.getName() + "/" + image.getName()));
+                                    Files.copy(image.toPath(), zip); zip.closeEntry();
+                                }
                             }
                         }
                     }
@@ -164,7 +170,10 @@ final class BookmarkWebDialog {
                     if (closed[0]) return;
                     labels.set(index, row.title() + "\n" + answer.status());
                     adapter.notifyDataSetChanged();
-                    if (answer.file() != null) files.add(answer.file());
+                    if (answer.file() != null) {
+                        files.add(answer.file());
+                        if (answer.images() != null) imageFolders.put(answer.file(), answer.images());
+                    }
                     progress.setTitle("网页工具 · " + (++done[0]) + " / " + rows.size());
                     if (done[0] == rows.size() && !files.isEmpty()) progress.getButton(-1).setEnabled(true);
                 });

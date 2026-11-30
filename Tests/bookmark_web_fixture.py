@@ -1,6 +1,8 @@
 """仅监听回环地址的网页样本，记录真实请求并发。"""
 import argparse
 import json
+import struct
+import zlib
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,12 +10,27 @@ from urllib.parse import urlsplit
 
 guard = threading.Lock()
 active = peak = 0
-page = ('<!doctype html><meta charset=utf-8><title>测试文章</title><body>'
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+# 两种颜色的真实 PNG，以便从导出的 PDF 中检查是否画出了图片。
+row = bytes([0]) + bytes.fromhex('15bca4') * 24 + bytes.fromhex('ff763b') * 24
+picture = (bytes.fromhex('89504e470d0a1a0a') + png_chunk(b'IHDR', struct.pack('>2I5B', 48, 32, 8, 2, 0, 0, 0))
+           + png_chunk(b'IDAT', zlib.compress(row * 32)) + png_chunk(b'IEND', b''))
+page = ('<!doctype html><html><head><meta charset=utf-8><title>测试文章</title>'
+        '<link rel="stylesheet" href="/theme"></head><body><article>'
         '<h2>海上日记</h2><p>First &amp; second 中文正文。</p>'
+        '<img alt="双色插图" width="96" height="64" src="/static/picture.png">'
+        '<table><thead><tr><th>城市</th><th>潮位</th></tr></thead>'
+        '<tbody><tr><td>上海</td><td>高 | 低</td></tr></tbody></table>'
+        '<pre><code class="language-python">def tide():\n    return 3</code></pre>'
+        '<div class="example_code"><div class="hl-main"><span>&lt;section&gt;</span><br>'
+        '<span>  示例</span><br><span>&lt;/section&gt;</span></div></div>'
         '<p><a href="/more">延伸阅读</a> <a href="javascript:doEvil()">不可执行的链接</a></p>'
         '<script>hiddenSecret()</script><style>.hiddenStyle{}</style>'
         '<p>&lt;script&gt;仅为文字&lt;/script&gt;</p><ul><li>第一项</li></ul>'
-        + '<p>换页测试 · Offline page content.</p>' * 85 + '<p>最后一行 END</p></body>').encode()
+        + '<p>换页测试 · Offline page content.</p>' * 85 + '<p>最后一行 END</p></article></body></html>').encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -42,15 +59,23 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(17)
             elif path.startswith('/concurrent'):
                 time.sleep(.22)
-            if path == '/redirect':
+            if path in ('/redirect', '/theme'):
                 self.send_response(302)
-                self.send_header('Location', '/article')
+                self.send_header('Location', '/article' if path == '/redirect' else '/static/css/main.css')
                 self.end_headers()
                 return
             if path == '/head' and not body:
                 self.reply(405, 'text/plain', b'', False)
             elif path[1:] in ('401', '403', '404', '410', '429', '500'):
                 self.reply(int(path[1:]), 'text/html', b'error', body)
+            elif path == '/static/css/main.css':
+                self.reply(200, 'text/css', b'@import "palette.css"; h2{padding:12px;color:white;background:#3650a3}', body)
+            elif path == '/static/css/palette.css':
+                self.reply(200, 'text/css', b'table{background:#a4e8d4} th{background-image:url(../picture.png)}', body)
+            elif path == '/static/picture.png':
+                self.reply(200, 'image/png', picture, body)
+            elif path == '/missing-picture':
+                self.reply(200, 'text/html', b'<article>ok<img src="/404" alt="missing"></article>', body)
             elif path == '/binary':
                 self.reply(200, 'image/png', b'PNG', body)
             elif path == '/oversize':

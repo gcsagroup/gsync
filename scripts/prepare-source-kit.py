@@ -31,7 +31,7 @@ def include_file(file):
 for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolved','apps/Apple/project.yml'):
     include_file(ROOT/name)
 patterns = {
-    'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
+    'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
     'scripts':['*.py'], 'services/local':['*.py'],
     'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json'],

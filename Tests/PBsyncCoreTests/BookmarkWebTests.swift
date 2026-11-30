@@ -78,16 +78,50 @@ final class BookmarkWebTests: XCTestCase {
             if action == .pdf {
                 let pdf = try XCTUnwrap(PDFDocument(url: file))
                 XCTAssertGreaterThan(pdf.pageCount, 1)
-                body = try XCTUnwrap(pdf.string)
+                body = try XCTUnwrap(pdf.string).precomposedStringWithCompatibilityMapping
             } else { body = try String(contentsOf: file, encoding: .utf8) }
-            XCTAssertTrue(body.contains("海上日记")); XCTAssertTrue(body.contains("END"))
+            XCTAssertTrue(body.contains("海上日记"), "\(action) 开头：\(body.prefix(210))")
+            XCTAssertTrue(body.contains("END"), "\(action) 结尾：\(body.suffix(165))")
             XCTAssertTrue(body.contains("/article")); XCTAssertFalse(body.contains("hiddenSecret"))
-            XCTAssertFalse(body.contains("hiddenStyle")); XCTAssertFalse(body.contains("doEvil"))
+            XCTAssertFalse(body.contains("doEvil"))
+            if action == .html {
+                XCTAssertTrue(body.contains("hiddenStyle"))
+                XCTAssertTrue(body.contains("<table>"))
+                func embeddedCSS(in text: String) throws -> String {
+                    let pattern = #"(?<=data:text/css;charset=utf-8;base64,)[A-Za-z0-9+/=]+"#
+                    let range = try XCTUnwrap(text.range(of: pattern, options: .regularExpression))
+                    let data = try XCTUnwrap(Data(base64Encoded: String(text[range])))
+                    return String(decoding: data, as: UTF8.self)
+                }
+                let mainCSS = try embeddedCSS(in: body)
+                XCTAssertTrue(mainCSS.contains("#3650a3"))
+                XCTAssertTrue(try embeddedCSS(in: mainCSS).contains("data:image/png;base64,"))
+                XCTAssertTrue(body.contains("data:text/css;charset=utf-8;base64,"))
+                XCTAssertTrue(body.contains("data:image/png;base64,"))
+                XCTAssertTrue(body.contains("Content-Security-Policy"))
+                XCTAssertFalse(body.contains("src=\"" + base))
+            } else { XCTAssertFalse(body.contains("hiddenStyle")) }
+            if action == .md {
+                XCTAssertTrue(body.contains("## 海上日记"))
+                XCTAssertTrue(body.contains("| 城市 | 潮位 |\n| --- | --- |\n| 上海 | 高 \\| 低 |"))
+                XCTAssertTrue(body.contains("```python\ndef tide():\n    return 3\n```"))
+                XCTAssertTrue(body.contains("```html\n<section>\n  示例\n</section>\n```"))
+                let image = try XCTUnwrap(body.range(of: #"(?<=!\[双色插图\]\(<)images-[^>]+\.png"#, options: .regularExpression))
+                let bytes = try Data(contentsOf: folder.appendingPathComponent(String(body[image])))
+                XCTAssertEqual(Array(bytes.prefix(8)), [137,80,78,71,13,10,26,10])
+            }
             if action != .pdf { XCTAssertTrue(body.contains(base + "/more")) }
             let previous = try Data(contentsOf: file)
             let second = await run(["/plain"], action: action)
             XCTAssertFalse(second["/plain"]!.hasPrefix("已保存")); XCTAssertEqual(try Data(contentsOf: file), previous)
         }
+    }
+    func testMissingImageIsReportedWithoutLosingTheArticle() async throws {
+        let result = await run(["/missing-picture"], action: .html)
+        XCTAssertTrue(result["/missing-picture"]?.contains("1 项资源未保存") == true)
+        let saved = try String(contentsOf: folder.appendingPathComponent("1-同名_测试.html"), encoding: .utf8)
+        XCTAssertTrue(saved.contains("missing"))
+        XCTAssertFalse(saved.contains("src=\"/404"))
     }
     func testTimeoutAndCancellation() async {
         let timeout = await run(["/slow"])

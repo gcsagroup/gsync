@@ -97,9 +97,10 @@ END
         output = TARGET / ('gumbo-' + source.stem + '.o')
         run([prefix + 'gcc', '-std=gnu11', '-O2', '-c', str(source), '-o', str(output)], logs / f'gumbo-{source.stem}-{number}.log')
         reader_objects.append(str(output))
-    output = TARGET / 'reader.o'
-    run([prefix + 'g++', *flags, '-c', str(reader / 'reader.cpp'), '-o', str(output)], logs / f'reader-{number}.log')
-    reader_objects.append(str(output))
+    for source in sorted(reader.glob('*.cpp')):
+        output = TARGET / (source.stem + '.o')
+        run([prefix + 'g++', *flags, '-c', str(source), '-o', str(output)], logs / f'{source.stem}-{number}.log')
+        reader_objects.append(str(output))
     objects = []
     for name in ('vault', 'dav', 'browser_bridge', 'windows_hello', 'bookmark_web', 'main'):
         output = TARGET / (name + '.o')

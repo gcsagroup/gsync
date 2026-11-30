@@ -1,10 +1,6 @@
 package org.gcsa.pbsync.android;
 
-import android.graphics.Color;
-import android.graphics.pdf.PdfDocument;
-import android.text.Layout;
-import android.text.StaticLayout;
-import android.text.TextPaint;
+import android.app.Activity;
 import org.gcsa.pbsync.SpaceSession.BookmarkURL;
 import okhttp3.Call;
 import okhttp3.HttpUrl;
@@ -21,13 +17,24 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class BookmarkPages {
     static { System.loadLibrary("bookmark_reader"); }
-    private static native byte[] render(byte[] format, byte[] title, byte[] url, byte[] body, boolean html);
+    private static native long openArchive(byte[] format, byte[] title, byte[] url, byte[] body, boolean html);
+    private static native int count(long page);
+    private static native byte[] address(long page, int index);
+    private static native boolean allowed(byte[] doc, byte[] url);
+    private static native void supply(long page, int index, byte[] finalURL, byte[] mime, byte[] bytes);
+    private static native byte[] finish(long page, byte[] directory, byte[] imageFolder);
+    private static native int missing(long page);
+    private static native void closeArchive(long page);
+    private final Activity owner;
+    BookmarkPages(Activity owner) { this.owner = owner; }
     private static native String httpStatus(int code);
     private static final int LIMIT = 2 * 1024 * 1024;
     final OkHttpClient client = new OkHttpClient.Builder().followRedirects(false)
         .followSslRedirects(false).callTimeout(15, TimeUnit.SECONDS).build();
 
-    record Result(String status, File file) {}
+    record Result(String status, File file, File images) {
+        Result(String status, File file) { this(status, file, null); }
+    }
 
     Result process(BookmarkURL entry, int index, String format, File directory) throws Exception {
         HttpUrl url = HttpUrl.parse(entry.url());
@@ -57,57 +64,71 @@ final class BookmarkPages {
                 boolean html = mime.equals("text/html") || mime.equals("application/xhtml+xml");
                 if (!pdf && !html && !mime.equals("text/plain")) throw new IOException("此内容类型无法转换");
                 if (body.contentLength() > LIMIT) throw new IOException("网页超过 2 MB");
-                byte[] data = bounded(body.byteStream());
+                byte[] data = bounded(body.byteStream(), LIMIT);
+                String imageName = "images-" + (index + 1);
+                File images = new File(directory, imageName);
+                int unavailable = 0;
                 if (pdf) {
                     if (data.length < 5 || !new String(data, 0, 5, UTF_8).equals("%PDF-")) throw new IOException("网页未返回有效的 PDF");
                 } else {
                     Charset charset = type.charset(UTF_8);
                     if (data.length >= 2 && ((data[0] == -1 && data[1] == -2) || (data[0] == -2 && data[1] == -1)))
                         charset = java.nio.charset.StandardCharsets.UTF_16;
-                    data = render(format.getBytes(UTF_8), entry.title().getBytes(UTF_8), url.toString().getBytes(UTF_8),
+                    long page = openArchive(format.getBytes(UTF_8), entry.title().getBytes(UTF_8), url.toString().getBytes(UTF_8),
                         new String(data, charset).getBytes(UTF_8), html);
-                    if (data == null) throw new IOException("没有可保存的静态正文");
+                    if (page == 0) throw new IOException("没有可保存的静态正文");
+                    try {
+                        loadResources(page, url);
+                        data = finish(page, directory.getAbsolutePath().getBytes(UTF_8), imageName.getBytes(UTF_8));
+                        if (data == null) throw new IOException("网页或图片无法保存");
+                        unavailable = missing(page);
+                    } finally { closeArchive(page); }
                 }
                 String safe = entry.title().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
                 safe = safe.substring(0, safe.offsetByCodePoints(0, Math.min(40, safe.codePointCount(0, safe.length()))));
                 File file = new File(directory, (index + 1) + "-" + safe + "." + format);
-                if (format.equals("pdf") && !pdf) writePDF(new String(data, UTF_8), file);
+                if (format.equals("pdf") && !pdf) BookmarkWebPDF.save(owner, new String(data, UTF_8), file);
                 else Files.write(file.toPath(), data);
-                return new Result("已生成 · " + file.getName(), file);
+                return new Result("已生成 · " + file.getName() + (unavailable > 0 ? "（" + unavailable + " 项网页资源未取得）" : ""),
+                    file, images.isDirectory() ? images : null);
             }
         }
         throw new IOException("重定向过多");
     }
 
-    private static byte[] bounded(InputStream input) throws IOException {
+    private static byte[] bounded(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buffer = new byte[16384]; int n;
         while ((n = input.read(buffer)) != -1) {
-            if (bytes.size() + n > LIMIT) throw new IOException("网页超过 2 MB");
+            if (bytes.size() + n > limit) throw new IOException("网页资源超过大小限制");
             bytes.write(buffer, 0, n);
         }
         return bytes.toByteArray();
     }
 
-    private static void writePDF(String text, File file) throws IOException {
-        TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
-        paint.setColor(Color.BLACK); paint.setTextSize(12);
-        StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, 511)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build();
-        PdfDocument doc = new PdfDocument();
-        try {
-            int first = 0, number = 1;
-            while (first < layout.getLineCount()) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                int top = layout.getLineTop(first), end = first + 1;
-                while (end < layout.getLineCount() && layout.getLineBottom(end) - top <= 754) end++;
-                PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(595, 842, number++).create());
-                var canvas = page.getCanvas();
-                canvas.translate(42, 44 - top); canvas.clipRect(0, top, 511, layout.getLineBottom(end - 1));
-                layout.draw(canvas); doc.finishPage(page);
-                first = end;
+    private void loadResources(long page, HttpUrl source) throws IOException {
+        int total = 0;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        byte[] origin = source.toString().getBytes(UTF_8);
+        for (int i = 0; i < count(page) && total < 32 * 1024 * 1024 && System.nanoTime() < deadline; i++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            HttpUrl url = HttpUrl.parse(new String(address(page, i), UTF_8));
+            for (int hop = 0; url != null && hop <= 8 && allowed(origin, url.toString().getBytes(UTF_8)); hop++) {
+                Call call = client.newCall(new Request.Builder().url(url).build());
+                call.timeout().deadlineNanoTime(Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(8)));
+                try (Response response = call.execute()) {
+                    if (response.isRedirect() && response.header("Location") != null) {
+                        url = url.resolve(response.header("Location")); continue;
+                    }
+                    ResponseBody body = response.body();
+                    if (response.isSuccessful() && body != null && body.contentType() != null && body.contentLength() <= 6 * 1024 * 1024) {
+                        byte[] asset = bounded(body.byteStream(), 6 * 1024 * 1024);
+                        total += asset.length;
+                        supply(page, i, url.toString().getBytes(UTF_8), body.contentType().toString().getBytes(UTF_8), asset);
+                    }
+                } catch (IOException error) { if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException(); }
+                break;
             }
-            try (OutputStream output = Files.newOutputStream(file.toPath())) { doc.writeTo(output); }
-        } finally { doc.close(); }
+        }
     }
 }

@@ -1,5 +1,5 @@
 import Foundation
-import CoreText
+import WebKit
 import BookmarkReader
 
 public enum WebAction: String, CaseIterable, Sendable {
@@ -38,10 +38,13 @@ private func webURL(_ url: URL?) -> Bool {
 }
 
 private final class PageRedirects: NSObject, URLSessionTaskDelegate {
+    let document: String?
+    init(document: String? = nil) { self.document = document }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         let downgrade = response.url?.scheme?.lowercased() == "https" && request.url?.scheme?.lowercased() == "http"
-        completionHandler(webURL(request.url) && !downgrade ? request : nil)
+        let allowed = document.map { pb_archive_accepts_url($0, request.url?.absoluteString ?? "") != 0 } ?? true
+        completionHandler(webURL(request.url) && !downgrade && allowed ? request : nil)
     }
 }
 
@@ -113,30 +116,43 @@ public enum BookmarkWeb {
             data.append(byte)
         }
         try Task.checkCancellation()
+        guard let directory else { throw PBError.invalid("请选择保存位置") }
+        let safe = item.title.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined(separator: "_")
+        let name = "\(index + 1)-" + String(safe.prefix(40)) + "." + action.rawValue
+        let target = directory.appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw PBError.invalid("文件已存在") }
+        let imageFolder = "images-" + UUID().uuidString
+        let sidecar = directory.appendingPathComponent(imageFolder)
+        var committed = false
+        defer { if !committed && action == .md { try? FileManager.default.removeItem(at: sidecar) } }
+        var missing: UInt32 = 0
         if nativePDF {
             guard data.starts(with: Data("%PDF-".utf8)) else { throw PBError.invalid("网页未返回有效的 PDF") }
         } else {
             let text = try decode(data, charset: response.textEncodingName)
             let source = response.url!.absoluteString
-            let utf8 = text.utf8CString
-            let output = utf8.withUnsafeBufferPointer { buffer in
-                pb_read_page(action.rawValue, item.title, source, buffer.baseAddress, buffer.count - 1, isHTML ? 1 : 0)
+            let page = text.utf8CString.withUnsafeBufferPointer {
+                pb_archive_new(action.rawValue, item.title, source, $0.baseAddress, $0.count - 1, isHTML ? 1 : 0)
             }
-            guard let output else { throw PBError.invalid("没有可保存的静态正文") }
+            guard let page else { throw PBError.invalid("没有可保存的静态正文") }
+            defer { pb_archive_free(page) }
+            let resources = URLSession(configuration: config, delegate: PageRedirects(document: source), delegateQueue: nil)
+            defer { resources.invalidateAndCancel() }
+            try await loadResources(page, session: resources)
+            guard let output = pb_archive_finish(page, directory.path, imageFolder) else { throw PBError.invalid("网页或图片无法保存") }
             defer { pb_free_page(output) }
+            missing = pb_archive_missing(page)
             let rendered = String(cString: output)
-            data = action == .pdf ? try makePDF(rendered) : Data(rendered.utf8)
+            data = action == .pdf ? try await WebPagePDF.render(rendered) : Data(rendered.utf8)
         }
-        guard let directory else { throw PBError.invalid("请选择保存位置") }
-        let safe = item.title.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined(separator: "_")
-        let name = "\(index + 1)-" + String(safe.prefix(40)) + "." + action.rawValue
         try Task.checkCancellation()
         let partial = directory.appendingPathComponent("." + UUID().uuidString + ".partial")
         defer { try? FileManager.default.removeItem(at: partial) }
         try data.write(to: partial, options: .withoutOverwriting)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: partial, to: directory.appendingPathComponent(name))
-        return "已保存 · " + name
+        committed = true
+        return "已保存 · " + name + (missing > 0 ? "（有 \(missing) 项资源未保存）" : "")
     }
 
     private static func decode(_ data: Data, charset: String?) throws -> String {
@@ -150,30 +166,45 @@ public enum BookmarkWeb {
         throw PBError.invalid("无法识别网页字符编码")
     }
 
-    private static func makePDF(_ text: String) throws -> Data {
-        let result = NSMutableData()
-        var bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
-        guard let consumer = CGDataConsumer(data: result),
-              let context = CGContext(consumer: consumer, mediaBox: &bounds, nil) else { throw PBError.invalid("无法生成 PDF") }
-        let font = CTFontCreateWithName("Helvetica" as CFString, 12, nil)
-        let string = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font])
-        let frames = CTFramesetterCreateWithAttributedString(string)
-        let area = CGPath(rect: bounds.insetBy(dx: 42, dy: 44), transform: nil)
-        var start = 0
-        while start < string.length {
+    private static func loadResources(_ page: OpaquePointer, session: URLSession) async throws {
+        var index = 0
+        var total = 0
+        let deadline = Date().addingTimeInterval(90)
+        while index < pb_archive_count(page), total < 32 * 1024 * 1024, Date() < deadline {
             try Task.checkCancellation()
-            let frame = CTFramesetterCreateFrame(frames, CFRange(location: start, length: 0), area, nil)
-            let count = CTFrameGetVisibleStringRange(frame).length
-            guard count > 0 else { throw PBError.invalid("PDF 分页失败") }
-            context.beginPDFPage(nil); CTFrameDraw(frame, context); context.endPDFPage()
-            start += count
+            let end = min(index + 4, pb_archive_count(page))
+            let requests = (index..<end).compactMap { i -> (Int, URL)? in
+                guard let address = URL(string: String(cString: pb_archive_url(page, i))) else { return nil }
+                return (i, address)
+            }
+            await withTaskGroup(of: (Int, URL, String, Data)?.self) { group in
+                for (i, url) in requests { group.addTask {
+                    do {
+                        var req = URLRequest(url: url)
+                        req.timeoutInterval = 8
+                        let (stream, response) = try await session.bytes(for: req)
+                        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                              http.expectedContentLength <= 6 * 1024 * 1024, let resolved = http.url else { return nil }
+                        var bytes = Data()
+                        for try await byte in stream {
+                            if bytes.count >= 6 * 1024 * 1024 || Task.isCancelled { return nil }
+                            bytes.append(byte)
+                        }
+                        return (i, resolved, http.mimeType ?? "", bytes)
+                    } catch { return nil }
+                } }
+                for await asset in group {
+                    if let (i, url, mime, bytes) = asset {
+                        total += bytes.count
+                        bytes.withUnsafeBytes {
+                            pb_archive_supply(page, i, url.absoluteString, mime, $0.bindMemory(to: CChar.self).baseAddress, bytes.count)
+                        }
+                    }
+                }
+            }
+            index = end
         }
-        context.closePDF()
-        #if os(iOS)
-        return markUnusedQuartzObjects(in: result as Data)
-        #else
-        return result as Data
-        #endif
+        try Task.checkCancellation()
     }
 
     // iOS Quartz 会给部分未使用的字体对象保留零偏移。仅修正本次生成的经典交叉引用表。

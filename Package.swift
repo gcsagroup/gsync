@@ -17,5 +17,6 @@ let package = Package(
         .executableTarget(name: "PBsyncCLI", dependencies: ["PBsyncCore"]),
         .testTarget(name: "PBsyncCoreTests", dependencies: ["PBsyncCore"]),
         .testTarget(name: "PBsyncAppTests", dependencies: ["PBsyncApp", "PBsyncCore"])
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        BookmarkWebPDF.prepare();
         ui = new LibraryUi(this);
         webTools = new BookmarkWebDialog(this, state);
         biometric = new BiometricUnlock(this);
