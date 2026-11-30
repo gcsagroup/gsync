@@ -32,7 +32,32 @@ Ver 5.4（223）在 Android 15 模拟器中从「收藏夹 → 空间操作 → 
 - 42 页均可提取正文。逐页比较带文字层的 PDF 和单独的网页画面，以相同比例渲染后的像素一致。另核对了外置样式表生成的背景色、双色插图、跨页段落和末尾来源链接。
 - 模拟器的 PDF 阅读器在 33 页英文文章里搜到 13 处 `Mailserver`。长按正文中的 `Ubuntu`，通过「复制」粘贴到另一个应用，所得文字与原文一致。Android 系统 PDF 接口另核对了 18 项中英文、代码和跨样式短语，搜索位置、按坐标选取的文字及剪贴板内容均一致。
 - 验收样本的 85 段重复正文全部保留。普通汉字「日月山水」和外形相似的部首「⽇⽉⼭⽔」分别复制得到各自原文，隐藏元素没有进入文字层。
-- 另测的生僻字「𠮷野」可在 Android 选取、复制，并可在 Mac PDFKit 搜索。模拟器阅读器和 Android 15 系统搜索对此词均返回零个结果。用独立制作的对照 PDF 复验系统搜索，结果相同。
+- 另测的生僻字「𠮷野」可在 Android 选取、复制，并可在 Mac PDFKit 搜索。Drive PDF Viewer 和 Android 15 系统 PDF 搜索对此词均返回零个结果。用独立制作的对照 PDF 复验系统搜索，结果相同。
+
+### Android 阅读器复核
+
+在同一台 Android 15 模拟器上，用两个阅读器打开同一份原始样本。电脑与模拟器上的文件 SHA-256 均为 `b11b81dc032e933e6489f8a8da822206fbbb4b9efd3b856de3a9d144b43c14ae`。搜索框收到的「𠮷野」由 U+20BB7、U+91CE 两个字符组成。
+
+| 阅读器 | 实际搜索结果 |
+| --- | --- |
+| Drive PDF Viewer 2.24.187.0 | 显示 `0 of 0` |
+| MuPDF viewer 1.28.5a | 第 1 页高亮完整的「𠮷野」。高亮范围与这两个字在 PDF 中的位置一致。追加一个不存在的字符再搜索，显示 `Text not found` |
+
+### Bootstrap 页面资源复核
+
+Android 客户端重新从原网址保存 PDF 和离线 HTML。归档器发现 56 项资源，成功取得 53 项。三个 404 均来自站点通用样式表。这三个选择器在导出的文档里分别匹配 0 个元素。[菜鸟教程原页](https://www.runoob.com/bootstrap/bootstrap-intro.html) · [站点样式表](https://www.runoob.com/wp-content/themes/runoob/style.css?v=1.125)
+
+| 原站 `/images/` 下的文件 | 样式选择器 | 用途 |
+| --- | --- | --- |
+| `precompatible_firefox.gif` | `table.browsersupport .bsPreFirefox` | 浏览器兼容性表中的 Firefox 前缀支持标记 |
+| `dropdownarrow.png` | `#ds-form select` | 表单下拉框右侧的箭头 |
+| `gravatar-signup.gif` | `.signup-gravatar` | Gravatar 注册提示的背景图 |
+
+在原站、主题资源目录、站点使用的静态资源域名及历史存档中，未取得可验证的三张原图。对这三个原网址逐一回读了存档中按内容去重的 7 份 HTTP 200 响应，全部是 HTML。三个网址最近的成功快照标题均为「未找到页面」。正文使用的 Firefox 图标是另一个文件 `compatible_firefox.gif`，可正常获取。
+
+重新导出的 HTML 在断网状态下显示全部 11 张图片，其中正文有 5 个浏览器图标和 1 张响应式设计示意图。重新导出的 PDF 共 3 页，文件 SHA-256 与上次一致。以 144 dpi 逐页渲染后，三页的像素和提取文字也一致。Android 在首页分别搜到 2 处「Bootstrap 简介」和 3 处「网格系统」，两者均可原样复制。
+
+### 合成长文复验
 
 从当前的测试服务导出 `/article` 后，运行以下命令可同时核对版面和原始 Unicode 文字。需要 Poppler、Pillow 和 pypdfium2。该检查能检出旧版图片 PDF，以及把汉字复制成部首的 PDF。
 
