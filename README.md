@@ -2,9 +2,17 @@
 
 个人收藏夹与保险库的跨平台开发项目，包含 macOS、iOS、Android 和 Windows 客户端，以及数据核心、浏览器扩展和本地验证服务。产品范围与原始验收标准见 [文档导航](docs/README.md)。
 
-**当前开发版本为 Ver 5.1。** 最近实操验收构建为 Android (143)、iOS 模拟器 (149)、Windows (147) 和 Mac (173)。iOS 最近兼容编译构建为 (168)，没有算作新的界面验收。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。Android 和 Windows 的构建入口见 [Android 构建说明](apps/Portable/README.md)及 [Windows 构建说明](apps/Windows/README.md)。
+**当前开发版本为 Ver 5.2。** 四个平台的收藏夹已加入网页工具。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。Android 和 Windows 的构建入口见 [Android 构建说明](apps/Portable/README.md)及 [Windows 构建说明](apps/Windows/README.md)。
 
 收藏夹支持目录浏览、移动与排序，密码库提供搜索及条目管理。Android 指纹和 iOS Face ID 已通过模拟器的拒绝、取消、后台锁定及重启后解锁检查。Mac 已使用不依赖开发者账号的 Secure Enclave 方案，通过收藏夹和密码库的真实指纹启用、锁定后解锁，以及 App 重启后仅用指纹解锁与内容回读，见 [Mac 指纹续验记录](reports/2026-11-19-mac-secure-enclave.md)。Windows 11 已核对远程会话中的主密码回退、锁定通知和取消编辑，Hello 成功解锁待交互桌面验收。各平台结果见 [四端生物识别验收记录](reports/2026-11-18-biometric-unlock.md)。此前的 iPhone 流程见 [模拟器验收记录](reports/2026-11-17-iphone-simulator.md)，浏览器实测见 [修复验收记录](reports/2026-11-10-sync-repair.md)。
+
+## 收藏夹网页工具
+
+解锁收藏夹后，Mac 在「…」、iOS 在导入导出菜单、Android 在「空间操作」里选择「网页工具」。Windows 可直接点击「网页工具」。勾选任意网址或全选，一批最多同时处理 4 个网址。每个网址单独显示结果，404、410 标为失效，登录限制、限流、服务器错误和网络超时分别提示。检测保留原收藏。
+
+选择 Markdown、PDF 或 HTML 可保存网页静态正文和来源网址。Markdown 和 HTML 也保留正文中的网页链接。每页下载上限为 2 MiB，登录后内容和依赖脚本加载的正文可能无法提取。Apple 和 Android 遵循系统对明文 HTTP 的限制。Mac、iOS 和 Windows 在所选文件夹下为每批新建目录。Android 单个结果直接保存，多个结果打成 ZIP，由系统文件选择器保存。Windows 生成阅读版 PDF 使用系统的 Microsoft Print to PDF。
+
+各平台实操范围及保存文件的回读结果见[网页工具验收记录](reports/2026-12-01-bookmark-web-tools.md)。
 
 ## 本机运行
 

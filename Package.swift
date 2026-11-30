@@ -11,7 +11,8 @@ let package = Package(
     ],
     dependencies: [.package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20")],
     targets: [
-        .target(name: "PBsyncCore", dependencies: [.product(name: "ZIPFoundation", package: "ZIPFoundation")]),
+        .target(name: "BookmarkReader"),
+        .target(name: "PBsyncCore", dependencies: ["BookmarkReader", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .executableTarget(name: "PBsyncApp", dependencies: ["PBsyncCore"]),
         .executableTarget(name: "PBsyncCLI", dependencies: ["PBsyncCore"]),
         .testTarget(name: "PBsyncCoreTests", dependencies: ["PBsyncCore"]),

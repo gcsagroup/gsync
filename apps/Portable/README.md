@@ -10,7 +10,7 @@ Android 客户端使用 Java 和 Android 原生控件，可打开既有 `.pbsync
 
 ## 构建
 
-在仓库根目录使用 Gradle 9.6.1、JDK 17 或更高版本和 Android SDK Platform 35。
+在仓库根目录使用 Gradle 9.6.1、JDK 17 或更高版本和 Android SDK Platform 35、NDK 28.2.13676358 和 CMake 3.22.1。
 
 ```sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"

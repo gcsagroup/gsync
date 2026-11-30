@@ -31,7 +31,7 @@ def include_file(file):
 for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolved','apps/Apple/project.yml'):
     include_file(ROOT/name)
 patterns = {
-    'Sources':['*/*.swift'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
+    'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
     'scripts':['*.py'], 'services/local':['*.py'],
     'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json'],
@@ -39,7 +39,7 @@ patterns = {
     'tools/connectors':['connector.py','requirements*.txt'],
     'fixtures':['README.md','bookmarks.html','logins.csv','synthetic.1pux','keepassxc-3.1.kdbx',
                 'safari-zh-simulator.zip','format-v1/expected.json','format-v1/synthetic-v1.pbsync'],
-    'distribution':['BUILD.md','open-gates.json','licenses/ZIPFoundation-MIT.txt']}
+    'distribution':['BUILD.md','open-gates.json','licenses/*.txt']}
 for directory, globs in patterns.items():
     for pattern in globs:
         for file in sorted((ROOT/directory).glob(pattern)):
@@ -53,6 +53,7 @@ notice = 'distribution/licenses/ZIPFoundation-MIT.txt'
 if inputs[notice] != (checkout/'LICENSE').read_bytes():
     raise ValueError('ZIPFoundation 授权文本与锁定依赖不一致')
 inventory.append({'package':'ZIPFoundation',**pin['state'],'license':'MIT','files':[notice],'scope':'主包及扩展'})
+inventory.append({'package':'Gumbo','version':'0.14.1','license':'Apache-2.0','files':['distribution/licenses/Gumbo-Apache-2.0.txt'],'scope':'网页正文解析'})
 runtime = (ROOT/'tools/connectors/requirements-lock.txt').read_text().splitlines()
 packaging = [line for line in (ROOT/'tools/connectors/requirements-build.txt').read_text().splitlines() if not line.startswith('-r ')]
 for line in runtime + packaging:

@@ -1,0 +1,192 @@
+package org.gcsa.pbsync.android;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
+import android.widget.Toast;
+import android.net.Uri;
+import org.gcsa.pbsync.SpaceSession.BookmarkURL;
+import java.io.*;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.*;
+
+final class BookmarkWebDialog {
+    static final int SAVE = 32;
+    private static final String[] FORMATS = {"check", "md", "pdf", "html"};
+    private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML"};
+    private final MainActivity owner;
+    private AlertDialog dialog;
+    private Runnable cancel = () -> {};
+    private File handoff;
+
+    BookmarkWebDialog(MainActivity owner, android.os.Bundle state) {
+        this.owner = owner;
+        if (state != null) {
+            String name = state.getString("bookmarkExport");
+            if (name != null && name.matches("bookmark-save-[a-zA-Z0-9-]+\\.tmp")) {
+                File file = new File(owner.getCacheDir(), name);
+                if (file.isFile()) handoff = file;
+            }
+        }
+        // 进程被系统回收时，未交付的导出稍后从私有缓存移除。
+        File[] stale = owner.getCacheDir().listFiles(file -> !file.equals(handoff) &&
+            (file.getName().startsWith("bookmark-pages-") || file.getName().startsWith("bookmark-save-")) &&
+            System.currentTimeMillis() - file.lastModified() > TimeUnit.DAYS.toMillis(1));
+        if (stale != null) for (File file : stale) discard(file);
+    }
+    void remember(android.os.Bundle state) {
+        if (handoff != null) state.putString("bookmarkExport", handoff.getName());
+    }
+    private static void discard(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) child.delete();
+        file.delete();
+    }
+    void close() {
+        if (dialog != null) dialog.dismiss();
+        cancel.run();
+    }
+
+    void choose(List<BookmarkURL> pages) {
+        if (pages.isEmpty()) { toast("收藏夹中没有网址"); return; }
+        boolean[] checked = new boolean[pages.size()];
+        String[] labels = new String[pages.size()];
+        for (int i = 0; i < pages.size(); i++) labels[i] = pages.get(i).title() + "\n" + pages.get(i).url();
+        dialog = new AlertDialog.Builder(owner).setTitle("网页工具")
+            .setMultiChoiceItems(labels, checked, (d, i, value) -> checked[i] = value)
+            .setNeutralButton("全选", null).setNegativeButton("取消", null).setPositiveButton("选择操作", null).show();
+        AlertDialog pick = dialog;
+        pick.getButton(-3).setOnClickListener(v -> {
+            boolean all = true;
+            for (boolean value : checked) all &= value;
+            Arrays.fill(checked, !all);
+            for (int i = 0; i < checked.length; i++) pick.getListView().setItemChecked(i, !all);
+            pick.getButton(-3).setText(all ? "全选" : "取消全选");
+        });
+        pick.getButton(-1).setOnClickListener(v -> {
+            List<BookmarkURL> selected = new ArrayList<>();
+            for (int i = 0; i < checked.length; i++) if (checked[i]) selected.add(pages.get(i));
+            if (selected.isEmpty()) { toast("请勾选网址"); return; }
+            pick.dismiss();
+            dialog = new AlertDialog.Builder(owner).setTitle("处理 " + selected.size() + " 个网址")
+                .setItems(ACTIONS, (d, which) -> start(selected, FORMATS[which])).setNegativeButton("取消", null).show();
+        });
+    }
+
+    private void start(List<BookmarkURL> rows, String format) {
+        File directory;
+        try { directory = Files.createTempDirectory(owner.getCacheDir().toPath(), "bookmark-pages-").toFile(); }
+        catch (IOException error) { toast("无法创建导出暂存目录"); return; }
+        BookmarkPages pages = new BookmarkPages();
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, rows.size()));
+        AtomicInteger next = new AtomicInteger();
+        List<String> labels = new ArrayList<>();
+        for (BookmarkURL row : rows) labels.add(row.title() + "\n等待处理");
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(owner, android.R.layout.simple_list_item_1, labels);
+        ListView view = new ListView(owner); view.setAdapter(adapter);
+        AlertDialog progress = new AlertDialog.Builder(owner).setTitle("网页工具 · 0 / " + rows.size()).setView(view)
+            .setNegativeButton("关闭", null).setPositiveButton("保存文件…", null).create();
+        dialog = progress;
+        List<File> files = new ArrayList<>();
+        boolean[] closed = {false};
+        int[] done = {0};
+        cancel = () -> {
+            if (closed[0]) return;
+            closed[0] = true;
+            pool.shutdownNow();
+            pages.client.dispatcher().cancelAll();
+            // 等工作线程释放文件，再清理本次缓存。
+            new Thread(() -> {
+                try { pool.awaitTermination(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                discard(directory);
+            }).start();
+        };
+        progress.setOnDismissListener(d -> { cancel.run(); cancel = () -> {}; });
+        progress.show();
+        progress.getButton(-1).setEnabled(false);
+        progress.getButton(-1).setVisibility(format.equals("check") ? android.view.View.GONE : android.view.View.VISIBLE);
+        progress.getButton(-1).setOnClickListener(v -> {
+            progress.getButton(-1).setEnabled(false);
+            pool.execute(() -> {
+                File prepared = null;
+                try {
+                    prepared = File.createTempFile("bookmark-save-", ".tmp", owner.getCacheDir());
+                    String name, mime;
+                    if (files.size() == 1) {
+                        File file = files.get(0); name = file.getName();
+                        Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
+                    } else {
+                        name = "PBsync-网页-" + format + ".zip"; mime = "application/zip";
+                        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
+                            for (File file : files) {
+                                zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();
+                            }
+                        }
+                    }
+                    File ready = prepared;
+                    owner.runOnUiThread(() -> {
+                        if (closed[0]) { ready.delete(); return; }
+                        clearHandoff(); handoff = ready;
+                        progress.dismiss();
+                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(mime).putExtra(Intent.EXTRA_TITLE, name);
+                        try { owner.startActivityForResult(intent, SAVE); }
+                        catch (android.content.ActivityNotFoundException error) { clearHandoff(); toast("系统文件选择器不可用"); }
+                    });
+                } catch (IOException e) {
+                    if (prepared != null) prepared.delete();
+                    owner.runOnUiThread(() -> { if (!closed[0]) { toast("无法打包文件"); progress.getButton(-1).setEnabled(true); } });
+                }
+            });
+        });
+        for (int w = 0; w < Math.min(4, rows.size()); w++) pool.execute(() -> {
+            int i;
+            while (!Thread.currentThread().isInterrupted() && (i = next.getAndIncrement()) < rows.size()) {
+                int index = i;
+                BookmarkURL row = rows.get(i);
+                BookmarkPages.Result result;
+                try { result = pages.process(row, i, format, directory); }
+                catch (InterruptedIOException e) { result = new BookmarkPages.Result("请求超时或已取消", null); }
+                catch (java.net.UnknownHostException e) { result = new BookmarkPages.Result("无法解析网站域名", null); }
+                catch (javax.net.ssl.SSLException e) { result = new BookmarkPages.Result("网站证书或安全连接异常", null); }
+                catch (Exception e) {
+                    String message = e.getMessage();
+                    if (message != null && message.contains("CLEARTEXT")) message = "系统限制明文 HTTP";
+                    result = new BookmarkPages.Result(message == null ? "无法连接" : message, null);
+                }
+                BookmarkPages.Result answer = result;
+                owner.runOnUiThread(() -> {
+                    if (closed[0]) return;
+                    labels.set(index, row.title() + "\n" + answer.status());
+                    adapter.notifyDataSetChanged();
+                    if (answer.file() != null) files.add(answer.file());
+                    progress.setTitle("网页工具 · " + (++done[0]) + " / " + rows.size());
+                    if (done[0] == rows.size() && !files.isEmpty()) progress.getButton(-1).setEnabled(true);
+                });
+            }
+        });
+    }
+
+    void save(Uri uri) {
+        File file = handoff; handoff = null;
+        if (file == null) return;
+        if (uri == null) { file.delete(); return; }
+        new Thread(() -> {
+            try {
+                try (OutputStream output = owner.getContentResolver().openOutputStream(uri, "wt")) {
+                    if (output == null) throw new IOException();
+                    Files.copy(file.toPath(), output);
+                }
+                owner.runOnUiThread(() -> toast("网页文件已保存"));
+            } catch (IOException e) { owner.runOnUiThread(() -> toast("保存失败，请检查所选位置")); }
+            finally { file.delete(); }
+        }).start();
+    }
+    void clearHandoff() { if (handoff != null) { handoff.delete(); handoff = null; } }
+    private void toast(String text) { Toast.makeText(owner, text, Toast.LENGTH_SHORT).show(); }
+}

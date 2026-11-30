@@ -3,6 +3,9 @@ plugins { id 'com.android.application' }
 android {
     namespace 'org.gcsa.pbsync.android'
     compileSdk 35
+    ndkVersion '28.2.13676358'
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    sourceSets.main.assets.srcDir('../../../distribution/licenses')
     defaultConfig {
         applicationId 'org.gcsa.pbsync'
         minSdk 28
@@ -16,4 +19,7 @@ android {
     }
 }
 
-dependencies { implementation project(':shared') }
+dependencies {
+    implementation project(':shared')
+    implementation 'com.squareup.okhttp3:okhttp:4.11.0'
+}

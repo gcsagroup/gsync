@@ -530,6 +530,20 @@ std::vector<Entry> Vault::entries(bool trash) const {
     return output;
 }
 
+std::vector<BookmarkURL> Vault::bookmarkURLs() const {
+    std::vector<BookmarkURL> result;
+    for (const auto& [_, revision] : latest(state_)) {
+        const auto& item = revision->at("item");
+        if (revision->at("deleted") == true || item.at("kind") != "bookmark") continue;
+        for (const auto& address : item.at("urls"))
+            result.push_back({str(item, "title"), address.get<std::string>()});
+    }
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.title, a.url) < std::tie(b.title, b.url);
+    });
+    return result;
+}
+
 Entry Vault::detail(std::string_view identity) const {
     const auto current = latest(state_);
     return entry(*currentRevision(current, identity), current, true);

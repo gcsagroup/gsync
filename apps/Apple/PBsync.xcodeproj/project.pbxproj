@@ -22,6 +22,7 @@
 		39FA6E451778F60C658AC4FE /* ExternalSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26782E0DBFF2498416B1E71E /* ExternalSources.swift */; };
 		434DF40871BACEF9C8330F39 /* AccountDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80EE1D7C3E17463C06D31A52 /* AccountDevices.swift */; };
 		4A7B2ABE5179C8665267F50D /* AccountDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80EE1D7C3E17463C06D31A52 /* AccountDevices.swift */; };
+		4BB66FE1385BC0A89D9D5E5E /* Gumbo-Apache-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = 995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */; };
 		4DF6EBC359AAC7FB0449BD83 /* PBsyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = 343F2650C29318B28D9475EC /* PBsyncCore */; };
 		4F99C5CF62134B46C87C1BF0 /* ZIPFoundation-MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = 131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */; };
 		5704A93B71A980BC6919581F /* PBsyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0309665E2B2CE01DDB6135BB /* PBsyncCore */; };
@@ -29,15 +30,18 @@
 		5A28078C1466329D74949723 /* ConnectorNotices in Resources */ = {isa = PBXBuildFile; fileRef = 6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */; };
 		66018EE9386737BD80B73585 /* DesktopLibraries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D623DA97480C093283316FC /* DesktopLibraries.swift */; };
 		669A15BAFD44E99E112736FA /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E85D52ADD41EB946D7098E /* AppModel.swift */; };
+		70D4F1A45E1CA9CDBF6CC155 /* BookmarkWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F999C87CC65063CB31E574F4 /* BookmarkWebView.swift */; };
 		712654D497E3B6E3EA118F05 /* BookmarkFileExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE2A8FB996917ECA579AA49C /* BookmarkFileExchange.swift */; };
 		72625D1FD89075A864E4CF19 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08526BB4F665F5CF8E5BAD94 /* SettingsViews.swift */; };
 		75A63CEF2A17BCE5217ED9D8 /* BiometricUnlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFF4374C9573B195A22CA59 /* BiometricUnlock.swift */; };
 		7C5C1C15323D0D8F7D7E1922 /* PBsyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = FAB21A9984B24E1EAAF9140E /* PBsyncCore */; };
+		7E94A6329463F9665BB81F55 /* BookmarkWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F999C87CC65063CB31E574F4 /* BookmarkWebView.swift */; };
 		810813056B738A3132AE96AB /* ItemViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE63A338B52BDBCC1859CAB1 /* ItemViews.swift */; };
 		87CF229CCE8219A0E32B9174 /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F453EE02D6DBDCBC5C24635C /* CredentialProviderViewController.swift */; };
 		88F80710CF6FAD82D676ABAB /* PBsyncCredentialsIOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		8F92F0A6E9B3B11179FC6491 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E85D52ADD41EB946D7098E /* AppModel.swift */; };
 		9359DFBDD4B1B34D6D44E22C /* DesktopConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */; };
+		9516144728DD608C1AA9B566 /* Gumbo-Apache-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = 995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */; };
 		99612E06BCE650C086A8D5C1 /* ZIPFoundation-MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = 131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */; };
 		A7B4DB671DB44C42942A4DA8 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08526BB4F665F5CF8E5BAD94 /* SettingsViews.swift */; };
 		ABFD36D9968572DC6F828937 /* PBsyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */; };
@@ -113,6 +117,7 @@
 		80EE1D7C3E17463C06D31A52 /* AccountDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDevices.swift; sourceTree = "<group>"; };
 		830ACACA55C66B87A2F33788 /* GCSA-PBsync */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "GCSA-PBsync"; path = ../..; sourceTree = SOURCE_ROOT; };
 		87ACCCF69575332F7E722B72 /* pbsync-connector */ = {isa = PBXFileReference; path = "pbsync-connector"; sourceTree = "<group>"; };
+		995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Gumbo-Apache-2.0.txt"; sourceTree = "<group>"; };
 		9D623DA97480C093283316FC /* DesktopLibraries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopLibraries.swift; sourceTree = "<group>"; };
 		CCC90FA6EA645EE1C013ACBD /* PBsyncCredentialsMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PBsyncCredentialsMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopConnectionsView.swift; sourceTree = "<group>"; };
@@ -120,6 +125,7 @@
 		DF8CB46FFE2D1A4B43AF7F88 /* SystemExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemExchange.swift; sourceTree = "<group>"; };
 		EE63A338B52BDBCC1859CAB1 /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
 		F453EE02D6DBDCBC5C24635C /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
+		F999C87CC65063CB31E574F4 /* BookmarkWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkWebView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -180,6 +186,7 @@
 		95DE803D77A817C8EFB63F42 /* licenses */ = {
 			isa = PBXGroup;
 			children = (
+				995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */,
 				131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */,
 			);
 			name = licenses;
@@ -210,6 +217,7 @@
 				67E85D52ADD41EB946D7098E /* AppModel.swift */,
 				0AFF4374C9573B195A22CA59 /* BiometricUnlock.swift */,
 				DE2A8FB996917ECA579AA49C /* BookmarkFileExchange.swift */,
+				F999C87CC65063CB31E574F4 /* BookmarkWebView.swift */,
 				0BB831A738510AACF9E3794B /* BrowserBridge.swift */,
 				D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */,
 				9D623DA97480C093283316FC /* DesktopLibraries.swift */,
@@ -396,6 +404,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5A28078C1466329D74949723 /* ConnectorNotices in Resources */,
+				4BB66FE1385BC0A89D9D5E5E /* Gumbo-Apache-2.0.txt in Resources */,
 				4F99C5CF62134B46C87C1BF0 /* ZIPFoundation-MIT.txt in Resources */,
 				E1704D93A101E12A902ED44E /* pbsync-connector in Resources */,
 			);
@@ -405,6 +414,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9516144728DD608C1AA9B566 /* Gumbo-Apache-2.0.txt in Resources */,
 				2F7FB9A20A5DED1991216A95 /* ZIPFoundation-MIT.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -420,6 +430,7 @@
 				8F92F0A6E9B3B11179FC6491 /* AppModel.swift in Sources */,
 				75A63CEF2A17BCE5217ED9D8 /* BiometricUnlock.swift in Sources */,
 				712654D497E3B6E3EA118F05 /* BookmarkFileExchange.swift in Sources */,
+				70D4F1A45E1CA9CDBF6CC155 /* BookmarkWebView.swift in Sources */,
 				57B1B37BAAAE5C66E8C42E3C /* BrowserBridge.swift in Sources */,
 				9359DFBDD4B1B34D6D44E22C /* DesktopConnectionsView.swift in Sources */,
 				C009443D1FBB5E3F2A823DBF /* DesktopLibraries.swift in Sources */,
@@ -450,6 +461,7 @@
 				669A15BAFD44E99E112736FA /* AppModel.swift in Sources */,
 				003F645A153650167FB2FCAF /* BiometricUnlock.swift in Sources */,
 				D7D5529228D435F43D3E05C0 /* BookmarkFileExchange.swift in Sources */,
+				7E94A6329463F9665BB81F55 /* BookmarkWebView.swift in Sources */,
 				F6BFE30994C2C937CC998DB6 /* BrowserBridge.swift in Sources */,
 				AE082085B7548F21092EBF75 /* DesktopConnectionsView.swift in Sources */,
 				66018EE9386737BD80B73585 /* DesktopLibraries.swift in Sources */,

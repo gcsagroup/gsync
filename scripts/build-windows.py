@@ -55,6 +55,7 @@ def main() -> None:
     resource.write_text(f'''
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
 201 RCDATA {rc_path(SOURCE / 'JSON-LICENSE.txt')}
+202 RCDATA {rc_path(ROOT / 'distribution/licenses/Gumbo-Apache-2.0.txt')}
 1 VERSIONINFO
  FILEVERSION {major},{minor},{number},0
  PRODUCTVERSION {major},{minor},{number},0
@@ -89,12 +90,23 @@ END
              '-I' + str(header.parent), '-I' + str(SOURCE / 'src')]
     libraries = ['-static', '-static-libgcc', '-static-libstdc++', '-s', '-lbcrypt', '-lcrypt32',
                  '-lole32', '-lruntimeobject', '-lwinhttp', '-lshlwapi', '-lxmllite', '-lcomctl32', '-lcomdlg32', '-lgdi32', '-lshell32', '-lwtsapi32']
+    reader = ROOT / 'Sources/BookmarkReader'
+    flags.append('-I' + str(reader / 'include'))
+    reader_objects = []
+    for source in sorted((reader / 'gumbo').glob('*.c')):
+        output = TARGET / ('gumbo-' + source.stem + '.o')
+        run([prefix + 'gcc', '-std=gnu11', '-O2', '-c', str(source), '-o', str(output)], logs / f'gumbo-{source.stem}-{number}.log')
+        reader_objects.append(str(output))
+    output = TARGET / 'reader.o'
+    run([prefix + 'g++', *flags, '-c', str(reader / 'reader.cpp'), '-o', str(output)], logs / f'reader-{number}.log')
+    reader_objects.append(str(output))
     objects = []
-    for name in ('vault', 'dav', 'browser_bridge', 'windows_hello', 'main'):
+    for name in ('vault', 'dav', 'browser_bridge', 'windows_hello', 'bookmark_web', 'main'):
         output = TARGET / (name + '.o')
         run([prefix + 'g++', *flags, '-c', str(SOURCE / 'src' / (name + '.cpp')), '-o', str(output)],
             logs / f'{name}-{number}.log')
         objects.append(str(output))
+    libraries = reader_objects + libraries
     staged = TARGET / f'PBsync-{number}.tmp.exe'
     run([prefix + 'g++', '-municode', '-mwindows', *objects, str(TARGET / 'resource.o'),
          *libraries, '-o', str(staged)], logs / f'link-{number}.log')
@@ -113,6 +125,9 @@ END
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'vault_check.cpp'), *objects[:2],
              str(TARGET / 'windows_hello.o'),
              *libraries, '-o', str(TARGET / 'VaultCheck.exe')], logs / f'tests-{number}.log')
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'bookmark_web_check.cpp'),
+             *objects[:2], str(TARGET / 'bookmark_web.o'), *libraries, '-o', str(TARGET / 'BookmarkWebCheck.exe')],
+            logs / f'web-tests-{number}.log')
         capture = TARGET / 'capture-main.o'
         run([prefix + 'g++', *flags, '-DPBSYNC_UI_CAPTURE', '-c', str(SOURCE / 'src' / 'main.cpp'),
              '-o', str(capture)], logs / f'capture-{number}.log')

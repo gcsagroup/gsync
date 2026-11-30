@@ -36,6 +36,8 @@ public:
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password);
 
+struct BookmarkURL { std::string title, url; };
+
 struct Entry {
     std::string id, kind, title, parent, url, username, notes, password;
     int64_t order{};
@@ -57,6 +59,7 @@ public:
 
     std::string name() const;
     std::vector<Entry> entries(bool trash = false) const;
+    std::vector<BookmarkURL> bookmarkURLs() const;
     Entry detail(std::string_view id) const;
     std::string save(const Entry& draft);
     void remove(std::string_view id);

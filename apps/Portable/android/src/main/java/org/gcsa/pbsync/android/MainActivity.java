@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private DavStorage dav;
     private LibraryUi ui;
     private BiometricUnlock biometric;
+    private BookmarkWebDialog webTools;
     private CancellationSignal biometricPrompt;
     private AlertDialog protectedDialog;
     private long sessionEpoch;
@@ -74,6 +75,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         ui = new LibraryUi(this);
+        webTools = new BookmarkWebDialog(this, state);
         biometric = new BiometricUnlock(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         getWindow().setStatusBarColor(CANVAS);
@@ -99,10 +101,16 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        webTools.remember(state);
+    }
+
     @Override protected void onDestroy() {
         handler.removeCallbacks(periodic);
         SpaceSession opening = session;
         worker.execute(() -> { if (opening != null) opening.close(); });
+        if (isFinishing()) webTools.clearHandoff();
         worker.shutdown();
         super.onDestroy();
     }
@@ -129,6 +137,7 @@ public final class MainActivity extends Activity {
     }
 
     private void lock() {
+        webTools.close();
         sessionEpoch++;
         cancelBiometric();
         SpaceSession closing = session;
@@ -448,13 +457,17 @@ public final class MainActivity extends Activity {
     private void showSpaceActions() {
         if (busy) return;
         List<String> actions = new ArrayList<>();
-        if (!trash && bookmarks) actions.add("新建文件夹");
+        if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); }
         actions.add(trash ? "返回条目" : "回收站");
         actions.add("同步与连接");
         new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
             .setItems(actions.toArray(new String[0]), (dialog, which) -> {
                 String action = actions.get(which);
                 if (action.equals("新建文件夹")) edit(null, "folder");
+                else if (action.equals("网页工具")) {
+                    SpaceSession current = session;
+                    if (current != null) work(current::bookmarkURLs, webTools::choose, false);
+                }
                 else if (action.equals("同步与连接")) openSync();
                 else {
                     trash = !trash;
@@ -600,6 +613,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == BookmarkWebDialog.SAVE) webTools.save(result == RESULT_OK && data != null ? data.getData() : null);
         if (request == PICK_BACKUP && result == RESULT_OK && data != null && data.getData() != null) unlock(data.getData());
     }
 

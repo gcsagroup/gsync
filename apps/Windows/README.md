@@ -12,7 +12,7 @@ python3 -B scripts/build-windows.py --tests
 
 输出路径为 `build/windows/PBsync.exe`，构建号沿用仓库版本登记。编译用 JSON 头文件版本和摘要固定，MIT 许可作为资源随 EXE 保存。`build/windows/imports.txt` 记录 DLL 导入检查。交叉编译输出需在 Windows x64 上实测。
 
-测试选项同时生成 `build/windows/VaultCheck.exe` 与供无桌面会话绘制截图的 `build/windows/WindowCheck.exe`。`tests/ui-check.ps1` 驱动 Windows 实际控件，`tests/fixture-dav.ps1` 只在回环地址提供隔离样本服务。两份脚本用于验收。`PBsync.exe` 可单独复制和启动。
+测试选项还会生成 `VaultCheck.exe`、`WindowCheck.exe` 和 `BookmarkWebCheck.exe`，都位于 `build/windows`。`WindowCheck.exe` 可在无桌面会话中绘制截图。`BookmarkWebCheck.exe` 使用测试网页验证并发检测、三种格式导出和 PDF 回读。`tests/ui-check.ps1` 驱动 Windows 实际控件，`tests/fixture-dav.ps1` 在回环地址提供隔离样本服务。`PBsync.exe` 可单独复制和启动。
 
 ## 数据与同步
 

@@ -1,0 +1,86 @@
+"""仅监听回环地址的网页样本，记录真实请求并发。"""
+import argparse
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+guard = threading.Lock()
+active = peak = 0
+page = ('<!doctype html><meta charset=utf-8><title>测试文章</title><body>'
+        '<h2>海上日记</h2><p>First &amp; second 中文正文。</p>'
+        '<p><a href="/more">延伸阅读</a> <a href="javascript:doEvil()">不可执行的链接</a></p>'
+        '<script>hiddenSecret()</script><style>.hiddenStyle{}</style>'
+        '<p>&lt;script&gt;仅为文字&lt;/script&gt;</p><ul><li>第一项</li></ul>'
+        + '<p>换页测试 · Offline page content.</p>' * 85 + '<p>最后一行 END</p></body>').encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_HEAD(self):
+        self.respond(False)
+
+    def do_GET(self):
+        self.respond(True)
+
+    def respond(self, body):
+        global active, peak
+        path = urlsplit(self.path).path
+        if path == '/stats':
+            with guard:
+                content = json.dumps(dict(peak=peak, active=active)).encode()
+            self.reply(200, 'application/json', content, body)
+            return
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        try:
+            if path == '/slow':
+                time.sleep(17)
+            elif path.startswith('/concurrent'):
+                time.sleep(.22)
+            if path == '/redirect':
+                self.send_response(302)
+                self.send_header('Location', '/article')
+                self.end_headers()
+                return
+            if path == '/head' and not body:
+                self.reply(405, 'text/plain', b'', False)
+            elif path[1:] in ('401', '403', '404', '410', '429', '500'):
+                self.reply(int(path[1:]), 'text/html', b'error', body)
+            elif path == '/binary':
+                self.reply(200, 'image/png', b'PNG', body)
+            elif path == '/oversize':
+                self.reply(200, 'text/plain', b'a' * (2 * 1024 * 1024 + 1), body)
+            elif path == '/empty':
+                self.reply(200, 'text/html', b'<body><script>noBody()</script>', body)
+            elif path == '/plain':
+                self.reply(200, 'text/plain; charset=utf-8', '独立纯文本\n最后一行 END'.encode(), body)
+            else:
+                self.reply(200, 'text/html; charset=utf-8', page, body)
+        finally:
+            with guard:
+                active -= 1
+
+    def reply(self, code, content_type, data, body):
+        self.send_response(code)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        if body:
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', type=int, default=0)
+    args = parser.parse_args()
+    server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
+    print(server.server_port, flush=True)
+    server.serve_forever()

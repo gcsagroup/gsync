@@ -1,5 +1,7 @@
 #include "browser_bridge.hpp"
 #include "windows_hello.hpp"
+#include "bookmark_web.hpp"
+#include <shlobj.h>
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -28,7 +30,7 @@ enum Control {
     navBooks = 100, navVault, navSync, searchBox, foldersBox, itemsBox, primaryButton, lockButton,
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton, connectVaultButton, syncBooksButton,
-    syncVaultButton, autoButton, fileButton, detailButton, pairBrowserButton, helloButton,
+    syncVaultButton, autoButton, fileButton, detailButton, pairBrowserButton, helloButton, webButton, webCancelButton,
 };
 
 enum class Page { bookmarks, passwords, sync };
@@ -118,6 +120,8 @@ struct Field {
     bool secret{};
     std::vector<std::wstring> choices;
     int index{};
+    bool multiple{}, report{};
+    std::vector<int> chosen;
     Field(std::wstring label, std::wstring value = {}, bool secret = false)
         : label(std::move(label)), value(std::move(value)), secret(secret) {}
 };
@@ -139,12 +143,25 @@ struct Form {
             SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(form));
         }
         if (!form) return DefWindowProcW(window, message, w, l);
+        if (message == WM_COMMAND && LOWORD(w) == 650) {
+            for (size_t i = 0; i < form->fields.size(); ++i) if (form->fields[i].multiple) {
+                HWND list = form->inputs[i];
+                send(list, LB_SETSEL, send(list, LB_GETSELCOUNT) != send(list, LB_GETCOUNT), -1);
+            }
+            return 0;
+        }
         if (message == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
             bool ok = LOWORD(w) == IDOK;
             for (size_t i = 0; i < form->fields.size(); ++i) {
                 auto& field = form->fields[i];
                 if (ok) {
-                    if (field.choices.empty()) field.value = textOf(form->inputs[i]);
+                    if (field.multiple) {
+                        int count = static_cast<int>(send(form->inputs[i], LB_GETSELCOUNT));
+                        if (count > 0) {
+                            field.chosen.resize(count);
+                            send(form->inputs[i], LB_GETSELITEMS, count, reinterpret_cast<LPARAM>(field.chosen.data()));
+                        }
+                    } else if (field.choices.empty() && !field.report) field.value = textOf(form->inputs[i]);
                     else field.index = static_cast<int>(send(form->inputs[i], CB_GETCURSEL));
                 }
                 if (field.secret) SetWindowTextW(form->inputs[i], L"");
@@ -179,6 +196,7 @@ struct Form {
         RegisterClassW(&cls);
         auto px = [this](int size) { return fonts.px(size); };
         int height = 75 + static_cast<int>(fields.size()) * 66 + (recoveryChoice ? 29 : 0);
+        for (const auto& field : fields) if (field.multiple || field.report) height += 145;
         RECT bounds{0, 0, px(474), px(height)};
         constexpr DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP;
         AdjustWindowRectEx(&bounds, style, FALSE, WS_EX_DLGMODALFRAME);
@@ -195,7 +213,20 @@ struct Form {
             auto label = child(window, L"STATIC", field.label.c_str(), WS_CHILD, 700 + static_cast<int>(i), fonts.small);
             place(label, px(24), px(y), px(426), px(20));
             HWND input;
-            if (field.choices.empty()) {
+            if (field.multiple) {
+                input = child(window, L"LISTBOX", nullptr, children | LBS_MULTIPLESEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL,
+                    500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                for (const auto& choice : field.choices) send(input, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
+                auto all = child(window, L"BUTTON", L"全选 / 取消全选", children, 650, fonts.small);
+                place(all, px(313), px(y - 4), px(137), px(25));
+                place(input, px(24), px(y + 23), px(426), px(170));
+                y += 145;
+            } else if (field.report) {
+                input = child(window, L"EDIT", field.value.c_str(), children | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
+                    500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                place(input, px(24), px(y + 23), px(426), px(170));
+                y += 145;
+            } else if (field.choices.empty()) {
                 input = child(window, L"EDIT", field.value.c_str(),
                     children | ES_AUTOHSCROLL | (field.secret ? ES_PASSWORD : 0), 500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
                 send(input, EM_LIMITTEXT, field.secret ? 4096 : 32768);
@@ -271,7 +302,7 @@ public:
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
             {connectVaultButton, L"连接 WebDAV"}, {syncBooksButton, L"立即同步"}, {syncVaultButton, L"立即同步"},
             {autoButton, L"定时同步已开启"}, {fileButton, L"打开加密备份"}, {detailButton, L"查看"},
-            {pairBrowserButton, L"复制配对密钥"}, {helloButton, L"启用 Windows Hello"}
+            {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {pairBrowserButton, L"复制配对密钥"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
 
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.body));
@@ -332,6 +363,10 @@ public:
             if (exists(dataIndex())) pos(helloButton, edge - px(291), px(71), px(190), px(28));
 
             if (page == Page::bookmarks) {
+                if (!space.trash) {
+                    if (webRunning) pos(webCancelButton, edge - px(421), px(71), px(121), px(28));
+                    else pos(webButton, edge - px(421), px(71), px(121), px(28));
+                }
                 pos(foldersBox, side() + px(13), header() + px(43), middle() - px(25), frame.bottom - header() - px(97));
                 if (!space.trash) pos(folderButton, side() + px(18), frame.bottom - px(49), px(145), px(33));
                 pos(itemsBox, center + px(13), header() + px(43), frame.right - center - px(27), frame.bottom - header() - px(111));
@@ -357,7 +392,7 @@ public:
         }
         for (auto [id, handle] : controls) {
             if (!visible.contains(id)) ShowWindow(handle, SW_HIDE);
-            bool enabled = (!busy || id == lockButton);
+            bool enabled = (!busy || id == lockButton || id == webCancelButton);
             if (id == syncBooksButton) enabled = enabled && spaces[0].remote != nullptr;
             if (id == syncVaultButton) enabled = enabled && spaces[1].remote != nullptr;
             if (id == pairBrowserButton) enabled = enabled && browser && spaces[0].vault != nullptr;
@@ -641,12 +676,13 @@ public:
         if ((id == foldersBox || id == itemsBox) && notification != LBN_SELCHANGE && notification != LBN_DBLCLK) return;
         if (id == lockButton && busy && page != Page::sync && spaces[dataIndex()].vault && !locking) {
             locking = true;
-            helloCancelled = true;
+            operationCancelled = true;
             spaces[dataIndex()].selected.clear();
             clearDetail();
             layout();
             return;
         }
+        if (id == webCancelButton && webRunning) { operationCancelled = true; return; }
         if (busy) return;
         if (id == navBooks || id == navVault || id == navSync) {
             auto next = id == navBooks ? Page::bookmarks : id == navVault ? Page::passwords : Page::sync;
@@ -699,6 +735,7 @@ public:
             } else { updateDetail(); layout(); }
             break;
         }
+        case webButton: if (page == Page::bookmarks && space.vault && !space.trash) webTools(); break;
         case folderButton: edit("folder", true); break;
         case editButton: case detailButton: if (!space.selected.empty()) edit(selectedKind(), false); break;
         case openFolderButton: openFolder(); break;
@@ -771,7 +808,10 @@ public:
         if (worker.joinable()) worker.join();
         busy = false;
         auto& space = spaces[pendingIndex];
+        std::wstring webReport;
+        webRunning = false;
         if (pendingGeneration == lockGeneration && (!locking || pendingIndex != dataIndex())) {
+            webReport = std::move(result.report);
             if (result.vault) space.vault = std::move(result.vault);
             if (result.remote) space.remote = std::move(result.remote);
             if (result.sessionKey) sessionKeys[pendingIndex] = std::move(result.sessionKey);
@@ -781,10 +821,21 @@ public:
         if (locking) lockSpace(dataIndex());
         else refresh();
         if (closing) DestroyWindow(window);
+        else if (!webReport.empty()) {
+            std::vector<Field> fields{{L"逐项结果", std::move(webReport)}};
+            fields[0].report = true;
+            form(L"网页工具", L"完成", fields);
+        }
+    }
+
+    void webProgress() {
+        if (!webRunning || locking || !spaces[0].vault) return;
+        spaces[0].status = L"正在处理网页 · " + std::to_wstring(++webDone) + L" / " + std::to_wstring(webTotal);
+        InvalidateRect(window, nullptr, FALSE);
     }
 
     void requestClose() {
-        helloCancelled = true;
+        operationCancelled = true;
         if (!busy) DestroyWindow(window);
         else {
             closing = true;
@@ -794,7 +845,7 @@ public:
 
     void lockAll() {
         ++lockGeneration;
-        helloCancelled = true;
+        operationCancelled = true;
         if (activeForm && activeForm->window) send(activeForm->window, WM_COMMAND, IDCANCEL);
         spaces = {};
         locking = false;
@@ -815,6 +866,7 @@ private:
         std::shared_ptr<Storage> remote;
         std::wstring status;
         std::shared_ptr<SessionUnlockKey> sessionKey{};
+        std::wstring report{};
     };
     struct Secret {
         std::string value;
@@ -836,7 +888,9 @@ private:
     std::vector<Entry> rows;
     std::optional<Entry> selected;
     bool busy{}, modal{}, reveal{}, automatic{true}, closing{}, locking{};
-    std::atomic_bool helloCancelled{false};
+    bool webRunning{};
+    size_t webDone{}, webTotal{};
+    std::atomic_bool operationCancelled{false};
     unsigned long long lockGeneration{}, pendingGeneration{};
     int pendingIndex{}, nextSync{};
     std::thread worker;
@@ -977,6 +1031,51 @@ private:
         } catch (...) { activeForm = nullptr; modal = false; throw; }
     }
 
+    void webTools() {
+        auto pages = spaces[0].vault->bookmarkURLs();
+        if (pages.empty()) { error(L"收藏夹中没有网址"); return; }
+        std::vector<Field> fields{{L"操作", {}}, {L"点选一个或多个网址", {}}};
+        fields[0].choices = {L"检测有效性", L"保存为 Markdown", L"保存为 PDF", L"保存为 HTML"};
+        fields[1].multiple = true;
+        for (auto& entry : pages) fields[1].choices.push_back(wide(entry.title + " · " + entry.url));
+        if (!form(L"网页工具", L"开始", fields)) return;
+        if (fields[1].chosen.empty()) { error(L"请勾选网址"); return; }
+        std::vector<BookmarkURL> selectedPages;
+        for (int index : fields[1].chosen) selectedPages.push_back(std::move(pages.at(index)));
+        const std::array<std::string,4> formats{"check", "md", "pdf", "html"};
+        auto format = formats.at(fields[0].index);
+        Path folder;
+        if (format != "check") {
+            auto generation = lockGeneration;
+            HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            BROWSEINFOW choice{}; choice.hwndOwner = window; choice.lpszTitle = L"选择保存网页的文件夹";
+            choice.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            modal = true;
+            auto item = SHBrowseForFolderW(&choice);
+            modal = false;
+            wchar_t path[MAX_PATH]{};
+            bool valid = item && SHGetPathFromIDListW(item, path);
+            CoTaskMemFree(item);
+            if (SUCCEEDED(com)) CoUninitialize();
+            if (!valid || generation != lockGeneration) return;
+            GUID id{}; wchar_t guid[40]{};
+            if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, guid, 40)) throw Fault("无法创建导出目录");
+            folder = Path(path) / (L"PBsync-" + std::wstring(guid + 1, 8));
+            if (!std::filesystem::create_directory(folder)) throw Fault("无法创建导出目录");
+        }
+        webRunning = true; webDone = 0; webTotal = selectedPages.size();
+        begin(0, [this, pages = std::move(selectedPages), format, folder] {
+            auto results = processPages(pages, format, folder, operationCancelled, [this] { PostMessageW(window, WM_APP + 3, 0, 0); });
+            Result outcome{};
+            outcome.status = operationCancelled ? L"网页任务已取消" : L"网页任务已完成";
+            if (!folder.empty()) outcome.report = folder.wstring() + L"\r\n\r\n";
+            for (size_t i = 0; i < pages.size(); ++i)
+                outcome.report += wide(pages[i].title + " · " + pages[i].url) + L"\r\n" +
+                    (results[i].empty() ? L"已取消" : results[i]) + L"\r\n\r\n";
+            return outcome;
+        });
+    }
+
     void chooseFile(int index) {
         wchar_t selectedFile[32768]{};
         OPENFILENAMEW dialog{};
@@ -1011,7 +1110,7 @@ private:
             auto quick = sessionKeys[index];
             if (!quick) return;
             begin(index, [this, quick, owner = window, file, index] {
-                auto vault = quick->openAfterVerification(owner, file, index == 0, &helloCancelled);
+                auto vault = quick->openAfterVerification(owner, file, index == 0, &operationCancelled);
                 return Result{vault, {}, L"已用 Windows Hello 解锁"};
             });
             return;
@@ -1027,7 +1126,7 @@ private:
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, index, secret] {
             auto vault = Vault::open(file, secret->value, false, index == 0);
-            if (!verifyWindowsHello(owner, L"为本次 PBsync 运行启用 Windows Hello 解锁", &helloCancelled)) {
+            if (!verifyWindowsHello(owner, L"为本次 PBsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
                 throw Fault("Windows Hello 不可用或验证已取消。请检查 Windows 11 的登录选项。");
             }
             auto key = std::make_shared<SessionUnlockKey>(vault->deviceUnlockKey());
@@ -1072,7 +1171,7 @@ private:
 
     void begin(int index, std::function<Result()> action) {
         busy = true;
-        helloCancelled = false;
+        operationCancelled = false;
         pendingGeneration = lockGeneration;
         pendingIndex = index;
         previousStatus = spaces[index].status;
@@ -1216,6 +1315,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_POWERBROADCAST:
             if (w == PBT_APMSUSPEND) app->lockAll();
             return TRUE;
+        case WM_APP + 3: app->webProgress(); return 0;
         case finished: app->complete(); return 0;
         case browserMessage: app->receiveBrowser(); return 0;
 #ifdef PBSYNC_UI_CAPTURE

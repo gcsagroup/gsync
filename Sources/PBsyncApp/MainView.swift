@@ -8,6 +8,7 @@ struct MainView: View {
     @State private var showCreate = false
     @State private var showImport = false
     @State private var showBackupImport = false
+    @State private var showWebTools = false
     @State private var editing: Item?
     @State private var selection: UUID?
     @State private var exportDocument = ExportDocument(data: Data())
@@ -97,6 +98,11 @@ struct MainView: View {
             #else
             .navigationTitle("")
             #endif
+        }
+        .sheet(isPresented: $showWebTools) {
+            if let state = model.current, state.kind == .bookmarks {
+                BookmarkWebView(bookmarks: WebBookmark.list(state.items)).id(model.sensitivePresentationID)
+            }
         }
         .sheet(isPresented: $showCreate) { CreateSpaceView().environmentObject(model) }
         .sheet(item: $model.pendingCredential) { approval in CredentialApprovalView(approval: approval).environmentObject(model) }
@@ -302,7 +308,7 @@ struct MainView: View {
                         Label("回收站", systemImage: "trash")
                             .labelStyle(.iconOnly)
                     }.toggleStyle(.button).accessibilityLabel("回收站")
-                    Menu { importExportActions } label: { Image(systemName: "square.and.arrow.up.on.square") }
+                    Menu { importExportActions } label: { Image(systemName: "square.and.arrow.up.on.square") }.accessibilityLabel("收藏与导出工具")
                     Button { addItem() } label: {
                         Label("新增", systemImage: "plus").fixedSize()
                     }.buttonStyle(.borderedProminent)
@@ -354,6 +360,7 @@ struct MainView: View {
         }
         Button("导出加密备份…") { Task { await prepareExport("archive") } }
         if model.current?.kind == .bookmarks {
+            Button("网页工具…") { showWebTools = true }
             Button("导出 Safari 交换 ZIP…") { Task { await prepareExport("safari-zip") } }
             Button("导出 Safari 收藏夹 HTML…") { Task { await prepareExport("html") } }
         } else { Button("导出明文登录 CSV…") { confirmPlaintext = true } }
@@ -370,7 +377,7 @@ struct MainView: View {
         model.fileVaultSelection = nil
         model.bookmarkFileSelection = nil; model.bookmarkExportSelection = nil
         #endif
-        editing = nil; selection = nil; deleteCandidate = nil
+        showWebTools = false; editing = nil; selection = nil; deleteCandidate = nil
         showExport = false; confirmPlaintext = false; exportDocument = ExportDocument(data: Data())
         showCreate = false; showImport = false; showBackupImport = false
     }

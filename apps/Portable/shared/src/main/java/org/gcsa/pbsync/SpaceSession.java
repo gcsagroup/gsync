@@ -47,6 +47,8 @@ public final class SpaceSession implements AutoCloseable {
         @Override public String toString() { return title; }
     }
 
+    public record BookmarkURL(String title, String url) {}
+
     public record Changes(int downloaded, int uploaded) {}
 
     private final Path file;
@@ -173,6 +175,18 @@ public final class SpaceSession implements AutoCloseable {
         }
         rows.sort(Comparator.comparingLong(Entry::order).thenComparing(Entry::id));
         return rows;
+    }
+
+    public synchronized List<BookmarkURL> bookmarkURLs() throws Exception {
+        List<BookmarkURL> result = new ArrayList<>();
+        for (JSONObject revision : latest(revisions(active())).values()) {
+            JSONObject item = revision.getJSONObject("item");
+            if (revision.getBoolean("deleted") || !item.getString("kind").equals("bookmark")) continue;
+            JSONArray urls = item.getJSONArray("urls");
+            for (int i = 0; i < urls.length(); i++) result.add(new BookmarkURL(item.getString("title"), urls.getString(i)));
+        }
+        result.sort(Comparator.comparing(BookmarkURL::title).thenComparing(BookmarkURL::url));
+        return result;
     }
 
     public synchronized Entry detail(String itemID) throws Exception {

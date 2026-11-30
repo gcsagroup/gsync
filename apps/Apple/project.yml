@@ -29,6 +29,8 @@ targets:
         type: folder
         optional: true
         buildPhase: resources
+      - path: ../../distribution/licenses/Gumbo-Apache-2.0.txt
+        buildPhase: resources
     dependencies:
       - package: PBsync
         product: PBsyncCore
@@ -57,6 +59,8 @@ targets:
     sources:
       - ../../Sources/PBsyncApp
       - path: ../../distribution/licenses/ZIPFoundation-MIT.txt
+        buildPhase: resources
+      - path: ../../distribution/licenses/Gumbo-Apache-2.0.txt
         buildPhase: resources
     dependencies:
       - package: PBsync
