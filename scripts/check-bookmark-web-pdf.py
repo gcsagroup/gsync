@@ -3,9 +3,31 @@
 import argparse
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from PIL import Image
+
+
+def check_text(path):
+    """以 PDF 阅读器读取原始字符，形近字、重复文字层或旧版图片 PDF 都应失败。"""
+    import pypdfium2
+
+    with pypdfium2.PdfDocument(path) as document:
+        pages = []
+        for index in range(len(document)):
+            with closing(document[index]) as page, closing(page.get_textpage()) as text:
+                pages.append(text.get_text_bounded())
+    if not all(text.strip() for text in pages):
+        raise ValueError(f'{path.name} 存在无法选取文字的页')
+    for expected in ('海上日记', '中文正文', 'def tide():', '日月山水', '⽇⽉⼭⽔', '𠮷野', '跨样式 保留 原文'):
+        if expected not in pages[0]:
+            raise ValueError(f'{path.name} 首页未能原样复制「{expected}」')
+    text = '\n'.join(pages)
+    if text.count('Offline page content.') != 85 or text.count('海上日记') != 1:
+        raise ValueError(f'{path.name} 跨页文字有重复或遗漏')
+    if '最后一行 END' not in pages[-1] or '隐藏选区标记' in text:
+        raise ValueError(f'{path.name} 可选文字与页面可见内容不符')
 
 
 def check(path):
@@ -38,6 +60,11 @@ def check(path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--searchable', action='store_true', help='另用 pypdfium2 核对中文、代码和跨页选区')
     parser.add_argument('pdf', type=Path, nargs='+', help='合成长文的 PDF')
-    for file in parser.parse_args().pdf:
-        print(f'{file.name} 通过，共 {check(file)} 页')
+    args = parser.parse_args()
+    for file in args.pdf:
+        count = check(file)
+        if args.searchable:
+            check_text(file)
+        print(f'{file.name} 通过，共 {count} 页')

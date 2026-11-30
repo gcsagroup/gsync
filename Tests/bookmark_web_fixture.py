@@ -28,6 +28,8 @@ page = ('<!doctype html><html><head><meta charset=utf-8><title>测试文章</tit
         '<div class="example_code"><div class="hl-main"><span>&lt;section&gt;</span><br>'
         '<span>  示例</span><br><span>&lt;/section&gt;</span></div></div>'
         '<p><a href="/more">延伸阅读</a> <a href="javascript:doEvil()">不可执行的链接</a></p>'
+        '<p>日月山水 · ⽇⽉⼭⽔ · 𠮷野</p>'
+        '<p>跨样式 <strong>保留</strong> 原文</p><span style="display:none">隐藏选区标记</span>'
         '<script>hiddenSecret()</script><style>.hiddenStyle{}</style>'
         '<p>&lt;script&gt;仅为文字&lt;/script&gt;</p><ul><li>第一项</li></ul>'
         + '<p>换页测试 · Offline page content.</p>' * 85 + '<p>最后一行 END</p></article></body></html>').encode()
