@@ -89,7 +89,30 @@ std::wstring uniqueName() {
         throw Fault("无法创建导出暂存目录");
     return std::wstring(id + 1, 36);
 }
-void printPDF(const Path &target, const std::string &html, const std::atomic_bool &cancelled) {
+// 私有浏览器只记录当前离线排版实际请求的标记。端口 1 由 Fetch 拦截。
+int usageResult(const Path &file, const std::string &prefix) {
+    if (!std::filesystem::is_regular_file(file) || std::filesystem::file_size(file) > 64 * 1024 * 1024)
+        return -1;
+    std::ifstream stream(file, std::ios::binary);
+    auto log = Json::parse(stream, nullptr, false);
+    if (log.is_discarded() || !log.contains("constants") || !log.contains("events"))
+        return -1;
+    auto job = log.at("constants").at("logEventTypes").at("URL_REQUEST_START_JOB").get<int>();
+    bool checked = false;
+    std::set<std::string> used;
+    for (const auto &event : log.at("events")) {
+        if (event.value("type", -1) != job || !event.contains("params")) continue;
+        const auto url = event.at("params").value("url", std::string{});
+        if (!url.starts_with(prefix)) continue;
+        auto id = url.substr(prefix.size());
+        if (id == "check") checked = true;
+        else if (!id.empty() && id.find_first_not_of("0123456789") == id.npos) used.insert(id);
+    }
+    return checked ? static_cast<int>(used.size()) : -1;
+}
+
+int renderPage(const Path &target, const std::string &html, const std::atomic_bool &cancelled,
+               const std::string &marker = {}, bool printMedia = false) {
     static std::mutex renderer;
     std::lock_guard lock(renderer);
     checkCancel(cancelled);
@@ -125,8 +148,14 @@ void printPDF(const Path &target, const std::string &html, const std::atomic_boo
             L"\" --headless=new --disable-background-networking --disable-sync --disable-extensions "
             L"--disable-component-update --no-first-run --no-default-browser-check --no-pdf-header-footer "
             L"--print-to-pdf-no-header --user-data-dir=\"" +
-            (dir / L"profile").wstring() + L"\" --print-to-pdf=\"" + output.wstring() + L"\" \"" + uri.data() +
-            L"\"";
+            (dir / L"profile").wstring() + L"\" ";
+        if (!marker.empty())
+            args += L"--no-proxy-server --log-net-log=\"" + (dir / L"requests.json").wstring() + L"\" ";
+        if (!marker.empty() && !printMedia)
+            args += L"--window-size=960,900 --screenshot=\"" + (dir / L"screen.png").wstring() + L"\" ";
+        else
+            args += L"--print-to-pdf=\"" + output.wstring() + L"\" ";
+        args += L"\"" + std::wstring(uri.data()) + L"\"";
         job = CreateJobObjectW(nullptr, nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -136,7 +165,7 @@ void printPDF(const Path &target, const std::string &html, const std::atomic_boo
         startup.cb = sizeof(startup);
         if (!CreateProcessW(browser.c_str(), args.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, dir.c_str(), &startup, &process))
-            throw Fault("无法启动系统浏览器打印");
+            throw Fault("无法启动系统浏览器");
         if (!AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == DWORD(-1)) {
             TerminateProcess(process.hProcess, 1);
             throw Fault("无法启动网页打印任务");
@@ -147,10 +176,15 @@ void printPDF(const Path &target, const std::string &html, const std::atomic_boo
             if (std::chrono::steady_clock::now() > deadline)
                 throw Fault("网页排版超时");
         }
-        if (!printFileReady(output))
-            throw Fault("系统浏览器未生成完整 PDF");
-        std::filesystem::copy_file(output, target);
+        int used = 0;
+        if (!marker.empty()) {
+            used = usageResult(dir / L"requests.json", marker);
+        } else {
+            if (!printFileReady(output)) throw Fault("系统浏览器未生成完整 PDF");
+            std::filesystem::copy_file(output, target);
+        }
         clean();
+        return used;
     } catch (...) {
         clean();
         throw;
@@ -295,6 +329,7 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
     auto target = folder / name, partial = folder / (L"." + uniqueName() + L".part");
     auto imageName = L"images-" + uniqueName();
     unsigned missing = 0;
+    bool usageChecked = true;
     if (std::filesystem::exists(target))
         throw Fault("文件已存在");
     try {
@@ -333,11 +368,25 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
             if (!rendered)
                 throw Fault("网页或图片无法保存");
             missing = pb_archive_missing(archive.get());
+            if (pb_archive_needs_usage(archive.get())) {
+                usageChecked = false;
+                auto layout = format == "pdf" ? PB_WINDOWS_PRINT : PB_WINDOWS_SCREEN;
+                std::unique_ptr<char, decltype(&pb_free_page)> probe(
+                    pb_archive_usage_document(archive.get(), layout), pb_free_page);
+                if (probe) {
+                    try {
+                        auto used = renderPage({}, probe.get(), cancelled, pb_archive_usage_prefix(archive.get()),
+                                               layout == PB_WINDOWS_PRINT);
+                        usageChecked = used >= 0;
+                        if (usageChecked) missing += used;
+                    } catch (const std::exception &) { checkCancel(cancelled); }
+                }
+            }
             result.bytes = rendered.get();
         }
         checkCancel(cancelled);
         if (!nativePDF && format == "pdf")
-            printPDF(partial, result.bytes, cancelled);
+            renderPage(partial, result.bytes, cancelled);
         else {
             std::ofstream stream(partial, std::ios::binary);
             stream.write(result.bytes.data(), static_cast<std::streamsize>(result.bytes.size()));
@@ -354,7 +403,8 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
         std::filesystem::remove_all(folder / imageName, ignored);
         throw;
     }
-    return L"已保存 · " + name + (missing ? L"（" + std::to_wstring(missing) + L" 项网页资源未取得）" : L"");
+    auto warning = missing ? L"（页面使用的资源有 " + std::to_wstring(missing) + L" 项未能保存）" : L"";
+    return L"已保存 · " + name + warning + (usageChecked ? L"" : L"（未能核对样式资源）");
 }
 } // namespace
 

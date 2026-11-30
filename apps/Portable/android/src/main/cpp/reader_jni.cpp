@@ -47,6 +47,13 @@ extern "C" JNIEXPORT jbyteArray JNICALL PAGES(finish)(JNIEnv *e, jclass, jlong p
     return array(e, data.get());
 }
 extern "C" JNIEXPORT jint JNICALL PAGES(missing)(JNIEnv *, jclass, jlong p) { return pb_archive_missing(page(p)); }
+extern "C" JNIEXPORT jboolean JNICALL PAGES(needsUsage)(JNIEnv *, jclass, jlong p) {
+    return pb_archive_needs_usage(page(p)) != 0;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL PAGES(usageDocument)(JNIEnv *e, jclass, jlong p) {
+    std::unique_ptr<char, decltype(&pb_free_page)> data(pb_archive_usage_document(page(p), PB_CHROMIUM_SCREEN), pb_free_page);
+    return array(e, data.get());
+}
 extern "C" JNIEXPORT void JNICALL PAGES(closeArchive)(JNIEnv *, jclass, jlong p) { pb_archive_free(page(p)); }
 extern "C" JNIEXPORT jstring JNICALL PAGES(httpStatus)(JNIEnv *e, jclass, jint status) {
     return e->NewStringUTF(pb_http_status(status));

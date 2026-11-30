@@ -66,3 +66,17 @@ python3 scripts/check-bookmark-web-pdf.py --searchable /path/to/article.pdf
 ```
 
 仓库自动回归共 109 项通过。Android 构建、安装和模拟器批量保存均已完成。本次沿用既有的 Mac 和 iOS 安装包，四端发布条件仍待对应版本产物验证。
+
+## 按页面实际使用情况提示缺失资源
+
+Ver 5.4 在 macOS（238）、iOS 模拟器（239）、Windows 远程机（240）和 Android 模拟器（241）分别从「网页工具」批量导出 HTML、PDF 和 Markdown。同一网址在一份导出中最多计一次。HTML 和 PDF 按当前导出排版核对失败的样式引用，Markdown 核对正文引用的图片。若系统无法完成样式核对，界面会单独说明「未能核对样式资源」。
+
+| 验收页面 | HTML 缺失数 | PDF 缺失数 | Markdown 缺失数 |
+| --- | ---: | ---: | ---: |
+| 菜鸟教程《Bootstrap 简介》 | 0 | 0 | 0 |
+| 正文引用一张返回 HTTP 404 的图片 | 1 | 1 | 1 |
+| 含屏幕和打印专用样式的对照页 | 6 | Windows 为 7，其余三端为 6 | 1 |
+
+Bootstrap 原站的 56 个资源中，53 个下载成功，另外三个仍返回 HTTP 404。它们分别是 `precompatible_firefox.gif`、`dropdownarrow.png` 和 `gravatar-signup.gif`。这三条样式在本篇均未匹配元素。断网打开四端保存的 HTML，11 张图片全部显示，其中正文有 6 张。四端 Markdown 的 6 个本地配图文件也全部回读成功。[Bootstrap 简介](https://www.runoob.com/bootstrap/bootstrap-intro.html)
+
+两篇对照页由仓库内的回环测试服务提供。第一篇在正文中引用返回 404 的图片，四端都显示「页面使用的资源有 1 项未能保存」。第二篇涵盖重复地址、被覆盖的背景、隐藏元素、伪元素、外部样式表和字体。Windows PDF 使用打印排版，其中有两张专用背景，屏幕版本使用一张。四端各保存了 9 份文件，共回读 36 份。仓库回归 110 项通过。

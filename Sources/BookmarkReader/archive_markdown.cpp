@@ -110,7 +110,7 @@ Text PBArchive::markdown(const Node *n, unsigned depth) {
     }
     if (t == "img") {
         auto alt = escaped(attribute(n, "alt"));
-        auto dest = resource(base, imageSource(n), Kind::image);
+        auto dest = resource(base, imageSource(n), Kind::image, true);
         meaningful = true;
         return dest.empty() ? alt : "![" + alt + "](<" + dest + ">)";
     }

@@ -23,6 +23,8 @@ final class BookmarkPages {
     private static native boolean allowed(byte[] doc, byte[] url);
     private static native void supply(long page, int index, byte[] finalURL, byte[] mime, byte[] bytes);
     private static native byte[] finish(long page, byte[] directory, byte[] imageFolder);
+    private static native boolean needsUsage(long page);
+    private static native byte[] usageDocument(long page);
     private static native int missing(long page);
     private static native void closeArchive(long page);
     private final Activity owner;
@@ -68,6 +70,7 @@ final class BookmarkPages {
                 String imageName = "images-" + (index + 1);
                 File images = new File(directory, imageName);
                 int unavailable = 0;
+                boolean usageChecked = true;
                 if (pdf) {
                     if (data.length < 5 || !new String(data, 0, 5, UTF_8).equals("%PDF-")) throw new IOException("网页未返回有效的 PDF");
                 } else {
@@ -82,6 +85,12 @@ final class BookmarkPages {
                         data = finish(page, directory.getAbsolutePath().getBytes(UTF_8), imageName.getBytes(UTF_8));
                         if (data == null) throw new IOException("网页或图片无法保存");
                         unavailable = missing(page);
+                        if (needsUsage(page)) {
+                            byte[] probe = usageDocument(page);
+                            int used = probe == null ? -1 : BookmarkWebPDF.missingStyles(owner, new String(probe, UTF_8));
+                            usageChecked = used >= 0;
+                            if (usageChecked) unavailable += used;
+                        }
                     } finally { closeArchive(page); }
                 }
                 String safe = entry.title().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
@@ -89,7 +98,8 @@ final class BookmarkPages {
                 File file = new File(directory, (index + 1) + "-" + safe + "." + format);
                 if (format.equals("pdf") && !pdf) BookmarkWebPDF.save(owner, new String(data, UTF_8), file);
                 else Files.write(file.toPath(), data);
-                return new Result("已生成 · " + file.getName() + (unavailable > 0 ? "（" + unavailable + " 项网页资源未取得）" : ""),
+                String warning = unavailable > 0 ? "（页面使用的资源有 " + unavailable + " 项未能保存）" : "";
+                return new Result("已生成 · " + file.getName() + warning + (usageChecked ? "" : "（未能核对样式资源）"),
                     file, images.isDirectory() ? images : null);
             }
         }

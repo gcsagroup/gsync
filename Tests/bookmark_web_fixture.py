@@ -76,6 +76,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, 'text/css', b'table{background:#a4e8d4} th{background-image:url(../picture.png)}', body)
             elif path == '/static/picture.png':
                 self.reply(200, 'image/png', picture, body)
+            elif path == '/style-use':
+                self.reply(200, 'text/html', b"""<link rel="stylesheet" href="/usage.css">
+                    <link rel="stylesheet" media="(min-width:8000px)" href="/bad/unused-sheet">
+                    <article><p class="used">Visible text</p><p hidden class="hidden">Hidden</p>
+                    <table><tr><td background="/bad/active">Visible cell</td></tr>
+                    <tr hidden><td background="/bad/hidden-legacy">Hidden cell</td></tr></table>
+                    <img src="/bad/shared" alt="missing"><img src="/bad/shared#again" alt="repeated"></article>""", body)
+            elif path == '/usage.css':
+                self.reply(200, 'text/css', b"""@import "/bad/active-sheet"; @import "/bad/inactive-sheet" (min-width:8000px);
+                    .absent{background:url(/bad/unused)} .used{background:url(/bad/overridden)}
+                    .used{background:url(/bad/active),url(/bad/shared)} .hidden{background:url(/bad/hidden)}
+                    .used::before{content:'x';background:url(/bad/pseudo)}
+                    @media (min-width:8000px){.used{background:url(/bad/wide)}}
+                    @media screen{.used::after{content:'s';background-image:url(/bad/screen-one)}}
+                    @media print{.used::after{content:'p';background-image:url(/bad/print-one),url(/bad/print-two)}}
+                    @font-face{font-family:Unused;src:url(/bad/unused-font)}
+                    @font-face{font-family:Active;src:url(/bad/active-font)} .used{font-family:Active,serif}""", body)
+            elif path.startswith('/bad/'):
+                self.reply(404, 'text/plain', b'missing', body)
             elif path == '/missing-picture':
                 self.reply(200, 'text/html', b'<article>ok<img src="/404" alt="missing"></article>', body)
             elif path == '/binary':

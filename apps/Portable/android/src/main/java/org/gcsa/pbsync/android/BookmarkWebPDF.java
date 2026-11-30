@@ -152,6 +152,68 @@ final class BookmarkWebPDF {
         }
     }
 
+    private static WebView offlineView(Activity owner) {
+        FrameLayout root = owner.findViewById(android.R.id.content);
+        WebView web = new WebView(owner);
+        web.getSettings().setBlockNetworkLoads(true);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.setBackgroundColor(Color.WHITE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        web.setFocusable(false);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        int width = Math.round(960 * owner.getResources().getDisplayMetrics().density);
+        root.addView(web, 0, new FrameLayout.LayoutParams(width, Math.round(806f * width / 559f)));
+        return web;
+    }
+
+    private static void dispose(WebView web) {
+        if (web == null) return;
+        if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+        web.destroy();
+    }
+
+    static synchronized int missingStyles(Activity owner, String probe) throws InterruptedIOException {
+        Handler main = new Handler(Looper.getMainLooper());
+        CompletableFuture<Integer> result = new CompletableFuture<>();
+        WebView[] holder = new WebView[1];
+        main.post(() -> {
+            if (result.isDone()) return;
+            try {
+                WebView web = offlineView(owner);
+                holder[0] = web;
+                web.setWebViewClient(new WebViewClient() {
+                    @Override public void onPageFinished(WebView view, String url) { readCount(); }
+                    private void readCount() {
+                        if (result.isDone()) return;
+                        web.evaluateJavascript("window.pbArchiveUsage ? (pbArchiveUsage.checked ? pbArchiveUsage.ids.length : -2) : -1", value -> {
+                            if (result.isDone()) return;
+                            if ("-2".equals(value)) result.complete(-1);
+                            else if (value != null && value.matches("[0-9]+")) result.complete(Integer.parseInt(value));
+                            else main.postDelayed(this::readCount, 60);
+                        });
+                    }
+                    @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        result.complete(-1);
+                        return true;
+                    }
+                });
+                web.loadDataWithBaseURL("https://pbsync.invalid/", probe, "text/html", "UTF-8", null);
+            } catch (RuntimeException e) { result.complete(-1); }
+        });
+        try { return result.get(10, TimeUnit.SECONDS); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException();
+        } catch (TimeoutException | ExecutionException e) { return -1; }
+        finally {
+            result.complete(-1);
+            main.post(() -> dispose(holder[0]));
+        }
+    }
+
     // 下载和解析可以并发。每次只把一份待打印网页接入当前窗口，避免争用绘制资源。
     static synchronized void save(Activity owner, String html, File file) throws Exception {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
@@ -170,23 +232,10 @@ final class BookmarkWebPDF {
         main.post(() -> {
             if (cancelled.get()) return;
             try {
-                FrameLayout root = owner.findViewById(android.R.id.content);
-                WebView web = new WebView(owner);
+                WebView web = offlineView(owner);
                 holder[0] = web;
-                web.getSettings().setBlockNetworkLoads(true);
-                // 离线归档的 CSP 禁止网页脚本，只由应用执行打包的排版测量函数。
-                web.getSettings().setJavaScriptEnabled(true);
-                web.getSettings().setAllowFileAccess(false);
-                web.getSettings().setAllowContentAccess(false);
-                web.setBackgroundColor(Color.WHITE);
-                web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                web.setFocusable(false);
-                web.setVerticalScrollBarEnabled(false);
-                web.setHorizontalScrollBarEnabled(false);
                 float density = owner.getResources().getDisplayMetrics().density;
-                int width = Math.round(960 * density);
-                int pageHeight = Math.round(806f * width / 559f);
-                root.addView(web, 0, new FrameLayout.LayoutParams(width, pageHeight));
+                int width = web.getLayoutParams().width, pageHeight = web.getLayoutParams().height;
                 web.setWebViewClient(new WebViewClient() {
                     private boolean started;
                     @Override public void onPageFinished(WebView view, String url) {
@@ -249,10 +298,7 @@ final class BookmarkWebPDF {
             cancelled.set(true);
             main.post(() -> {
                 if (pages[0] != null) pages[0].close();
-                WebView web = holder[0];
-                if (web == null) return;
-                if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
-                web.destroy();
+                dispose(holder[0]);
             });
         }
     }

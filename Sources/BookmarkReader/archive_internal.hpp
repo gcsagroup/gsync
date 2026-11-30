@@ -41,9 +41,16 @@ struct PBArchive {
     std::map<size_t, Text> cssCache;
     size_t bytes = 0;
     bool discovering = true, meaningful = false;
-    unsigned refused = 0;
+    struct FailedReference { size_t id; bool direct = false; };
+    std::map<Text, FailedReference> failed;
+    Text probePrefix, probeNonce, lastProbePrefix;
+    PBUsageLayout probeLayout = PB_WEBKIT_SCREEN;
+    std::set<size_t> missingSheets;
+    Text usageHeader() const;
+    Text usageMarker() const;
+    Text unavailable(const Text &url, Kind kind, bool directImage);
     ~PBArchive();
-    Text resource(const Text &baseURL, const Text &raw, Kind kind);
+    Text resource(const Text &baseURL, const Text &raw, Kind kind, bool directImage = false);
     Text css(const Text &source, const Text &baseURL);
     Text html(const Node *node, unsigned depth = 0);
     Text markdown(const Node *node, unsigned depth = 0);

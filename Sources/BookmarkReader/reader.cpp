@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <stdexcept>
 
 namespace archive {
@@ -231,7 +232,24 @@ static Text extension(const Text &m) {
         return m.substr(6);
     return {};
 }
-Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind) {
+// 正文图片直接计数。样式里的地址要等离线页面排版后，才能知道是否真的使用。
+Text PBArchive::unavailable(const Text &dest, Kind kind, bool directImage) {
+    if (discovering)
+        return {};
+    auto &failure = failed.try_emplace(dest, FailedReference{failed.size()}).first->second;
+    if (directImage)
+        failure.direct = true;
+    if (probePrefix.empty() || failure.direct)
+        return {};
+    auto id = std::to_string(failure.id);
+    if (kind == Kind::css) {
+        missingSheets.insert(failure.id);
+        auto rule = ":root{--pb-" + probeNonce + "-" + id + ":url(" + probePrefix + id + ")}";
+        return "data:text/css;base64," + base64(rule);
+    }
+    return probePrefix + id;
+}
+Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind, bool directImage) {
     if (raw.empty())
         return {};
     if (raw[0] == '#')
@@ -250,24 +268,20 @@ Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind) {
     auto hash = dest.find('#');
     Text fragment = hash == Text::npos ? "" : dest.substr(hash);
     dest = dest.substr(0, hash);
-    if (!pb_archive_accepts_url(url.c_str(), dest.c_str())) {
-        if (discovering)
-            ++refused;
-        return {};
-    }
+    if (!pb_archive_accepts_url(url.c_str(), dest.c_str()))
+        return unavailable(dest, kind, directImage);
     const auto key = std::make_pair(dest, kind);
     auto found = byURL.find(key);
     if (found == byURL.end()) {
         if (discovering && assets.size() < 160) {
             byURL[key] = assets.size();
             assets.push_back({dest, dest, "", "", kind, false});
-        } else if (discovering)
-            ++refused;
-        return {};
+        }
+        return unavailable(dest, kind, directImage);
     }
     size_t i = found->second;
     if (discovering || !assets[i].available)
-        return {};
+        return unavailable(dest, kind, directImage);
     auto &a = assets[i];
     if (kind == Kind::css) {
         if (resolving.size() >= 8 || resolving.count(i))
@@ -318,6 +332,44 @@ static void discoverRoot(PBArchive &p, const Node *n, unsigned depth, int &best)
     for (auto c : children(n))
         discoverRoot(p, c, depth + 1, best);
 }
+Text PBArchive::usageMarker() const {
+    // 单独的本地标记既校验浏览器是否记录了请求，也记录当前媒体条件下启用的外部样式表。
+    Text images = "url(" + probePrefix + "check)";
+    for (auto id : missingSheets)
+        images += ",var(--pb-" + probeNonce + "-" + std::to_string(id) + ",none)";
+    return "<pb-archive-check style=\"all:initial!important;display:block!important;position:fixed!important;"
+           "width:1px!important;height:1px!important;top:0!important;left:0!important;background-image:" +
+           images + "!important\"></pb-archive-check>";
+}
+
+Text PBArchive::usageHeader() const {
+    if (probeLayout == PB_WINDOWS_PRINT) {
+        // Chromium 先排版屏幕再打印。仅在临时副本的屏幕阶段隐藏页面，打印时使用原文的 @page 和媒体查询。
+        return "<style media=\"screen\">:root:not(#pb-" + probeNonce +
+               "){display:none!important}</style>";
+    }
+    if (probeLayout == PB_WINDOWS_SCREEN)
+        return {};
+    return "<script nonce=\"" + probeNonce + "\">const prefix='" + probePrefix + "',limit=" +
+           std::to_string(failed.size()) + R"JS(;
+performance.setResourceTimingBufferSize(limit + 1024);
+addEventListener('load', async () => {
+  void document.body.offsetHeight;
+  await document.fonts.ready;
+  setTimeout(() => {
+    const ids = new Set();
+    let checked = false;
+    for (const entry of performance.getEntriesByType('resource')) {
+      if (!entry.name.startsWith(prefix)) continue;
+      const id = entry.name.slice(prefix.length);
+      if (id === 'check') checked = true;
+      else if (/^\d+$/.test(id) && Number(id) < limit) ids.add(Number(id));
+    }
+    window.pbArchiveUsage = { checked, ids: [...ids] };
+  }, 80);
+});
+</script>)JS";
+}
 Text PBArchive::document() {
     if (format == "md") {
         auto body = tree ? markdown(content) : input;
@@ -332,16 +384,30 @@ Text PBArchive::document() {
     auto head = output.find('>', output.find("<head"));
     if (head == Text::npos)
         throw std::runtime_error("缺少文档头");
-    output.insert(
-        head + 1,
-        "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-        "img-src data:; font-src data:; style-src 'unsafe-inline' data:; form-action 'none'; base-uri "
-        "'none'\"><style>html{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style>");
+    Text policy = "default-src 'none'; img-src data:";
+    if (!probePrefix.empty())
+        policy += " " + probePrefix;
+    policy += "; font-src data:";
+    if (!probePrefix.empty())
+        policy += " " + probePrefix;
+    if (!probePrefix.empty() && (probeLayout == PB_WEBKIT_SCREEN || probeLayout == PB_CHROMIUM_SCREEN))
+        policy += "; script-src 'nonce-" + probeNonce + "'";
+    policy += "; style-src 'unsafe-inline' data:; form-action 'none'; base-uri 'none'";
+    Text header = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"" + policy +
+                  "\"><style>html{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style>";
+    if (!probePrefix.empty())
+        header += usageHeader();
+    output.insert(head + 1, header);
     auto end = output.rfind("</body>");
     if (end != Text::npos)
         output.insert(end, "<footer style=\"display:block;clear:both;font:12px "
                            "sans-serif;overflow-wrap:anywhere\">来源：<a href=\"" +
                                escape(url) + "\">" + escape(url) + "</a></footer>");
+    if (!probePrefix.empty()) {
+        auto endOfBody = output.rfind("</body>");
+        if (endOfBody != Text::npos)
+            output.insert(endOfBody, usageMarker());
+    }
     return output;
 }
 PBArchive *pb_archive_new(const char *fmt, const char *title, const char *url, const char *body, size_t length,
@@ -411,8 +477,39 @@ void pb_archive_supply(PBArchive *p, size_t i, const char *finalURL, const char 
     }
 }
 unsigned pb_archive_missing(const PBArchive *p) {
-    return p->refused + static_cast<unsigned>(std::count_if(p->assets.begin(), p->assets.end(),
-                                                            [](const Asset &a) { return !a.available; }));
+    return static_cast<unsigned>(std::count_if(p->failed.begin(), p->failed.end(),
+                                               [](const auto &v) { return v.second.direct; }));
+}
+const char *pb_archive_usage_prefix(const PBArchive *p) { return p->lastProbePrefix.c_str(); }
+int pb_archive_needs_usage(const PBArchive *p) {
+    return p->failed.size() > pb_archive_missing(p);
+}
+static char *copyPage(const Text &text) {
+    if (text.size() > 64 * 1024 * 1024)
+        return nullptr;
+    auto copy = static_cast<char *>(std::malloc(text.size() + 1));
+    if (copy)
+        std::memcpy(copy, text.c_str(), text.size() + 1);
+    return copy;
+}
+char *pb_archive_usage_document(PBArchive *p, PBUsageLayout layout) {
+    char *result = nullptr;
+    try {
+        // Chromium 的 Fetch 禁止端口 1，失败也有资源计时记录；WebKit 使用应用内的 URL 处理器。
+        p->probeLayout = layout;
+        std::random_device random;
+        p->probeNonce = std::to_string(random()) + std::to_string(random());
+        p->probePrefix = (layout == PB_WEBKIT_SCREEN ? "pb-asset://missing/" : "https://127.0.0.1:1/") +
+                         p->probeNonce + "/";
+        p->missingSheets.clear();
+        p->cssCache.clear();
+        result = copyPage(p->document());
+    } catch (...) {}
+    p->lastProbePrefix.swap(p->probePrefix);
+    p->probePrefix.clear();
+    p->probeNonce.clear();
+    p->cssCache.clear();
+    return result;
 }
 char *pb_archive_finish(PBArchive *p, const char *directory, const char *folder) {
     std::filesystem::path side;
@@ -442,10 +539,9 @@ char *pb_archive_finish(PBArchive *p, const char *directory, const char *folder)
                     throw std::runtime_error("写入图片失败");
             }
         }
-        auto copy = static_cast<char *>(std::malloc(output.size() + 1));
+        auto copy = copyPage(output);
         if (!copy)
             throw std::bad_alloc();
-        std::memcpy(copy, output.c_str(), output.size() + 1);
         return copy;
     } catch (...) {
         if (created) {

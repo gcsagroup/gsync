@@ -43,6 +43,20 @@ final class BookmarkWebTests: XCTestCase {
         let expected = before + table.replacingOccurrences(of: "00000 n ", with: "65535 f ") + after
         XCTAssertEqual(BookmarkWeb.markUnusedQuartzObjects(in: file), Data(expected.utf8))
     }
+    func testOnlyResourcesUsedByExportAreReported() async throws {
+        for action in [WebAction.html, .pdf, .md] {
+            let rows = await run(["/style-use", "/missing-picture"], action: action)
+            let expected = action == .md ? 1 : 6
+            XCTAssertTrue(rows["/style-use"]?.contains("有 \(expected) 项未能保存") == true, "\(action): \(rows)")
+            XCTAssertTrue(rows["/missing-picture"]?.contains("有 1 项未能保存") == true)
+            if action == .html {
+                let html = try String(contentsOf: folder.appendingPathComponent("1-同名_测试.html"), encoding: .utf8)
+                for marker in ["pb-asset://", "pbArchiveUsage", "127.0.0.1:1/", "<script"] {
+                    XCTAssertFalse(html.contains(marker))
+                }
+            }
+        }
+    }
     func testEveryBookmarkAddressHasASeparateSelection() {
         var item = Item(kind: .bookmark, title: "多个地址")
         item.urls = ["https://example.com/1", "https://example.com/2"]
@@ -118,7 +132,7 @@ final class BookmarkWebTests: XCTestCase {
     }
     func testMissingImageIsReportedWithoutLosingTheArticle() async throws {
         let result = await run(["/missing-picture"], action: .html)
-        XCTAssertTrue(result["/missing-picture"]?.contains("1 项资源未保存") == true)
+        XCTAssertTrue(result["/missing-picture"]?.contains("1 项未能保存") == true)
         let saved = try String(contentsOf: folder.appendingPathComponent("1-同名_测试.html"), encoding: .utf8)
         XCTAssertTrue(saved.contains("missing"))
         XCTAssertFalse(saved.contains("src=\"/404"))

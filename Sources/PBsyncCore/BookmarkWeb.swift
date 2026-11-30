@@ -125,7 +125,7 @@ public enum BookmarkWeb {
         let sidecar = directory.appendingPathComponent(imageFolder)
         var committed = false
         defer { if !committed && action == .md { try? FileManager.default.removeItem(at: sidecar) } }
-        var missing: UInt32 = 0
+        var missing = 0, usageChecked = true
         if nativePDF {
             guard data.starts(with: Data("%PDF-".utf8)) else { throw PBError.invalid("网页未返回有效的 PDF") }
         } else {
@@ -141,7 +141,17 @@ public enum BookmarkWeb {
             try await loadResources(page, session: resources)
             guard let output = pb_archive_finish(page, directory.path, imageFolder) else { throw PBError.invalid("网页或图片无法保存") }
             defer { pb_free_page(output) }
-            missing = pb_archive_missing(page)
+            missing = Int(pb_archive_missing(page))
+            if pb_archive_needs_usage(page) != 0 {
+                usageChecked = false
+                if let probe = pb_archive_usage_document(page, PB_WEBKIT_SCREEN) {
+                    defer { pb_free_page(probe) }
+                    if let count = try await WebPagePDF.missingStyles(in: String(cString: probe)) {
+                        missing += count
+                        usageChecked = true
+                    }
+                }
+            }
             let rendered = String(cString: output)
             data = action == .pdf ? try await WebPagePDF.render(rendered) : Data(rendered.utf8)
         }
@@ -152,7 +162,8 @@ public enum BookmarkWeb {
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: partial, to: directory.appendingPathComponent(name))
         committed = true
-        return "已保存 · " + name + (missing > 0 ? "（有 \(missing) 项资源未保存）" : "")
+        let warning = missing > 0 ? "（页面使用的资源有 \(missing) 项未能保存）" : ""
+        return "已保存 · " + name + warning + (usageChecked ? "" : "（未能核对样式资源）")
     }
 
     private static func decode(_ data: Data, charset: String?) throws -> String {

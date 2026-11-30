@@ -3,6 +3,38 @@ import WebKit
 
 @MainActor
 enum WebPagePDF {
+    @MainActor private final class MissingAssets: NSObject, WKURLSchemeHandler {
+        var used = Set<Int>()
+        var checked = false
+        func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+            if let url = task.request.url, url.host == "missing" {
+                if url.lastPathComponent == "check" { checked = true }
+                else if let id = Int(url.lastPathComponent) { used.insert(id) }
+            }
+            task.didFailWithError(URLError(.fileDoesNotExist))
+        }
+        func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    }
+
+    static func missingStyles(in probe: String) async throws -> Int? {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let assets = MissingAssets()
+        configuration.setURLSchemeHandler(assets, forURLScheme: "pb-asset")
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 960, height: 900), configuration: configuration)
+        defer { view.stopLoading() }
+        guard view.loadHTMLString(probe, baseURL: nil) != nil else { return nil }
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            if (try? await view.evaluateJavaScript("!!window.pbArchiveUsage")) as? Bool == true {
+                return assets.checked ? assets.used.count : nil
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        return nil
+    }
+
     // 在当前屏幕排版中寻找分页位置，优先避开文字行和图片。
     private static let pageBounds = """
     (() => {
