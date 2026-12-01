@@ -31,6 +31,28 @@ public struct WebBookmark: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct WebResourceIssue: Sendable, Identifiable {
+    public let name: String
+    public let url: String
+    public let reason: String
+    public var id: String { url }
+}
+
+public struct WebExportResult: Sendable {
+    public let summary: String
+    public let issues: [WebResourceIssue]
+    public let usageChecked: Bool
+
+    init(_ summary: String, issues: [WebResourceIssue] = [], usageChecked: Bool = true) {
+        self.summary = summary; self.issues = issues; self.usageChecked = usageChecked
+    }
+
+    public var status: String {
+        let warning = issues.isEmpty ? "" : "（页面使用的资源有 \(issues.count) 项未能保存）"
+        return summary + warning + (usageChecked ? "" : "（未能核对样式资源）")
+    }
+}
+
 private func webURL(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           url.host?.isEmpty == false, url.user == nil, url.password == nil else { return false }
@@ -54,7 +76,14 @@ public enum BookmarkWeb {
 
     public static func run(_ bookmarks: [WebBookmark], action: WebAction, directory: URL?,
                            update: @escaping @Sendable (WebBookmark, String) async -> Void) async {
-        await withTaskGroup(of: (WebBookmark, String).self) { group in
+        await runReporting(bookmarks, action: action, directory: directory) { row, result in
+            await update(row, result.status)
+        }
+    }
+
+    public static func runReporting(_ bookmarks: [WebBookmark], action: WebAction, directory: URL?,
+                                    update: @escaping @Sendable (WebBookmark, WebExportResult) async -> Void) async {
+        await withTaskGroup(of: (WebBookmark, WebExportResult).self) { group in
             var next = bookmarks.enumerated().makeIterator()
             func enqueue() {
                 guard !Task.isCancelled, let (index, item) = next.next() else { return }
@@ -64,12 +93,12 @@ public enum BookmarkWeb {
                         return (item, message)
                     } catch let error as URLError {
                         switch error.code {
-                        case .timedOut: return (item, "请求超时")
-                        case .appTransportSecurityRequiresSecureConnection: return (item, "系统限制明文 HTTP")
-                        case .cancelled: return (item, "已取消")
-                        default: return (item, "无法连接 · \(error.localizedDescription)")
+                        case .timedOut: return (item, WebExportResult("请求超时"))
+                        case .appTransportSecurityRequiresSecureConnection: return (item, WebExportResult("系统限制明文 HTTP"))
+                        case .cancelled: return (item, WebExportResult("已取消"))
+                        default: return (item, WebExportResult("无法连接 · \(error.localizedDescription)"))
                         }
-                    } catch { return (item, error.localizedDescription) }
+                    } catch { return (item, WebExportResult(error.localizedDescription)) }
                 }
             }
             for _ in 0..<concurrency { enqueue() }
@@ -81,7 +110,7 @@ public enum BookmarkWeb {
         }
     }
 
-    private static func process(_ item: WebBookmark, index: Int, action: WebAction, directory: URL?) async throws -> String {
+    private static func process(_ item: WebBookmark, index: Int, action: WebAction, directory: URL?) async throws -> WebExportResult {
         guard let original = URL(string: item.address), webURL(original) else {
             throw PBError.invalid("不支持此网址")
         }
@@ -104,7 +133,7 @@ public enum BookmarkWeb {
         }
         let code = response.statusCode
         let status = String(cString: pb_http_status(Int32(code))) + " · HTTP \(code)"
-        guard !checking, (200..<300).contains(code) else { return status }
+        guard !checking, (200..<300).contains(code) else { return WebExportResult(status) }
         let mime = response.mimeType?.lowercased() ?? ""
         let nativePDF = mime == "application/pdf" && action == .pdf
         let isHTML = ["text/html", "application/xhtml+xml"].contains(mime)
@@ -125,7 +154,8 @@ public enum BookmarkWeb {
         let sidecar = directory.appendingPathComponent(imageFolder)
         var committed = false
         defer { if !committed && action == .md { try? FileManager.default.removeItem(at: sidecar) } }
-        var missing = 0, usageChecked = true
+        var issues: [WebResourceIssue] = []
+        var usageChecked = true
         if nativePDF {
             guard data.starts(with: Data("%PDF-".utf8)) else { throw PBError.invalid("网页未返回有效的 PDF") }
         } else {
@@ -138,18 +168,24 @@ public enum BookmarkWeb {
             defer { pb_archive_free(page) }
             let resources = URLSession(configuration: config, delegate: PageRedirects(document: source), delegateQueue: nil)
             defer { resources.invalidateAndCancel() }
-            try await loadResources(page, session: resources)
+            try await loadResources(page, session: resources, source: source)
             guard let output = pb_archive_finish(page, directory.path, imageFolder) else { throw PBError.invalid("网页或图片无法保存") }
             defer { pb_free_page(output) }
-            missing = Int(pb_archive_missing(page))
             if pb_archive_needs_usage(page) != 0 {
                 usageChecked = false
                 if let probe = pb_archive_usage_document(page, PB_WEBKIT_SCREEN) {
                     defer { pb_free_page(probe) }
-                    if let count = try await WebPagePDF.missingStyles(in: String(cString: probe)) {
-                        missing += count
+                    if let used = try await WebPagePDF.missingStyles(in: String(cString: probe)) {
+                        for id in used { pb_archive_mark_used(page, id) }
                         usageChecked = true
                     }
+                }
+            }
+            for id in 0..<pb_archive_reference_count(page) {
+                var issue = PBResourceIssue()
+                if pb_archive_issue(page, id, &issue) != 0 {
+                    issues.append(WebResourceIssue(name: String(cString: issue.name), url: String(cString: issue.url),
+                                                   reason: String(cString: issue.reason)))
                 }
             }
             let rendered = String(cString: output)
@@ -162,8 +198,7 @@ public enum BookmarkWeb {
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: partial, to: directory.appendingPathComponent(name))
         committed = true
-        let warning = missing > 0 ? "（页面使用的资源有 \(missing) 项未能保存）" : ""
-        return "已保存 · " + name + warning + (usageChecked ? "" : "（未能核对样式资源）")
+        return WebExportResult("已保存 · " + name, issues: issues, usageChecked: usageChecked)
     }
 
     private static func decode(_ data: Data, charset: String?) throws -> String {
@@ -177,45 +212,80 @@ public enum BookmarkWeb {
         throw PBError.invalid("无法识别网页字符编码")
     }
 
-    private static func loadResources(_ page: OpaquePointer, session: URLSession) async throws {
-        var index = 0
-        var total = 0
+    private enum ResourceResponse {
+        case body(URL, String, Data)
+        case http(Int)
+        case failed(String)
+    }
+
+    private static func downloadResource(_ url: URL, source: String, session: URLSession) async -> ResourceResponse {
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 8
+            let (stream, response) = try await session.bytes(for: req)
+            guard let http = response as? HTTPURLResponse, let resolved = http.url else { return .failed("无效的资源响应") }
+            if !(200..<300).contains(http.statusCode) {
+                if (300..<400).contains(http.statusCode), let location = http.value(forHTTPHeaderField: "Location"),
+                   let next = URL(string: location, relativeTo: resolved)?.absoluteURL,
+                   !webURL(next) || pb_archive_accepts_url(source, next.absoluteString) == 0 ||
+                   (resolved.scheme == "https" && next.scheme == "http") {
+                    return .failed("重定向地址受访问策略限制")
+                }
+                return .http(http.statusCode)
+            }
+            let limit = 6 * 1024 * 1024
+            guard http.expectedContentLength <= limit else { return .failed("资源超过 6 MB 限制") }
+            var bytes = Data()
+            for try await byte in stream {
+                if bytes.count >= limit { return .failed("资源超过 6 MB 限制") }
+                if Task.isCancelled { return .failed("已取消") }
+                bytes.append(byte)
+            }
+            return .body(resolved, http.mimeType ?? "", bytes)
+        } catch let error as URLError {
+            switch error.code {
+            case .timedOut: return .failed("请求超时")
+            case .cannotFindHost, .dnsLookupFailed: return .failed("无法解析资源域名")
+            case .cannotConnectToHost: return .failed("无法连接资源服务器")
+            case .notConnectedToInternet: return .failed("网络未连接")
+            case .httpTooManyRedirects: return .failed("重定向过多")
+            default: return .failed(error.localizedDescription)
+            }
+        } catch { return .failed(error.localizedDescription) }
+    }
+
+    private static func loadResources(_ page: OpaquePointer, session: URLSession, source: String) async throws {
+        var index = 0, total = 0
         let deadline = Date().addingTimeInterval(90)
         while index < pb_archive_count(page), total < 32 * 1024 * 1024, Date() < deadline {
             try Task.checkCancellation()
             let end = min(index + 4, pb_archive_count(page))
-            let requests = (index..<end).compactMap { i -> (Int, URL)? in
-                guard let address = URL(string: String(cString: pb_archive_url(page, i))) else { return nil }
-                return (i, address)
-            }
-            await withTaskGroup(of: (Int, URL, String, Data)?.self) { group in
-                for (i, url) in requests { group.addTask {
-                    do {
-                        var req = URLRequest(url: url)
-                        req.timeoutInterval = 8
-                        let (stream, response) = try await session.bytes(for: req)
-                        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                              http.expectedContentLength <= 6 * 1024 * 1024, let resolved = http.url else { return nil }
-                        var bytes = Data()
-                        for try await byte in stream {
-                            if bytes.count >= 6 * 1024 * 1024 || Task.isCancelled { return nil }
-                            bytes.append(byte)
+            await withTaskGroup(of: (Int, ResourceResponse).self) { group in
+                for i in index..<end {
+                    guard let url = URL(string: String(cString: pb_archive_url(page, i))) else {
+                        pb_archive_fail(page, i, "资源网址无效")
+                        continue
+                    }
+                    group.addTask { (i, await downloadResource(url, source: source, session: session)) }
+                }
+                for await (i, result) in group {
+                    switch result {
+                    case .body(let url, let mime, let data):
+                        total += data.count
+                        data.withUnsafeBytes {
+                            pb_archive_supply(page, i, url.absoluteString, mime, $0.bindMemory(to: CChar.self).baseAddress, data.count)
                         }
-                        return (i, resolved, http.mimeType ?? "", bytes)
-                    } catch { return nil }
-                } }
-                for await asset in group {
-                    if let (i, url, mime, bytes) = asset {
-                        total += bytes.count
-                        bytes.withUnsafeBytes {
-                            pb_archive_supply(page, i, url.absoluteString, mime, $0.bindMemory(to: CChar.self).baseAddress, bytes.count)
-                        }
+                    case .http(let code): pb_archive_fail_http(page, i, Int32(code))
+                    case .failed(let reason): pb_archive_fail(page, i, reason)
                     }
                 }
             }
             index = end
         }
         try Task.checkCancellation()
+        for i in index..<pb_archive_count(page) {
+            pb_archive_fail(page, i, total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "网页资源下载时间已用完")
+        }
     }
 
     // iOS Quartz 会给部分未使用的字体对象保留零偏移。仅修正本次生成的经典交叉引用表。

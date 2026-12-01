@@ -7,7 +7,8 @@ struct BookmarkWebView: View {
     let bookmarks: [WebBookmark]
     @State private var selection: Set<String> = []
     @State private var action = WebAction.check
-    @State private var results: [String: String] = [:]
+    @State private var results: [String: WebExportResult] = [:]
+    @State private var expanded: Set<String> = []
     @State private var choosing = false
     @State private var job: Task<Void, Never>?
     @State private var notice = ""
@@ -30,19 +31,44 @@ struct BookmarkWebView: View {
                 Spacer()
             }
             List(bookmarks) { row in
-                Button {
-                    if !selection.insert(row.id).inserted { selection.remove(row.id) }
-                } label: {
-                    HStack {
-                        Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.title).lineLimit(1)
-                            Text(row.address).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            if let result = results[row.id] { Text(result).font(.callout).textSelection(.enabled) }
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        if !selection.insert(row.id).inserted { selection.remove(row.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: selection.contains(row.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.title).lineLimit(1)
+                                Text(row.address).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                if let result = results[row.id] {
+                                    Text(result.summary).font(.callout)
+                                    if !result.usageChecked { Text("未能核对样式资源").font(.caption) }
+                                }
+                            }
+                            Spacer()
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(job != nil)
+                    if let issues = results[row.id]?.issues, !issues.isEmpty {
+                        let open = expanded.contains(row.id)
+                        Button {
+                            if !expanded.insert(row.id).inserted { expanded.remove(row.id) }
+                        } label: {
+                            Label("\(open ? "收起" : "展开")缺失资源（\(issues.count) 项）",
+                                  systemImage: open ? "chevron.down" : "chevron.right")
                         }
-                        Spacer()
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(job != nil)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("web-issues-" + row.id)
+                        if open {
+                            ForEach(issues) { issue in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(issue.name).font(.callout.bold())
+                                    Text(issue.url).font(.caption).foregroundStyle(.secondary)
+                                    Text(issue.reason).font(.callout)
+                                }.textSelection(.enabled).padding(.leading, 16)
+                            }
+                        }
+                    }
+                }
             }.listStyle(.plain)
             Text(notice.isEmpty ? "每批最多同时处理 4 个网址。HTML 可离线打开，Markdown 图片随文件保存。" : notice)
                 .font(.footnote).foregroundStyle(.secondary)
@@ -75,7 +101,7 @@ struct BookmarkWebView: View {
     private func start(_ parent: URL?) {
         let included = bookmarks.filter { selection.contains($0.id) }
         let mode = action
-        results = [:]; notice = ""
+        results = [:]; expanded = []; notice = ""
         job = Task { @MainActor in
             let scoped = parent?.startAccessingSecurityScopedResource() == true
             defer { if scoped { parent?.stopAccessingSecurityScopedResource() }; job = nil }
@@ -85,7 +111,7 @@ struct BookmarkWebView: View {
                 do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false); folder = target }
                 catch { notice = error.localizedDescription; return }
             }
-            await BookmarkWeb.run(included, action: mode, directory: folder) { row, status in
+            await BookmarkWeb.runReporting(included, action: mode, directory: folder) { row, status in
                 await MainActor.run { results[row.id] = status }
             }
             let message = Task.isCancelled ? "已取消，已完成 \(results.count) 项" : "已完成 \(results.count) 项"

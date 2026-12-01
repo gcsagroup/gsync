@@ -18,9 +18,13 @@ int wmain(int argc, wchar_t** argv) {
         Json report;
         for (std::string format : {"check", "md", "pdf", "html"}) {
             std::atomic_int done{};
-            auto results = processPages(pages, format, folder, cancelled, [&] { ++done; });
+            auto pagesDone = processPages(pages, format, folder, cancelled, [&] { ++done; });
             if (done != static_cast<int>(pages.size())) throw Fault("批次未完成");
-            for (auto& status : results) report[format].push_back(utf8(status));
+            std::vector<std::wstring> results;
+            for (const auto& page : pagesDone) {
+                results.push_back(page.status);
+                report[format].push_back(utf8(page.status));
+            }
             if (results[5] != L"链接失效 · HTTP 404" || results[6] != L"访问受限 · HTTP 403")
                 throw Fault("状态分类不符");
             for (size_t i = 0; i < 5; ++i) {

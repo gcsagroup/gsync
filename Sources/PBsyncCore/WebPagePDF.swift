@@ -16,7 +16,7 @@ enum WebPagePDF {
         func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
     }
 
-    static func missingStyles(in probe: String) async throws -> Int? {
+    static func missingStyles(in probe: String) async throws -> Set<Int>? {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let assets = MissingAssets()
@@ -28,7 +28,7 @@ enum WebPagePDF {
         while Date() < deadline {
             try Task.checkCancellation()
             if (try? await view.evaluateJavaScript("!!window.pbArchiveUsage")) as? Bool == true {
-                return assets.checked ? assets.used.count : nil
+                return assets.checked ? assets.used : nil
             }
             try await Task.sleep(for: .milliseconds(60))
         }

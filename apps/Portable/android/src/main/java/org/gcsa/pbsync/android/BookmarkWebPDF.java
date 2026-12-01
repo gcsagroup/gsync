@@ -175,9 +175,9 @@ final class BookmarkWebPDF {
         web.destroy();
     }
 
-    static synchronized int missingStyles(Activity owner, String probe) throws InterruptedIOException {
+    static synchronized int[] missingStyles(Activity owner, String probe) throws InterruptedIOException {
         Handler main = new Handler(Looper.getMainLooper());
-        CompletableFuture<Integer> result = new CompletableFuture<>();
+        CompletableFuture<int[]> result = new CompletableFuture<>();
         WebView[] holder = new WebView[1];
         main.post(() -> {
             if (result.isDone()) return;
@@ -185,31 +185,36 @@ final class BookmarkWebPDF {
                 WebView web = offlineView(owner);
                 holder[0] = web;
                 web.setWebViewClient(new WebViewClient() {
-                    @Override public void onPageFinished(WebView view, String url) { readCount(); }
-                    private void readCount() {
+                    @Override public void onPageFinished(WebView view, String url) { readUsage(); }
+                    private void readUsage() {
                         if (result.isDone()) return;
-                        web.evaluateJavascript("window.pbArchiveUsage ? (pbArchiveUsage.checked ? pbArchiveUsage.ids.length : -2) : -1", value -> {
+                        web.evaluateJavascript("window.pbArchiveUsage ? (pbArchiveUsage.checked ? pbArchiveUsage.ids : false) : null", value -> {
                             if (result.isDone()) return;
-                            if ("-2".equals(value)) result.complete(-1);
-                            else if (value != null && value.matches("[0-9]+")) result.complete(Integer.parseInt(value));
-                            else main.postDelayed(this::readCount, 60);
+                            if ("null".equals(value) || value == null) { main.postDelayed(this::readUsage, 60); return; }
+                            if ("false".equals(value)) { result.complete(null); return; }
+                            try {
+                                JSONArray used = new JSONArray(value);
+                                int[] ids = new int[used.length()];
+                                for (int i = 0; i < ids.length; i++) ids[i] = used.getInt(i);
+                                result.complete(ids);
+                            } catch (JSONException error) { result.complete(null); }
                         });
                     }
                     @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                        result.complete(-1);
+                        result.complete(null);
                         return true;
                     }
                 });
                 web.loadDataWithBaseURL("https://pbsync.invalid/", probe, "text/html", "UTF-8", null);
-            } catch (RuntimeException e) { result.complete(-1); }
+            } catch (RuntimeException e) { result.complete(null); }
         });
         try { return result.get(10, TimeUnit.SECONDS); }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException();
-        } catch (TimeoutException | ExecutionException e) { return -1; }
+        } catch (TimeoutException | ExecutionException e) { return null; }
         finally {
-            result.complete(-1);
+            result.complete(null);
             main.post(() -> dispose(holder[0]));
         }
     }

@@ -12,6 +12,8 @@ import okhttp3.ResponseBody;
 import java.io.*;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -25,7 +27,11 @@ final class BookmarkPages {
     private static native byte[] finish(long page, byte[] directory, byte[] imageFolder);
     private static native boolean needsUsage(long page);
     private static native byte[] usageDocument(long page);
-    private static native int missing(long page);
+    private static native void fail(long page, int index, byte[] reason);
+    private static native void failHttp(long page, int index, int status);
+    private static native int referenceCount(long page);
+    private static native void markUsed(long page, int id);
+    private static native byte[][] issueFields(long page, int id);
     private static native void closeArchive(long page);
     private final Activity owner;
     BookmarkPages(Activity owner) { this.owner = owner; }
@@ -34,8 +40,9 @@ final class BookmarkPages {
     final OkHttpClient client = new OkHttpClient.Builder().followRedirects(false)
         .followSslRedirects(false).callTimeout(15, TimeUnit.SECONDS).build();
 
-    record Result(String status, File file, File images) {
-        Result(String status, File file) { this(status, file, null); }
+    record MissingResource(String name, String url, String reason) {}
+    record Result(String status, File file, File images, List<MissingResource> issues) {
+        Result(String status, File file) { this(status, file, null, java.util.Collections.emptyList()); }
     }
 
     Result process(BookmarkURL entry, int index, String format, File directory) throws Exception {
@@ -69,7 +76,7 @@ final class BookmarkPages {
                 byte[] data = bounded(body.byteStream(), LIMIT);
                 String imageName = "images-" + (index + 1);
                 File images = new File(directory, imageName);
-                int unavailable = 0;
+                List<MissingResource> issues = new ArrayList<>();
                 boolean usageChecked = true;
                 if (pdf) {
                     if (data.length < 5 || !new String(data, 0, 5, UTF_8).equals("%PDF-")) throw new IOException("网页未返回有效的 PDF");
@@ -84,12 +91,17 @@ final class BookmarkPages {
                         loadResources(page, url);
                         data = finish(page, directory.getAbsolutePath().getBytes(UTF_8), imageName.getBytes(UTF_8));
                         if (data == null) throw new IOException("网页或图片无法保存");
-                        unavailable = missing(page);
                         if (needsUsage(page)) {
                             byte[] probe = usageDocument(page);
-                            int used = probe == null ? -1 : BookmarkWebPDF.missingStyles(owner, new String(probe, UTF_8));
-                            usageChecked = used >= 0;
-                            if (usageChecked) unavailable += used;
+                            int[] used = probe == null ? null : BookmarkWebPDF.missingStyles(owner, new String(probe, UTF_8));
+                            usageChecked = used != null;
+                            if (usageChecked) for (int id : used) markUsed(page, id);
+                        }
+                        int references = referenceCount(page);
+                        for (int id = 0; id < references; id++) {
+                            byte[][] fields = issueFields(page, id);
+                            if (fields != null) issues.add(new MissingResource(new String(fields[0], UTF_8),
+                                new String(fields[1], UTF_8), new String(fields[2], UTF_8)));
                         }
                     } finally { closeArchive(page); }
                 }
@@ -98,9 +110,8 @@ final class BookmarkPages {
                 File file = new File(directory, (index + 1) + "-" + safe + "." + format);
                 if (format.equals("pdf") && !pdf) BookmarkWebPDF.save(owner, new String(data, UTF_8), file);
                 else Files.write(file.toPath(), data);
-                String warning = unavailable > 0 ? "（页面使用的资源有 " + unavailable + " 项未能保存）" : "";
-                return new Result("已生成 · " + file.getName() + warning + (usageChecked ? "" : "（未能核对样式资源）"),
-                    file, images.isDirectory() ? images : null);
+                return new Result("已生成 · " + file.getName() + (usageChecked ? "" : "（未能核对样式资源）"),
+                    file, images.isDirectory() ? images : null, issues);
             }
         }
         throw new IOException("重定向过多");
@@ -120,25 +131,49 @@ final class BookmarkPages {
         int total = 0;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
         byte[] origin = source.toString().getBytes(UTF_8);
-        for (int i = 0; i < count(page) && total < 32 * 1024 * 1024 && System.nanoTime() < deadline; i++) {
+        int i = 0;
+        for (; i < count(page) && total < 32 * 1024 * 1024 && System.nanoTime() < deadline; i++) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             HttpUrl url = HttpUrl.parse(new String(address(page, i), UTF_8));
-            for (int hop = 0; url != null && hop <= 8 && allowed(origin, url.toString().getBytes(UTF_8)); hop++) {
+            for (int hop = 0; ; hop++) {
+                if (url == null || !allowed(origin, url.toString().getBytes(UTF_8))) {
+                    fail(page, i, "资源地址受访问策略限制".getBytes(UTF_8)); break;
+                }
+                if (hop > 8) { fail(page, i, "重定向过多".getBytes(UTF_8)); break; }
                 Call call = client.newCall(new Request.Builder().url(url).build());
                 call.timeout().deadlineNanoTime(Math.min(deadline, System.nanoTime() + TimeUnit.SECONDS.toNanos(8)));
                 try (Response response = call.execute()) {
                     if (response.isRedirect() && response.header("Location") != null) {
-                        url = url.resolve(response.header("Location")); continue;
+                        HttpUrl next = url.resolve(response.header("Location"));
+                        if (next == null || (url.isHttps() && !next.isHttps())) {
+                            fail(page, i, "重定向地址受访问策略限制".getBytes(UTF_8)); break;
+                        }
+                        url = next; continue;
                     }
                     ResponseBody body = response.body();
-                    if (response.isSuccessful() && body != null && body.contentType() != null && body.contentLength() <= 6 * 1024 * 1024) {
+                    if (!response.isSuccessful()) failHttp(page, i, response.code());
+                    else if (body == null) fail(page, i, "服务器返回空内容".getBytes(UTF_8));
+                    else if (body.contentLength() > 6 * 1024 * 1024) fail(page, i, "资源超过 6 MB 限制".getBytes(UTF_8));
+                    else {
                         byte[] asset = bounded(body.byteStream(), 6 * 1024 * 1024);
                         total += asset.length;
-                        supply(page, i, url.toString().getBytes(UTF_8), body.contentType().toString().getBytes(UTF_8), asset);
+                        String mime = body.contentType() == null ? "" : body.contentType().toString();
+                        supply(page, i, url.toString().getBytes(UTF_8), mime.getBytes(UTF_8), asset);
                     }
-                } catch (IOException error) { if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException(); }
+                } catch (IOException error) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                    String reason;
+                    if (error instanceof InterruptedIOException) reason = "请求超时";
+                    else if (error instanceof java.net.UnknownHostException) reason = "无法解析资源域名";
+                    else if (error instanceof javax.net.ssl.SSLException) reason = "安全连接失败";
+                    else if (error instanceof java.net.ConnectException) reason = "无法连接资源服务器";
+                    else reason = error.getMessage() == null ? "资源连接失败" : error.getMessage();
+                    fail(page, i, reason.getBytes(UTF_8));
+                }
                 break;
             }
         }
+        String remaining = total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "网页资源下载时间已用完";
+        for (; i < count(page); i++) fail(page, i, remaining.getBytes(UTF_8));
     }
 }

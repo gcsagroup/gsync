@@ -5,6 +5,8 @@ import PDFKit
 
 private actor PageResults {
     var rows: [String: String] = [:]
+    var reports: [String: WebExportResult] = [:]
+    func recordReport(_ row: WebBookmark, _ result: WebExportResult) { reports[row.id] = result }
     func record(_ row: WebBookmark, _ status: String) { rows[row.id] = status }
 }
 
@@ -43,12 +45,40 @@ final class BookmarkWebTests: XCTestCase {
         let expected = before + table.replacingOccurrences(of: "00000 n ", with: "65535 f ") + after
         XCTAssertEqual(BookmarkWeb.markUnusedQuartzObjects(in: file), Data(expected.utf8))
     }
+    private func detailed(_ paths: [String], action: WebAction) async -> [String: WebExportResult] {
+        let rows = paths.map { WebBookmark(id: $0, title: "同名/测试", address: base + $0) }
+        let store = PageResults()
+        await BookmarkWeb.runReporting(rows, action: action, directory: folder) { await store.recordReport($0, $1) }
+        return await store.reports
+    }
+
+    func testResourceFailuresKeepTheirOriginalReasons() async throws {
+        let reports = await detailed(["/resource-errors"], action: .html)
+        let result = try XCTUnwrap(reports["/resource-errors"])
+        let rows = Dictionary(uniqueKeysWithValues: result.issues.map { ($0.url, $0) })
+        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(rows[base + "/403"]?.reason, "HTTP 403 · 访问受限")
+        XCTAssertEqual(rows[base + "/410"]?.reason, "HTTP 410 · 资源不存在")
+        XCTAssertEqual(rows[base + "/500"]?.reason, "HTTP 500 · 服务器出错")
+        XCTAssertEqual(rows[base + "/static/css/main.css"]?.reason, "不支持此资源的响应类型（text/css）")
+        XCTAssertEqual(rows[base + "/empty-asset"]?.reason, "服务器返回空内容")
+        XCTAssertEqual(rows[base + "/403"]?.name, "图片 · 插图𠮷野")
+    }
+
     func testOnlyResourcesUsedByExportAreReported() async throws {
         for action in [WebAction.html, .pdf, .md] {
-            let rows = await run(["/style-use", "/missing-picture"], action: action)
-            let expected = action == .md ? 1 : 6
-            XCTAssertTrue(rows["/style-use"]?.contains("有 \(expected) 项未能保存") == true, "\(action): \(rows)")
-            XCTAssertTrue(rows["/missing-picture"]?.contains("有 1 项未能保存") == true)
+            let rows = await detailed(["/style-use", "/missing-picture"], action: action)
+            let expected = action == .md ? ["shared"] : ["active", "active-font", "active-sheet", "pseudo", "screen-one", "shared"]
+            let style = try XCTUnwrap(rows["/style-use"])
+            XCTAssertTrue(style.usageChecked)
+            XCTAssertEqual(style.issues.map(\.url).sorted(), expected.map { base + "/bad/" + $0 })
+            XCTAssertTrue(style.issues.allSatisfy { $0.reason == "HTTP 404 · 资源不存在" })
+            XCTAssertTrue(style.status.contains("有 \(expected.count) 项未能保存"))
+            let missing = try XCTUnwrap(rows["/missing-picture"])
+            XCTAssertEqual(missing.issues.map(\.name), ["图片 · missing"])
+            XCTAssertEqual(missing.issues.map(\.url), [base + "/404"])
+            XCTAssertEqual(missing.issues.map(\.reason), ["HTTP 404 · 资源不存在"])
+            XCTAssertTrue(missing.summary.hasPrefix("已保存 · "))
             if action == .html {
                 let html = try String(contentsOf: folder.appendingPathComponent("1-同名_测试.html"), encoding: .utf8)
                 for marker in ["pb-asset://", "pbArchiveUsage", "127.0.0.1:1/", "<script"] {

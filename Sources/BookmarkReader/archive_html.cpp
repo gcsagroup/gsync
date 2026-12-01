@@ -191,7 +191,7 @@ Text PBArchive::html(const Node *n, unsigned depth) {
         out += " " + key + "=\"" + escape(value) + "\"";
     }
     if (image) {
-        auto data = resource(base, imageSource(n), Kind::image, true);
+        auto data = resource(base, imageSource(n), Kind::image, true, attribute(n, "alt"));
         if (!data.empty())
             out += " src=\"" + escape(data) + "\"";
     }

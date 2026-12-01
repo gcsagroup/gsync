@@ -233,23 +233,33 @@ static Text extension(const Text &m) {
     return {};
 }
 // 正文图片直接计数。样式里的地址要等离线页面排版后，才能知道是否真的使用。
-Text PBArchive::unavailable(const Text &dest, Kind kind, bool directImage) {
+Text PBArchive::unavailable(const Text &dest, Kind kind, bool directImage, const Text &label, const Text &reason) {
     if (discovering)
         return {};
-    auto &failure = failed.try_emplace(dest, FailedReference{failed.size()}).first->second;
-    if (directImage)
-        failure.direct = true;
+    auto [entry, inserted] = failureIDs.try_emplace(dest, failed.size());
+    if (inserted)
+        failed.push_back({dest, {}, {}, false, false});
+    auto &failure = failed[entry->second];
+    if (inserted || (directImage && !failure.direct)) {
+        auto path = dest.substr(0, dest.find('?'));
+        auto name = trim(label);
+        if (name.empty()) name = path.substr(path.rfind('/') + 1);
+        failure.name = kind == Kind::image ? "图片" : kind == Kind::css ? "样式表" : "样式资源";
+        if (!name.empty()) failure.name += " · " + name;
+        failure.reason = reason;
+        failure.direct = directImage;
+    }
     if (probePrefix.empty() || failure.direct)
         return {};
-    auto id = std::to_string(failure.id);
+    auto id = std::to_string(entry->second);
     if (kind == Kind::css) {
-        missingSheets.insert(failure.id);
+        missingSheets.insert(entry->second);
         auto rule = ":root{--pb-" + probeNonce + "-" + id + ":url(" + probePrefix + id + ")}";
         return "data:text/css;base64," + base64(rule);
     }
     return probePrefix + id;
 }
-Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind, bool directImage) {
+Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind, bool directImage, const Text &label) {
     if (raw.empty())
         return {};
     if (raw[0] == '#')
@@ -269,19 +279,19 @@ Text PBArchive::resource(const Text &origin, const Text &raw, Kind kind, bool di
     Text fragment = hash == Text::npos ? "" : dest.substr(hash);
     dest = dest.substr(0, hash);
     if (!pb_archive_accepts_url(url.c_str(), dest.c_str()))
-        return unavailable(dest, kind, directImage);
+        return unavailable(dest, kind, directImage, label, "资源地址受离线导出的访问策略限制");
     const auto key = std::make_pair(dest, kind);
     auto found = byURL.find(key);
     if (found == byURL.end()) {
         if (discovering && assets.size() < 160) {
             byURL[key] = assets.size();
-            assets.push_back({dest, dest, "", "", kind, false});
+            assets.push_back({dest, dest, "", "", kind, false, {}});
         }
-        return unavailable(dest, kind, directImage);
+        return unavailable(dest, kind, directImage, label, "超过每页 160 项资源的上限");
     }
     size_t i = found->second;
     if (discovering || !assets[i].available)
-        return unavailable(dest, kind, directImage);
+        return unavailable(dest, kind, directImage, label, assets[i].failure.empty() ? "未取得资源响应" : assets[i].failure);
     auto &a = assets[i];
     if (kind == Kind::css) {
         if (resolving.size() >= 8 || resolving.count(i))
@@ -440,28 +450,45 @@ PBArchive *pb_archive_new(const char *fmt, const char *title, const char *url, c
 void pb_archive_free(PBArchive *p) { delete p; }
 size_t pb_archive_count(const PBArchive *p) { return p->assets.size(); }
 const char *pb_archive_url(const PBArchive *p, size_t i) { return p->assets.at(i).url.c_str(); }
+void pb_archive_fail(PBArchive *p, size_t i, const char *reason) {
+    if (i < p->assets.size() && !p->assets[i].available)
+        p->assets[i].failure = reason;
+}
+void pb_archive_fail_http(PBArchive *p, size_t i, int status) {
+    const char *reason = status == 404 || status == 410 ? "资源不存在" :
+                         status == 401 || status == 403 || status == 407 ? "访问受限" :
+                         status == 429 ? "请求过于频繁" : status >= 500 ? "服务器出错" :
+                         status >= 300 && status < 400 ? "未完成重定向" : "请求失败";
+    pb_archive_fail(p, i, ("HTTP " + std::to_string(status) + " · " + reason).c_str());
+}
 void pb_archive_supply(PBArchive *p, size_t i, const char *finalURL, const char *mime, const char *data,
                        size_t size) {
     try {
-        if (i >= p->assets.size() || !size || size > 6 * 1024 * 1024 || p->bytes + size > 32 * 1024 * 1024 ||
-            !pb_archive_accepts_url(p->url.c_str(), finalURL))
+        if (i >= p->assets.size())
             return;
         auto &a = p->assets[i];
         if (a.available)
             return;
+        if (!size) return pb_archive_fail(p, i, "服务器返回空内容");
+        if (size > 6 * 1024 * 1024) return pb_archive_fail(p, i, "资源超过 6 MB 限制");
+        if (p->bytes + size > 32 * 1024 * 1024) return pb_archive_fail(p, i, "网页资源总量超过 32 MB 限制");
+        if (!pb_archive_accepts_url(p->url.c_str(), finalURL)) return pb_archive_fail(p, i, "重定向地址受访问策略限制");
         Text type = lower(trim(Text(mime).substr(0, Text(mime).find(';'))));
+        auto unsupported = [&] {
+            a.failure = type.empty() ? "服务器未提供可识别的内容类型" : "不支持此资源的响应类型（" + type + "）";
+        };
         if (a.kind == Kind::css && type != "text/css")
-            return;
+            return unsupported();
         if (a.kind != Kind::css && extension(type).empty()) {
             if (a.kind != Kind::media)
-                return;
+                return unsupported();
             if (size >= 4 && !memcmp(data, "wOF2", 4))
                 type = "font/woff2";
             else if (size >= 4 && !memcmp(data, "wOFF", 4))
                 type = "font/woff";
             else if (type.compare(0, 5, "font/") && type.compare(0, 18, "application/x-font") &&
                      type != "application/vnd.ms-fontobject")
-                return;
+                return unsupported();
         }
         a.finalURL = finalURL;
         a.mime = type;
@@ -478,7 +505,18 @@ void pb_archive_supply(PBArchive *p, size_t i, const char *finalURL, const char 
 }
 unsigned pb_archive_missing(const PBArchive *p) {
     return static_cast<unsigned>(std::count_if(p->failed.begin(), p->failed.end(),
-                                               [](const auto &v) { return v.second.direct; }));
+                                               [](const auto &v) { return v.direct || v.used; }));
+}
+size_t pb_archive_reference_count(const PBArchive *p) { return p->failed.size(); }
+void pb_archive_mark_used(PBArchive *p, size_t id) {
+    if (id < p->failed.size()) p->failed[id].used = true;
+}
+int pb_archive_issue(const PBArchive *p, size_t id, PBResourceIssue *issue) {
+    if (id >= p->failed.size()) return 0;
+    const auto &f = p->failed[id];
+    if (!f.direct && !f.used) return 0;
+    *issue = {f.name.c_str(), f.url.c_str(), f.reason.c_str()};
+    return 1;
 }
 const char *pb_archive_usage_prefix(const PBArchive *p) { return p->lastProbePrefix.c_str(); }
 int pb_archive_needs_usage(const PBArchive *p) {

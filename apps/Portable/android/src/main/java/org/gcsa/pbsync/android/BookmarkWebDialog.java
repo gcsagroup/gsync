@@ -2,8 +2,11 @@ package org.gcsa.pbsync.android;
 
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.widget.ArrayAdapter;
-import android.widget.ListView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseExpandableListAdapter;
+import android.widget.ExpandableListView;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.net.Uri;
 import org.gcsa.pbsync.SpaceSession.BookmarkURL;
@@ -77,6 +80,46 @@ final class BookmarkWebDialog {
         });
     }
 
+    private final class ResultList extends BaseExpandableListAdapter {
+        final List<BookmarkURL> rows;
+        final BookmarkPages.Result[] results;
+        ResultList(List<BookmarkURL> rows) {
+            this.rows = rows;
+            results = new BookmarkPages.Result[rows.size()];
+        }
+        @Override public int getGroupCount() { return rows.size(); }
+        @Override public int getChildrenCount(int g) { return results[g] == null ? 0 : results[g].issues().size(); }
+        @Override public BookmarkURL getGroup(int g) { return rows.get(g); }
+        @Override public BookmarkPages.MissingResource getChild(int g, int c) { return results[g].issues().get(c); }
+        @Override public long getGroupId(int g) { return g; }
+        @Override public long getChildId(int g, int c) { return c; }
+        @Override public boolean hasStableIds() { return true; }
+        @Override public boolean isChildSelectable(int g, int c) { return false; }
+        private TextView label(View old, int inset) {
+            if (old instanceof TextView) return (TextView) old;
+            TextView text = new TextView(owner);
+            float d = owner.getResources().getDisplayMetrics().density;
+            text.setPadding(Math.round(inset*d), Math.round(10*d), Math.round(16*d), Math.round(10*d));
+            text.setTextSize(16);
+            return text;
+        }
+        @Override public View getGroupView(int g, boolean open, View old, ViewGroup parent) {
+            TextView text = label(old, 16);
+            String summary = results[g] == null ? "等待处理" : results[g].status();
+            int count = getChildrenCount(g);
+            String toggle = count == 0 ? "" : "\n" + (open ? "收起" : "展开") + "缺失资源（" + count + " 项）";
+            text.setText(getGroup(g).title() + "\n" + summary + toggle);
+            return text;
+        }
+        @Override public View getChildView(int g, int c, boolean last, View old, ViewGroup parent) {
+            TextView text = label(old, 32);
+            BookmarkPages.MissingResource issue = getChild(g, c);
+            text.setText(issue.name() + "\n" + issue.url() + "\n" + issue.reason());
+            text.setTextIsSelectable(true);
+            return text;
+        }
+    }
+
     private void start(List<BookmarkURL> rows, String format) {
         File directory;
         try { directory = Files.createTempDirectory(owner.getCacheDir().toPath(), "bookmark-pages-").toFile(); }
@@ -84,10 +127,11 @@ final class BookmarkWebDialog {
         BookmarkPages pages = new BookmarkPages(owner);
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, rows.size()));
         AtomicInteger next = new AtomicInteger();
-        List<String> labels = new ArrayList<>();
-        for (BookmarkURL row : rows) labels.add(row.title() + "\n等待处理");
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(owner, android.R.layout.simple_list_item_1, labels);
-        ListView view = new ListView(owner); view.setAdapter(adapter);
+        ResultList adapter = new ResultList(rows);
+        ExpandableListView view = new ExpandableListView(owner);
+        view.setGroupIndicator(null);
+        view.setAdapter(adapter);
+        view.setOnGroupClickListener((list, item, group, id) -> adapter.getChildrenCount(group) == 0);
         AlertDialog progress = new AlertDialog.Builder(owner).setTitle("网页工具 · 0 / " + rows.size()).setView(view)
             .setNegativeButton("关闭", null).setPositiveButton("保存文件…", null).create();
         dialog = progress;
@@ -168,7 +212,7 @@ final class BookmarkWebDialog {
                 BookmarkPages.Result answer = result;
                 owner.runOnUiThread(() -> {
                     if (closed[0]) return;
-                    labels.set(index, row.title() + "\n" + answer.status());
+                    adapter.results[index] = answer;
                     adapter.notifyDataSetChanged();
                     if (answer.file() != null) {
                         files.add(answer.file());

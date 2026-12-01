@@ -95,6 +95,13 @@ class Handler(BaseHTTPRequestHandler):
                     @font-face{font-family:Active;src:url(/bad/active-font)} .used{font-family:Active,serif}""", body)
             elif path.startswith('/bad/'):
                 self.reply(404, 'text/plain', b'missing', body)
+            elif path == '/resource-errors':
+                self.reply(200, 'text/html; charset=utf-8', ('<article>资源错误对照'
+                    '<img alt="插图𠮷野" src="/403"><img src="/403#again">'
+                    '<img src="/410"><img src="/500"><img src="/static/css/main.css">'
+                    '<img src="/empty-asset"></article>').encode(), body)
+            elif path == '/empty-asset':
+                self.reply(200, 'image/png', b'', body)
             elif path == '/missing-picture':
                 self.reply(200, 'text/html', b'<article>ok<img src="/404" alt="missing"></article>', body)
             elif path == '/binary':

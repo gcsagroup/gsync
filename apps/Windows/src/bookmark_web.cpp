@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <charconv>
 #include <fstream>
 #include <mutex>
 #include <shlwapi.h>
@@ -15,9 +16,14 @@ namespace pb {
 namespace {
 constexpr size_t maxPage = 2 * 1024 * 1024;
 void networkError() {
-    if (GetLastError() == ERROR_WINHTTP_TIMEOUT)
-        throw Fault("请求超时");
-    throw Fault("无法连接网站，请检查网络或证书");
+    auto error = GetLastError();
+    switch (error) {
+    case ERROR_WINHTTP_TIMEOUT: throw Fault("请求超时");
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED: throw Fault("无法解析域名");
+    case ERROR_WINHTTP_SECURE_FAILURE: throw Fault("安全连接失败");
+    case ERROR_WINHTTP_CANNOT_CONNECT: throw Fault("无法连接服务器");
+    default: throw Fault("网络请求失败（WinHTTP " + std::to_string(error) + "）");
+    }
 }
 struct Internet {
     HINTERNET handle;
@@ -90,29 +96,35 @@ std::wstring uniqueName() {
     return std::wstring(id + 1, 36);
 }
 // 私有浏览器只记录当前离线排版实际请求的标记。端口 1 由 Fetch 拦截。
-int usageResult(const Path &file, const std::string &prefix) {
+bool recordUsage(const Path &file, const std::string &prefix, PBArchive *archive) {
     if (!std::filesystem::is_regular_file(file) || std::filesystem::file_size(file) > 64 * 1024 * 1024)
-        return -1;
+        return false;
     std::ifstream stream(file, std::ios::binary);
     auto log = Json::parse(stream, nullptr, false);
     if (log.is_discarded() || !log.contains("constants") || !log.contains("events"))
-        return -1;
+        return false;
     auto job = log.at("constants").at("logEventTypes").at("URL_REQUEST_START_JOB").get<int>();
     bool checked = false;
-    std::set<std::string> used;
+    std::set<size_t> used;
     for (const auto &event : log.at("events")) {
         if (event.value("type", -1) != job || !event.contains("params")) continue;
         const auto url = event.at("params").value("url", std::string{});
         if (!url.starts_with(prefix)) continue;
         auto id = url.substr(prefix.size());
         if (id == "check") checked = true;
-        else if (!id.empty() && id.find_first_not_of("0123456789") == id.npos) used.insert(id);
+        else {
+            size_t index = 0;
+            auto [end, error] = std::from_chars(id.data(), id.data() + id.size(), index);
+            if (error == std::errc{} && end == id.data() + id.size()) used.insert(index);
+        }
     }
-    return checked ? static_cast<int>(used.size()) : -1;
+    if (checked) for (auto id : used) pb_archive_mark_used(archive, id);
+    return checked;
 }
 
-int renderPage(const Path &target, const std::string &html, const std::atomic_bool &cancelled,
-               const std::string &marker = {}, bool printMedia = false) {
+bool renderPage(const Path &target, const std::string &html, const std::atomic_bool &cancelled,
+               PBArchive *archive = nullptr, bool printMedia = false) {
+    std::string marker = archive ? pb_archive_usage_prefix(archive) : "";
     static std::mutex renderer;
     std::lock_guard lock(renderer);
     checkCancel(cancelled);
@@ -176,15 +188,15 @@ int renderPage(const Path &target, const std::string &html, const std::atomic_bo
             if (std::chrono::steady_clock::now() > deadline)
                 throw Fault("网页排版超时");
         }
-        int used = 0;
+        bool checked = true;
         if (!marker.empty()) {
-            used = usageResult(dir / L"requests.json", marker);
+            checked = recordUsage(dir / L"requests.json", marker, archive);
         } else {
             if (!printFileReady(output)) throw Fault("系统浏览器未生成完整 PDF");
             std::filesystem::copy_file(output, target);
         }
         clean();
-        return used;
+        return checked;
     } catch (...) {
         clean();
         throw;
@@ -302,18 +314,18 @@ Response fetch(std::wstring url, bool check, size_t limit, const std::atomic_boo
             if (!count)
                 break;
             if (bytes.size() + count > limit)
-                throw Fault("网页超过 2 MB");
+                throw Fault(origin.empty() ? "网页超过 2 MB" : "资源超过 6 MB 限制");
             bytes.append(buffer.data(), count);
         }
         return {url, type, code, std::move(bytes)};
     }
     throw Fault("重定向过多");
 }
-std::wstring page(const BookmarkURL &entry, size_t index, const std::string &format, const Path &folder,
+WebPageResult page(const BookmarkURL &entry, size_t index, const std::string &format, const Path &folder,
                   const std::atomic_bool &cancelled) {
     auto result = fetch(wide(entry.url), format == "check", maxPage, cancelled);
     if (format == "check" || result.code < 200 || result.code >= 300)
-        return wide(pb_http_status(result.code)) + L" · HTTP " + std::to_wstring(result.code);
+        return {wide(pb_http_status(result.code)) + L" · HTTP " + std::to_wstring(result.code), {}};
     auto mime = result.type.substr(0, result.type.find_first_of(L"; \t"));
     bool html = mime == L"text/html" || mime == L"application/xhtml+xml";
     bool nativePDF = mime == L"application/pdf" && format == "pdf";
@@ -328,7 +340,7 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
     auto name = std::to_wstring(index + 1) + L"-" + title + L"." + wide(format);
     auto target = folder / name, partial = folder / (L"." + uniqueName() + L".part");
     auto imageName = L"images-" + uniqueName();
-    unsigned missing = 0;
+    WebPageResult report;
     bool usageChecked = true;
     if (std::filesystem::exists(target))
         throw Fault("文件已存在");
@@ -345,8 +357,8 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
             if (!archive)
                 throw Fault("没有可保存的静态正文");
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-            size_t total = 0;
-            for (size_t i = 0; i < pb_archive_count(archive.get()) && total < 32 * 1024 * 1024 &&
+            size_t total = 0, i = 0;
+            for (; i < pb_archive_count(archive.get()) && total < 32 * 1024 * 1024 &&
                                std::chrono::steady_clock::now() < deadline;
                  i++) {
                 checkCancel(cancelled);
@@ -357,17 +369,22 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
                         total += asset.bytes.size();
                         pb_archive_supply(archive.get(), i, utf8(asset.url).c_str(), utf8(asset.type).c_str(),
                                           asset.bytes.data(), asset.bytes.size());
+                    } else {
+                        pb_archive_fail_http(archive.get(), i, asset.code);
                     }
-                } catch (const Fault &) {
+                } catch (const Fault &e) {
                     checkCancel(cancelled);
+                    pb_archive_fail(archive.get(), i, e.what());
                 }
             }
+            for (; i < pb_archive_count(archive.get()); ++i)
+                pb_archive_fail(archive.get(), i, total >= 32 * 1024 * 1024 ?
+                                "网页资源总量达到 32 MB 限制" : "网页资源下载时间已用完");
             std::unique_ptr<char, decltype(&pb_free_page)> rendered(
                 pb_archive_finish(archive.get(), utf8(folder.wstring()).c_str(), utf8(imageName).c_str()),
                 pb_free_page);
             if (!rendered)
                 throw Fault("网页或图片无法保存");
-            missing = pb_archive_missing(archive.get());
             if (pb_archive_needs_usage(archive.get())) {
                 usageChecked = false;
                 auto layout = format == "pdf" ? PB_WINDOWS_PRINT : PB_WINDOWS_SCREEN;
@@ -375,12 +392,14 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
                     pb_archive_usage_document(archive.get(), layout), pb_free_page);
                 if (probe) {
                     try {
-                        auto used = renderPage({}, probe.get(), cancelled, pb_archive_usage_prefix(archive.get()),
-                                               layout == PB_WINDOWS_PRINT);
-                        usageChecked = used >= 0;
-                        if (usageChecked) missing += used;
+                        usageChecked = renderPage({}, probe.get(), cancelled, archive.get(), layout == PB_WINDOWS_PRINT);
                     } catch (const std::exception &) { checkCancel(cancelled); }
                 }
+            }
+            for (size_t id = 0; id < pb_archive_reference_count(archive.get()); ++id) {
+                PBResourceIssue issue{};
+                if (pb_archive_issue(archive.get(), id, &issue))
+                    report.issues.push_back({wide(issue.name), wide(issue.url), wide(issue.reason)});
             }
             result.bytes = rendered.get();
         }
@@ -403,15 +422,17 @@ std::wstring page(const BookmarkURL &entry, size_t index, const std::string &for
         std::filesystem::remove_all(folder / imageName, ignored);
         throw;
     }
+    auto missing = report.issues.size();
     auto warning = missing ? L"（页面使用的资源有 " + std::to_wstring(missing) + L" 项未能保存）" : L"";
-    return L"已保存 · " + name + warning + (usageChecked ? L"" : L"（未能核对样式资源）");
+    report.status = L"已保存 · " + name + warning + (usageChecked ? L"" : L"（未能核对样式资源）");
+    return report;
 }
 } // namespace
 
-std::vector<std::wstring> processPages(const std::vector<BookmarkURL> &pages, const std::string &format,
+std::vector<WebPageResult> processPages(const std::vector<BookmarkURL> &pages, const std::string &format,
                                        const Path &folder, const std::atomic_bool &cancelled,
                                        const std::function<void()> &completed) {
-    std::vector<std::wstring> results(pages.size());
+    std::vector<WebPageResult> results(pages.size());
     std::atomic_size_t next{};
     std::vector<std::jthread> workers;
     for (size_t w = 0; w < std::min<size_t>(4, pages.size()); ++w)
@@ -420,9 +441,9 @@ std::vector<std::wstring> processPages(const std::vector<BookmarkURL> &pages, co
                 try {
                     results[i] = page(pages[i], i, format, folder, cancelled);
                 } catch (const Fault &error) {
-                    results[i] = wide(error.what());
+                    results[i].status = wide(error.what());
                 } catch (...) {
-                    results[i] = L"网页处理失败";
+                    results[i].status = L"网页处理失败";
                 }
                 completed();
             }

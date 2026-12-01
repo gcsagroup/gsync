@@ -46,7 +46,32 @@ extern "C" JNIEXPORT jbyteArray JNICALL PAGES(finish)(JNIEnv *e, jclass, jlong p
         pb_archive_finish(page(p), bytes(e, dir).c_str(), bytes(e, folder).c_str()), pb_free_page);
     return array(e, data.get());
 }
-extern "C" JNIEXPORT jint JNICALL PAGES(missing)(JNIEnv *, jclass, jlong p) { return pb_archive_missing(page(p)); }
+extern "C" JNIEXPORT void JNICALL PAGES(fail)(JNIEnv *e, jclass, jlong p, jint i, jbyteArray reason) {
+    pb_archive_fail(page(p), i, bytes(e, reason).c_str());
+}
+extern "C" JNIEXPORT void JNICALL PAGES(failHttp)(JNIEnv *, jclass, jlong p, jint i, jint code) {
+    pb_archive_fail_http(page(p), i, code);
+}
+extern "C" JNIEXPORT void JNICALL PAGES(markUsed)(JNIEnv *, jclass, jlong p, jint id) {
+    pb_archive_mark_used(page(p), id);
+}
+extern "C" JNIEXPORT jint JNICALL PAGES(referenceCount)(JNIEnv *, jclass, jlong p) {
+    return pb_archive_reference_count(page(p));
+}
+extern "C" JNIEXPORT jobjectArray JNICALL PAGES(issueFields)(JNIEnv *e, jclass, jlong p, jint id) {
+    PBResourceIssue issue{};
+    if (!pb_archive_issue(page(p), id, &issue)) return nullptr;
+    auto fields = e->NewObjectArray(3, e->FindClass("[B"), nullptr);
+    if (!fields) return nullptr;
+    int n = 0;
+    for (const char *text : {issue.name, issue.url, issue.reason}) {
+        auto value = array(e, text);
+        if (!value) return nullptr;
+        e->SetObjectArrayElement(fields, n++, value);
+        e->DeleteLocalRef(value);
+    }
+    return fields;
+}
 extern "C" JNIEXPORT jboolean JNICALL PAGES(needsUsage)(JNIEnv *, jclass, jlong p) {
     return pb_archive_needs_usage(page(p)) != 0;
 }

@@ -115,6 +115,22 @@ LRESULT send(HWND handle, UINT message, WPARAM left = 0, LPARAM right = 0) {
     return SendMessageW(handle, message, left, right);
 }
 
+struct PageIssues {
+    std::wstring title;
+    std::vector<WebResourceIssue> resources;
+};
+
+HTREEITEM issueNode(HWND tree, HTREEITEM parent, const std::wstring& text, bool bold = false) {
+    TVINSERTSTRUCTW node{};
+    node.hParent = parent;
+    node.hInsertAfter = TVI_LAST;
+    node.item.mask = TVIF_TEXT | TVIF_STATE;
+    node.item.pszText = const_cast<wchar_t*>(text.c_str());
+    node.item.stateMask = TVIS_BOLD;
+    node.item.state = bold ? TVIS_BOLD : 0;
+    return reinterpret_cast<HTREEITEM>(send(tree, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&node)));
+}
+
 struct Field {
     std::wstring label, value;
     bool secret{};
@@ -122,6 +138,7 @@ struct Field {
     int index{};
     bool multiple{}, report{};
     std::vector<int> chosen;
+    std::vector<PageIssues> issueGroups;
     Field(std::wstring label, std::wstring value = {}, bool secret = false)
         : label(std::move(label)), value(std::move(value)), secret(secret) {}
 };
@@ -161,8 +178,8 @@ struct Form {
                             field.chosen.resize(count);
                             send(form->inputs[i], LB_GETSELITEMS, count, reinterpret_cast<LPARAM>(field.chosen.data()));
                         }
-                    } else if (field.choices.empty() && !field.report) field.value = textOf(form->inputs[i]);
-                    else field.index = static_cast<int>(send(form->inputs[i], CB_GETCURSEL));
+                    } else if (field.choices.empty() && !field.report && field.issueGroups.empty()) field.value = textOf(form->inputs[i]);
+                    else if (!field.choices.empty()) field.index = static_cast<int>(send(form->inputs[i], CB_GETCURSEL));
                 }
                 if (field.secret) SetWindowTextW(form->inputs[i], L"");
             }
@@ -196,7 +213,7 @@ struct Form {
         RegisterClassW(&cls);
         auto px = [this](int size) { return fonts.px(size); };
         int height = 75 + static_cast<int>(fields.size()) * 66 + (recoveryChoice ? 29 : 0);
-        for (const auto& field : fields) if (field.multiple || field.report) height += 145;
+        for (const auto& field : fields) if (field.multiple || field.report || !field.issueGroups.empty()) height += 145;
         RECT bounds{0, 0, px(474), px(height)};
         constexpr DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP;
         AdjustWindowRectEx(&bounds, style, FALSE, WS_EX_DLGMODALFRAME);
@@ -219,6 +236,19 @@ struct Form {
                 for (const auto& choice : field.choices) send(input, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
                 auto all = child(window, L"BUTTON", L"全选 / 取消全选", children, 650, fonts.small);
                 place(all, px(313), px(y - 4), px(137), px(25));
+                place(input, px(24), px(y + 23), px(426), px(170));
+                y += 145;
+            } else if (!field.issueGroups.empty()) {
+                input = child(window, WC_TREEVIEWW, nullptr, children | TVS_HASBUTTONS | TVS_LINESATROOT |
+                    TVS_HASLINES | TVS_SINGLEEXPAND | TVS_SHOWSELALWAYS, 500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                for (const auto& group : field.issueGroups) {
+                    auto root = issueNode(input, TVI_ROOT, group.title + L"（" + std::to_wstring(group.resources.size()) + L" 项）");
+                    for (const auto& issue : group.resources) {
+                        issueNode(input, root, issue.name, true);
+                        issueNode(input, root, issue.url);
+                        issueNode(input, root, issue.reason);
+                    }
+                }
                 place(input, px(24), px(y + 23), px(426), px(170));
                 y += 145;
             } else if (field.report) {
@@ -809,9 +839,11 @@ public:
         busy = false;
         auto& space = spaces[pendingIndex];
         std::wstring webReport;
+        std::vector<PageIssues> issueGroups;
         webRunning = false;
         if (pendingGeneration == lockGeneration && (!locking || pendingIndex != dataIndex())) {
             webReport = std::move(result.report);
+            issueGroups = std::move(result.issueGroups);
             if (result.vault) space.vault = std::move(result.vault);
             if (result.remote) space.remote = std::move(result.remote);
             if (result.sessionKey) sessionKeys[pendingIndex] = std::move(result.sessionKey);
@@ -824,6 +856,10 @@ public:
         else if (!webReport.empty()) {
             std::vector<Field> fields{{L"逐项结果", std::move(webReport)}};
             fields[0].report = true;
+            if (!issueGroups.empty()) {
+                fields.emplace_back(L"缺失资源明细");
+                fields.back().issueGroups = std::move(issueGroups);
+            }
             form(L"网页工具", L"完成", fields);
         }
     }
@@ -867,6 +903,7 @@ private:
         std::wstring status;
         std::shared_ptr<SessionUnlockKey> sessionKey{};
         std::wstring report{};
+        std::vector<PageIssues> issueGroups{};
     };
     struct Secret {
         std::string value;
@@ -1069,9 +1106,12 @@ private:
             Result outcome{};
             outcome.status = operationCancelled ? L"网页任务已取消" : L"网页任务已完成";
             if (!folder.empty()) outcome.report = folder.wstring() + L"\r\n\r\n";
-            for (size_t i = 0; i < pages.size(); ++i)
+            for (size_t i = 0; i < pages.size(); ++i) {
                 outcome.report += wide(pages[i].title + " · " + pages[i].url) + L"\r\n" +
-                    (results[i].empty() ? L"已取消" : results[i]) + L"\r\n\r\n";
+                    (results[i].status.empty() ? L"已取消" : results[i].status) + L"\r\n\r\n";
+                if (!results[i].issues.empty())
+                    outcome.issueGroups.push_back({wide(pages[i].title + " · " + pages[i].url), std::move(results[i].issues)});
+            }
             return outcome;
         });
     }
@@ -1348,7 +1388,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         catch (...) { return 1; }
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES};
     InitCommonControlsEx(&controls);
     WNDCLASSW cls{};
     cls.lpfnWndProc = mainProc;

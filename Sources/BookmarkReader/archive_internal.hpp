@@ -24,6 +24,7 @@ struct Asset {
     Text url, finalURL, mime, bytes;
     Kind kind;
     bool available = false;
+    Text failure;
 };
 } // namespace archive
 struct PBArchive {
@@ -41,16 +42,20 @@ struct PBArchive {
     std::map<size_t, Text> cssCache;
     size_t bytes = 0;
     bool discovering = true, meaningful = false;
-    struct FailedReference { size_t id; bool direct = false; };
-    std::map<Text, FailedReference> failed;
+    struct FailedReference {
+        Text url, name, reason;
+        bool direct, used;
+    };
+    std::vector<FailedReference> failed;
+    std::map<Text, size_t> failureIDs;
     Text probePrefix, probeNonce, lastProbePrefix;
     PBUsageLayout probeLayout = PB_WEBKIT_SCREEN;
     std::set<size_t> missingSheets;
     Text usageHeader() const;
     Text usageMarker() const;
-    Text unavailable(const Text &url, Kind kind, bool directImage);
+    Text unavailable(const Text &url, Kind kind, bool directImage, const Text &label, const Text &reason);
     ~PBArchive();
-    Text resource(const Text &baseURL, const Text &raw, Kind kind, bool directImage = false);
+    Text resource(const Text &baseURL, const Text &raw, Kind kind, bool directImage = false, const Text &label = {});
     Text css(const Text &source, const Text &baseURL);
     Text html(const Node *node, unsigned depth = 0);
     Text markdown(const Node *node, unsigned depth = 0);
