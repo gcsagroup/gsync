@@ -2,6 +2,8 @@
 
 Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程库静态链接，发布物是一个 `PBsync.exe`。程序使用 Windows 自带的 WinHTTP、CNG、系统控件和 Universal CRT API，用户可以直接启动 EXE。收藏夹导出 PDF 时会调用已安装的 Microsoft Edge 或 Google Chrome，在单独的临时浏览器配置中排版离线网页。
 
+解锁收藏夹后，点「网页工具…」可批量检测网址或导出 HTML、PDF、Markdown。每批保存在所选目录的新文件夹中。如有资源缺失，在结果窗口的「缺失资源明细」中展开对应网页，即可看到名称、完整网址和失败原因。[网页工具使用说明](../../README.md#收藏夹网页工具)
+
 ## 构建和验收
 
 在仓库根目录运行，构建机需要 MinGW-w64 x64 工具链和 Python 3。

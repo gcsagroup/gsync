@@ -2,7 +2,7 @@
 
 个人收藏夹与保险库的跨平台开发项目，包含 macOS、iOS、Android 和 Windows 客户端，以及数据核心、浏览器扩展和本地验证服务。产品范围与原始验收标准见 [文档导航](docs/README.md)。
 
-**当前开发版本为 Ver 5.5。** 四个平台均可批量检查收藏网址并离线保存网页。展开导出结果中的缺失资源可查看名称、网址和失败原因。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。Android 和 Windows 的构建入口见 [Android 构建说明](apps/Portable/README.md)及 [Windows 构建说明](apps/Windows/README.md)。
+**当前开发版本为 Ver 5.5。** 四个平台均可批量检查收藏网址并离线保存网页。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。构建入口见 [Android 构建说明](apps/Portable/README.md)和 [Windows 构建说明](apps/Windows/README.md)。
 
 收藏夹支持目录浏览、移动与排序，密码库提供搜索及条目管理。Android 指纹和 iOS Face ID 已通过模拟器的拒绝、取消、后台锁定及重启后解锁检查。Mac 已使用不依赖开发者账号的 Secure Enclave 方案，通过收藏夹和密码库的真实指纹启用、锁定后解锁，以及 App 重启后仅用指纹解锁与内容回读，见 [Mac 指纹续验记录](reports/2026-11-19-mac-secure-enclave.md)。Windows 11 已核对远程会话中的主密码回退、锁定通知和取消编辑，Hello 成功解锁待交互桌面验收。各平台结果见 [四端生物识别验收记录](reports/2026-11-18-biometric-unlock.md)。此前的 iPhone 流程见 [模拟器验收记录](reports/2026-11-17-iphone-simulator.md)，浏览器实测见 [修复验收记录](reports/2026-11-10-sync-repair.md)。
 
@@ -14,7 +14,9 @@
 - **PDF** 按网页排版分页，保留可取得的配色和图片。Android 导出的网页正文可在 PDF 阅读器里搜索、长按选中和复制。Mac 和 iOS 使用 WebKit，Android 使用系统 WebView，Windows 使用本机的 Microsoft Edge 或 Google Chrome。
 - **Markdown** 保留正文标题、表格、带缩进的代码块、链接和图片。移动文档时应一起带上同一批次的 `images-…` 图片目录。
 
-每个网页主文档上限为 2 MiB，外部资源每项最多 6 MiB，累计最多 32 MiB。部分资源不可取得时，应用保存可读内容并提示缺失数量。登录后可见的页面、脚本动态生成的内容和交互控件可能无法完整归档。Apple 和 Android 遵循系统对明文 HTTP 的限制。
+如果正文已保存但缺了图片等资源，可以在该网页的导出结果中展开缺失明细，查看资源名称、完整网址和失败原因，例如 `HTTP 404 · 资源不存在`。同一网址在一份导出中只计一次。HTML 和 PDF 按实际排版统计缺失的样式资源，Markdown 统计正文引用的图片。无法核对样式时会单独提示「未能核对样式资源」。
+
+每个网页主文档上限为 2 MiB，外部资源每项最多 6 MiB，累计最多 32 MiB。登录后可见的页面、脚本动态生成的内容和交互控件可能无法完整归档。Apple 和 Android 遵循系统对明文 HTTP 的限制。
 
 Mac、iOS 和 Windows 在所选目录中为每批另建文件夹。Android 使用系统文件选择器，多个文件或带配图的 Markdown 打包成 ZIP。实测详情见[四端离线导出记录](reports/2026-12-01-offline-page-export.md)和[网址检测与批处理记录](reports/2026-12-01-bookmark-web-tools.md)。
 
