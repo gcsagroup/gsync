@@ -49,11 +49,13 @@
 		C009443D1FBB5E3F2A823DBF /* DesktopLibraries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D623DA97480C093283316FC /* DesktopLibraries.swift */; };
 		D68140642B737435E15401CD /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7CBFCFDB687380E4B2DAF /* MainView.swift */; };
 		D79EEAD7F0D12065D3CB6DA2 /* MacBiometricUnlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B335349CDE979ACF1F72BA0 /* MacBiometricUnlock.swift */; };
+		D7B0642CA7DC115FCB4EAE61 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = D3526EA1A52A5F16A2F26105 /* LICENSE */; };
 		D7D5529228D435F43D3E05C0 /* BookmarkFileExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE2A8FB996917ECA579AA49C /* BookmarkFileExchange.swift */; };
 		DDFDA0F92B6A036A92920723 /* SystemExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8CB46FFE2D1A4B43AF7F88 /* SystemExchange.swift */; };
 		E1704D93A101E12A902ED44E /* pbsync-connector in Resources */ = {isa = PBXBuildFile; fileRef = 87ACCCF69575332F7E722B72 /* pbsync-connector */; };
 		E4708D56DE91CF177D9ABDB8 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE7CBFCFDB687380E4B2DAF /* MainView.swift */; };
 		F4DD8BC10C2D439AB7411547 /* SpaceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803A8645EEAFA4ECA1B4838B /* SpaceSync.swift */; };
+		F5FD1A936B4312F78727A98C /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = D3526EA1A52A5F16A2F26105 /* LICENSE */; };
 		F6BFE30994C2C937CC998DB6 /* BrowserBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB831A738510AACF9E3794B /* BrowserBridge.swift */; };
 /* End PBXBuildFile section */
 
@@ -121,6 +123,7 @@
 		9D623DA97480C093283316FC /* DesktopLibraries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopLibraries.swift; sourceTree = "<group>"; };
 		CCC90FA6EA645EE1C013ACBD /* PBsyncCredentialsMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PBsyncCredentialsMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopConnectionsView.swift; sourceTree = "<group>"; };
+		D3526EA1A52A5F16A2F26105 /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		DE2A8FB996917ECA579AA49C /* BookmarkFileExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkFileExchange.swift; sourceTree = "<group>"; };
 		DF8CB46FFE2D1A4B43AF7F88 /* SystemExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemExchange.swift; sourceTree = "<group>"; };
 		EE63A338B52BDBCC1859CAB1 /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
@@ -164,6 +167,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		39CA20692B070A84DCFBD327 /* GCSA-PBsync */ = {
+			isa = PBXGroup;
+			children = (
+				D3526EA1A52A5F16A2F26105 /* LICENSE */,
+			);
+			name = "GCSA-PBsync";
+			path = ../..;
+			sourceTree = "<group>";
+		};
 		4B7B31A353F663C2CE475A7B /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -239,6 +251,7 @@
 			children = (
 				6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */,
 				8A3F6BBC2361A3183245FAE3 /* CredentialProvider */,
+				39CA20692B070A84DCFBD327 /* GCSA-PBsync */,
 				95DE803D77A817C8EFB63F42 /* licenses */,
 				BE1FC22CCB61D53C9BA42F24 /* mac-connector */,
 				C187FDC4C47B444F12289070 /* Packages */,
@@ -405,6 +418,7 @@
 			files = (
 				5A28078C1466329D74949723 /* ConnectorNotices in Resources */,
 				4BB66FE1385BC0A89D9D5E5E /* Gumbo-Apache-2.0.txt in Resources */,
+				F5FD1A936B4312F78727A98C /* LICENSE in Resources */,
 				4F99C5CF62134B46C87C1BF0 /* ZIPFoundation-MIT.txt in Resources */,
 				E1704D93A101E12A902ED44E /* pbsync-connector in Resources */,
 			);
@@ -415,6 +429,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9516144728DD608C1AA9B566 /* Gumbo-Apache-2.0.txt in Resources */,
+				D7B0642CA7DC115FCB4EAE61 /* LICENSE in Resources */,
 				2F7FB9A20A5DED1991216A95 /* ZIPFoundation-MIT.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

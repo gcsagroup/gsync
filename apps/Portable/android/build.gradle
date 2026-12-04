@@ -1,11 +1,18 @@
 plugins { id 'com.android.application' }
 
+def licenseAssets = layout.buildDirectory.dir('generated/pbsync-license')
+def copyLicense = tasks.register('copyProjectLicense', Sync) {
+    from('../../../LICENSE')
+    into(licenseAssets)
+}
+
 android {
     namespace 'org.gcsa.pbsync.android'
     compileSdk 35
     ndkVersion '28.2.13676358'
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     sourceSets.main.assets.srcDir('../../../distribution/licenses')
+    sourceSets.main.assets.srcDir(licenseAssets.get().asFile)
     defaultConfig {
         applicationId 'org.gcsa.pbsync'
         minSdk 28
@@ -18,6 +25,8 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+tasks.named('preBuild') { dependsOn(copyLicense) }
 
 dependencies {
     implementation project(':shared')

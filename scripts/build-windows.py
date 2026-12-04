@@ -56,6 +56,7 @@ def main() -> None:
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
 201 RCDATA {rc_path(SOURCE / 'JSON-LICENSE.txt')}
 202 RCDATA {rc_path(ROOT / 'distribution/licenses/Gumbo-Apache-2.0.txt')}
+203 RCDATA {rc_path(ROOT / 'LICENSE')}
 1 VERSIONINFO
  FILEVERSION {major},{minor},{number},0
  PRODUCTVERSION {major},{minor},{number},0

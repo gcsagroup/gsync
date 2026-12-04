@@ -20,6 +20,8 @@ targets:
     platform: macOS
     sources:
       - ../../Sources/PBsyncApp
+      - path: ../../LICENSE
+        buildPhase: resources
       - path: ../../distribution/licenses/ZIPFoundation-MIT.txt
         buildPhase: resources
       - path: ../../build/mac-connector/pbsync-connector
@@ -58,6 +60,8 @@ targets:
     platform: iOS
     sources:
       - ../../Sources/PBsyncApp
+      - path: ../../LICENSE
+        buildPhase: resources
       - path: ../../distribution/licenses/ZIPFoundation-MIT.txt
         buildPhase: resources
       - path: ../../distribution/licenses/Gumbo-Apache-2.0.txt

@@ -45,7 +45,7 @@ def verify_product(target, platform, version, number):
         raise ValueError('主 App／凭据扩展身份或数量不一致，构建不予通过。')
     return records
 
-def build(platform, team=None):
+def build(platform, team=None, configuration='Debug'):
     signed = platform in ('mac-signed', 'device')
     if signed and not (team and len(team) == 10 and team.isalnum()):
         raise SystemExit('开发签名需要 --team 指定团队。')
@@ -83,9 +83,9 @@ def build(platform, team=None):
     if signed:
         signing = ['-allowProvisioningUpdates',f'DEVELOPMENT_TEAM={team}','CODE_SIGN_IDENTITY=Apple Development']
         if platform == 'ios': destination = 'generic/platform=iOS'
-    run(['xcodebuild' ,'-project',str(ROOT/'apps/Apple/PBsync.xcodeproj'),'-scheme',scheme,'-configuration','Debug','-destination',destination,'-derivedDataPath',str(BUILD/'apple'),*signing,f'MARKETING_VERSION={version}',f'CURRENT_PROJECT_VERSION={number}','build'],BUILD/f'{platform}-{number}.log')
+    run(['xcodebuild' ,'-project',str(ROOT/'apps/Apple/PBsync.xcodeproj'),'-scheme',scheme,'-configuration',configuration,'-destination',destination,'-derivedDataPath',str(BUILD/'apple'),*signing,f'MARKETING_VERSION={version}',f'CURRENT_PROJECT_VERSION={number}','build'],BUILD/f'{platform}-{number}.log')
     if platform=='mac':
-        source=BUILD/'apple/Build/Products/Debug/GCSA-PBsync.app';target=BUILD/'GCSA-PBsync.app'
+        source=BUILD/'apple/Build/Products'/configuration/'GCSA-PBsync.app';target=BUILD/'GCSA-PBsync.app'
         # 只更新本项目固定 App 目录；运行中版本由调用方先退出。
         if target.exists():shutil.rmtree(target)
         shutil.copytree(source,target)
@@ -101,7 +101,8 @@ def build(platform, team=None):
             run(['codesign','--force','--sign','-',str(target)],BUILD/f'sign-app-{number}.log')
         run(['codesign','--verify','--deep','--strict',str(target)],BUILD/f'verify-signature-{number}.log')
     else:
-        target=BUILD/'apple/Build/Products'/('Debug-iphoneos' if signed else 'Debug-iphonesimulator')/'PBsync.app'
+        sdk='iphoneos' if signed else 'iphonesimulator'
+        target=BUILD/'apple/Build/Products'/f'{configuration}-{sdk}'/'PBsync.app'
     records=verify_product(target, platform, version, number)
     if signed:
         for product in records:
@@ -118,4 +119,9 @@ def build(platform, team=None):
     if platform=='mac' and not signed:print('本机临时签名验证通过；系统提供器及正式分发仍待受信任签名验收。')
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('target',choices=['mac','ios','cli','core-tests','test-bundles','mac-signed','device']);parser.add_argument('--team');args=parser.parse_args();build(args.target,args.team)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('target',choices=['mac','ios','cli','core-tests','test-bundles','mac-signed','device'])
+    parser.add_argument('--team')
+    parser.add_argument('--configuration',choices=['Debug','Release'],default='Debug',help='Apple App 的 Xcode 构建配置')
+    args=parser.parse_args()
+    build(args.target,args.team,args.configuration)
