@@ -95,6 +95,8 @@ KDBX 仅生成候选、独立重新加载并核对未知字段与附件，始终
 
 ## 本地云与 WebDAV
 
+Windows 上双击 `build/windows/PBsync-WebDAV.exe`，在窗体中选择数据目录、填写账号和密码，点击「启动服务」即可取得客户端连接地址。[Windows WebDAV 窗体与构建说明](apps/Windows/README.md#windows-webdav-服务窗体)
+
 `services/local/server.py` 只监听 `127.0.0.1`，不打开公网端口。凭据从项目之外或 `build` 中的专用测试秘密文件读取，数据根目录只保存密文对象。文件夹本身不提供跨设备传输；需要用户选择可在设备间传输的目录提供器。
 
 ## 许可证与发布

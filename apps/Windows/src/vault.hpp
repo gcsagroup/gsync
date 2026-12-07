@@ -1,6 +1,8 @@
 #pragma once
+// Windows 保险库接口；解密后的状态由库实例持有，界面与同步线程通过成员函数访问。
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -65,7 +67,10 @@ public:
     void remove(std::string_view id);
     void recover(std::string_view id);
     void move(std::string_view id, int offset);
+    // 网络收发不占用本机状态锁。下载按落盘时的最新修订合并，允许同步期间继续编辑。
     SyncResult sync(Storage& storage);
+    // 即使后续上传失败，调用方也能获知本轮已持久化的下载和已经确认的上传数。
+    void sync(Storage& storage, SyncResult& committed);
     Bytes deviceUnlockKey() const;
     Bytes browserPairingKey(bool authorize) const;
     Json browserSnapshot() const;
@@ -77,11 +82,13 @@ private:
     void persist(Json next);
     std::string append(Json& target, const Json& item, const Json* parent, bool deleted);
     Json state(const Bytes& data) const;
-    Json operation(const Bytes& data, std::string_view name) const;
-    SyncResult exchange(Storage& storage, bool upload);
+    Json operation(const Bytes& data, std::string_view name, bool bookmarks) const;
+    void exchange(Storage& storage, bool upload, SyncResult& committed);
     void writable() const;
 
     Path file_;
+    // 同一实例的状态和文件摘要一起提交；不同进程仍由 persist 中的文件锁和摘要检查协调。
+    mutable std::mutex stateMutex_;
     Json header_, state_;
     std::string context_, device_;
     Bytes key_;

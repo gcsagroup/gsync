@@ -1,3 +1,4 @@
+// Windows 保险库负责验证修订、持久化本机状态，并在同步时合并两个设备的编辑。
 #include "vault.hpp"
 #include <windows.h>
 #include <bcrypt.h>
@@ -478,7 +479,8 @@ std::shared_ptr<Vault> Vault::restore(const Path& file, const Bytes& data, std::
 }
 std::shared_ptr<Vault> Vault::connect(const Path& file, Storage& storage, std::string_view secret, bool bookmarks) {
     auto vault = std::shared_ptr<Vault>(new Vault(file, storage.read("space.pbsync"), false, secret, false, bookmarks));
-    vault->exchange(storage, false);
+    SyncResult committed{};
+    vault->exchange(storage, false, committed);
     return vault;
 }
 
@@ -494,14 +496,14 @@ Json Vault::state(const Bytes& data) const {
     return state;
 }
 
-Json Vault::operation(const Bytes& data, std::string_view name) const {
+Json Vault::operation(const Bytes& data, std::string_view name, bool bookmarks) const {
     auto object = parse(data);
     auto revisionID = id(str(object, "id"));
     require(revisionID + ".pbop" == name && id(str(object, "spaceID")) == id(str(header_, "spaceID")) &&
         object.at("keyEpoch") == header_.at("keyEpoch"));
     auto revision = unseal(key_, binary(object, "sealed"), context_ + "operation:" + revisionID);
     require(id(str(revision, "id")) == revisionID);
-    validate(revision, state_["kind"] == "bookmarks");
+    validate(revision, bookmarks);
     return revision;
 }
 
@@ -516,10 +518,12 @@ void Vault::persist(Json next) {
     state_ = std::move(next);
 }
 
-std::string Vault::name() const { return str(state_, "name"); }
+std::string Vault::name() const {
+    std::lock_guard guard(stateMutex_);
+    return str(state_, "name");
+}
 
-std::vector<Entry> Vault::entries(bool trash) const {
-    const auto current = latest(state_);
+static std::vector<Entry> sortedEntries(const Current& current, bool trash) {
     std::vector<Entry> output;
     for (const auto& [_, value] : current) {
         if (value->at("deleted") == trash) output.push_back(entry(*value, current, false));
@@ -530,7 +534,13 @@ std::vector<Entry> Vault::entries(bool trash) const {
     return output;
 }
 
+std::vector<Entry> Vault::entries(bool trash) const {
+    std::lock_guard guard(stateMutex_);
+    return sortedEntries(latest(state_), trash);
+}
+
 std::vector<BookmarkURL> Vault::bookmarkURLs() const {
+    std::lock_guard guard(stateMutex_);
     std::vector<BookmarkURL> result;
     for (const auto& [_, revision] : latest(state_)) {
         const auto& item = revision->at("item");
@@ -545,6 +555,7 @@ std::vector<BookmarkURL> Vault::bookmarkURLs() const {
 }
 
 Entry Vault::detail(std::string_view identity) const {
+    std::lock_guard guard(stateMutex_);
     const auto current = latest(state_);
     return entry(*currentRevision(current, identity), current, true);
 }
@@ -568,6 +579,7 @@ std::string Vault::append(Json& target, const Json& item, const Json* parent, bo
 }
 
 std::string Vault::save(const Entry& draft) {
+    std::lock_guard guard(stateMutex_);
     writable();
     require(draft.title.find_first_not_of(" \r\n\t") != std::string::npos, "请输入条目标题。");
     auto next = state_;
@@ -606,6 +618,7 @@ std::string Vault::save(const Entry& draft) {
 }
 
 void Vault::remove(std::string_view itemID) {
+    std::lock_guard guard(stateMutex_);
     writable();
     auto next = state_;
     auto current = latest(state_);
@@ -629,6 +642,7 @@ void Vault::remove(std::string_view itemID) {
 }
 
 void Vault::recover(std::string_view itemID) {
+    std::lock_guard guard(stateMutex_);
     writable();
     auto next = state_;
     auto current = latest(state_);
@@ -639,13 +653,14 @@ void Vault::recover(std::string_view itemID) {
 }
 
 void Vault::move(std::string_view itemID, int offset) {
+    std::lock_guard guard(stateMutex_);
     writable();
     require(state_["kind"] == "bookmarks" && (offset == -1 || offset == 1));
     auto next = state_;
     const auto current = latest(state_);
-    const auto target = detail(itemID);
+    const auto target = entry(*currentRevision(current, itemID), current, false);
     require(!target.deleted);
-    auto siblings = entries();
+    auto siblings = sortedEntries(current, false);
     std::erase_if(siblings, [&](const Entry& row) { return row.parent != target.parent; });
     auto source = std::find_if(siblings.begin(), siblings.end(), [&](const Entry& row) { return row.id == itemID; });
     if ((offset < 0 && source == siblings.begin()) || (offset > 0 && source + 1 == siblings.end())) return;
@@ -697,6 +712,7 @@ void checkBrowserSize(const Json& snapshot) {
 }
 
 Bytes Vault::browserPairingKey(bool authorize) const {
+    std::lock_guard stateGuard(stateMutex_);
     require(state_["kind"] == "bookmarks", "浏览器仅能配对收藏夹空间。");
     auto deriveLabel = [&](std::string_view label) {
         Algorithm hmac(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
@@ -723,6 +739,7 @@ Bytes Vault::browserPairingKey(bool authorize) const {
 }
 
 Json Vault::browserSnapshot() const {
+    std::lock_guard guard(stateMutex_);
     require(state_["kind"] == "bookmarks", "浏览器仅能读取收藏夹空间。");
     auto snapshot = browserProjection(state_);
     checkBrowserSize(snapshot);
@@ -730,6 +747,7 @@ Json Vault::browserSnapshot() const {
 }
 
 std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& removed) {
+    std::lock_guard guard(stateMutex_);
     writable();
     require(state_["kind"] == "bookmarks", "浏览器仅能写入收藏夹空间。");
     require(updates.is_array() && removed.is_array() && updates.size() <= 50000 && removed.size() <= 50000,
@@ -814,17 +832,28 @@ std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& remov
     return {std::move(snapshot), changed};
 }
 
-SyncResult Vault::sync(Storage& storage) { return exchange(storage, true); }
+SyncResult Vault::sync(Storage& storage) {
+    SyncResult committed{};
+    sync(storage, committed);
+    return committed;
+}
 
-SyncResult Vault::exchange(Storage& storage, bool upload) {
-    writable();
+void Vault::sync(Storage& storage, SyncResult& committed) { exchange(storage, true, committed); }
+
+void Vault::exchange(Storage& storage, bool upload, SyncResult& committed) {
+    committed = {};
     auto remote = state(storage.read("space.pbsync"));
-    require(remote["retired"] == false && remote["kind"] == state_["kind"] && remote["generation"] == state_["generation"],
-        "同步空间已冻结或版本已变化。");
+    const bool bookmarks = remote["kind"] == "bookmarks";
+    {
+        std::lock_guard guard(stateMutex_);
+        writable();
+        require(remote["retired"] == false && remote["kind"] == state_["kind"] && remote["generation"] == state_["generation"],
+            "同步空间已冻结或版本已变化。");
+    }
     auto names = storage.list();
     auto incoming = records(remote);
     for (const auto& name : names) {
-        if (name.ends_with(".pbop")) add(incoming, operation(storage.read(name), name));
+        if (name.ends_with(".pbop")) add(incoming, operation(storage.read(name), name, bookmarks));
     }
     for (const auto& [_, revision] : incoming) {
         for (const auto& ref : revision["item"]["attachments"]) {
@@ -832,18 +861,24 @@ SyncResult Vault::exchange(Storage& storage, bool upload) {
         }
     }
 
-    auto merged = records(state_);
-    auto count = merged.size();
-    for (const auto& [_, revision] : incoming) add(merged, revision);
-    chain(merged, state_["kind"] == "bookmarks");
-    SyncResult result{merged.size() - count, 0};
-    if (result.downloaded || !localDigest_) {
-        auto next = state_;
-        next["revisions"] = Json::array();
-        for (const auto& [_, revision] : merged) next["revisions"].push_back(revision);
-        persist(std::move(next));
+    Records merged;
+    {
+        // 网络等待期间用户可能已经编辑。持锁读取最新修订并原子落盘，上传使用独立快照。
+        std::lock_guard guard(stateMutex_);
+        merged = records(state_);
+        auto count = merged.size();
+        for (const auto& [_, revision] : incoming) add(merged, revision);
+        chain(merged, bookmarks);
+        const auto downloaded = merged.size() - count;
+        if (downloaded || !localDigest_) {
+            auto next = state_;
+            next["revisions"] = Json::array();
+            for (const auto& [_, revision] : merged) next["revisions"].push_back(revision);
+            persist(std::move(next));
+            committed.downloaded = downloaded;
+        }
     }
-    if (!upload) return result;
+    if (!upload) return;
     std::vector<const Json*> pending;
     for (const auto& [key, revision] : merged) if (!incoming.contains(key)) pending.push_back(&revision);
     std::sort(pending.begin(), pending.end(), [](const Json* a, const Json* b) { return priority(*a) < priority(*b); });
@@ -861,9 +896,8 @@ SyncResult Vault::exchange(Storage& storage, bool upload) {
         auto name = revisionID + ".pbop";
         Json object{{"id", revision->at("id")}, {"spaceID", header_.at("spaceID")}, {"keyEpoch", header_.at("keyEpoch")},
             {"sealed", base64(crypt(true, key_, serialized(*revision), context_ + "operation:" + revisionID))}};
-        if (!storage.create(name, serialized(object))) require(equivalent(*revision, operation(storage.read(name), name)));
-        ++result.uploaded;
+        if (!storage.create(name, serialized(object))) require(equivalent(*revision, operation(storage.read(name), name, bookmarks)));
+        ++committed.uploaded;
     }
-    return result;
 }
 }

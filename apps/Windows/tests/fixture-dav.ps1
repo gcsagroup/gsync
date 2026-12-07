@@ -1,57 +1,44 @@
-# 只在回环接口服务一个独立的合成收藏夹和密码库。
+﻿# 兼容原有自动化命令。实际服务由 C++ EXE 运行；只把专用测试凭据写入子进程的匿名输入管道。
+[CmdletBinding(DefaultParameterSetName='Loopback')]
 param(
     [Parameter(Mandatory=$true)][string]$Seed,
-    [int]$Port = 49176
+    [ValidateRange(1,65535)][int]$Port = 49176,
+    [Parameter(Mandatory=$true,ParameterSetName='LanHttps')][string]$HttpsCredentialFile,
+    [Parameter(Mandatory=$true,ParameterSetName='VmHttp')][string]$VmHttpCredentialFile
 )
 $ErrorActionPreference = 'Stop'
-$listener = [Net.HttpListener]::new()
-$listener.Prefixes.Add("http://127.0.0.1:$Port/")
-$authorized = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('qa:SYNTHETIC-webdav-secret'))
-$listener.Start()
-try {
-    while ($true) {
-        $context = $listener.GetContext()
-        $request = $context.Request
-        $response = $context.Response
-        try {
-            if ($request.Headers['Authorization'] -cne $authorized) { $response.StatusCode = 401; continue }
-            $path = $request.Url.AbsolutePath
-            if ($path -cnotmatch '^/dav/(bookmarks|vault)/(space\.pbsync|[a-f0-9-]{36}\.(pbop|pbatt))?$') {
-                $response.StatusCode = 404; continue
-            }
-            $dir = Join-Path $Seed $Matches[1]
-            $name = $Matches[2]
-            $body = $null
-            switch -CaseSensitive ($request.HttpMethod) {
-                'GET' {
-                    if (!$name -or !(Test-Path -LiteralPath (Join-Path $dir $name) -PathType Leaf)) { $response.StatusCode = 404 }
-                    else { $body = [IO.File]::ReadAllBytes((Join-Path $dir $name)); $response.StatusCode = 200 }
-                }
-                'PUT' {
-                    if (!$name -or $request.Headers['If-None-Match'] -cne '*') { $response.StatusCode = 428; break }
-                    if ($request.ContentLength64 -lt 0 -or $request.ContentLength64 -gt 2MB) { $response.StatusCode = 413; break }
-                    $target = Join-Path $dir $name
-                    if (Test-Path -LiteralPath $target) { $response.StatusCode = 412; break }
-                    $file = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                    try { $request.InputStream.CopyTo($file) } finally { $file.Dispose() }
-                    $response.StatusCode = 201
-                }
-                'PROPFIND' {
-                    if ($name -or $request.Headers['Depth'] -ne '1') { $response.StatusCode = 400; break }
-                    $contents = Get-ChildItem -LiteralPath $dir -File | Sort-Object Name | ForEach-Object {
-                        if ($_.Name -cmatch '^(space\.pbsync|[a-f0-9-]{36}\.(pbop|pbatt))$') {
-                            '<d:response><d:href>' + $path + $_.Name + '</d:href></d:response>'
-                        }
-                    }
-                    $body = [Text.Encoding]::UTF8.GetBytes('<d:multistatus xmlns:d="DAV:">' + ($contents -join '') + '</d:multistatus>')
-                    $response.ContentType = 'application/xml; charset=utf-8'
-                    $response.StatusCode = 207
-                }
-                default { $response.StatusCode = 405 }
-            }
-            if ($body) { $response.ContentLength64 = $body.Length; $response.OutputStream.Write($body, 0, $body.Length) }
-            else { $response.ContentLength64 = 0 }
-        } catch { $response.StatusCode = 500 }
-        finally { $response.Close() }
+$mode = 0
+$user = 'qa'
+$password = 'SYNTHETIC-webdav-secret'
+if ($PSCmdlet.ParameterSetName -ne 'Loopback') {
+    $mode = 1
+    $file = $HttpsCredentialFile
+    if ($PSCmdlet.ParameterSetName -eq 'VmHttp') {
+        if ($Port -ne 49178) { throw 'VM HTTP test mode requires port 49178.' }
+        $mode = 2
+        $file = $VmHttpCredentialFile
     }
-} finally { $listener.Close() }
+    $credential = Import-Clixml -LiteralPath $file
+    if ($credential -isnot [pscredential]) { throw 'Invalid WebDAV test credential file.' }
+    $user = $credential.UserName
+    $password = $credential.GetNetworkCredential().Password
+}
+$exe = Join-Path $PSScriptRoot 'PBsync-WebDAV.exe'
+if (!(Test-Path -LiteralPath $exe)) { $exe = Join-Path $PSScriptRoot '../../../build/windows/PBsync-WebDAV.exe' }
+$info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $exe).Path, '--fixture')
+$info.UseShellExecute = $false
+$info.CreateNoWindow = $true
+$info.RedirectStandardInput = $true
+$process = [Diagnostics.Process]::Start($info)
+try {
+    $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Seed)
+    $config = @{mode=$mode; port=$Port; root=$root; user=$user; password=$password} | ConvertTo-Json -Compress
+    $process.StandardInput.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($config)))
+    $process.StandardInput.Flush()
+    # 短时等待允许 Ctrl+C 进入 finally；父进程意外退出也会自动关闭管道。
+    while (!$process.WaitForExit(250)) {}
+    if ($process.ExitCode -ne 0) { throw 'Native WebDAV service failed. Check the directory, port, and HTTP.sys permissions.' }
+} finally {
+    $process.StandardInput.Close()
+    $process.Dispose()
+}

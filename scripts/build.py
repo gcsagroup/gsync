@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """固定构建路径与递增版本；不安装真机、不上传商店、不改系统签名设置。"""
-import argparse, datetime, fcntl, json, os, plistlib, shutil, subprocess
+import argparse, datetime, json, os, plistlib, shutil, subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'build'
 
 def bump(reason):
+    """在工作区独占锁内登记构建号；关闭文件时由宿主系统释放锁。"""
     BUILD.mkdir(exist_ok=True)
-    with (BUILD/'.version.lock').open('w') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+    with (BUILD/'.version.lock').open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock,fcntl.LOCK_EX)
         number=int((ROOT/'BUILD_NUMBER').read_text().strip())+1
         (ROOT/'BUILD_NUMBER').write_text(str(number)+'\n')
         version=(ROOT/'VERSION').read_text().strip()

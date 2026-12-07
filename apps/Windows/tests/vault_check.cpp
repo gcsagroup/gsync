@@ -1,3 +1,4 @@
+// 用合成数据验收 Windows 保险库与 WebDAV；地址策略检查只创建连接对象。
 #include "vault.hpp"
 #include "windows_hello.hpp"
 #include <windows.h>
@@ -20,6 +21,28 @@ std::string readSecret(const Path& path) {
     std::string value(raw.begin(), raw.end());
     value.erase(value.find_last_not_of(" \r\n\t") + 1);
     return value;
+}
+
+// 走统一客户端的真实构造入口，覆盖私网边界和容易被不同 URL 解析器混淆的地址写法。
+void verifyDavPolicy() {
+    auto permits = [](std::wstring_view url) {
+        try { (void)webdav(url, L"qa", L""); return true; }
+        catch (const Fault& error) {
+            if (std::string_view(error.what()) != "此 WebDAV 地址需要 HTTPS。") throw;
+            return false;
+        }
+    };
+    check(permits(L"http://127.0.0.1:49176/dav/") && permits(L"http://localhost/dav/") &&
+        permits(L"https://example.invalid/dav/"), "regular DAV");
+    for (auto host : {L"10.0.0.1", L"172.16.0.1", L"172.31.255.254", L"192.168.211.1"}) {
+        const auto base = L"http://" + std::wstring(host);
+        check(permits(base + L":49178/dav/"), "private DAV test endpoint");
+        check(!permits(base + L":49177/dav/") && !permits(base + L"/dav/"), "private HTTP port");
+    }
+    for (auto host : {L"11.0.0.1", L"172.15.255.255", L"172.32.0.1", L"192.169.0.1", L"192.0.2.10",
+                      L"example.invalid", L"192.168.211.1.example.invalid", L"10.1", L"010.0.0.1", L"10.0.0.256"}) {
+        check(!permits(L"http://" + std::wstring(host) + L":49178/dav/"), "HTTP address boundary");
+    }
 }
 
 void verifyVault(const Path& fixture, const Path& profile, std::wstring_view endpoint) {
@@ -119,6 +142,8 @@ void verifyBookmarks(const Path& fixture, const Path& profile, std::wstring_view
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        verifyDavPolicy();
+        if (argc == 2 && std::wstring_view(argv[1]) == L"--dav-policy") return 0;
         check(argc == 4, "usage: VaultCheck <fixture-root> <profile-root> <webdav-base>");
         verifyVault(argv[1], argv[2], argv[3]);
         verifyBookmarks(argv[1], argv[2], argv[3]);

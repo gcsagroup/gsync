@@ -1,3 +1,6 @@
+// Windows WebDAV 传输：校验目标地址后才向该端点发送凭据和同步数据。
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "vault.hpp"
 #include <windows.h>
 #include <winhttp.h>
@@ -28,6 +31,21 @@ struct Address {
     bool secure{};
 };
 
+// 回环之外，只有用户直接填写的 RFC 1918 IPv4 和局域网测试端口可用明文。
+// 比对标准点分十进制写法，避免 WinHTTP 与地址解析器对缩写或前导零的解释不同。
+bool allowsPlainHttp(const Address& address) {
+    if (address.host == L"127.0.0.1" || _wcsicmp(address.host.c_str(), L"localhost") == 0 ||
+        address.host == L"[::1]" || address.host == L"::1") return true;
+    if (address.port != 49178) return false;
+    IN_ADDR ip{};
+    wchar_t canonical[INET_ADDRSTRLEN]{};
+    if (InetPtonW(AF_INET, address.host.c_str(), &ip) != 1 ||
+        !InetNtopW(AF_INET, &ip, canonical, INET_ADDRSTRLEN) || address.host != canonical) return false;
+    const auto& octets = ip.S_un.S_un_b;
+    return octets.s_b1 == 10 || (octets.s_b1 == 172 && octets.s_b2 >= 16 && octets.s_b2 <= 31) ||
+        (octets.s_b1 == 192 && octets.s_b2 == 168);
+}
+
 Address parseURL(const std::wstring& url) {
     URL_COMPONENTS c{};
     c.dwStructSize = sizeof(c);
@@ -36,13 +54,12 @@ Address parseURL(const std::wstring& url) {
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &c) ||
         (c.nScheme != INTERNET_SCHEME_HTTPS && c.nScheme != INTERNET_SCHEME_HTTP) ||
         !c.dwHostNameLength || c.dwUserNameLength || c.dwPasswordLength || c.dwExtraInfoLength) {
-        throw Fault("请输入完整的 HTTPS WebDAV 目录。");
+        throw Fault("请输入完整的 WebDAV 目录地址。");
     }
     Address address{std::wstring(c.lpszHostName, c.dwHostNameLength),
         c.dwUrlPathLength ? std::wstring(c.lpszUrlPath, c.dwUrlPathLength) : L"/",
         c.nPort, c.nScheme == INTERNET_SCHEME_HTTPS};
-    if (!address.secure && address.host != L"127.0.0.1" && _wcsicmp(address.host.c_str(), L"localhost") != 0 &&
-        address.host != L"[::1]" && address.host != L"::1") throw Fault("WebDAV 需要 HTTPS。");
+    if (!address.secure && !allowsPlainHttp(address)) throw Fault("此 WebDAV 地址需要 HTTPS。");
     return address;
 }
 
