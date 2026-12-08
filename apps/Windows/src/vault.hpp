@@ -77,7 +77,8 @@ public:
     // 空通道保留旧版扩展的密钥；新浏览器分别派生授权凭据，只能在已解锁收藏夹上调用。
     Bytes browserPairingKey(bool authorize, std::string_view channel = {}) const;
     Json browserSnapshot() const;
-    std::pair<Json, bool> browserApply(const Json& updates, const Json& removed);
+    // 基线表示浏览器上次看见的字段；只合并本端修改，避免旧父目录覆盖另一端的移动。
+    std::pair<Json, bool> browserApply(const Json& updates, const Json& removed, const Json& baselines = Json::object());
 
 private:
     Vault(Path file, const Bytes& data, bool local, std::string_view secret, bool recovery, bool bookmarks,

@@ -28,9 +28,11 @@ export class BrowserConnection {
   // 先持久化本配置的领取标识。响应中断后仅同一配置可以重试，同一安装目录的其他配置无法接手。
   async pair(explicit = false, requireInvitation = false) {
     const saved = await this.api.storage.local.get(['pairingToken', 'installationId', 'installRetryUntil']);
-    if (saved.pairingToken && !explicit) return;
+    // Firefox 重启后重新临时安装会保留扩展数据，本次真实安装仍需领取新邀请；成功回执后后台立即结束重试窗口。
+    const installing = saved.installRetryUntil > Date.now();
+    if (saved.pairingToken && !explicit && !installing) return;
     // 只有刚安装或用户点开弹窗的配置可以领取。其他配置的定时器不能抢领新邀请。
-    if (!saved.pairingToken && !explicit && !(saved.installRetryUntil > Date.now()))
+    if (!saved.pairingToken && !explicit && !installing)
       throw new Error('请在 PBsync 点击连接，再在当前浏览器的扩展中点击立即同步。');
     let invitation;
     try { ({invitation} = await this.readInvitation()); }

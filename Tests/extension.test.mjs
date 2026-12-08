@@ -164,6 +164,58 @@ test('其他浏览器的空内置根不会生成第二个同名空目录', async
   assert.ok(nodes.has('8'),'原有同名目录必须保留');
 });
 
+test('旧版同步到其他收藏夹的目录移回工具栏，沿用目录身份和已有子树', async () => {
+  const {api,nodes,saved} = mock();
+  nodes.set('7',{id:'7',parentId:'2',index:0,title:'中文目录 1'});
+  nodes.set('8',{id:'8',parentId:'7',index:0,title:'二级目录'});
+  nodes.set('9',{id:'9',parentId:'2',index:1,title:'实际放在其他收藏夹的目录'});
+  const remote = new Map();
+  const native = async ({items=[]}) => {
+    for (const item of items) remote.set(item.id,structuredClone(item));
+    return {items:structuredClone([...remote.values()]),deleted:[]};
+  };
+  const sync = new BookmarkSync(api,native);
+  await sync.sync({firstConfirmed:true});
+  const folder = saved.bookmarkMapping['7'];
+  remote.get(folder).parentID = saved.bookmarkMapping['1'];
+  await sync.sync();
+  await sync.sync();
+  assert.equal(nodes.get('7').parentId,'1');
+  assert.equal(nodes.get('8').parentId,'7');
+  assert.equal(nodes.get('9').parentId,'2');
+  assert.equal(saved.bookmarkMapping['7'],folder);
+  assert.equal([...nodes.values()].filter(row => row.title === '中文目录 1').length,1);
+});
+
+test('Firefox 以原生身份对应菜单、工具栏、其他和移动书签，首次接入能匹配旧库的顶层目录', async () => {
+  const {api,nodes,saved} = mock();
+  nodes.clear();
+  nodes.set('0',{id:'0',title:''});
+  const roles = ['menu________','toolbar_____','unfiled_____','mobile______'];
+  roles.forEach((id,index) => nodes.set(id,{id,title:id,parentId:'0',index}));
+  nodes.set('7',{id:'7',title:'中文目录 1',parentId:roles[1],index:0});
+  const legacyID = crypto.randomUUID(), menuID = crypto.randomUUID(), freshID = crypto.randomUUID();
+  const menu = '62b3a4bb-4826-4856-8fb2-cff155b7d804';
+  const other = '62b3a4bb-4826-4856-8fb2-cff155b7d802';
+  const mobile = '62b3a4bb-4826-4856-8fb2-cff155b7d803';
+  const item = (id,title,parentID,order) => ({id,title,parentID,order,kind:'folder',urls:[]});
+  const remote = new Map([item(legacyID,'中文目录 1',null,0),item(freshID,'中文目录 2',null,1),
+    item(menuID,'菜单中的目录',menu,0),item(crypto.randomUUID(),'其他目录',other,0),
+    item(crypto.randomUUID(),'手机目录',mobile,0)].map(row => [row.id,row]));
+  const native = async ({items=[]}) => {
+    for (const row of items) remote.set(row.id,structuredClone(row));
+    return {items:structuredClone([...remote.values()]),deleted:[]};
+  };
+  const sync = new BookmarkSync(api,native);
+  await sync.sync({firstConfirmed:true});
+  await sync.sync();
+  assert.equal(saved.bookmarkMapping['7'],legacyID);
+  assert.deepEqual((await api.bookmarks.getChildren(roles[1])).map(row=>row.title),['中文目录 1','中文目录 2']);
+  assert.deepEqual((await api.bookmarks.getChildren(roles[0])).map(row=>row.title),['菜单中的目录']);
+  assert.deepEqual((await api.bookmarks.getChildren(roles[2])).map(row=>row.title),['其他目录']);
+  assert.deepEqual((await api.bookmarks.getChildren(roles[3])).map(row=>row.title),['手机目录']);
+});
+
 test('首次重连不会把普通同名目录匹配为旧版错误挂载的内置根', async () => {
   const {api,nodes,saved}=mock(),remote=new Map();
   const mobile='62b3a4bb-4826-4856-8fb2-cff155b7d803';

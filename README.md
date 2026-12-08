@@ -63,7 +63,7 @@ python3 scripts/validate.py
 
 ## Windows 浏览器书签接入
 
-解锁收藏夹后，在「同步与连接」中选择浏览器。「连接 Edge」会逐步引导首次安装并确认同步完成，已启用扩展的 Edge 配置可直接连接。Chrome 和 Firefox 也随客户端提供书签扩展。[三个浏览器的首次安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
+解锁收藏夹后，在「同步与连接」中选择 Edge、Chrome 或 Firefox。向导会逐步引导安装随附扩展，并在浏览器完成书签同步后显示结果。已启用扩展的配置可直接重连。Firefox 重启后需重新临时加载扩展。[三个浏览器的安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
 
 ## Mac 书签接入
 

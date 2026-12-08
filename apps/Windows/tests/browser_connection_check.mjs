@@ -84,7 +84,7 @@ assert.equal(attempts, 2);
 
 // 一键重连要消费新的有效邀请；已配对或其他页面发来的消息都不能冒充本轮安装成功。
 await assert.rejects(resumed.pair(true, true), /不应读取邀请/);
-if (channel === 'edge') {
+if (channel !== 'firefox') {
   const connect = (sender, reply) => runtime.onMessage.callback({action:'connect'}, sender, reply);
   assert.equal(connect({id:runtime.id, url:'https://example.invalid/'}, () => {}), false);
   const before = attempts;
@@ -94,5 +94,12 @@ if (channel === 'edge') {
   });
   assert.deepEqual(response, {ok:true});
   assert.equal(attempts, before + 1);
+  assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
+} else {
+  // 重启后重新临时加载，仍可复用原书签映射，但须重新领取此次安装的邀请。
+  await runtime.onInstalled.callback({reason:'install'});
+  for (let i = 0; i < 100 && saved.installRetryUntil; ++i) await pause(50);
+  assert.equal(saved.installRetryUntil, undefined);
+  assert.equal(attempts, 3);
   assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
 }

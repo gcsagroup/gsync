@@ -75,6 +75,19 @@ inline void check(const Path& root) {
         rejected([&] { setup.invitation(i); });
         expect(!std::filesystem::exists(package / L"invitation.json") && setup.status(i) == L"已连接" &&
                setup.progress(i) == BrowserProgress::synced, "本轮配置的回执确认成功并清理邀请");
+        if (firefox) {
+            // 客户端重开时仍能识别显式选择重连的旧配置；旁观配置或仅开启安装向导都不能完成本轮连接。
+            BrowserSetup reopened(root);
+            reopened.prepare(i, registry.key);
+            reopened.connected(i, "profile-a");
+            expect(reopened.progress(i) == BrowserProgress::waiting, "未选择直接连接");
+            reopened.resumeFirefox();
+            reopened.connected(i, "profile-b");
+            expect(reopened.progress(i) == BrowserProgress::waiting, "其他 Firefox 配置不能确认重连");
+            reopened.connected(i, "profile-a");
+            expect(reopened.progress(i) == BrowserProgress::synced && !std::filesystem::exists(package / L"invitation.json"),
+                   "上次 Firefox 配置凭认证同步回执完成重连");
+        }
     }
     rejected([&] { vault->browserPairingKey(false); });
     rejected([&] { vault->browserPairingKey(true, "../edge"); });

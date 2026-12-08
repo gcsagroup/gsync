@@ -1,3 +1,5 @@
 .gradle/
 local.properties
+# 本工程的本机 Gradle 设置可指定已安装的编译平台。
+/gradle.properties
 .cxx/

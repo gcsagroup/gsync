@@ -285,27 +285,79 @@ def verify_navigation(hwnd):
         assert filled[action] > outlines[action] * 1.15, ('选中图标没有明显填充',action,filled[action],outlines[action])
 
 
-def verify_list_icons(hwnd, list_id, icon_x):
+def verify_navigation_focus(hwnd):
+    """鼠标选中只留底色。Tab 可以先聚焦密码库，再用空格激活；两种状态都没有矩形虚线。"""
+    books, vault = (control(hwnd, i) for i in (100, 101))
+    dpi = user.GetDpiForWindow(hwnd)
+    px = lambda n: (n * dpi + 48) // 96
+    face = 210 | (231 << 8) | (218 << 16)
+    green = (110 << 8) | (92 << 16)
+
+    def click(button):
+        point = screen_point(px(60), px(22))
+        for event, pressed in [(0x0201, 1), (0x0202, 0)]:
+            assert user.PostMessageW(button, event, pressed, point)
+
+    def key(button, code):
+        for event in (0x0100, 0x0101):
+            assert user.PostMessageW(button, event, code, 1)
+
+    def appearance(button, mark):
+        dc = user.GetDC(button)
+        try:
+            # 顶边采样跨越连续物理像素，虚线的任一相位都会被检出。
+            return (get_pixel(dc, px(5), px(22)) == mark and
+                    all(get_pixel(dc, x, px(3)) == face for x in range(px(28), px(46))))
+        finally:
+            user.ReleaseDC(button, dc)
+
+    click(books)
+    wait('鼠标选中无边框', lambda: appearance(books, face))
+    key(books, 9)
+    wait('Tab 移到密码库按钮', lambda: send(vault, 0x00f2, 0, 0) & 8)
+    key(vault, 32)
+    wait('空格激活后仅有键盘短标', lambda: appearance(vault, green))
+    click(vault)
+    wait('再次点选撤下键盘短标', lambda: appearance(vault, face))
+
+
+def verify_list_icons(hwnd, list_id, icon_x, second_indent=0):
     """鼠标选第一行，再用方向键选第二行；新行填实、旧行恢复线框。"""
     listing = control(hwnd, list_id)
     dpi = user.GetDpiForWindow(listing)
-    x = (icon_x * dpi + 48) // 96
     radius = (11 * dpi + 48) // 96
     height = send(listing, 0x01A1, 0, 0)  # LB_GETITEMHEIGHT
     assert height > 0 and send(listing, 0x018E, 0, 0) == 0
 
     def ink(row):
+        # 工具栏下的第一个子目录按层级缩进，取图标自身的像素区域。
+        x = ((icon_x + (second_indent if row == 1 else 0)) * dpi + 48) // 96
         y = row * height + height // 2
         return icon_ink(listing, x-radius, y-radius, x+radius, y+radius)[0]
 
-    point = screen_point(x, height // 2)
+    def focus_mark(row, keyboard):
+        # 在标题右边、选中底色的平直上沿检查旧的虚线位置，同时核对左侧短标。
+        px = lambda n: (n * dpi + 48) // 96
+        selected = 218 | (235 << 8) | (225 << 16)
+        accent = (110 << 8) | (92 << 16)
+        dc = user.GetDC(listing)
+        try:
+            return (get_pixel(dc, px(5), row * height + height // 2) == (accent if keyboard else selected)
+                    and all(get_pixel(dc, x, row * height + px(4)) == selected
+                            for x in range(px(29), px(47))))
+        finally:
+            user.ReleaseDC(listing, dc)
+
+    point = screen_point((icon_x * dpi + 48) // 96, height // 2)
     assert user.PostMessageW(listing, 0x0201, 1, point)
     assert user.PostMessageW(listing, 0x0202, 0, point)
     wait('鼠标选中首行', lambda: send(listing, 0x0188, 0, 0) == 0)
+    wait('列表鼠标选中无焦点线', lambda: focus_mark(0, False))
     first_filled, second_outline = ink(0), ink(1)
     assert user.PostMessageW(listing, 0x0100, 0x28, 1)  # VK_DOWN
     assert user.PostMessageW(listing, 0x0101, 0x28, 1)
     wait('方向键选中下一行', lambda: send(listing, 0x0188, 0, 0) == 1)
+    wait('列表方向键焦点短标', lambda: focus_mark(1, True))
     first_outline, second_filled = ink(0), ink(1)
     for outline, filled in [(first_outline, first_filled), (second_outline, second_filled)]:
         assert 0 < outline < filled / 1.15, ('列表图标未切换实心与线框', list_id, outline, filled)
@@ -560,6 +612,7 @@ def check(exe, root, service, kind):
             verify_main_frame(hwnd)
             verify_tab_transition(hwnd)
             verify_navigation(hwnd)
+            verify_navigation_focus(hwnd)
             verify_sync_view(hwnd)
             command(hwnd,100)
             wait('返回收藏夹入口', lambda:user.IsWindowVisible(control(hwnd,106)))
@@ -584,11 +637,11 @@ def check(exe, root, service, kind):
         wait('从同步页返回列表', lambda:count() == 24)
         verify_list_icons(hwnd, 105, 27)
         if kind == 'bookmarks':
-            verify_list_icons(hwnd, 104, 22)
+            verify_list_icons(hwnd, 104, 22, second_indent=13)
             folders = control(hwnd, 104)
-            assert user.PostMessageW(folders, 0x0100, 0x26, 1)  # VK_UP 返回全部收藏
+            assert user.PostMessageW(folders, 0x0100, 0x26, 1)  # VK_UP 返回默认的收藏夹栏
             assert user.PostMessageW(folders, 0x0101, 0x26, 1)
-            wait('返回全部收藏', lambda: count() == 24)
+            wait('返回收藏夹栏', lambda: count() == 24)
         caption_bottom = rect(control(hwnd, 0xf060))[3]
         dpi = user.GetDpiForWindow(hwnd)
         assert all(rect(control(hwnd, action))[1] >= caption_bottom + (16*dpi+48)//96 for action in (103, 106, 107)), '搜索与编辑操作离窗口控制区过近'

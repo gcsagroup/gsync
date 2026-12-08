@@ -1,5 +1,7 @@
 import {canonical,delta,validateRemote} from './policy.mjs';
+// 三个浏览器共用系统目录身份，按角色跨语言匹配，浏览器本地标题由浏览器管理。
 const ROOTS={toolbar:'62b3a4bb-4826-4856-8fb2-cff155b7d801',other:'62b3a4bb-4826-4856-8fb2-cff155b7d802',mobile:'62b3a4bb-4826-4856-8fb2-cff155b7d803',menu:'62b3a4bb-4826-4856-8fb2-cff155b7d804'};
+const rootIDs = new Set(Object.values(ROOTS));
 function rootKind(node,index) {
   if (node.folderType==='bookmarks-bar') return 'toolbar';
   if (['other','mobile'].includes(node.folderType)) return node.folderType;
@@ -41,6 +43,9 @@ export class BookmarkSync {
   }
   async confirmedDelta(nodes, baseline) {
     const change = delta(nodes, baseline);
+    // 缺少 Firefox 菜单等原生根时，本地仅承载其子项，不能把普通目录的位置写回系统根。
+    change.items = change.items.filter(item => !rootIDs.has(item.id) || !item.parentID);
+    change.deleted = change.deleted.filter(id => !rootIDs.has(id));
     if (change.deleted.length) {
       const records = await this.api.storage.local.get(change.deleted.map(id => 'bookmarkRemoval:'+id));
       const confirmed = change.deleted.filter(id => records['bookmarkRemoval:'+id] === true);
@@ -69,8 +74,8 @@ export class BookmarkSync {
     const candidates = new Map();
     for (const item of [...remote.items].sort((a,b) => b.order-a.order || b.id.localeCompare(a.id))) {
       // 内置根即使被旧版写回到普通父目录下，也不能认领用户的同名目录。
-      if (reserved.has(item.id) || Object.values(ROOTS).includes(item.id) || !item.parentID) continue;
-      const key = signature(item,item.parentID);
+      if (reserved.has(item.id) || rootIDs.has(item.id)) continue;
+      const key = signature(item,item.parentID ?? ROOTS.toolbar);
       if (!candidates.has(key)) candidates.set(key,[]);
       candidates.get(key).push(item.id);
     }
@@ -124,8 +129,10 @@ export class BookmarkSync {
           // Firefox 的空“移动书签”等内置根不是用户新增目录。
           // 当前浏览器没有这个根且尚未接收过内容时，不额外生成同名空目录。
           // 已有映射或真实子项仍正常同步，保留用户原有的普通同名目录。
-          if(Object.values(ROOTS).includes(item.id) && !local[item.id] && !parentIDs.has(item.id)) continue;
-          const parentID=item.parentID?(local[item.parentID]):Object.values(roots)[1]??Object.values(roots)[0];
+          const systemRoot = rootIDs.has(item.id);
+          if(systemRoot && !local[item.id] && !parentIDs.has(item.id)) continue;
+          // 旧库的普通顶层收藏归工具栏。只有本机缺少的系统根才借用“其他收藏夹”承载内容。
+          const parentID = item.parentID ? local[item.parentID] : roots[systemRoot ? ROOTS.other : ROOTS.toolbar];
           if(!parentID){next.push(item);continue;}
           const parentUUID = mapping[parentID] ?? null;
           expected[item.id] = canonical({...item,parentID:parentUUID});

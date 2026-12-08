@@ -35,6 +35,8 @@ public:
     Bytes invitation(size_t index);
     // 消息认证通过后绑定本轮领取者，允许同一扩展配置在响应丢失时重试。
     void claim(size_t index, const std::string& installation);
+    // Firefox 的扩展页地址按配置随机分配。用户明确选择重连后，仅接受上次成功配对的配置的认证同步回执。
+    void resumeFirefox();
     // 扩展在合并与本地保存均成功后回执。其他配置的定时同步不能消费本轮邀请。
     void connected(size_t index, std::string_view installation);
     // 清除超时材料；返回值通知 UI 是否需要重绘。时间基于单调计数器。
@@ -51,6 +53,8 @@ private:
         bool hasSynced{};
         BrowserProgress progress = BrowserProgress::idle;
         std::wstring extensionOrigin;
+        std::string previousProfile;
+        bool resuming{};
         std::wstring status = L"等待连接";
     };
     std::array<Slot, 3> slots_;

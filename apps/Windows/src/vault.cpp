@@ -1,5 +1,6 @@
 // Windows 保险库负责验证修订、持久化本机状态，并在同步时合并两个设备的编辑。
 #include "vault.hpp"
+#include "bookmark_roots.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
@@ -294,6 +295,56 @@ Current latest(const Json& state) {
     return result;
 }
 
+// 各设备从同一旧版本独立升级时生成同一修订。只前进该条目的逻辑时钟，
+// 避免今天打开一份旧备份时，用今天的时间戳覆盖其他设备上更新的手动移动。
+Json treeRevision(const Json& item, const Json* prior, const std::string& spaceID) {
+    const std::string previous = prior ? id(str(*prior, "id")) : "";
+    auto hash = digest(bytes("PBsync|bookmark-roots-v1|" + spaceID + "|" + id(str(item, "id")) + "|" + previous));
+    hash[6] = (hash[6] & 0x0f) | 0x80;
+    hash[8] = (hash[8] & 0x3f) | 0x80;
+    auto key = hex(hash);
+    auto revisionID = key.substr(0,8) + "-" + key.substr(8,4) + "-" + key.substr(12,4) + "-" +
+        key.substr(16,4) + "-" + key.substr(20,12);
+    auto when = prior ? timestamp(*prior) : std::pair<int64_t, uint64_t>{0, 0};
+    if (prior) {
+        if (when.second < UINT64_MAX - 2) ++when.second;
+        else { require(when.first < INT64_MAX); ++when.first; when.second = 0; }
+    }
+    return {{"id", revisionID}, {"deviceID", "00000000-0000-0000-0000-000000000000"},
+        {"time", {{"milliseconds", when.first}, {"counter", when.second}}},
+        {"parents", prior ? Json::array({prior->at("id")}) : Json::array()}, {"item", item}, {"deleted", false}};
+}
+
+// 仅迁移没有父目录的存量条目。保留显式归类、子树、墓碑和历史，使旧端仍能增量合并。
+bool normalizeBookmarkTree(Json& state, const std::string& spaceID) {
+    if (state.at("kind") != "bookmarks") return false;
+    const auto current = latest(state);
+    std::vector<Json> changes;
+    for (const auto& root : bookmarkRoots) {
+        const auto found = current.find(root.id);
+        const Json* prior = found == current.end() ? nullptr : found->second;
+        if (!root.required && (!prior || prior->at("deleted") == true)) continue;
+        auto item = prior ? prior->at("item") : Json{{"id", root.id}, {"kind","folder"}, {"notes",""},
+            {"fields", Json::object()}, {"urls", Json::array()}, {"tags", Json::array()},
+            {"attachments", Json::array()}, {"sourceData", Json::object()}};
+        require(item.at("kind") == "folder", "内置收藏夹身份与条目类型冲突。");
+        item.erase("parentID");
+        item["fields"]["browserRoot"] = root.role;
+        item["title"] = root.title;
+        item["order"] = root.order;
+        if (!prior || prior->at("deleted") == true || prior->at("item") != item)
+            changes.push_back(treeRevision(item, prior, spaceID));
+    }
+    for (const auto& [identity, prior] : current) {
+        if (prior->at("deleted") == true || bookmarkRoot(identity) || !parentID(prior->at("item")).empty()) continue;
+        auto item = prior->at("item");
+        item["parentID"] = bookmarkToolbar;
+        changes.push_back(treeRevision(item, prior, spaceID));
+    }
+    for (auto& change : changes) state["revisions"].push_back(std::move(change));
+    return !changes.empty();
+}
+
 std::string visibleParent(const Json& item, const Current& current) {
     const auto parent = parentID(item);
     std::set<std::string> seen{id(str(item, "id"))};
@@ -306,11 +357,20 @@ std::string visibleParent(const Json& item, const Current& current) {
     return parent;
 }
 
+// 单独恢复的收藏可能仍引用回收站中的父目录。界面与扩展应显示在同一个可访问的位置。
+std::string displayParent(const Json& item, const Current& current, const std::string& identity) {
+    auto parent = visibleParent(item, current);
+    if (parent.empty() && (item.at("kind") == "bookmark" || item.at("kind") == "folder") && !bookmarkRoot(identity))
+        return bookmarkToolbar;
+    return parent;
+}
+
 Entry entry(const Json& revision, const Current& current, bool secret) {
     const auto& item = revision.at("item");
     const auto& urls = item.at("urls");
     const auto& fields = item.at("fields");
-    return {id(str(item, "id")), str(item, "kind"), str(item, "title"), visibleParent(item, current),
+    const auto identity = id(str(item, "id"));
+    return {identity, str(item, "kind"), str(item, "title"), displayParent(item, current, identity),
         urls.empty() ? "" : urls.front().get<std::string>(), fields.value("username", ""),
         secret ? str(item, "notes") : "", secret ? fields.value("password", "") : "",
         signedNumber(item.at("order")), revision.at("deleted").get<bool>()};
@@ -462,7 +522,11 @@ Vault::Vault(Path file, const Bytes& data, bool local, std::string_view secret, 
         state_ = state(data);
         require(state_["kind"] == (bookmarks ? "bookmarks" : "vault"), "请选择与此备份匹配的数据空间。");
         device_ = device(file_.parent_path());
-        if (local) localDigest_ = digest(data);
+        if (local) {
+            localDigest_ = digest(data);
+            if (normalizeBookmarkTree(state_, id(str(header_, "spaceID"))) && state_.at("retired") == false)
+                persist(state_);
+        }
     } catch (...) { wipe(key_); throw; }
 }
 
@@ -477,6 +541,7 @@ std::shared_ptr<Vault> Vault::openWithDeviceKey(const Path& file, const Bytes& k
 Bytes Vault::deviceUnlockKey() const { return key_; }
 std::shared_ptr<Vault> Vault::restore(const Path& file, const Bytes& data, std::string_view secret, bool recovery, bool bookmarks) {
     auto vault = std::shared_ptr<Vault>(new Vault(file, data, false, secret, recovery, bookmarks));
+    normalizeBookmarkTree(vault->state_, id(str(vault->header_, "spaceID")));
     vault->persist(vault->state_);
     return vault;
 }
@@ -609,11 +674,9 @@ std::string Vault::save(const Entry& draft) {
         item["fields"]["password"] = draft.password;
     }
     if (state_["kind"] == "bookmarks") {
-        if (draft.parent.empty()) item.erase("parentID");
-        else {
-            item["parentID"] = id(draft.parent);
-            require(!visibleParent(item, current).empty(), "目标目录无效。");
-        }
+        require(!bookmarkRoot(id(str(item, "id"))), "内置收藏夹不能编辑。");
+        item["parentID"] = draft.parent.empty() ? bookmarkToolbar : id(draft.parent);
+        require(!visibleParent(item, current).empty(), "目标目录无效。");
     }
     append(next, item, previous, false);
     persist(std::move(next));
@@ -627,6 +690,7 @@ void Vault::remove(std::string_view itemID) {
     auto current = latest(state_);
     auto target = currentRevision(current, itemID);
     require(target->at("deleted") == false);
+    require(state_["kind"] != "bookmarks" || !bookmarkRoot(id(itemID)), "内置收藏夹不能删除。");
     std::set<std::string> deleting{std::string(itemID)};
     if (target->at("item").at("kind") == "folder") {
         size_t count;
@@ -651,7 +715,11 @@ void Vault::recover(std::string_view itemID) {
     auto current = latest(state_);
     auto target = currentRevision(current, itemID);
     require(target->at("deleted") == true);
-    append(next, target->at("item"), target, false);
+    Json restored = target->at("item");
+    // 旧版本的顶层墓碑不参与批量迁移，到实际恢复时才写入工具栏父身份。
+    if (state_.at("kind") == "bookmarks" && !bookmarkRoot(id(itemID)) && parentID(restored).empty())
+        restored["parentID"] = bookmarkToolbar;
+    append(next, restored, target, false);
     persist(std::move(next));
 }
 
@@ -659,6 +727,7 @@ void Vault::move(std::string_view itemID, int offset) {
     std::lock_guard guard(stateMutex_);
     writable();
     require(state_["kind"] == "bookmarks" && (offset == -1 || offset == 1));
+    require(!bookmarkRoot(id(itemID)), "内置收藏夹不能移动。");
     auto next = state_;
     const auto current = latest(state_);
     const auto target = entry(*currentRevision(current, itemID), current, false);
@@ -682,25 +751,18 @@ void Vault::move(std::string_view itemID, int offset) {
 }
 
 namespace {
-bool browserRoot(std::string_view identity) {
-    return identity == "62b3a4bb-4826-4856-8fb2-cff155b7d801" ||
-        identity == "62b3a4bb-4826-4856-8fb2-cff155b7d802" ||
-        identity == "62b3a4bb-4826-4856-8fb2-cff155b7d803" ||
-        identity == "62b3a4bb-4826-4856-8fb2-cff155b7d804";
-}
-
 Json browserProjection(const Json& state) {
     auto current = latest(state);
     Json items = Json::array(), removed = Json::array();
     for (const auto& [identity, revision] : current) {
         if (revision->at("deleted") == true) {
-            if (!browserRoot(identity)) removed.push_back(identity);
+            if (!bookmarkRoot(identity)) removed.push_back(identity);
             continue;
         }
         const auto& item = revision->at("item");
         auto order = signedNumber(item.at("order"));
         require(order >= -(1LL << 53) + 1 && order <= (1LL << 53) - 1, "收藏夹排序超过浏览器支持的范围。");
-        const auto parent = visibleParent(item, current);
+        const auto parent = displayParent(item, current, identity);
         // 扩展只需要书签结构和网址，不传备注、附件或来源附加数据。
         items.push_back(Json{{"id", identity}, {"kind", item.at("kind")}, {"title", item.at("title")},
             {"parentID", parent.empty() ? Json() : Json(parent)}, {"order", order}, {"urls", item.at("urls")}});
@@ -751,11 +813,12 @@ Json Vault::browserSnapshot() const {
     return snapshot;
 }
 
-std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& removed) {
+std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& removed, const Json& baselines) {
     std::lock_guard guard(stateMutex_);
     writable();
     require(state_["kind"] == "bookmarks", "浏览器仅能写入收藏夹空间。");
-    require(updates.is_array() && removed.is_array() && updates.size() <= 50000 && removed.size() <= 50000,
+    require(updates.is_array() && removed.is_array() && baselines.is_object() &&
+        updates.size() <= 50000 && removed.size() <= 50000,
         "收藏夹更新格式无效。");
     auto next = state_;
     const auto current = latest(state_);
@@ -777,22 +840,28 @@ std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& remov
             {"id", identity}, {"kind", kind}, {"fields", Json::object()}, {"notes", ""},
             {"tags", Json::array()}, {"attachments", Json::array()}, {"sourceData", Json::object()}};
         require(item.at("kind") == kind, "条目类型已变化。");
-        const auto parent = parentID(update);
+        auto parent = parentID(update);
         const auto order = signedNumber(update.at("order"));
-        require(!browserRoot(identity) || (kind == "folder" && parent.empty()), "浏览器内置目录不能移动。");
-        if (browserRoot(identity)) {
-            const auto marker = str(update.at("fields"), "browserRoot");
-            const std::string end = identity.substr(identity.size() - 1);
-            const std::map<std::string, std::string> roles{{"1","toolbar"},{"2","other"},{"3","mobile"},{"4","menu"}};
-            require(roles.at(end) == marker, "浏览器内置目录身份无效。");
-            item["fields"]["browserRoot"] = marker;
+        const auto* root = bookmarkRoot(identity);
+        const auto baseline = baselines.find(identity);
+        const bool compare = previous && baseline != baselines.end();
+        if (root) {
+            require(kind == "folder", "浏览器内置目录身份无效。");
+            // 缺少此原生根的旧扩展可能上传其普通目录映射；保留库中的系统身份。
+            if (!parent.empty() && previous) continue;
+            require(parent.empty() && str(update.at("fields"), "browserRoot") == root->role, "浏览器内置目录身份无效。");
+            item["fields"]["browserRoot"] = root->role;
+            item["title"] = root->title;
+            item["order"] = root->order;
+        } else {
+            if (!compare || baseline->at("title") != update.at("title")) item["title"] = update.at("title");
+            if (!compare || baseline->at("order") != order) item["order"] = order;
+            if (compare && parent == parentID(*baseline)) parent = parentID(item);
+            if (parent.empty()) parent = bookmarkToolbar;
         }
-        item["title"] = update.at("title");
-        item["order"] = order;
-        if (urls.empty()) item["urls"] = urls;
-        else {
-            if (!item.contains("urls")) item["urls"] = Json::array();
-            item["urls"][0] = urls[0];
+        if (!compare || baseline->at("urls") != urls) {
+            if (urls.empty()) item["urls"] = urls;
+            else item["urls"][0] = urls[0];
         }
         if (parent != parentID(item)) {
             if (parent.empty()) item.erase("parentID");
@@ -823,7 +892,7 @@ std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& remov
         }
     }
     for (const auto& identity : deleting) {
-        if (browserRoot(identity) || retain.contains(identity)) continue;
+        if (bookmarkRoot(identity) || retain.contains(identity)) continue;
         auto entry = current.find(identity);
         if (entry != current.end() && entry->second->at("deleted") == false) {
             append(next, entry->second->at("item"), entry->second, true);
@@ -879,6 +948,7 @@ void Vault::exchange(Storage& storage, bool upload, SyncResult& committed) {
             auto next = state_;
             next["revisions"] = Json::array();
             for (const auto& [_, revision] : merged) next["revisions"].push_back(revision);
+            if (normalizeBookmarkTree(next, id(str(header_, "spaceID")))) merged = records(next);
             persist(std::move(next));
             committed.downloaded = downloaded;
         }

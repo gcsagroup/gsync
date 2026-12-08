@@ -1,5 +1,6 @@
+// 统一 Android 工程的构建插件版本，支持本机可选的 SDK Platform 37.2。
 plugins {
-    id 'com.android.application' version '9.3.0' apply false
+    id 'com.android.application' version '9.5.3' apply false
 }
 
 def outputRoot = file('../../build/portable')

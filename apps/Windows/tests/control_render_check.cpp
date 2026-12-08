@@ -1,5 +1,6 @@
 // 在内存位图上走实际控件绘制路径，验证不同 DPI 的边缘覆盖率、文本色彩与列表行坐标。
 #include "form_controls.hpp"
+#include "library_view.hpp"
 #include "sidebar_navigation.hpp"
 #include <cstdio>
 #include <set>
@@ -249,6 +250,29 @@ void checkNavigation(int dpi) {
     selection.finish();
     require(!selection.moving() && selection.pixelTop(dpi) == top(Page::passwords), "timer failure fallback");
 }
+
+// 检查窄窗和常用窗宽，长标题在操作按钮前收束，选中条目后底部操作栏拥有独立空间。
+void checkLibraryLayout(int dpi) {
+    Fonts fonts;
+    fonts.set(dpi);
+    auto px = [&](int n) { return fonts.px(n); };
+    for (int width : {980, 1160, 1440}) {
+        LibraryView view;
+        RECT frame{0, 0, px(width), px(590)};
+        view.arrange(frame, px(208), px(400), fonts, false, false);
+        require(view.search.right < view.add.left && view.add.right < view.lock.left, "toolbar spacing");
+        require(view.search.left < view.edit.left && view.edit.right < view.search.right &&
+                view.search.top <= view.edit.top && view.edit.bottom <= view.search.bottom, "native search field");
+        require(view.heading.right > view.heading.left && view.heading.right < view.tools.left &&
+                view.tools.right < view.trash.left, "folder title and tools");
+        require(view.directory.right < view.panel.left && view.directory.bottom < view.newFolder.top,
+                "directory column");
+        const auto fullHeight = view.items.bottom;
+        view.arrange(frame, px(208), px(400), fonts, true, true);
+        require(view.heading.right < view.trash.left && view.items.top < view.items.bottom &&
+                fullHeight - view.items.bottom >= px(40), "trash and selected row actions");
+    }
+}
 }
 
 int wmain() {
@@ -260,6 +284,7 @@ int wmain() {
             checkControls(surface.dc(), dpi);
             checkFormText(surface.dc(), dpi);
             checkNavigation(dpi);
+            checkLibraryLayout(dpi);
             std::printf("%d DPI passed\n", dpi);
         }
     } catch (const std::exception& error) {

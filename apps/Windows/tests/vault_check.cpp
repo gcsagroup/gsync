@@ -1,10 +1,12 @@
 // 用合成数据验收 Windows 保险库与 WebDAV；地址策略检查只创建连接对象。
 #include "vault.hpp"
+#include "bookmark_roots.hpp"
 #include "windows_hello.hpp"
 #include "browser_setup_check.hpp"
 #include <windows.h>
 #include <algorithm>
 #include <iostream>
+#include <map>
 
 using namespace pb;
 
@@ -116,12 +118,22 @@ void verifyBookmarks(const Path& fixture, const Path& profile, std::wstring_view
     auto file = profile / L"bookmarks.pbsync";
     auto bookmarks = Vault::connect(file, *remote, password, true);
     auto other = Vault::connect(profile / L"other-bookmarks.pbsync", *remote, password, true);
+    // 两个独立客户端从旧库接入，产生完全相同的迁移修订，重连后没有重复上传。
+    bookmarks->sync(*remote);
+    auto converged = other->sync(*remote);
+    check(converged.uploaded == 0 && converged.downloaded == 0, "independent bookmark migrations converge");
+    auto toolbar = bookmarks->detail(bookmarkToolbar);
+    check(toolbar.parent.empty() && toolbar.title == "收藏夹栏", "native toolbar root");
+    browser_tests::rejected([&] { bookmarks->remove(toolbar.id); });
+    browser_tests::rejected([&] { bookmarks->move(toolbar.id, 1); });
+    browser_tests::rejected([&] { toolbar.title = "改名"; bookmarks->save(toolbar); });
     if (contains(bookmarks->entries(), "Apple Native Test Bookmark"))
         std::cout << "Apple-origin bookmark read on Windows\n";
     Entry folder;
     folder.kind = "folder";
     folder.title = "Native Test Folder";
     auto folderID = bookmarks->save(folder);
+    check(bookmarks->detail(folderID).parent == bookmarkToolbar, "new folders default to toolbar");
     Entry first, second;
     first.kind = second.kind = "bookmark";
     first.title = "Windows Native First";
@@ -143,10 +155,36 @@ void verifyBookmarks(const Path& fixture, const Path& profile, std::wstring_view
         other->detail(secondID).parent == folderID && !other->detail(secondID).deleted, "recover folder and item");
     check(other->sync(*remote).uploaded == 0, "empty sync after convergence");
 }
+
+// 只接受已知结构的合成示例。恢复到新文件并回读，口令走标准输入，保留条目和空间身份。
+void regenerateDemo(const Path& source, const Path& destination) {
+    std::string password;
+    std::getline(std::cin, password);
+    auto vault = Vault::restore(destination, readFile(source), password, false, true);
+    vault = Vault::open(destination, password, false, true);
+    SecureZeroMemory(password.data(), password.size());
+    check(vault->name() == "收藏夹示例", "unexpected demo vault");
+    auto rows = vault->entries();
+    std::vector<std::string> top, toolbar;
+    std::map<std::string, std::string> parents;
+    for (const auto& row : rows) {
+        if (row.parent.empty()) top.push_back(row.title);
+        if (row.parent == bookmarkToolbar) toolbar.push_back(row.title);
+        if (row.kind == "folder") parents[row.title] = row.parent;
+    }
+    check(top == std::vector<std::string>{"收藏夹栏","其他收藏夹"} && vault->bookmarkURLs().size() == 30, "demo roots / URL count");
+    check(toolbar == std::vector<std::string>{"中文目录 1","中文目录 2","中文目录 3","中文目录 4","中文目录 5"}, "demo toolbar");
+    for (const auto& [child, parent] : {std::pair{"二级目录","中文目录 1"}, std::pair{"三级目录","二级目录"}})
+        check(vault->detail(parents.at(child)).title == parent, "nested demo folder");
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 4 && std::wstring_view(argv[1]) == L"--regenerate-demo-bookmarks") {
+            regenerateDemo(argv[2], argv[3]);
+            return 0;
+        }
         if (argc == 3 && std::wstring_view(argv[1]) == L"--browser-setup") {
             browser_tests::check(argv[2]);
             std::cout << "Edge, Chrome and Firefox native setup passed\n";

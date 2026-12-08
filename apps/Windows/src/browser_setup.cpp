@@ -1,7 +1,7 @@
 // 释放随 EXE 构建的三个仅书签扩展，并按用户选择注册一个 Native Messaging 宿主。
 // 注册只写当前用户，浏览器自己的安装确认和开发者模式由用户控制。
 #include "browser_setup.hpp"
-#include "edge_install_guide.hpp"
+#include "browser_install_guide.hpp"
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -97,23 +97,16 @@ void BrowserSetup::start(size_t index, HWND owner) {
     try {
         const auto exe = application(target);
         auto extension = prepare(index);
-        if (std::string_view(target.channel) == "edge") {
-            for (;;) {
-                const auto result = showEdgeInstallGuide(owner, exe, extension, slots_[index].extensionOrigin,
-                    [this, index] { expire(); return progress(index); });
-                if (result != EdgeGuideResult::renew || progress(index) != BrowserProgress::expired) break;
-                extension = prepare(index);
-            }
-            if (progress(index) == BrowserProgress::waiting || progress(index) == BrowserProgress::paired) {
-                clear(index);
-                slots_[index].status = slots_[index].hasSynced ? L"已连接" : L"已关闭向导，可重新连接";
-            }
-            return;
+        for (;;) {
+            const auto result = showBrowserInstallGuide(owner, target, exe, extension, slots_[index].extensionOrigin,
+                [this, index] { expire(); return progress(index); }, [this] { resumeFirefox(); });
+            if (result != GuideResult::renew || progress(index) != BrowserProgress::expired) break;
+            extension = prepare(index);
         }
-        if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", exe.c_str(), target.managementPage, nullptr, SW_SHOWNORMAL)) <= 32)
-            throw Fault("无法打开所选浏览器。");
-        // 浏览器有自己的安装确认。同步打开这份扩展的目录，供选择目录或 manifest.json。
-        ShellExecuteW(owner, L"open", extension.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (progress(index) == BrowserProgress::waiting || progress(index) == BrowserProgress::paired) {
+            clear(index);
+            slots_[index].status = slots_[index].hasSynced ? L"已连接" : L"已关闭向导，可重新连接";
+        }
     } catch (...) {
         clear(index);
         slots_[index].status = L"连接未完成";
@@ -132,7 +125,14 @@ Path BrowserSetup::prepare(size_t index, HKEY userRegistry) {
         auto identity = unpack(target, extension);
         registerHost(userRegistry, target, folder / L"host.json", identity);
         // 直接连接页只能来自内嵌包的固定身份；不从可编辑的浏览器配置或外部 URL 取启动参数。
-        if (std::string_view(target.channel) == "edge") slot.extensionOrigin = wide(identity.get<std::string>());
+        if (std::string_view(target.channel) != "firefox") slot.extensionOrigin = wide(identity.get<std::string>());
+        else {
+            const auto previous = folder / L"last-profile";
+            if (std::filesystem::exists(previous)) {
+                auto id = readFile(previous);
+                slot.previousProfile.assign(id.begin(), id.end());
+            }
+        }
         slot.key.resize(32);
         if (BCryptGenRandom(nullptr, slot.key.data(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
             throw Fault("生成浏览器邀请失败。");
@@ -175,13 +175,23 @@ void BrowserSetup::connected(size_t index, std::string_view installation) {
         slot.status = L"已连接";
         return;
     }
-    if (slot.claimant.empty() || slot.claimant != installation) {
+    const bool claimed = !slot.claimant.empty() && slot.claimant == installation;
+    const bool resumed = slot.resuming && slot.claimant.empty() && !installation.empty() && installation == slot.previousProfile;
+    if (!claimed && !resumed) {
         if (slot.claimant.empty()) slot.status = L"已连接 · 可添加配置";
         return;
     }
+    // 仅保存已领取邀请并完成同步的配置标识，里面没有授权密钥。每次重连仍须使用当前保险库密钥完成同步。
+    if (claimed && index == browserIndex("firefox") && installation != slot.previousProfile)
+        writeText(directory(index) / L"last-profile", slot.claimant);
     clear(index);
     slots_[index].progress = BrowserProgress::synced;
     slots_[index].status = L"已连接";
+}
+
+void BrowserSetup::resumeFirefox() {
+    auto& slot = slots_[browserIndex("firefox")];
+    slot.resuming = slot.progress == BrowserProgress::waiting;
 }
 
 void BrowserSetup::clear(size_t index) {
@@ -193,6 +203,8 @@ void BrowserSetup::clear(size_t index) {
     }
     slot.deadline = 0;
     slot.claimant.clear();
+    slot.previousProfile.clear();
+    slot.resuming = false;
     slot.progress = BrowserProgress::idle;
 }
 

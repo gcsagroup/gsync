@@ -13,6 +13,8 @@ Android 客户端使用 Java 和 Android 原生控件，可打开既有 `.pbsync
 
 在仓库根目录使用 Gradle 9.6.1、JDK 17 或更高版本和 Android SDK Platform 35、NDK 28.2.13676358 和 CMake 3.22.1。
 
+在 Android Studio 中打开 `apps/Portable`，选择 `android` 运行配置。默认编译平台为 API 35。若本机要用已安装的 SDK Platform 37.2 编译，在 `apps/Portable/gradle.properties` 中分两行设置 `pbsync.compileSdk=37` 和 `pbsync.compileSdkMinor=2`，然后同步 Gradle。此文件仅用于本机。
+
 ```sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 python3 -B -c 'import sys; sys.path.insert(0,"scripts"); import build; print(build.bump("android-debug"))'

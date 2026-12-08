@@ -1,3 +1,4 @@
+// Android 应用模块负责打包客户端和 JNI 库。
 plugins { id 'com.android.application' }
 
 def licenseAssets = layout.buildDirectory.dir('generated/pbsync-license')
@@ -8,7 +9,9 @@ def copyLicense = tasks.register('copyProjectLicense', Sync) {
 
 android {
     namespace 'org.gcsa.pbsync.android'
-    compileSdk 35
+    // 本机可以选择已安装的平台主、次版本，设备兼容范围仍由 defaultConfig 定义。
+    compileSdk = providers.gradleProperty('pbsync.compileSdk').getOrElse('35').toInteger()
+    compileSdkMinor = providers.gradleProperty('pbsync.compileSdkMinor').orNull?.toInteger()
     ndkVersion '28.2.13676358'
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     sourceSets.main.assets.srcDir('../../../distribution/licenses')
@@ -31,4 +34,5 @@ tasks.named('preBuild') { dependsOn(copyLicense) }
 dependencies {
     implementation project(':shared')
     implementation 'com.squareup.okhttp3:okhttp:4.11.0'
+    testImplementation 'junit:junit:4.13.2'
 }

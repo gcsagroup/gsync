@@ -7,7 +7,7 @@
 namespace pb::ui {
 // 每个顶层窗口持有自己的字体，供原生控件、尺寸测量和自绘文字共同使用。
 struct Fonts {
-    HFONT body{}, bodyBold{}, small{}, title{}, brand{}, input{}, icons{}, featureIcons{}, captionSymbols{};
+    HFONT body{}, bodyBold{}, small{}, caption{}, section{}, title{}, brand{}, input{}, icons{}, featureIcons{}, captionSymbols{};
     int dpi = 96, inputLineHeight{};
     Fonts() = default;
     Fonts(const Fonts&) = delete;
@@ -19,6 +19,8 @@ struct Fonts {
         body = make(16, FW_NORMAL);
         bodyBold = make(16, FW_SEMIBOLD);
         small = make(15, FW_NORMAL);
+        caption = make(13, FW_NORMAL);
+        section = make(20, FW_SEMIBOLD);
         title = make(32, FW_SEMIBOLD);
         brand = make(23, FW_SEMIBOLD);
         // 编辑、树和下拉列表由 Windows 排版。选用适合小字号灰阶的系统字体，并按实际行高预留光标和选区。
@@ -55,7 +57,7 @@ private:
             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, family);
     }
     void destroy() {
-        for (auto font : {body, bodyBold, small, title, brand, input, icons, featureIcons, captionSymbols}) if (font) DeleteObject(font);
+        for (auto font : {body, bodyBold, small, caption, section, title, brand, input, icons, featureIcons, captionSymbols}) if (font) DeleteObject(font);
     }
 };
 

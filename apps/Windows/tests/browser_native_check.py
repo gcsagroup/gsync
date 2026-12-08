@@ -18,12 +18,12 @@ from silent_sync_check import (Fixture, ROOT, command, control, find, password, 
                                user, verify_sync_view, wait)
 
 
-def native(exe, env, args, channel, key, command_name, enroll=False):
+def native(exe, env, args, channel, key, command_name, enroll=False, **body):
     """通过生产 EXE 的标准输入输出调用宿主，校验请求关联和响应方向；测试密钥仅驻留内存。"""
     request_id, issued = str(uuid.uuid4()), int(time.time())
     context = lambda direction: f'PBsync-bridge|1|{direction}|{request_id}|{issued}'.encode()
     iv = os.urandom(12)
-    payload = json.dumps(dict(command=command_name, installationId=str(uuid.uuid4()))).encode()
+    payload = json.dumps(dict(command=command_name, installationId=str(uuid.uuid4()), **body)).encode()
     cipher = AESGCM(key)
     sealed = iv + cipher.encrypt(iv, payload, context('req'))
     wire = json.dumps(dict(id=request_id, issuedAt=issued, channel=channel, enroll=enroll,
@@ -69,11 +69,27 @@ def run(exe, temp):
             args = [metadata['identity']] if channel != 'firefox' else [str(root / 'host.json'), metadata['identity']]
             key = hmac.digest(fixture.key, fixture.prefix + f'browser-pairing-{channel}|'.encode() + device, hashlib.sha256)
             response = native(exe, env, args, channel, key, 'bookmarks.pull')
-            assert response['ok'] and len(response['payload']['items']) == 24
+            assert response['ok']
+            entries = response['payload']['items']
+            roots = {entry['title']: entry['id'] for entry in entries if entry['parentID'] is None}
+            assert set(roots) == {'收藏夹栏', '其他收藏夹'}
+            assert sum(entry['parentID'] == roots['收藏夹栏'] for entry in entries) == 24
             assert native(exe, env, args, channel, key, 'browser.synced')['ok']
             assert 'error' in native(exe, env, args, channel, key, 'browser.enroll', enroll=True)
             other = 'chrome' if channel == 'edge' else 'edge'
             assert 'error' in native(exe, env, args, other, key, 'bookmarks.pull')
+        # 模拟旧扩展把示例放在“其他书签”后只改名。显式移动才能改掉宿主中的父目录。
+        original = next(row for row in entries if row['kind'] == 'bookmark')
+        stale = dict(original, parentID=roots['其他收藏夹'])
+        renamed = dict(stale, title='改名后仍在工具栏')
+        def apply(update, baseline):
+            result = native(exe, env, args, channel, key, 'bookmarks.apply', items=[update],
+                            deleted=[], baselines={update['id']: baseline})
+            assert result['ok'], result
+            return next(row for row in result['payload']['items'] if row['id'] == update['id'])
+        current = apply(renamed, stale)
+        assert current['title'] == renamed['title'] and current['parentID'] == roots['收藏夹栏']
+        assert apply(dict(current, parentID=roots['其他收藏夹']), current)['parentID'] == roots['其他收藏夹']
         send(hwnd, 0x02b1, 7, 0)
         assert 'error' in native(exe, env, args, channel, key, 'bookmarks.pull')
         print('Three independent buttons, native host round trips and lock rejection passed')

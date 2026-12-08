@@ -21,6 +21,7 @@ function synchronize(explicit = false, requireInvitation = false) {
     await connection.pair(explicit, requireInvitation);
     await sync.sync({firstConfirmed: true});
     await connection.request({command: 'browser.synced'});
+    await api.storage.local.remove('installRetryUntil');
     await api.action.setBadgeText({text: ''});
   })().catch(async error => {
     await api.storage.local.set({bookmarkLastError: String(error.message || error).slice(0, 400)});
@@ -50,7 +51,7 @@ api.alarms.create('pbsync-windows-bookmarks', {periodInMinutes: 1});
 api.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'pbsync-windows-bookmarks') schedule(); });
 api.runtime.onMessage.addListener((message, sender, respond) => {
   const popup = api.runtime.getURL('popup.html');
-  const direct = message.action === 'connect' && channel === 'edge';
+  const direct = message.action === 'connect' && channel !== 'firefox';
   if (sender.id !== api.runtime.id || (sender.url !== popup && sender.url !== popup + '#connect') ||
       (!direct && message.action !== 'sync')) return false;
   synchronize(true, direct).then(() => respond({ok: true}), error => respond({error: error.message}));

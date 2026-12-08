@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
-import android.hardware.fingerprint.FingerprintManager;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
@@ -18,6 +17,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+/** 管理本机生物识别解锁。空间密钥的加解密由系统认证绑定的 Android Keystore 密钥保护。 */
 final class BiometricUnlock {
     private final Activity activity;
     private final SharedPreferences preferences;
@@ -27,6 +27,7 @@ final class BiometricUnlock {
         preferences = activity.getSharedPreferences("local-biometric-unlock", Activity.MODE_PRIVATE);
     }
 
+    /** 仅判断是否显示生物识别入口，解锁仍需系统提示框为本次密码操作授权。 */
     @SuppressWarnings("deprecation")
     boolean available() {
         if (Build.VERSION.SDK_INT >= 29) {
@@ -37,8 +38,18 @@ final class BiometricUnlock {
                 : manager.canAuthenticate();
             return result == BiometricManager.BIOMETRIC_SUCCESS;
         }
-        FingerprintManager manager = activity.getSystemService(FingerprintManager.class);
-        return manager != null && manager.hasEnrolledFingerprints();
+        return hasEnrolledFingerprintOnApi28(activity.getSystemService("fingerprint"));
+    }
+
+    /** Android 9 的公开指纹查询接口已从新版编译 SDK 移除，只在旧系统运行时调用。 */
+    static boolean hasEnrolledFingerprintOnApi28(Object service) {
+        if (service == null) return false;
+        try {
+            return Boolean.TRUE.equals(service.getClass().getMethod("hasEnrolledFingerprints").invoke(service));
+        } catch (ReflectiveOperationException | SecurityException unavailable) {
+            // 设备未提供该接口或拒绝查询时，仍允许用户用主密码打开空间。
+            return false;
+        }
     }
 
     boolean configured(boolean bookmarks) { return preferences.contains(alias(bookmarks)); }
