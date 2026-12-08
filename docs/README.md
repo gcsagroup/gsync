@@ -16,7 +16,7 @@ GCSA-PBsync 暂用项目目录名作为产品代号。目标是提供免费、�
 
 | 文档 | 用途 |
 | --- | --- |
-| [统一数据库与增量同步重构方案（审阅稿）](19-unified-vault-refactor.md) | 新版单库、首屏解锁、WebDAV 增量读写、浏览器双模式和性能验收 |
+| [统一保险库与增量同步重构方案（审阅稿）](19-unified-vault-refactor.md) | 新版单库、首屏解锁、WebDAV 增量读写、浏览器双模式和性能验收 |
 | [收藏网址检测与批量导出实测](../reports/2026-12-01-bookmark-web-tools.md) | 四个客户端的并发检测、逐项状态及保存操作 |
 | [网页离线导出与缺失明细实测](../reports/2026-12-01-offline-page-export.md) | 离线 HTML、PDF 文字、Markdown 配图与四端展开缺失资源的实际结果 |
 | [产品需求](01-product-requirements.md) | 用户、功能、范围、关键使用流程和确认的需求 |
