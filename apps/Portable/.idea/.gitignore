@@ -1,3 +1,5 @@
 # Default ignored files
 /shelf/
 /workspace.xml
+# Android Studio 自动生成的设备目录缓存。
+/caches/

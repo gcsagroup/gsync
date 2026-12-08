@@ -36,6 +36,27 @@ struct LibraryView {
     }
 };
 
+// 箭头使用整行高度作为点击区域，绘制和命中共用 DPI 与缩进，叶目录保留相同的对齐空间。
+inline RECT folderDisclosureRect(RECT row, int depth, const Fonts& fonts) {
+    row.left += fonts.px(3 + std::min(depth, 4) * 13);
+    row.right = row.left + fonts.px(18);
+    return row;
+}
+
+// 收起时箭头朝右，展开时朝下，与键盘左右方向一致。
+inline void drawFolderDisclosure(HDC dc, RECT slot, int dpi, FolderBranch branch, COLORREF tone) {
+    if (branch == FolderBranch::leaf) return;
+    Gdiplus::Graphics graphics(dc);
+    shapes::configure(graphics);
+    graphics.TranslateTransform((slot.left + slot.right) / 2.f, (slot.top + slot.bottom) / 2.f);
+    graphics.ScaleTransform(dpi / 96.f, dpi / 96.f);
+    if (branch == FolderBranch::expanded) graphics.RotateTransform(90.f);
+    const Gdiplus::PointF points[]{{-2, -4}, {2, 0}, {-2, 4}};
+    Gdiplus::Pen pen(shapes::color(tone), 1.5f);
+    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    graphics.DrawLines(&pen, points, 3);
+}
+
 // 使用统一的矢量路径，避免文件夹字形在部分 Windows 图标字体中呈现为缺字方框。
 inline void drawLibraryIcon(HDC dc, RECT slot, int dpi, bool folder, bool active, COLORREF tone) {
     Gdiplus::Graphics graphics(dc);

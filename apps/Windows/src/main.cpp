@@ -3,6 +3,7 @@
 #include "browser_setup.hpp"
 #include "windows_hello.hpp"
 #include "bookmark_web.hpp"
+#include "bookmark_folder_tree.hpp"
 #include "library_view.hpp"
 #include "sidebar_navigation.hpp"
 #include "single_instance.hpp"
@@ -52,7 +53,8 @@ bool activateClient(HWND window) {
 
 constexpr DWORD children = WS_CHILD | WS_TABSTOP;
 constexpr UINT finished = WM_APP + 1;
-constexpr UINT_PTR syncTimer = 1, listTimer = 2, navigationTimer = 3;
+constexpr UINT folderTreeInput = WM_APP + 6;
+constexpr UINT_PTR syncTimer = 1, listTimer = 2, navigationTimer = 3, folderActionsTimer = 4;
 constexpr int minWidth = 980, minHeight = 590;
 // 密码库详情区从页首状态下方开始，与收藏夹面板的起点一致。
 constexpr int pageHeaderBottom = frameContentTop + 86;
@@ -104,8 +106,8 @@ struct Field {
     int rowHeight() const { return expanded() ? 211 : 66; }
 };
 
-// 解锁表单保留锁定页底色并提供恢复密钥选项；只读提示只需确认，其余表单可确认或取消。
-enum class FormKind { standard, unlock, acknowledge };
+// 口令验证表单保持宿主原有亮度。只有解锁表单支持恢复密钥，启用 Hello 必须验证主密码。
+enum class FormKind { standard, unlock, verifyMaster, acknowledge };
 
 // 应用内模态表单只绘制自己的标题区，输入、默认按钮和键盘导航继续交给原生控件。
 struct Form {
@@ -413,9 +415,9 @@ struct Form {
         auto previousFocus = GetFocus();
         EnableWindow(owner, FALSE);
         {
-            // 输入仍由已禁用的宿主交给模态窗口；解锁时只显示表单，避免整张锁定页随之改变亮度。
+            // 禁用宿主即可阻止后台输入。验证口令时不叠加整窗遮罩，收藏和密码列表都保留原有亮度。
             std::optional<ModalBackdrop> backdrop;
-            if (kind != FormKind::unlock) backdrop.emplace(owner);
+            if (kind == FormKind::standard || kind == FormKind::acknowledge) backdrop.emplace(owner);
             ShowWindow(window, SW_SHOW);
             SetFocus(kind == FormKind::acknowledge || inputs.empty() ? GetDlgItem(window, IDOK) : inputs.front());
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -443,12 +445,20 @@ struct Space {
     std::shared_ptr<Storage> remote;
     std::wstring status;
     std::string folder, selected;
+    // 折叠状态仅属于本次解锁会话，锁定时随空间释放，不写入书签或同步数据。
+    BookmarkFolderTree directories;
     bool trash{};
     bool syncFailed{};
 };
 
-struct Folder { std::string id; std::wstring title; int indent{}; };
-
+// 原生列表继续处理行选择、上下键和滚动。只有分支箭头和左右键交由主窗处理。
+LRESULT CALLBACK folderListProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    const bool pointer = message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK;
+    const bool arrow = message == WM_KEYDOWN && (w == VK_LEFT || w == VK_RIGHT);
+    if ((pointer || arrow) && send(GetParent(list), folderTreeInput, message, pointer ? l : static_cast<LPARAM>(w)))
+        return 0;
+    return DefSubclassProc(list, message, w, l);
+}
 
 class App {
 public:
@@ -496,6 +506,10 @@ public:
             auto list = child(window, L"LISTBOX", nullptr,
                 children | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT,
                 id, fonts.body);
+            if (id == itemsBox && !SetWindowSubclass(list, itemPointerProc, 1, reinterpret_cast<DWORD_PTR>(this)))
+                throw Fault("无法初始化条目列表的鼠标交互。");
+            if (id == foldersBox && !SetWindowSubclass(list, folderListProc, 1, 0))
+                throw Fault("无法初始化收藏目录的展开操作。");
             controls.emplace(id, list);
         }
         SetTimer(window, syncTimer, 20000, nullptr);
@@ -528,6 +542,11 @@ public:
         const int left = side() + px(25);
         const int center = side() + middle();
         const auto& space = spaces[dataIndex()];
+        const bool folderSelected = page == Page::bookmarks && !space.trash &&
+                                    !space.selected.empty() && selectedKind() == "folder";
+        if (folderActionsDue && (!folderSelected || !space.vault || locking)) cancelFolderActionsDelay();
+        // 两次点击之间保留原工具栏及列表高度，已显示的编辑等操作始终作用于当前选中项。
+        const bool showActions = !space.selected.empty() && (!folderActionsDue || IsWindowVisible(control(editButton)));
         std::set<int> visible;
         auto pos = [&](int id, int x, int y, int width, int height) {
             visible.insert(id);
@@ -565,7 +584,7 @@ public:
             placeAction(primaryButton, landing.primary);
             if (alternate) placeAction(alternate, landing.alternative);
         } else {
-            library.arrange(frame, side(), center, fonts, !space.selected.empty(), space.trash);
+            library.arrange(frame, side(), center, fonts, showActions, space.trash);
             placeAction(searchBox, library.edit);
             placeAction(primaryButton, library.add);
             placeAction(lockButton, library.lock);
@@ -583,7 +602,7 @@ public:
                     pos(itemsBox, side() + px(13), header() + px(43), middle() - px(25), frame.bottom - header() - px(50));
             }
 
-            if (!space.selected.empty()) {
+            if (showActions) {
                 if (space.trash) {
                     pos(restoreButton, center + px(23), frame.bottom - px(66), px(111), px(34));
                 } else if (page == Page::bookmarks) {
@@ -592,7 +611,7 @@ public:
                         pos(id, x, frame.bottom - px(66), px(width), px(34));
                         x += px(width + 4);
                     };
-                    if (selectedKind() == "folder") action(openFolderButton, 88);
+                    if (folderSelected && !folderActionsDue) action(openFolderButton, 88);
                     action(editButton, 62);
                     action(upButton, 58);
                     action(downButton, 58);
@@ -877,7 +896,9 @@ public:
             InflateRect(&card, -px(2), -px(3));
             if (active) roundBox(dc, card, px(14), librarySelection, librarySelection);
             if (id == foldersBox) {
-                auto x = r.left + px(12 + row->indent * 13);
+                const auto disclosure = folderDisclosureRect(r, row->indent, fonts);
+                drawFolderDisclosure(dc, disclosure, fonts.dpi, row->branch, active ? green : secondary);
+                const auto x = disclosure.right;
                 drawSelectionIcon(dc, {x, r.top, x + px(21), r.bottom},
                     row->id == bookmarkToolbar ? SelectionIcon::collection : SelectionIcon::folder, active, active ? green : secondary);
                 draw(dc, row->title, {x + px(26), r.top, r.right - px(6), r.bottom}, active ? fonts.bodyBold : fonts.small, active ? greenDark : ink);
@@ -1011,6 +1032,40 @@ public:
     }
 #endif
 
+    // 点击箭头只切换该分支。名称的单击选择和双击通知仍由原生列表生成。
+    bool onFolderTreeInput(UINT message, LPARAM input) {
+        auto list = control(foldersBox);
+        if (page != Page::bookmarks || locking || !IsWindowEnabled(list) || !spaces[0].vault) return false;
+        const bool keyboard = message == WM_KEYDOWN;
+        const auto index = keyboard ? send(list, LB_GETCURSEL) : send(list, LB_ITEMFROMPOINT, 0, input);
+        if (!keyboard && HIWORD(index)) return false;
+        const auto* row = folderList.at(keyboard ? index : LOWORD(index));
+        if (!row) return false;
+        auto& tree = spaces[0].directories;
+        const auto* node = tree.find(row->id);
+        if (!node) return false;
+
+        if (!keyboard) {
+            RECT line{};
+            if (send(list, LB_GETITEMRECT, LOWORD(index), reinterpret_cast<LPARAM>(&line)) == LB_ERR) return false;
+            OffsetRect(&line, folderList.offset(*row, line.right - line.left), 0);
+            const auto disclosure = folderDisclosureRect(line, row->indent, fonts);
+            const auto point = MAKEPOINTS(input);
+            if (!node->hasChildren || !PtInRect(&disclosure, {point.x, point.y})) return false;
+            SetFocus(list);
+            // 双击箭头的第二次按下属于同一次手势，避免马上把分支切回原状。
+            if (message == WM_LBUTTONDOWN) toggleDirectory(*node);
+        } else {
+            const bool right = input == VK_RIGHT;
+            if ((right && row->branch == FolderBranch::collapsed) || (!right && row->branch == FolderBranch::expanded)) {
+                toggleDirectory(*node);
+            } else if (const auto* target = right ? tree.firstChildOf(*node) : tree.parentOf(*node)) {
+                navigateToFolder(target->id);
+            }
+        }
+        return true;
+    }
+
     void onCommand(int id, int notification) {
         if (isCaptionButton(id) && notification == BN_CLICKED) {
             PostMessageW(window, WM_SYSCOMMAND, id == SC_MAXIMIZE && IsZoomed(window) ? SC_RESTORE : id, 0);
@@ -1088,11 +1143,9 @@ public:
         case foldersBox: {
             auto row = folderList.selection(control(foldersBox));
             if (row) {
-                space.folder = *row;
-                space.selected.clear();
-                space.trash = false;
-                clearSearch();
-                refresh();
+                const auto* node = space.directories.find(*row);
+                if (notification == LBN_DBLCLK && node && node->hasChildren) toggleDirectory(*node);
+                else navigateToFolder(*row);
             } else folderList.select(control(foldersBox), space.folder);
             break;
         }
@@ -1106,6 +1159,13 @@ public:
             if (row == rows.end()) return;
             space.selected = *chosen;
             clearDetail();
+            cancelFolderActionsDelay();
+            if (notification == LBN_SELCHANGE && itemPointerClick && page == Page::bookmarks &&
+                !space.trash && row->kind == "folder" && !IsWindowVisible(control(openFolderButton))) {
+                const UINT interval = GetDoubleClickTime();
+                folderActionsDue = GetTickCount64() + interval;
+                if (!SetTimer(window, folderActionsTimer, interval, nullptr)) folderActionsDue = 0;
+            }
             if (notification == LBN_DBLCLK && !space.trash) {
                 if (row->kind == "folder") openFolder();
                 else edit(row->kind, false);
@@ -1214,6 +1274,13 @@ public:
         if (!selection.moving()) return;
         selection.advance(GetTickCount64());
         repaintNavigation();
+    }
+
+    // 重选目录时可能收到上一轮已入队的 WM_TIMER，只在当前单击等待期结束后显示操作。
+    void finishFolderClick() {
+        if (!folderActionsDue || GetTickCount64() < folderActionsDue) return;
+        cancelFolderActionsDelay();
+        layout();
     }
 
     void sizeLists() {
@@ -1362,12 +1429,28 @@ private:
     std::unique_ptr<BrowserBridge> browser;
     std::unique_ptr<BrowserSetup> browserSetup;
     RECT frame{};
-    std::vector<Folder> folders;
     // 仅缓存当前空间的列表摘要，搜索期间不重复遍历修订或重建目录，锁定时一并清空。
     std::vector<Entry> listedEntries;
     std::vector<Entry> rows;
     bool clearingSearch{}, searching{};
     LibraryList folderList, itemList;
+    bool itemPointerClick{};
+    ULONGLONG folderActionsDue{};
+
+    // LISTBOX 以相同的 LBN_SELCHANGE 报告鼠标和键盘选择，仅鼠标点击需要等待双击判定。
+    static LRESULT CALLBACK itemPointerProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
+        if (message != WM_LBUTTONDOWN && message != WM_LBUTTONUP) return DefSubclassProc(list, message, w, l);
+        auto& pointerClick = reinterpret_cast<App*>(data)->itemPointerClick;
+        const bool previous = std::exchange(pointerClick, true);
+        const LRESULT result = DefSubclassProc(list, message, w, l);
+        pointerClick = previous;
+        return result;
+    }
+
+    void cancelFolderActionsDelay() {
+        if (folderActionsDue) KillTimer(window, folderActionsTimer);
+        folderActionsDue = 0;
+    }
     bool silentSync{};
     std::array<bool, 2> syncAgain{};
     std::function<Result()> nextAction;
@@ -1431,7 +1514,7 @@ private:
         sizeLists();
         SendMessageW(control(searchBox), EM_SETCUEBANNER, TRUE,
             reinterpret_cast<LPARAM>(index == 0 ? L"搜索收藏夹" : L"搜索密码库"));
-        folders.clear(); rows.clear(); listedEntries.clear(); clearDetail();
+        rows.clear(); listedEntries.clear(); clearDetail();
         if (page == Page::sync || !space.vault || locking) {
             folderList.update(foldersList, {}, {}, false);
             itemList.update(itemsList, {}, {}, false);
@@ -1439,28 +1522,17 @@ private:
             return;
         }
         listedEntries = space.vault->entries(space.trash);
+        std::vector<LibraryRow> directories;
         if (index == 0) {
             const auto live = space.trash ? space.vault->entries() : std::vector<Entry>{};
-            const auto& current = space.trash ? live : listedEntries;
-            std::unordered_map<std::string, std::vector<const Entry*>> byParent;
-            for (const auto& row : current) if (row.kind == "folder") byParent[row.parent].push_back(&row);
-            auto visit = [&](auto&& self, const std::string& parent, int depth) -> void {
-                auto group = byParent.find(parent);
-                if (group == byParent.end()) return;
-                for (const auto* folder : group->second) {
-                    folders.push_back({folder->id, wide(folder->title), std::min(depth, 4)});
-                    if (depth < 96) self(self, folder->id, depth + 1);
-                }
-            };
-            visit(visit, {}, 0);
-            auto found = std::ranges::find(folders, space.folder, &Folder::id);
-            if (found == folders.end()) space.folder = bookmarkToolbar;
+            space.directories.rebuild(space.trash ? live : listedEntries);
+            if (const auto* current = space.directories.find(space.folder)) space.directories.reveal(*current);
+            else space.folder = bookmarkToolbar;
+            directories = space.directories.visibleRows();
         }
 
         BOOL motion = TRUE;
         if (animate) SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
-        std::vector<LibraryRow> directories;
-        for (const auto& row : folders) directories.push_back({row.id, "folder", row.title, {}, row.indent});
         folderList.update(foldersList, std::move(directories), space.folder, animate && motion);
         filterItems(animate && motion);
         if ((folderList.active() || itemList.active()) && !SetTimer(window, listTimer, 16, nullptr)) advanceLists(true);
@@ -1625,7 +1697,7 @@ private:
             return;
         }
         std::vector<Field> fields{{L"主密码 · 仅在本次运行期间启用", {}, true}};
-        if (!form(L"启用 Windows Hello", L"验证并启用", fields)) return;
+        if (!form(L"启用 Windows Hello", L"验证并启用", fields, FormKind::verifyMaster)) return;
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, index, secret] {
             auto vault = Vault::open(file, secret->value, false, index == 0);
@@ -1719,13 +1791,35 @@ private:
         refresh();
     }
 
-    void openFolder() {
+    // 收起选中目录的祖先时让两栏一起定位到祖先，操作其他分支时保留内容和搜索。
+    void toggleDirectory(const BookmarkFolderTree::Folder& node) {
         auto& space = spaces[0];
-        if (selectedKind() != "folder") return;
-        space.folder = space.selected;
+        if (space.directories.toggle(node, space.folder) && !space.trash && !searching) navigateToFolder(space.folder);
+        else folderList.update(control(foldersBox), space.directories.visibleRows(), space.folder, false);
+    }
+
+    // 在刷新前复制目标 ID，刷新会替换目录模型和列表摘要。
+    void navigateToFolder(std::string id) {
+        auto& space = spaces[0];
+        space.folder = std::move(id);
         space.selected.clear();
+        space.trash = false;
         clearSearch();
         refresh();
+        // 从搜索结果进入较深的目录时，列表更新会保留旧滚动位置，只在目标超出视口时滚动。
+        const auto list = control(foldersBox);
+        const auto selectedRow = send(list, LB_GETCURSEL);
+        RECT client{}, row{};
+        GetClientRect(list, &client);
+        if (selectedRow != LB_ERR && send(list, LB_GETITEMRECT, selectedRow, reinterpret_cast<LPARAM>(&row)) != LB_ERR) {
+            if (row.top < 0) send(list, LB_SETTOPINDEX, selectedRow);
+            else if (row.bottom > client.bottom && row.bottom > row.top)
+                send(list, LB_SETTOPINDEX, std::max<LRESULT>(0, selectedRow + 1 - client.bottom / (row.bottom - row.top)));
+        }
+    }
+
+    void openFolder() {
+        if (selectedKind() == "folder") navigateToFolder(spaces[0].selected);
     }
 
     void edit(std::string kind, bool fresh) {
@@ -1746,8 +1840,8 @@ private:
         std::vector<std::string> destinations;
         if (index == 0) {
             Field parent(L"所在目录");
-            for (const auto& folder : folders) if (folder.id != value.id) {
-                parent.choices.push_back(std::wstring(folder.indent * 2, L' ') + folder.title);
+            for (const auto& folder : space.directories.all()) if (folder.id != value.id) {
+                parent.choices.push_back(std::wstring(std::min(folder.depth, 4) * 2, L' ') + folder.title);
                 destinations.push_back(folder.id);
                 if (folder.id == value.parent) parent.index = static_cast<int>(destinations.size()) - 1;
             }
@@ -1844,6 +1938,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_PRINTCLIENT: app->background(reinterpret_cast<HDC>(w)); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_COMMAND: app->onCommand(LOWORD(w), HIWORD(w)); return 0;
+        case folderTreeInput: return app->onFolderTreeInput(static_cast<UINT>(w), l);
         case WM_DRAWITEM: return app->ownerDraw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         // 按钮缓冲区会覆盖整个客户区，原生 BUTTON 的预擦除不应先显示一帧底色。
         case WM_CTLCOLORBTN: return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
@@ -1880,6 +1975,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (w == syncTimer) app->tick();
             else if (w == listTimer) app->advanceLists();
             else if (w == navigationTimer) app->advanceNavigation();
+            else if (w == folderActionsTimer) app->finishFolderClick();
             return 0;
         case WM_WTSSESSION_CHANGE:
             if (w == WTS_SESSION_LOCK || w == WTS_SESSION_LOGOFF ||

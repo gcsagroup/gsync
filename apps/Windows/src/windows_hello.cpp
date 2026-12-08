@@ -1,3 +1,4 @@
+// 在工作线程请求当前窗口的系统验证，并在验证通过后使用本进程保护的会话密钥。
 #include "windows_hello.hpp"
 #include <roapi.h>
 #include <wincrypt.h>
@@ -8,17 +9,24 @@
 #endif
 #include <windows.security.credentials.ui.h>
 
+// Windows 在系统 DLL 内实现此接口，声明必须有外部链接。匿名命名空间中的纯虚接口会被
+// MinGW 的发布优化判为没有实现，导致显示验证窗口前直接调用纯虚函数。
+#if __has_include(<userconsentverifierinterop.h>)
+#include <userconsentverifierinterop.h>
+#else
+// MinGW 缺少此桌面接口头文件，按 Windows SDK 保留同一 IID、继承关系和方法签名。
+MIDL_INTERFACE("39E050C3-4E74-441A-8DC0-B81104DF949C")
+IUserConsentVerifierInterop : public IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE RequestVerificationForWindowAsync(
+        HWND window, HSTRING message, REFIID resultInterface, void** operation) = 0;
+};
+__CRT_UUID_DECL(IUserConsentVerifierInterop, 0x39e050c3, 0x4e74, 0x441a, 0x8d, 0xc0, 0xb8, 0x11, 0x04, 0xdf, 0x94, 0x9c)
+#endif
+
 namespace pb {
 namespace {
 using namespace ABI::Windows::Foundation;
 using namespace ABI::Windows::Security::Credentials::UI;
-
-// MinGW 尚未提供此桌面互操作头文件。接口定义与 Windows SDK 保持一致。
-struct ConsentForWindow : IInspectable {
-    virtual HRESULT STDMETHODCALLTYPE RequestVerificationForWindowAsync(
-        HWND window, HSTRING message, REFIID resultInterface, void** operation) = 0;
-};
-constexpr GUID consentForWindowID{0x39e050c3, 0x4e74, 0x441a, {0x8d, 0xc0, 0xb8, 0x11, 0x04, 0xdf, 0x94, 0x9c}};
 
 template<class I> struct ComRelease {
     void operator()(I* value) const { value->Release(); }
@@ -70,9 +78,9 @@ bool verifyWindowsHello(HWND window, const wchar_t* reason, const std::atomic_bo
     IAsyncOperation<UserConsentVerifierAvailability>* availability{};
     if (FAILED(statics->CheckAvailabilityAsync(&availability)) ||
         awaitResult(availability, 5000, cancelled) != UserConsentVerifierAvailability_Available) return false;
-    ConsentForWindow* rawConsent{};
-    if (FAILED(statics->QueryInterface(consentForWindowID, reinterpret_cast<void**>(&rawConsent)))) return false;
-    Com<ConsentForWindow> consent(rawConsent);
+    IUserConsentVerifierInterop* rawConsent{};
+    if (FAILED(statics->QueryInterface(IID_PPV_ARGS(&rawConsent)))) return false;
+    Com<IUserConsentVerifierInterop> consent(rawConsent);
     using Operation = IAsyncOperation<UserConsentVerificationResult>;
     Operation* result{};
     if (FAILED(consent->RequestVerificationForWindowAsync(window, message, __uuidof(Operation),

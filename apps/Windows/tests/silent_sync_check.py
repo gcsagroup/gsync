@@ -142,7 +142,7 @@ def verify_form(owner, form, expected_title, body_control=500, single_button=Fal
     # 通过 HWND 核对遮罩范围和透明度，不截取受保护的解锁或编辑窗口。
     shade = control(owner, 741)
     if not dimmed:
-        assert not shade, '解锁时不应创建覆盖锁定页的遮罩'
+        assert not shade, '验证口令时不应创建覆盖宿主的遮罩'
         return
     assert shade and user.IsWindowVisible(shade) and rect(shade) == rect(owner), '遮罩应完整覆盖当前宿主'
     alpha, flags = w.BYTE(), w.DWORD()
@@ -319,6 +319,63 @@ def verify_navigation_focus(hwnd):
     wait('空格激活后仅有键盘短标', lambda: appearance(vault, green))
     click(vault)
     wait('再次点选撤下键盘短标', lambda: appearance(vault, face))
+
+
+def verify_folder_clicks(hwnd):
+    """通过原生列表的鼠标、键盘输入检查目录导航期间每个底部按钮的可见性和列表高度。"""
+    items, folders = control(hwnd, 105), control(hwnd, 104)
+    actions = (110, 111, 112, 113, 116)  # 编辑、回收、上移、下移、打开目录
+    height = send(items, 0x01A1, 0, 0)
+    original = rect(items)
+
+    def visible_actions():
+        return tuple(action for action in actions if user.IsWindowVisible(control(hwnd, action)))
+
+    def click(row, double=False):
+        point = screen_point(12, row * height + height // 2)
+        send(items, 0x0203 if double else 0x0201, 1, point)
+        send(items, 0x0202, 0, point)
+
+    def return_to_root():
+        assert send(folders, 0x0186, 0, 0) == 0
+        send(hwnd, 0x111, (1 << 16) | 104, folders)
+        assert rect(items) == original and not visible_actions()
+
+    # 合成库第二行是空目录。第一次松开即可见选中行，但列表和底部操作均须保持原样。
+    click(1)
+    assert send(items, 0x0188, 0, 0) == 1
+    assert not visible_actions() and rect(items) == original, '双击首击提前显示了目录工具栏'
+    click(1, double=True)
+    assert send(folders, 0x0188, 0, 0) == 1 and send(items, 0x018B, 0, 0) == 0
+    time.sleep(user.GetDoubleClickTime() / 1000 + .05)
+    assert not visible_actions(), '进入空目录后显示了上一级的操作'
+    return_to_root()
+
+    # 只有一次点击时，原本隐藏的工具栏应出现，且列表为它腾出空间。
+    click(1)
+    wait('单击目录显示工具栏', lambda: visible_actions() == actions)
+    assert rect(items)[3] < original[3]
+    return_to_root()
+
+    # 从书签切换到目录时，已显示的按钮在等待期间保持原位。
+    click(0)
+    assert visible_actions() == actions[:-1]
+    edit_bounds = rect(control(hwnd, 110))
+    click(1)
+    assert visible_actions() == actions[:-1] and rect(control(hwnd, 110)) == edit_bounds
+    wait('单击目录显示完整工具栏', lambda: visible_actions() == actions)
+    return_to_root()
+
+    # 键盘选择直接显示目录操作；鼠标选择后若搜索已过滤掉目录，旧计时器不可恢复操作。
+    click(0)
+    send(items, 0x0100, 0x28, 1)  # VK_DOWN
+    assert send(items, 0x0188, 0, 0) == 1 and visible_actions() == actions
+    return_to_root()
+    click(1)
+    set_text(control(hwnd, 103), 'no such entry')
+    time.sleep(user.GetDoubleClickTime() / 1000 + .05)
+    assert not visible_actions()
+    set_text(control(hwnd, 103), '')
 
 
 def verify_list_icons(hwnd, list_id, icon_x, second_indent=0):
@@ -500,10 +557,14 @@ class PausableHandler(Handler):
             super().do_PUT()
 
 
-def open_unlock(owner, pid):
-    """打开、取消并重开解锁框；在可见桌面比较侧栏、边框和渐变，不采集弹窗内容。"""
+def open_password_prompt(owner, pid, button_id, title):
+    """打开、取消并重开口令框，采样宿主底色和可见列表行，避免读取受保护的输入内容。"""
     left, top, right, bottom = rect(owner)
     points = [(left + 55, bottom - 70), (right - 55, top + 128), (left, (top + bottom) // 2)]
+    items = control(owner, 105)
+    if user.IsWindowVisible(items):
+        x, y, _, _ = rect(items)
+        points.append((x + 26, y + send(items, 0x01a1, 0, 0) // 2))
     user.WindowFromPoint.argtypes, user.WindowFromPoint.restype = [w.POINT], w.HWND
     user.GetAncestor.argtypes, user.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
     dc = user.GetDC(None)
@@ -520,23 +581,23 @@ def open_unlock(owner, pid):
         while baseline and time.monotonic() < deadline:
             for point, original in baseline.items():
                 color = sample(*point)
-                assert color is None or color == original, ('解锁弹窗外的背景发生变化', point, original, color)
+                assert color is None or color == original, (title, '弹窗外的背景发生变化', point, original, color)
 
     try:
         baseline = {p: color for p in points if (color := sample(*p)) is not None}
-        button = control(owner, 106)
+        button = control(owner, button_id)
         local = screen_point(10, 10)
         for cancel in (True, False):
             assert user.PostMessageW(button, 0x0201, 1, local)
             assert user.PostMessageW(button, 0x0202, 0, local)
             check_transition(baseline)
-            form = wait('解锁表单', lambda: find(pid, 'PBsyncForm'))
-            verify_form(owner, form, '解锁保险库', dimmed=False)
+            form = wait(title, lambda: find(pid, 'PBsyncForm'))
+            verify_form(owner, form, title, dimmed=False)
             if not cancel:
                 return form
             assert user.PostMessageW(control(form, 500), 0x0100, 0x1b, 1)
             check_transition(baseline)
-            wait('Esc 关闭解锁表单并恢复宿主', lambda: not user.IsWindow(form) and user.IsWindowEnabled(owner))
+            wait('Esc 关闭口令框并恢复宿主', lambda: not user.IsWindow(form) and user.IsWindowEnabled(owner))
     finally:
         user.ReleaseDC(None, dc)
 
@@ -586,7 +647,7 @@ def verify_trash(pid, hwnd, count, obs, recovery_key):
     send(hwnd, 0x02b1, 7, 0)
     wait('锁定自动关闭确认框', lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(hwnd))
     verify_landing(hwnd, True)
-    unlock = open_unlock(hwnd, pid)
+    unlock = open_password_prompt(hwnd, pid, 106, '解锁保险库')
     # 一个空间使用主密码，另一个通过复选框使用该合成库的恢复密钥，验证两条解锁路径。
     if recovery_key:
         send(control(unlock, 600), 0x00f5, 0, 0)  # BM_CLICK
@@ -629,6 +690,18 @@ def check(exe, root, service, kind):
         items = control(hwnd, 105)
         count = lambda: send(items, 0x018B, 0, 0)
         wait('连接合成空间', lambda: count() == 24 and not obs(3))
+        # 两个空间都应保留列表、选区和明暗。错误主密码在本地拒绝，不应发起系统身份验证。
+        selection = send(items, 0x0188, 0, 0)
+        hello = open_password_prompt(hwnd, app.pid, 125, '启用 Windows Hello')
+        assert not control(hello, 600), '启用 Hello 需要当前空间的主密码'
+        set_text(control(hello, 500), 'incorrect-synthetic-master')
+        command(hello, 1)
+        wait('错误主密码后返回原列表', lambda: not user.IsWindow(hello) and not obs(3) and user.IsWindowEnabled(control(hwnd, 125)))
+        label = c.create_unicode_buffer(64)
+        send(control(hwnd, 125), 0x000D, len(label), c.addressof(label))
+        assert label.value == '启用 Windows Hello' and count() == 24 and send(items, 0x0188, 0, 0) == selection
+        if kind == 'bookmarks':
+            verify_folder_clicks(hwnd)
         verify_sync_view(hwnd, kind)
         cycle = obs(2)
         command(hwnd,119 if kind == 'bookmarks' else 120)
@@ -637,7 +710,7 @@ def check(exe, root, service, kind):
         wait('从同步页返回列表', lambda:count() == 24)
         verify_list_icons(hwnd, 105, 27)
         if kind == 'bookmarks':
-            verify_list_icons(hwnd, 104, 22, second_indent=13)
+            verify_list_icons(hwnd, 104, 31, second_indent=13)
             folders = control(hwnd, 104)
             assert user.PostMessageW(folders, 0x0100, 0x26, 1)  # VK_UP 返回默认的收藏夹栏
             assert user.PostMessageW(folders, 0x0101, 0x26, 1)

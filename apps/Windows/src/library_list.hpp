@@ -9,10 +9,14 @@
 #include <vector>
 
 namespace pb {
+// 仅目录栏的分支行有展开状态。叶目录和普通条目都不显示箭头。
+enum class FolderBranch { leaf, expanded, collapsed };
+
 struct LibraryRow {
     std::string id, kind;
     std::wstring title, subtitle;
     int indent{};
+    FolderBranch branch{FolderBranch::leaf};
     bool operator==(const LibraryRow&) const = default;
 };
 
