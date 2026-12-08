@@ -32,6 +32,8 @@ for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolve
     include_file(ROOT/name)
 patterns = {
     'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
+    'Sources/SQLCipher':['*.xz','*.txt','README.md'],
+    'Sources/VaultFormat':['*.sql'],
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
     'scripts':['*.py'], 'services/local':['*.py'],
     'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json'],

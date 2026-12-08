@@ -8,8 +8,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
@@ -26,8 +24,8 @@ import org.gcsa.pbsync.DavStorage;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.SpaceSession.Entry;
 
-import java.io.InputStream;
-import java.nio.file.Files;
+import org.gcsa.pbsync.RemoteVault;
+import org.gcsa.pbsync.RevisionBackend;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,18 +36,13 @@ import javax.crypto.Cipher;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
+/** 保险库首屏和当前解锁会话。文件与网络读写在单一工作线程执行，离开应用即锁定。 */
 public final class MainActivity extends Activity {
-    private static final int PICK_BACKUP = 21;
+    private static final int PICK_VAULT = 21;
+    private static final int PICK_DIRECTORY = 22;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable periodic = new Runnable() {
-        @Override public void run() {
-            if (dav != null && session != null && !busy && !editing) synchronize(true);
-            handler.postDelayed(this, 20_000);
-        }
-    };
+    private VaultLocations locations;
     private SpaceSession session;
-    private DavStorage dav;
     private LibraryUi ui;
     private BiometricUnlock biometric;
     private BookmarkWebDialog webTools;
@@ -61,12 +54,10 @@ public final class MainActivity extends Activity {
     private EditText search;
     private EntryRows rowAdapter;
     private List<Entry> allRows = java.util.Collections.emptyList();
-    private final long[] lastSync = new long[2];
     private boolean bookmarks = true;
     private boolean syncPage;
     private boolean trash;
     private boolean busy;
-    private boolean editing;
     private String folder;
     private String searchQuery = "";
     private String notice = "";
@@ -78,7 +69,8 @@ public final class MainActivity extends Activity {
         ui = new LibraryUi(this);
         webTools = new BookmarkWebDialog(this, state);
         biometric = new BiometricUnlock(this);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        locations = new VaultLocations(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setStatusBarColor(CANVAS);
         getWindow().setNavigationBarColor(SURFACE);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -90,12 +82,10 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         active = true;
-        handler.post(periodic);
     }
 
     @Override protected void onStop() {
         active = false;
-        handler.removeCallbacks(periodic);
         lock();
         if (protectedDialog != null) protectedDialog.dismiss();
         show();
@@ -108,18 +98,11 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        handler.removeCallbacks(periodic);
         SpaceSession opening = session;
         worker.execute(() -> { if (opening != null) opening.close(); });
         if (isFinishing()) webTools.clearHandoff();
         worker.shutdown();
         super.onDestroy();
-    }
-
-    private Path archive() { return archive(bookmarks); }
-
-    private Path archive(boolean collection) {
-        return getFilesDir().toPath().resolve(collection ? "bookmarks.pbsync" : "vault.pbsync");
     }
 
     private String libraryTitle(boolean collection) { return collection ? "收藏夹" : "密码库"; }
@@ -130,8 +113,13 @@ public final class MainActivity extends Activity {
         if (busy || (!syncPage && bookmarks == value)) return;
         dismissKeyboard();
         if (bookmarks != value) {
-            lock();
+            try { if (session != null) session.select(value); }
+            catch (Exception error) { setStatus(message(error)); return; }
             bookmarks = value;
+            folder = null;
+            trash = false;
+            searchQuery = "";
+            allRows = java.util.Collections.emptyList();
         }
         syncPage = false;
         show();
@@ -144,7 +132,7 @@ public final class MainActivity extends Activity {
         SpaceSession closing = session;
         if (closing != null) worker.execute(closing::close);
         session = null;
-        dav = null;
+        syncPage = false;
         folder = null;
         trash = false;
         searchQuery = "";
@@ -191,9 +179,9 @@ public final class MainActivity extends Activity {
             () -> switchSpace(true)), new LinearLayout.LayoutParams(0, dp(66), 1));
         navigation.addView(ui.nav(Icon.VAULT, "密码库", !syncPage && !bookmarks,
             () -> switchSpace(false)), new LinearLayout.LayoutParams(0, dp(66), 1));
-        navigation.addView(ui.nav(Icon.SYNC, "同步", syncPage, this::openSync),
+        navigation.addView(ui.nav(Icon.SYNC, "连接", syncPage, this::openSync),
             new LinearLayout.LayoutParams(0, dp(66), 1));
-        screen.addView(navigation);
+        if (session != null) screen.addView(navigation);
         setContentView(screen);
         screen.requestFocus();
     }
@@ -219,7 +207,7 @@ public final class MainActivity extends Activity {
         }
         header.addView(brand, new LinearLayout.LayoutParams(-1, dp(46)));
 
-        String heading = syncPage ? "同步与连接" : trash ? "回收站" : libraryTitle(bookmarks);
+        String heading = syncPage ? "保险库位置" : session == null ? "打开保险库" : trash ? "回收站" : libraryTitle(bookmarks);
         TextView title = ui.text(heading, 33, INK, true);
         title.setAccessibilityHeading(true);
         LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
@@ -239,7 +227,7 @@ public final class MainActivity extends Activity {
         String label = notice;
         if (label.isEmpty() && !syncPage && session != null) {
             label = libraryName;
-            if (dav != null) label += "  ·  WebDAV";
+            if (VaultLocations.remote(locations.recent())) label += "  ·  WebDAV";
         }
         status.setText(label);
         status.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
@@ -279,79 +267,51 @@ public final class MainActivity extends Activity {
     private View lockedContent() {
         LinearLayout content = paddedContent();
         LinearLayout panel = card();
-        boolean local = Files.exists(archive());
-        boolean quick = local && biometric.configured(bookmarks) && biometric.available();
-        panel.addView(ui.badge(local ? Icon.LOCK : libraryIcon(bookmarks), 26, ACCENT, TINT),
-            new LinearLayout.LayoutParams(dp(51), dp(51)));
-        TextView heading = ui.text(local ? "本机副本已锁定" : "打开加密空间", 21, INK, true);
-        heading.setPadding(0, dp(12), 0, dp(5));
-        panel.addView(heading);
-        String instructions = !local ? "连接已有的 WebDAV 空间，或从 .pbsync 备份恢复。"
-            : quick ? "使用此设备的指纹或受支持的人脸识别。"
-            : "输入主密码或恢复密钥，继续查看" + libraryTitle(bookmarks) + "。";
-        TextView description = ui.text(instructions, 14, MUTED, false);
-        panel.addView(description);
-        if (local) {
-            if (quick) addAction(panel, "使用生物识别解锁", true, () -> promptBiometric(false));
-            addAction(panel, quick ? "使用主密码或恢复密钥" : "解锁本机副本", !quick, () -> unlock(null));
+        String recent = locations.recent();
+        if (!recent.isEmpty()) {
+            panel.addView(ui.text("最近打开", 17, INK, true));
+            panel.addView(ui.text(recent, 14, MUTED, false));
+            EditText master = input("保险库主密码", "", true);
+            addField(panel, master, "主密码");
+            addAction(panel, "解锁", true, () -> {
+                if (busy) return;
+                char[] password = take(master);
+                if (VaultLocations.remote(recent)) {
+                    if (locations.hasLogin(recent)) openRemote(recent, null, null, password, false);
+                    else connect(recent, password);
+                } else openLocal(recent, password, false);
+            });
+            if (!VaultLocations.remote(recent) && biometric.available() && biometric.configured(true)
+                    && recent.equals(biometricLocation())) {
+                addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false));
+            }
         }
-        else {
-            addAction(panel, "连接 WebDAV", true, () -> connect(false));
-            addAction(panel, "打开加密备份", false, this::pick);
-        }
-        content.addView(panel, new LinearLayout.LayoutParams(-1, -2));
+        addAction(panel, "打开保险库", recent.isEmpty(), this::chooseLocal);
+        addAction(panel, "新建保险库", false, this::chooseDirectory);
+        addAction(panel, "连接 WebDAV", false, () -> connect(VaultLocations.remote(recent) ? recent : "", null));
+        content.addView(panel);
         return content;
+    }
+
+    private String biometricLocation() {
+        return getSharedPreferences("vault-locations-v2", MODE_PRIVATE).getString("biometric", "");
     }
 
     private View syncContent() {
         LinearLayout content = paddedContent();
-        for (boolean collection : new boolean[]{true, false}) {
-            boolean current = bookmarks == collection;
-            boolean unlocked = current && session != null;
-            boolean connected = unlocked && dav != null;
-            boolean local = Files.exists(archive(collection));
-            LinearLayout panel = card();
-            LinearLayout summary = ui.row();
-            summary.addView(ui.badge(libraryIcon(collection), 22, ACCENT, TINT),
-                new LinearLayout.LayoutParams(dp(43), dp(43)));
-            LinearLayout labels = ui.column();
-            labels.addView(ui.text(libraryTitle(collection), 17, INK, true));
-            labels.addView(ui.text(connected ? "WebDAV 已配置" : unlocked ? "本机副本 · 待连接"
-                : local ? "本机副本已锁定" : "尚未连接", 13, MUTED, false));
-            LinearLayout.LayoutParams names = new LinearLayout.LayoutParams(0, -2, 1);
-            names.leftMargin = dp(12);
-            summary.addView(labels, names);
-            panel.addView(summary);
-
-            long last = lastSync[collection ? 0 : 1];
-            if (last > 0) {
-                TextView timestamp = ui.text("上次同步成功 · " +
-                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
-                        java.text.DateFormat.SHORT).format(new java.util.Date(last)), 13, MUTED, false);
-                timestamp.setPadding(0, dp(10), 0, 0);
-                panel.addView(timestamp);
-            }
-            addAction(panel, connected ? "立即同步" : unlocked ? "连接 WebDAV" : local ? "打开" + libraryTitle(collection)
-                : "设置" + libraryTitle(collection), connected, () -> {
-                if (busy) return;
-                if (!unlocked) switchSpace(collection);
-                else if (!connected) connect(true);
-                else synchronize(false);
-            });
-            if (local && biometric.configured(collection)) {
-                addAction(panel, "关闭" + libraryTitle(collection) + "的生物识别解锁", false, () ->
-                    work(() -> { biometric.remove(collection); return null; }, ignored -> {
-                        setStatus("已关闭本机生物识别解锁");
-                        show();
-                    }));
-            }
-            LinearLayout.LayoutParams item = new LinearLayout.LayoutParams(-1, -2);
-            item.bottomMargin = dp(12);
-            content.addView(panel, item);
+        LinearLayout panel = card();
+        String location = locations.recent();
+        panel.addView(ui.text(location, 16, INK, true));
+        if (session != null && !VaultLocations.remote(location) && biometric.available()) {
+            if (biometric.configured(true) && location.equals(biometricLocation())) {
+                addAction(panel, "关闭生物识别解锁", false, () -> work(() -> {
+                    biometric.remove(true);
+                    return null;
+                }, ignored -> show()));
+            } else addAction(panel, "启用生物识别解锁", false, () -> promptBiometric(true));
         }
-        TextView timing = ui.text("保持此应用打开并解锁，已连接的空间会自动同步。", 13, MUTED, false);
-        timing.setPadding(dp(4), dp(3), dp(4), dp(10));
-        content.addView(timing);
+        addAction(panel, "锁定保险库", false, () -> { if (!busy) { lock(); show(); } });
+        content.addView(panel);
         return content;
     }
 
@@ -408,7 +368,8 @@ public final class MainActivity extends Activity {
             });
         }
         if (folder == null) return ui.text(bookmarks ? "全部收藏" : "登录条目", 16, INK, true);
-        Entry current = session.detail(folder);
+        Entry current = folderSummary();
+        if (current == null) return ui.button("返回根目录", false, () -> changeFolder(null));
         LinearLayout location = ui.row();
         TextView caret = ui.icon(Icon.LEFT, 21, ACCENT);
         location.addView(caret, new LinearLayout.LayoutParams(dp(25), dp(46)));
@@ -460,7 +421,7 @@ public final class MainActivity extends Activity {
         List<String> actions = new ArrayList<>();
         if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); }
         actions.add(trash ? "返回条目" : "回收站");
-        actions.add("同步与连接");
+        actions.add("保险库位置");
         new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
             .setItems(actions.toArray(new String[0]), (dialog, which) -> {
                 String action = actions.get(which);
@@ -469,7 +430,7 @@ public final class MainActivity extends Activity {
                     SpaceSession current = session;
                     if (current != null) work(current::bookmarkURLs, webTools::choose, false);
                 }
-                else if (action.equals("同步与连接")) openSync();
+                else if (action.equals("保险库位置")) openSync();
                 else {
                     trash = !trash;
                     searchQuery = "";
@@ -489,8 +450,14 @@ public final class MainActivity extends Activity {
 
     private void refreshRows() throws Exception {
         if (rowAdapter == null) return;
-        allRows = session.entries(trash);
-        filterRows();
+        SpaceSession current = session;
+        boolean deleted = trash;
+        work(() -> current.entries(deleted), rows -> { allRows = rows; filterRows(); }, false);
+    }
+
+    private Entry folderSummary() {
+        for (Entry entry : allRows) if (entry.id().equals(folder)) return entry;
+        return null;
     }
 
     private void filterRows() {
@@ -528,8 +495,8 @@ public final class MainActivity extends Activity {
             else if (!searchQuery.isEmpty()) searchQuery = "";
             else if (trash) trash = false;
             else {
-                try { folder = session.detail(folder).parent(); }
-                catch (Exception error) { folder = null; }
+                Entry current = folderSummary();
+                folder = current == null ? null : current.parent();
             }
             show();
         } else super.onBackPressed();
@@ -606,59 +573,104 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void pick() {
+    private void chooseLocal() {
         if (busy) return;
+        java.io.File[] files = locations.directory().toFile().listFiles(f -> f.isFile() && f.getName().endsWith(".pbsync"));
+        if (files == null || files.length == 0) { pick(); return; }
+        Arrays.sort(files);
+        String[] names = new String[files.length + 1];
+        for (int i = 0; i < files.length; i++) names[i] = files[i].getName();
+        names[files.length] = "浏览其他位置…";
+        new AlertDialog.Builder(this).setTitle("打开保险库").setItems(names, (d, which) -> {
+            if (which == files.length) pick(); else localDialog(files[which].getPath(), false);
+        }).show();
+    }
+
+    private void pick() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        startActivityForResult(intent, PICK_BACKUP);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, PICK_VAULT);
+    }
+
+    private void chooseDirectory() {
+        if (busy) return;
+        new AlertDialog.Builder(this).setTitle("保存位置")
+            .setItems(new String[]{"应用保险库目录", "选择本地目录…"}, (d, which) -> {
+                if (which==0) { localDialog(null,true); return; }
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                startActivityForResult(intent,PICK_DIRECTORY);
+            }).show();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == BookmarkWebDialog.SAVE) webTools.save(result == RESULT_OK && data != null ? data.getData() : null);
-        if (request == PICK_BACKUP && result == RESULT_OK && data != null && data.getData() != null) unlock(data.getData());
+        if ((request == PICK_VAULT || request == PICK_DIRECTORY) && result == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                int rights = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                getContentResolver().takePersistableUriPermission(uri, rights & data.getFlags());
+                localDialog(uri.toString(), request==PICK_DIRECTORY);
+            } catch (SecurityException denied) { setStatus("文件提供方未授予持久读写权限。"); }
+        }
     }
 
-    private void unlock(Uri backup) {
-        if (busy || biometricPrompt != null) return;
+    private char[] take(EditText field) {
+        char[] result = new char[field.length()];
+        field.getText().getChars(0, result.length, result, 0);
+        field.getText().clear();
+        return result;
+    }
+
+    private void localDialog(String location, boolean create) {
+        if (busy) return;
         LinearLayout fields = fields();
-        EditText secret = input("主密码或恢复密钥", "", true);
-        CheckBox recovery = new CheckBox(this);
-        recovery.setText("使用恢复密钥");
-        addField(fields, secret, "解锁材料");
-        fields.addView(recovery);
-        CheckBox enableBiometric = new CheckBox(this);
-        if (backup == null && biometric.available() && !biometric.configured(bookmarks)) {
-            enableBiometric.setText("在此设备启用生物识别解锁");
-            fields.addView(enableBiometric);
-            recovery.setOnCheckedChangeListener((button, checked) -> {
-                if (checked) enableBiometric.setChecked(false);
-                enableBiometric.setEnabled(!checked);
-            });
-        }
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("解锁保险库").setView(scroll(fields))
-            .setNegativeButton("取消", null).setPositiveButton("解锁", (d, which) -> {
-                char[] password = secret.getText().toString().toCharArray();
-                secret.getText().clear();
-                boolean useRecovery = recovery.isChecked();
-                boolean enable = enableBiometric.isChecked() && !useRecovery;
-                Path file = archive();
-                work(() -> {
-                    try {
-                        if (backup == null) return checkSpace(SpaceSession.openLocal(file, password, useRecovery));
-                        try (InputStream stream = getContentResolver().openInputStream(backup)) {
-                            if (stream == null) throw new java.io.IOException("无法打开选中的文件。");
-                            byte[] bytes = SpaceSession.readLimited(stream, 128 * 1024 * 1024);
-                            return SpaceSession.restore(file, bytes, password, useRecovery, bookmarks);
-                        }
-                    } finally { Arrays.fill(password, '\0'); }
-                }, opened -> {
-                    session = opened;
-                    notice = "";
-                    show();
-                    if (enable) promptBiometric(true);
-                });
-            }).create();
+        EditText name = input("文件名", "", false);
+        EditText master = input("保险库主密码", "", true);
+        if (create) addField(fields, name, "文件名"); else fields.addView(ui.text(location, 14, MUTED, false));
+        addField(fields, master, "主密码");
+        EditText confirm = input("确认主密码", "", true);
+        if (create) addField(fields, confirm, "确认主密码");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(create ? "新建保险库" : "解锁保险库")
+            .setView(scroll(fields)).setNegativeButton("取消", null).setPositiveButton(create ? "创建" : "解锁", null).create();
         protect(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (busy) return;
+            if (master.length() == 0 || (create && !android.text.TextUtils.equals(master.getText(), confirm.getText()))) {
+                master.setError("请输入主密码并确认两次输入一致"); return;
+            }
+            String target;
+            try { target = create ? locations.newLocation(location,name.getText().toString()) : location; }
+            catch (Exception error) { name.setError(message(error)); return; }
+            char[] password = take(master); confirm.getText().clear();
+            dialog.dismiss();
+            openLocal(target, password, create);
+        });
+    }
+
+    private SpaceSession bind(RevisionBackend backend) throws Exception {
+        try { return new SpaceSession(backend, getFilesDir().toPath(), bookmarks); }
+        catch (Exception error) { backend.close(); throw error; }
+    }
+
+    private void enter(String location, SpaceSession opened) {
+        session = opened;
+        locations.remember(location);
+        notice = "";
+        syncPage = false;
+        show();
+    }
+
+    private void openLocal(String target, char[] password, boolean create) {
+        work(() -> {
+            try {
+                Path path = locations.resolve(target);
+                return bind(create ? SqlVault.create(this, path, password) : SqlVault.open(path, password, null));
+            } finally { Arrays.fill(password, '\0'); }
+        }, opened -> enter(target, opened));
     }
 
     private void cancelBiometric() {
@@ -669,7 +681,7 @@ public final class MainActivity extends Activity {
 
     private void promptBiometric(boolean enable) {
         if (busy || biometricPrompt != null || (session != null) != enable) return;
-        boolean collection = bookmarks;
+        boolean collection = true;
         SpaceSession opened = session;
         CancellationSignal signal = new CancellationSignal();
         try {
@@ -683,21 +695,21 @@ public final class MainActivity extends Activity {
                         biometricPrompt = null;
                         if (code != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
                                 && code != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) {
-                            setStatus("生物识别未完成，可使用主密码或恢复密钥。");
+                            setStatus("生物识别未完成，可使用主密码。");
                         }
                     }
                     @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                         if (biometricPrompt != signal || isDestroyed()) return;
                         biometricPrompt = null;
                         Cipher verified = result.getCryptoObject() == null ? null : result.getCryptoObject().getCipher();
-                        if (verified == null || bookmarks != collection || session != opened) return;
+                        if (verified == null || session != opened) return;
                         completeBiometric(enable, collection, opened, verified);
                     }
                 });
         } catch (Exception error) {
             if (biometricPrompt == signal) cancelBiometric();
             setStatus(enable ? "本机无法启用生物识别解锁。"
-                : "本机生物识别密钥不可用。请使用主密码解锁，或从同步页关闭后重新启用。");
+                : "本机生物识别密钥不可用。请使用主密码解锁，或从连接页关闭后重新启用。");
         }
     }
 
@@ -708,12 +720,13 @@ public final class MainActivity extends Activity {
                 key = enable ? opened.deviceKey() : biometric.read(collection, cipher);
                 if (enable) {
                     biometric.save(collection, cipher, key);
+                    getSharedPreferences("vault-locations-v2", MODE_PRIVATE).edit().putString("biometric", locations.recent()).apply();
                     return opened;
                 }
-                return checkSpace(SpaceSession.openWithDeviceKey(archive(collection), key));
+                return bind(SqlVault.open(locations.resolve(locations.recent()), null, key));
             } catch (Exception error) {
                 throw new java.io.IOException(enable ? "本机未能保存生物识别设置。"
-                    : "生物识别无法打开此副本，请使用主密码或恢复密钥。");
+                    : "生物识别无法打开此保险库，请使用主密码。");
             } finally {
                 if (key != null) Arrays.fill(key, (byte) 0);
             }
@@ -724,69 +737,50 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void connect(boolean existing) {
+    private void connect(String initial, char[] supplied) {
         if (busy) return;
         LinearLayout fields = fields();
-        EditText address = input("HTTPS WebDAV 目录", "", false);
+        EditText address = input("HTTPS WebDAV 目录", initial, false);
         EditText user = input("WebDAV 用户名", "", false);
         EditText secret = input("WebDAV 密码", "", true);
         EditText master = input("保险库主密码", "", true);
+        if (supplied != null) { master.setText(supplied, 0, supplied.length); Arrays.fill(supplied, '\0'); }
         addField(fields, address, "WebDAV 目录");
         addField(fields, user, "用户名");
         addField(fields, secret, "WebDAV 密码");
-        if (!existing) addField(fields, master, "保险库主密码");
+        addField(fields, master, "保险库主密码");
+        CheckBox remember = new CheckBox(this);
+        remember.setText("在本机记住 WebDAV 登录信息");
+        fields.addView(remember);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接 WebDAV").setView(scroll(fields))
-            .setNegativeButton("取消", null).setPositiveButton("连接", (d, which) -> {
-                char[] password = secret.getText().toString().toCharArray();
-                char[] vaultPassword = master.getText().toString().toCharArray();
-                String url = address.getText().toString(), name = user.getText().toString();
-                secret.getText().clear();
-                master.getText().clear();
-                Path file = archive();
-                SpaceSession current = session;
-                work(() -> {
-                    try {
-                        DavStorage storage = new DavStorage(url, name, password);
-                        if (existing) {
-                            current.sync(storage);
-                            return new Connection(current, storage);
-                        }
-                        return new Connection(SpaceSession.connect(file, storage, vaultPassword, bookmarks), storage);
-                    } finally {
-                        Arrays.fill(password, '\0');
-                        Arrays.fill(vaultPassword, '\0');
-                    }
-                }, connection -> {
-                    session = connection.session();
-                    dav = connection.dav();
-                    lastSync[bookmarks ? 0 : 1] = System.currentTimeMillis();
-                    setStatus("WebDAV 已连接");
-                    show();
-                });
-            }).create();
+            .setNegativeButton("取消", null).setPositiveButton("连接", (d, which) ->
+                openRemote(address.getText().toString().trim(), user.getText().toString(), take(secret),
+                    take(master), remember.isChecked())).create();
         protect(dialog);
     }
 
-    private SpaceSession checkSpace(SpaceSession opened) throws Exception {
-        if (opened.bookmarks() == bookmarks) return opened;
-        opened.close();
-        throw new java.io.IOException("请选择与此备份类型对应的空间。");
-    }
-
-    private void synchronize(boolean silent) {
-        if (busy || dav == null || session == null) return;
-        SpaceSession current = session;
-        DavStorage storage = dav;
-        work(() -> current.sync(storage), result -> {
-            lastSync[bookmarks ? 0 : 1] = System.currentTimeMillis();
-            if (!silent || result.downloaded() > 0 || result.uploaded() > 0) {
-                setStatus("同步完成 · 接收 " + result.downloaded() + " · 上传 " + result.uploaded());
-            }
+    /** 远端后端只接收 HTTP 传输，只有服务器确认解锁后才能记住地址和访问凭据。 */
+    private void openRemote(String url, String user, char[] secret, char[] master, boolean remember) {
+        work(() -> {
+            char[] access = secret;
             try {
-                if (syncPage) show();
-                else if (result.downloaded() > 0) refreshRows();
-            } catch (Exception error) { setStatus(message(error)); }
-        }, !silent);
+                String username = user;
+                if (access == null) {
+                    String[] pair = locations.login(url);
+                    username = pair[0];
+                    access = pair[1].toCharArray();
+                }
+                DavStorage transport = new DavStorage(url, username, access);
+                SpaceSession opened = bind(new RemoteVault(transport, master));
+                try {
+                    if (user != null) locations.storeLogin(url, username, access, remember);
+                    return opened;
+                } catch (Exception error) { opened.close(); throw error; }
+            } finally {
+                if (access != null) Arrays.fill(access, '\0');
+                Arrays.fill(master, '\0');
+            }
+        }, opened -> enter(url, opened));
     }
 
     private void choose(Entry row) {
@@ -820,8 +814,14 @@ public final class MainActivity extends Activity {
 
     private void edit(Entry selected, String kind) {
         if (busy) return;
+        SpaceSession current = session;
+        if (selected != null) work(() -> current.draft(selected.id()), draft -> showEditor(draft, kind), false);
+        else showEditor(null, kind);
+    }
+
+    private void showEditor(SpaceSession.Draft draft, String kind) {
+        Entry row = draft == null ? null : draft.entry();
         try {
-            Entry row = selected == null ? null : session.detail(selected.id());
             LinearLayout fields = fields();
             EditText title = input("标题", row == null ? "" : row.title(), false);
             EditText url = input("网址", row == null ? "" : row.url(), false);
@@ -850,7 +850,7 @@ public final class MainActivity extends Activity {
                 names.add("根目录");
                 int current = 0;
                 String selectedParent = row == null ? folder : row.parent();
-                for (Entry entry : session.entries(false)) {
+                for (Entry entry : allRows) {
                     if (!entry.kind().equals("folder") || (row != null && row.id().equals(entry.id()))) continue;
                     folders.add(entry);
                     names.add(entry.title());
@@ -863,16 +863,54 @@ public final class MainActivity extends Activity {
             }
             AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(row == null ? "新建条目" : row.title())
                 .setView(scroll(fields)).setNegativeButton("关闭", null);
-            if (row == null || row.editable()) builder.setPositiveButton("保存", (dialog, which) -> {
-                int index = destination.getSelectedItemPosition() - 1;
-                String parent = index >= 0 ? folders.get(index).id() : null;
-                String name = title.getText().toString(), link = url.getText().toString();
-                String account = username.getText().toString(), value = password.getText().toString(), memo = notes.getText().toString();
-                password.getText().clear();
-                mutate(() -> session.save(row == null ? null : row.id(), kind, name, link, account, value, memo, parent));
-            });
-            else for (int i = 0; i < fields.getChildCount(); i++) fields.getChildAt(i).setEnabled(false);
-            protect(builder.create());
+            if (row != null && !row.editable()) {
+                for (int i = 0; i < fields.getChildCount(); i++) fields.getChildAt(i).setEnabled(false);
+                protect(builder.create());
+                return;
+            }
+            builder.setPositiveButton("保存", null);
+            AlertDialog dialog = builder.create();
+            protect(dialog);
+            // 保存失败时字段仍在安全窗口内；回执丢失后按钮只核对原提交，不会再建一条密码。
+            Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            SpaceSession current = session;
+            class Submission implements View.OnClickListener {
+                RemoteVault.Pending pending;
+                @Override public void onClick(View view) {
+                    if (busy) return;
+                    int index = destination.getSelectedItemPosition() - 1;
+                    String parent = index >= 0 ? folders.get(index).id() : null;
+                    String name = title.getText().toString(), link = url.getText().toString();
+                    String account = username.getText().toString(), value = password.getText().toString(), memo = notes.getText().toString();
+                    dialog.setCancelable(false);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                    work(() -> {
+                        if (pending != null) {
+                            if (!current.confirmed(pending)) throw new java.io.IOException("远端历史中尚未找到本次提交，请稍后再核对。");
+                        } else current.save(row == null ? null : row.id(), kind, name, link, account,
+                            value, memo, parent, draft == null ? null : draft.version());
+                        return null;
+                    }, ignored -> {
+                        password.getText().clear();
+                        dialog.dismiss();
+                        setStatus("已保存");
+                        show();
+                    }, true, error -> {
+                        if (error instanceof RemoteVault.Pending unconfirmed) {
+                            pending = unconfirmed;
+                            submit.setText("核对提交");
+                            for (int i = 0; i < fields.getChildCount(); i++) fields.getChildAt(i).setEnabled(false);
+                        }
+                        dialog.setTitle(message(error));
+                        Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+                        cancel.setEnabled(true);
+                        cancel.setOnClickListener(v -> new AlertDialog.Builder(MainActivity.this)
+                            .setMessage("关闭后不能恢复当前会话中的草稿。").setNegativeButton("继续编辑", null)
+                            .setPositiveButton("关闭", (d, w) -> dialog.dismiss()).show());
+                    });
+                }
+            }
+            submit.setOnClickListener(new Submission());
         } catch (Exception error) { setStatus(message(error)); }
     }
 
@@ -880,7 +918,6 @@ public final class MainActivity extends Activity {
         work(() -> { action.run(); return null; }, ignored -> {
             setStatus("已保存");
             show();
-            if (dav != null) synchronize(true);
         });
     }
 
@@ -889,6 +926,11 @@ public final class MainActivity extends Activity {
     }
 
     private <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress) {
+        work(action, done, showProgress, error -> setStatus(message(error)));
+    }
+
+    private <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress,
+                          java.util.function.Consumer<Exception> failed) {
         if (busy) return;
         busy = true;
         long epoch = sessionEpoch;
@@ -900,22 +942,19 @@ public final class MainActivity extends Activity {
                     busy = false;
                     if (!isDestroyed() && active && epoch == sessionEpoch) done.accept(result);
                     else if (result instanceof SpaceSession opened) opened.close();
-                    else if (result instanceof Connection connection) connection.session().close();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     busy = false;
-                    if (!isDestroyed() && active && epoch == sessionEpoch) setStatus(message(error));
+                    if (!isDestroyed() && active && epoch == sessionEpoch) failed.accept(error);
                 });
             }
         });
     }
 
     private void protect(AlertDialog dialog) {
-        editing = true;
         protectedDialog = dialog;
         dialog.setOnDismissListener(d -> {
-            editing = false;
             if (protectedDialog == dialog) protectedDialog = null;
         });
         dialog.show();
@@ -923,7 +962,7 @@ public final class MainActivity extends Activity {
     }
 
     private String message(Exception error) {
-        if (error.getClass() == java.io.IOException.class) return error.getMessage();
+        if (error instanceof java.io.IOException && error.getMessage() != null) return error.getMessage();
         return "操作未完成，请检查文件、网络和解锁材料。";
     }
 
@@ -962,7 +1001,6 @@ public final class MainActivity extends Activity {
 
     private int dp(int value) { return ui.dp(value); }
 
-    private record Connection(SpaceSession session, DavStorage dav) {}
     private interface Task<T> { T run() throws Exception; }
     private interface Mutation { void run() throws Exception; }
 }

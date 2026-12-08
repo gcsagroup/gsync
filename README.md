@@ -4,6 +4,8 @@
 
 **当前开发版本为 Ver 5.5。** 四个平台均可批量检查收藏网址并离线保存网页。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。构建入口见 [Android 构建说明](apps/Portable/README.md)和 [Windows 构建说明](apps/Windows/README.md)。
 
+在统一保险库重构分支上，Windows 和 Android 可在同一个本地加密文件中管理收藏和密码，也可直接读写 WebDAV 远端保险库。macOS 和 iOS 的应用入口仍使用原存储实现。[重构方案与验收范围](docs/19-unified-vault-refactor.md)
+
 收藏夹支持目录浏览、移动与排序，密码库提供搜索及条目管理。Android 指纹和 iOS Face ID 已通过模拟器的拒绝、取消、后台锁定及重启后解锁检查。Mac 已使用不依赖开发者账号的 Secure Enclave 方案，通过收藏夹和密码库的真实指纹启用、锁定后解锁，以及 App 重启后仅用指纹解锁与内容回读，见 [Mac 指纹续验记录](reports/2026-11-19-mac-secure-enclave.md)。Windows 11 已核对远程会话中的主密码回退、锁定通知和取消编辑，Hello 成功解锁待交互桌面验收。各平台结果见 [四端生物识别验收记录](reports/2026-11-18-biometric-unlock.md)。此前的 iPhone 流程见 [模拟器验收记录](reports/2026-11-17-iphone-simulator.md)，浏览器实测见 [修复验收记录](reports/2026-11-10-sync-repair.md)。
 
 ## 收藏夹网页工具
@@ -63,7 +65,7 @@ python3 scripts/validate.py
 
 ## Windows 浏览器书签接入
 
-解锁收藏夹后，在「同步与连接」中选择 Edge、Chrome 或 Firefox。向导会逐步引导安装随附扩展，并在浏览器完成书签同步后显示结果。已启用扩展的配置可直接重连。Firefox 重启后需重新临时加载扩展。[三个浏览器的安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
+Windows 解锁保险库后可配对 Edge、Chrome 或 Firefox，插件也可直接连接 WebDAV。向导会逐步引导安装随附扩展，并在浏览器完成书签同步后显示结果。已启用扩展的配置可直接重连。Firefox 重启后需重新临时加载扩展。[三个浏览器的安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
 
 ## Mac 书签接入
 

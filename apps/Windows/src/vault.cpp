@@ -88,7 +88,8 @@ std::string newID() {
     require(SUCCEEDED(CoCreateGuid(&guid)));
     wchar_t value[40]{};
     require(StringFromGUID2(guid, value, 40) == 39);
-    return utf8(std::wstring_view(value + 1, 36));
+    // COM 使用大写十六进制，存储主键和协议引用统一使用规范的小写 UUID。
+    return id(utf8(std::wstring_view(value + 1, 36)));
 }
 
 std::string str(const Json& parent, const char* field) { return parent.at(field).get<std::string>(); }
@@ -373,7 +374,7 @@ Entry entry(const Json& revision, const Current& current, bool secret) {
     return {identity, str(item, "kind"), str(item, "title"), displayParent(item, current, identity),
         urls.empty() ? "" : urls.front().get<std::string>(), fields.value("username", ""),
         secret ? str(item, "notes") : "", secret ? fields.value("password", "") : "",
-        signedNumber(item.at("order")), revision.at("deleted").get<bool>()};
+        signedNumber(item.at("order")), revision.at("deleted").get<bool>(), str(revision,"id")};
 }
 
 }
@@ -476,6 +477,10 @@ Bytes sha256(const Bytes& data) { return digest(data); }
 Bytes encryptAuthenticated(const Bytes& key, Bytes clear, std::string_view context) {
     return crypt(true, key, std::move(clear), context);
 }
+Bytes remotePasswordKey(std::string_view password, const Bytes& salt) {
+    require(!password.empty(), "请输入保险库主密码。");
+    return derive(password, salt, 600000);
+}
 
 Bytes decryptAuthenticated(const Bytes& key, Bytes sealed, std::string_view context) {
     return crypt(false, key, std::move(sealed), context);
@@ -531,6 +536,44 @@ Vault::Vault(Path file, const Bytes& data, bool local, std::string_view secret, 
 }
 
 Vault::~Vault() { wipe(key_); }
+
+Vault::Vault(std::shared_ptr<RevisionStore> store, const Path& profile, bool bookmarks)
+    : profile_(profile), store_(std::move(store)),
+      state_({{"kind", bookmarks ? "bookmarks" : "vault"}, {"name", store_->name()},
+              {"retired", false}, {"revisions", Json::array()}}),
+      context_("PBsync|2|" + store_->identity() + "|"), device_(device(profile)), key_(store_->recoveryKey()) {}
+
+std::shared_ptr<Vault> Vault::view(std::shared_ptr<RevisionStore> store, const Path& profile, bool bookmarks) {
+    return std::shared_ptr<Vault>(new Vault(std::move(store), profile, bookmarks));
+}
+
+Json Vault::initialBookmarks(const std::string& identity) {
+    Json state{{"kind","bookmarks"}, {"revisions",Json::array()}};
+    normalizeBookmarkTree(state, identity);
+    return std::move(state.at("revisions"));
+}
+
+Json Vault::snapshot() const {
+    Json result = state_;
+    if (store_) result["revisions"] = store_->current(state_.at("kind") == "bookmarks");
+    return result;
+}
+
+void Vault::commitChanges(Json next, size_t original, int64_t generation) {
+    if (!store_) { persist(std::move(next)); return; }
+    auto& rows = next.at("revisions").get_ref<const Json::array_t&>();
+    store_->commit(state_.at("kind") == "bookmarks", generation, std::span(rows).subspan(original));
+}
+
+// 为单条编辑加载目标及它所引用的目录链，避免解密其他账号或浏览整库历史。
+static void addAncestors(Json& state, const RevisionStore& store, std::string parent) {
+    std::set<std::string> seen;
+    while (!parent.empty() && seen.insert(parent).second) {
+        auto row = store.revision(true, parent);
+        parent = parentID(row.at("item"));
+        state.at("revisions").push_back(std::move(row));
+    }
+}
 
 std::shared_ptr<Vault> Vault::open(const Path& file, std::string_view secret, bool recovery, bool bookmarks) {
     return std::shared_ptr<Vault>(new Vault(file, readFile(file), true, secret, recovery, bookmarks));
@@ -604,13 +647,15 @@ static std::vector<Entry> sortedEntries(const Current& current, bool trash) {
 
 std::vector<Entry> Vault::entries(bool trash) const {
     std::lock_guard guard(stateMutex_);
+    if (store_) return store_->summaries(state_.at("kind") == "bookmarks", trash);
     return sortedEntries(latest(state_), trash);
 }
 
 std::vector<BookmarkURL> Vault::bookmarkURLs() const {
     std::lock_guard guard(stateMutex_);
     std::vector<BookmarkURL> result;
-    for (const auto& [_, revision] : latest(state_)) {
+    const auto view = snapshot();
+    for (const auto& [_, revision] : latest(view)) {
         const auto& item = revision->at("item");
         if (revision->at("deleted") == true || item.at("kind") != "bookmark") continue;
         for (const auto& address : item.at("urls"))
@@ -624,8 +669,20 @@ std::vector<BookmarkURL> Vault::bookmarkURLs() const {
 
 Entry Vault::detail(std::string_view identity) const {
     std::lock_guard guard(stateMutex_);
+    if (store_) {
+        const bool bookmarks = state_.at("kind") == "bookmarks";
+        auto row = store_->revision(bookmarks, identity);
+        Json view{{"revisions", Json::array()}};
+        if (bookmarks) addAncestors(view, *store_, parentID(row.at("item")));
+        return entry(row, latest(view), true);
+    }
     const auto current = latest(state_);
     return entry(*currentRevision(current, identity), current, true);
+}
+
+bool Vault::confirmed(const UnconfirmedCommit& pending) const {
+    std::lock_guard guard(stateMutex_);
+    return store_ && store_->confirmed(pending);
 }
 
 void Vault::writable() const { require(state_["retired"] == false, "此同步位置已冻结。"); }
@@ -650,16 +707,24 @@ std::string Vault::save(const Entry& draft) {
     std::lock_guard guard(stateMutex_);
     writable();
     require(draft.title.find_first_not_of(" \r\n\t") != std::string::npos, "请输入条目标题。");
-    auto next = state_;
-    auto current = latest(state_);
+    const bool bookmarks = state_.at("kind") == "bookmarks";
+    const auto generation = store_ ? store_->generation() : 0;
+    auto base = state_;
+    if (store_) {
+        if (!draft.id.empty()) base.at("revisions").push_back(store_->revision(bookmarks, draft.id));
+        if (bookmarks) addAncestors(base, *store_, draft.parent.empty() ? bookmarkToolbar : draft.parent);
+    }
+    auto next = base;
+    auto current = latest(base);
     const Json* previous = draft.id.empty() ? nullptr : currentRevision(current, draft.id);
     Json item;
     if (previous) {
+        require(draft.revision.empty() || draft.revision == str(*previous,"id"), "条目在编辑期间已变化，请核对最新内容。");
         require(previous->at("deleted") == false, "条目已在回收站，请先恢复。");
         item = previous->at("item");
     } else {
-        int64_t order{};
-        for (const auto& [_, value] : current) order = std::max(order, signedNumber(value->at("item").at("order")));
+        int64_t order = store_ ? store_->maxOrder(bookmarks) : 0;
+        if (!store_) for (const auto& [_, value] : current) order = std::max(order, signedNumber(value->at("item").at("order")));
         require(order < INT64_MAX);
         item = {{"id", newID()}, {"kind", draft.kind}, {"order", order + 1}, {"urls", Json::array()},
             {"fields", Json::object()}, {"tags", Json::array()}, {"attachments", Json::array()}, {"sourceData", Json::object()}};
@@ -679,15 +744,22 @@ std::string Vault::save(const Entry& draft) {
         require(!visibleParent(item, current).empty(), "目标目录无效。");
     }
     append(next, item, previous, false);
-    persist(std::move(next));
+    commitChanges(std::move(next), base.at("revisions").size(), generation);
     return id(str(item, "id"));
 }
 
 void Vault::remove(std::string_view itemID) {
     std::lock_guard guard(stateMutex_);
     writable();
-    auto next = state_;
-    auto current = latest(state_);
+    const auto generation = store_ ? store_->generation() : 0;
+    auto base = state_;
+    if (store_) {
+        auto row = store_->revision(state_.at("kind") == "bookmarks", itemID);
+        if (row.at("item").at("kind") == "folder") base = snapshot();
+        else base.at("revisions").push_back(std::move(row));
+    }
+    auto next = base;
+    auto current = latest(base);
     auto target = currentRevision(current, itemID);
     require(target->at("deleted") == false);
     require(state_["kind"] != "bookmarks" || !bookmarkRoot(id(itemID)), "内置收藏夹不能删除。");
@@ -705,22 +777,30 @@ void Vault::remove(std::string_view itemID) {
         const auto row = current.at(key);
         append(next, row->at("item"), row, true);
     }
-    persist(std::move(next));
+    commitChanges(std::move(next), base.at("revisions").size(), generation);
 }
 
 void Vault::recover(std::string_view itemID) {
     std::lock_guard guard(stateMutex_);
     writable();
-    auto next = state_;
-    auto current = latest(state_);
+    const auto generation = store_ ? store_->generation() : 0;
+    auto base = state_;
+    if (store_) {
+        auto row = store_->revision(state_.at("kind") == "bookmarks", itemID);
+        if (state_.at("kind") == "bookmarks") addAncestors(base, *store_, parentID(row.at("item")));
+        base.at("revisions").push_back(std::move(row));
+    }
+    auto next = base;
+    auto current = latest(base);
     auto target = currentRevision(current, itemID);
     require(target->at("deleted") == true);
     Json restored = target->at("item");
     // 旧版本的顶层墓碑不参与批量迁移，到实际恢复时才写入工具栏父身份。
-    if (state_.at("kind") == "bookmarks" && !bookmarkRoot(id(itemID)) && parentID(restored).empty())
+    if (state_.at("kind") == "bookmarks" && !bookmarkRoot(id(itemID)) &&
+        (parentID(restored).empty() || (store_ && visibleParent(restored, current).empty())))
         restored["parentID"] = bookmarkToolbar;
     append(next, restored, target, false);
-    persist(std::move(next));
+    commitChanges(std::move(next), base.at("revisions").size(), generation);
 }
 
 void Vault::move(std::string_view itemID, int offset) {
@@ -728,8 +808,10 @@ void Vault::move(std::string_view itemID, int offset) {
     writable();
     require(state_["kind"] == "bookmarks" && (offset == -1 || offset == 1));
     require(!bookmarkRoot(id(itemID)), "内置收藏夹不能移动。");
-    auto next = state_;
-    const auto current = latest(state_);
+    const auto generation = store_ ? store_->generation() : 0;
+    auto base = snapshot();
+    auto next = base;
+    const auto current = latest(base);
     const auto target = entry(*currentRevision(current, itemID), current, false);
     require(!target.deleted);
     auto siblings = sortedEntries(current, false);
@@ -747,7 +829,7 @@ void Vault::move(std::string_view itemID, int offset) {
         }
         ++order;
     }
-    persist(std::move(next));
+    commitChanges(std::move(next), base.at("revisions").size(), generation);
 }
 
 namespace {
@@ -790,7 +872,7 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
             result.data(), static_cast<ULONG>(result.size())) >= 0);
         return result;
     };
-    auto file = file_.parent_path() / ("bookmarks-pairing" + scope + ".grant");
+    auto file = (store_ ? profile_ : file_.parent_path()) / ("bookmarks-pairing" + scope + ".grant");
     auto grant = deriveLabel("browser-grant");
     Wipe clear{grant};
     if (authorize) {
@@ -808,9 +890,9 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
 Json Vault::browserSnapshot() const {
     std::lock_guard guard(stateMutex_);
     require(state_["kind"] == "bookmarks", "浏览器仅能读取收藏夹空间。");
-    auto snapshot = browserProjection(state_);
-    checkBrowserSize(snapshot);
-    return snapshot;
+    auto result = browserProjection(snapshot());
+    checkBrowserSize(result);
+    return result;
 }
 
 std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& removed, const Json& baselines) {
@@ -820,8 +902,10 @@ std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& remov
     require(updates.is_array() && removed.is_array() && baselines.is_object() &&
         updates.size() <= 50000 && removed.size() <= 50000,
         "收藏夹更新格式无效。");
-    auto next = state_;
-    const auto current = latest(state_);
+    const auto generation = store_ ? store_->generation() : 0;
+    auto base = snapshot();
+    auto next = base;
+    const auto current = latest(base);
     std::set<std::string> seen, deleting;
     bool changed = false;
 
@@ -902,7 +986,7 @@ std::pair<Json, bool> Vault::browserApply(const Json& updates, const Json& remov
 
     auto snapshot = browserProjection(next);
     checkBrowserSize(snapshot);
-    if (changed) persist(std::move(next));
+    if (changed) commitChanges(std::move(next), base.at("revisions").size(), generation);
     return {std::move(snapshot), changed};
 }
 
@@ -915,6 +999,7 @@ SyncResult Vault::sync(Storage& storage) {
 void Vault::sync(Storage& storage, SyncResult& committed) { exchange(storage, true, committed); }
 
 void Vault::exchange(Storage& storage, bool upload, SyncResult& committed) {
+    require(!store_, "请在首屏单独打开 WebDAV 保险库。");
     committed = {};
     auto remote = state(storage.read("space.pbsync"));
     const bool bookmarks = remote["kind"] == "bookmarks";

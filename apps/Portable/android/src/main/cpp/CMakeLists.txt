@@ -5,3 +5,6 @@ file(GLOB parser CONFIGURE_DEPENDS "${reader}/gumbo/*.c")
 add_library(bookmark_reader SHARED reader_jni.cpp "${reader}/reader.cpp" "${reader}/archive_html.cpp" "${reader}/archive_markdown.cpp" ${parser})
 target_include_directories(bookmark_reader PRIVATE "${reader}/include")
 target_compile_features(bookmark_reader PRIVATE cxx_std_17)
+# 本地保险库只需要内核的禁止覆盖重命名，不依赖网页提取器。
+add_library(vault_files SHARED vault_files.cpp)
+target_compile_features(vault_files PRIVATE cxx_std_17)

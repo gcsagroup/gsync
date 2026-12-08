@@ -106,22 +106,26 @@ Server::Server(std::wstring prefix, Path root, std::string auth, std::function<v
         binding.RequestQueueHandle = queue_;
         check(HttpSetUrlGroupProperty(group_, HttpServerBindingProperty, &binding, sizeof(binding)));
         check(HttpAddUrlToUrlGroup(group_, prefix.c_str(), 0, 0));
-        directories_.reserve(3);
-        for (const auto& path : {root_, root_ / L"bookmarks", root_ / L"vault"}) {
-            std::error_code ec;
-            std::filesystem::create_directories(path, ec);
-            if (ec) throw SettingError(Setting::directory, "无法创建或打开目录，请检查路径和权限");
-            // 不共享删除，服务期间库目录不能被换成联接点。用户直接选择的根路径为信任边界。
-            DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (path == root_ ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
-            auto handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                      nullptr, OPEN_EXISTING, flags, nullptr);
-            if (handle == INVALID_HANDLE_VALUE) throw SettingError(Setting::directory, "无法打开目录，请检查访问权限");
-            directories_.push_back(handle);
-            BY_HANDLE_FILE_INFORMATION info{};
-            if (!GetFileInformationByHandle(handle, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-                throw SettingError(Setting::directory, "不能使用符号链接或目录联接");
-        }
+        directories_.reserve(2);
+        std::error_code ec;
+        std::filesystem::create_directories(root_, ec);
+        if (ec) throw SettingError(Setting::directory, "无法创建或打开目录，请检查路径和权限");
+        // 使用所选目录本身，并在服务运行期间阻止替换。禁止把联接点解析为另一个数据目录。
+        auto directory = CreateFileW(root_.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (directory == INVALID_HANDLE_VALUE) throw SettingError(Setting::directory, "无法打开目录，请检查访问权限");
+        directories_.push_back(directory);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(directory, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            throw SettingError(Setting::directory, "不能使用符号链接或目录联接");
+        // HTTP 工作线程串行提交清单。禁止另一个会话或端口同时服务同一目录，否则两次
+        // If-Match 检查可能同时成功。独占句柄随服务释放，崩溃后也不会留下逻辑死锁。
+        auto writer = CreateFileW((root_ / L".pbsync-writer.lock").c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                  nullptr, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (writer == INVALID_HANDLE_VALUE)
+            throw SettingError(Setting::directory, "数据目录已被占用或不可写");
+        directories_.push_back(writer);
         worker_ = std::thread([this, finished = std::move(finished)] {
             ULONG error = ERROR_NOT_ENOUGH_MEMORY;
             try {

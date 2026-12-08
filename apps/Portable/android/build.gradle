@@ -9,14 +9,18 @@ def copyLicense = tasks.register('copyProjectLicense', Sync) {
 
 android {
     namespace 'org.gcsa.pbsync.android'
-    // 本机可以选择已安装的平台主、次版本，设备兼容范围仍由 defaultConfig 定义。
-    compileSdk = providers.gradleProperty('pbsync.compileSdk').getOrElse('35').toInteger()
-    compileSdkMinor = providers.gradleProperty('pbsync.compileSdkMinor').orNull?.toInteger()
-    ndkVersion '28.2.13676358'
-    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    // 重构分支固定经过验证的编译工具，设备运行范围由 defaultConfig 单独声明。
+    compileSdk = 37
+    compileSdkMinor = 2
+    buildToolsVersion '37.0.0'
+    ndkVersion '30.0.16248370'
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '4.4.2' } }
     sourceSets.main.assets.srcDir('../../../distribution/licenses')
+    sourceSets.main.assets.srcDir('../../../Sources/VaultFormat')
     sourceSets.main.assets.srcDir(licenseAssets.get().asFile)
     defaultConfig {
+        // 使用系统 Instrumentation 直接运行跨端文件及真实 WebDAV 验收。
+        testInstrumentationRunner 'org.gcsa.pbsync.android.VaultInteropTest'
         applicationId 'org.gcsa.pbsync'
         minSdk 28
         targetSdk 34
@@ -31,8 +35,19 @@ android {
 
 tasks.named('preBuild') { dependsOn(copyLicense) }
 
+// 输出由当前 Gradle 进程解析的版本，便于将归档日志和构建产物对应。
+tasks.register('reportVaultToolchain') {
+    doLast {
+        logger.lifecycle("Gradle ${gradle.gradleVersion} · AGP ${com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION} · JDK ${System.getProperty('java.runtime.version')}")
+        logger.lifecycle("Android SDK ${android.compileSdk}.${android.compileSdkMinor} · Build Tools ${android.buildToolsVersion} · NDK ${android.ndkVersion}")
+    }
+}
+
 dependencies {
     implementation project(':shared')
+    implementation 'net.zetetic:sqlcipher-android:4.21.0'
+    // SQLCipher 的公共连接接口继承 SupportSQLiteDatabase，编译调用方也需要此接口。
+    implementation 'androidx.sqlite:sqlite:2.7.0'
     implementation 'com.squareup.okhttp3:okhttp:4.11.0'
     testImplementation 'junit:junit:4.13.2'
 }

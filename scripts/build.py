@@ -2,6 +2,7 @@
 """固定构建路径与递增版本；不安装真机、不上传商店、不改系统签名设置。"""
 import argparse, datetime, json, os, plistlib, shutil, subprocess
 from pathlib import Path
+from apple_toolchain import select_xcode
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'build'
 
@@ -57,7 +58,10 @@ def build(platform, team=None, configuration='Debug'):
     if signed and not (team and len(team) == 10 and team.isalnum()):
         raise SystemExit('开发签名需要 --team 指定团队。')
     action = platform
+    sdk = 'iphoneos' if action == 'device' else 'iphonesimulator' if action == 'ios' else 'macosx'
+    toolchain = select_xcode(sdk)
     version,number=bump(action)
+    (BUILD / f'apple-toolchain-{number}.log').write_text(toolchain, encoding='utf-8')
     if signed: platform = 'mac' if action == 'mac-signed' else 'ios'
     if platform in ('mac', 'mac-signed'):
         if not (BUILD/'f14-pack-env/bin/python').is_file():
@@ -65,13 +69,13 @@ def build(platform, team=None, configuration='Debug'):
         run([str(BUILD/'f14-pack-env/bin/python'), 'scripts/freeze-connector.py'],BUILD/f'connector-{number}.log')
     run(['xcodegen','generate','--spec',str(ROOT/'apps/Apple/project.yml')],BUILD/f'generate-{number}.log')
     if platform=='test-bundles':
-        run(['swift','build','--build-tests','--scratch-path',str(BUILD/'swift')],BUILD/f'test-bundles-{number}.log')
+        run(['/usr/bin/xcrun','--sdk','macosx','swift','build','--build-tests','--scratch-path',str(BUILD/'swift')],BUILD/f'test-bundles-{number}.log')
         return
     if platform=='core-tests':
-        run(['swift','test','--scratch-path',str(BUILD/'swift'),'--parallel'],BUILD/f'core-tests-{number}.log')
+        run(['/usr/bin/xcrun','--sdk','macosx','swift','test','--scratch-path',str(BUILD/'swift'),'--parallel'],BUILD/f'core-tests-{number}.log')
         print(f'核心测试通过：{BUILD/f"core-tests-{number}.log"}');return
     if platform=='cli':
-        run(['swift','build','--scratch-path',str(BUILD/'swift'),'--product','pbsync'],BUILD/f'cli-{number}.log')
+        run(['/usr/bin/xcrun','--sdk','macosx','swift','build','--scratch-path',str(BUILD/'swift'),'--product','pbsync'],BUILD/f'cli-{number}.log')
         # macOS 可能仍缓存旧 inode 的代码签名；在同目录完成签名与校验后原子替换。
         staged = BUILD/f'.pbsync-{number}'
         try:
@@ -90,7 +94,7 @@ def build(platform, team=None, configuration='Debug'):
     if signed:
         signing = ['-allowProvisioningUpdates',f'DEVELOPMENT_TEAM={team}','CODE_SIGN_IDENTITY=Apple Development']
         if platform == 'ios': destination = 'generic/platform=iOS'
-    run(['xcodebuild' ,'-project',str(ROOT/'apps/Apple/PBsync.xcodeproj'),'-scheme',scheme,'-configuration',configuration,'-destination',destination,'-derivedDataPath',str(BUILD/'apple'),*signing,f'MARKETING_VERSION={version}',f'CURRENT_PROJECT_VERSION={number}','build'],BUILD/f'{platform}-{number}.log')
+    run(['/usr/bin/xcodebuild','-project',str(ROOT/'apps/Apple/PBsync.xcodeproj'),'-scheme',scheme,'-configuration',configuration,'-destination',destination,'-derivedDataPath',str(BUILD/'apple'),*signing,f'MARKETING_VERSION={version}',f'CURRENT_PROJECT_VERSION={number}','build'],BUILD/f'{platform}-{number}.log')
     if platform=='mac':
         source=BUILD/'apple/Build/Products'/configuration/'GCSA-PBsync.app';target=BUILD/'GCSA-PBsync.app'
         # 只更新本项目固定 App 目录；运行中版本由调用方先退出。

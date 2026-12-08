@@ -4,7 +4,7 @@
 #include <shellapi.h>
 
 namespace pb::davhost {
-enum Command { showWindow = 401, startService, stopService, copyBookmarks, copyVault, exitApp };
+enum Command { showWindow = 401, startService, stopService, copyVault, exitApp = 406 };
 constexpr UINT trayMessage = WM_APP + 40, serverFinished = WM_APP + 41;
 
 class Tray {

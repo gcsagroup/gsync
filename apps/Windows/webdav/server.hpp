@@ -53,6 +53,6 @@ private:
     void release();
 };
 
-// 请求头已由 HTTP.sys 解析，文件访问只限已固定的两个库目录；响应不记录原始认证头。
+// 请求头已由 HTTP.sys 解析。统一保险库和旧端点各自限制对象名称，响应不记录原始认证头。
 void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const Path& root, std::string_view auth);
 } // namespace pb::davhost

@@ -6,8 +6,8 @@
 namespace pb::davhost {
 struct ServiceView {
     RECT settings{}, links{}, settingsTitle{}, linksTitle{}, https{}, browse{}, action{}, exit{}, status{}, notice{};
-    std::array<RECT, 7> labels{}, fields{};
-    std::array<RECT, 2> copy{};
+    std::array<RECT, 6> labels{}, fields{};
+    RECT copy{};
 
     // 标签与输入框使用相同的列宽。错误说明仅在需要时参与排版，状态始终固定在页首。
     void arrange(RECT area, const ui::Fonts& fonts, int noticeHeight) {
@@ -46,21 +46,17 @@ struct ServiceView {
         links = {wide ? settings.right + gap : margin, wide ? top : settings.bottom + gap, area.right - margin, 0};
         const int linksLeft = links.left + inner, linksRight = links.right - inner;
         linksTitle = {linksLeft, links.top+px(8), linksRight, links.top + px(38)};
-        int linkY = linksTitle.bottom + px(3);
-        // 每个地址始终独占一行。并排卡片较窄时将标签放在上方，给 URL 留出完整行宽。
-        for (size_t i = 0; i < copy.size(); ++i) {
-            const size_t index = i + 5;
-            if (wide && linksRight - linksLeft < px(510)) {
-                field(index, linksLeft, linksRight, linkY);
-            } else {
-                labels[index] = {linksLeft, linkY, linksLeft + px(84), linkY + fieldH};
-                fields[index] = {labels[index].right, linkY, linksRight, linkY + fieldH};
-            }
-            copy[i] = {linksRight - fieldH, fields[index].top, linksRight, fields[index].bottom};
-            fields[index].right = copy[i].left - px(6);
-            linkY = fields[index].bottom + rowGap;
+        const int linkY = linksTitle.bottom + px(3);
+        // 侧栏较窄时标签放到上方，给保险库 URL 留出整行宽度。
+        if (wide && linksRight - linksLeft < px(510)) {
+            field(5, linksLeft, linksRight, linkY);
+        } else {
+            labels[5] = {linksLeft, linkY, linksLeft + px(84), linkY + fieldH};
+            fields[5] = {labels[5].right, linkY, linksRight, linkY + fieldH};
         }
-        links.bottom = fields[6].bottom + px(compact ? 12 : 16);
+        copy = {linksRight - fieldH, fields[5].top, linksRight, fields[5].bottom};
+        fields[5].right = copy.left - px(6);
+        links.bottom = fields[5].bottom + px(compact ? 12 : 16);
     }
 };
 }

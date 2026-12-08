@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "vault.hpp"
+#include "vault_transport.hpp"
 #include <windows.h>
 #include <winhttp.h>
 #include <shlwapi.h>
@@ -77,9 +78,17 @@ std::wstring decodePath(const std::wstring& path) {
     return {buffer, length};
 }
 
-struct Response { DWORD code; Bytes data; };
+bool unifiedName(std::string_view name) {
+    return name == "manifest.pbv" || (name.size() == 68 && name.ends_with(".pbo") &&
+           name.substr(0, 64).find_first_not_of("0123456789abcdef") == name.npos);
+}
 
-class Dav final : public Storage {
+bool strongTag(std::string_view tag) {
+    return tag.size() >= 2 && tag.size() <= 2048 && tag.front() == '"' && tag.back() == '"' &&
+        std::all_of(tag.begin()+1, tag.end()-1, [](unsigned char c) { return c == 33 || (c >= 35 && c <= 126); });
+}
+
+class Dav final : public Storage, public VaultTransport {
 public:
     Dav(std::wstring_view address, std::wstring_view user, std::wstring_view password)
         : address_(parseURL(trim(address))), session_(WinHttpOpen(L"PBsync/5 Windows",
@@ -100,6 +109,20 @@ public:
 
     ~Dav() override {
         if (!authorization_.empty()) SecureZeroMemory(authorization_.data(), authorization_.size() * sizeof(wchar_t));
+    }
+
+    ObjectResponse fetch(std::string_view name, std::string_view previousTag) override {
+        if (!unifiedName(name) || (!previousTag.empty() && !strongTag(previousTag))) throw Fault("保险库对象或版本标签无效。");
+        std::wstring headers = L"Cache-Control: no-store\r\n";
+        if (!previousTag.empty()) headers += L"If-None-Match: " + wide(previousTag) + L"\r\n";
+        return send(L"GET", name, headers, {}, 2*1024*1024);
+    }
+
+    ObjectResponse publish(std::string_view name, const Bytes& body, std::string_view previousTag) override {
+        if (!unifiedName(name) || body.size() > 2*1024*1024 || (!previousTag.empty() && !strongTag(previousTag)))
+            throw Fault("保险库提交对象或版本标签无效。");
+        auto headers = previousTag.empty() ? std::wstring(L"If-None-Match: *\r\n") : L"If-Match: " + wide(previousTag) + L"\r\n";
+        return send(L"PUT", name, headers + L"Cache-Control: no-store\r\nContent-Type: application/octet-stream\r\n", body, 65536);
     }
 
     Bytes read(std::string_view name) override {
@@ -179,8 +202,8 @@ private:
         return utf8(std::wstring_view(decoded).substr(decodedRoot_.size()));
     }
 
-    Response send(LPCWSTR method, std::string_view name, std::wstring_view extra, const Bytes& body, size_t limit) {
-        if (!name.empty() && !objectName(name)) throw Fault("WebDAV 对象名称无效。");
+    ObjectResponse send(LPCWSTR method, std::string_view name, std::wstring_view extra, const Bytes& body, size_t limit) {
+        if (!name.empty() && !objectName(name) && !unifiedName(name)) throw Fault("WebDAV 对象名称无效。");
         auto path = address_.path + wide(name);
         Http request(WinHttpOpenRequest(server_.value, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
             WINHTTP_DEFAULT_ACCEPT_TYPES, address_.secure ? WINHTTP_FLAG_SECURE : 0));
@@ -192,11 +215,17 @@ private:
         SecureZeroMemory(headers.data(), headers.size() * sizeof(wchar_t));
         if (!sent || !WinHttpReceiveResponse(request.value, nullptr)) throw Fault("WebDAV 连接失败，请检查网络或证书。");
 
-        Response response{};
+        ObjectResponse response{};
         DWORD length = sizeof(response.code);
         if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
             WINHTTP_HEADER_NAME_BY_INDEX, &response.code, &length, WINHTTP_NO_HEADER_INDEX)) throw Fault("WebDAV 响应无效。");
         if (response.code < 200 || response.code >= 300) return response;
+        wchar_t tag[2049]{};
+        DWORD tagLength = sizeof(tag);
+        if (WinHttpQueryHeaders(request.value, WINHTTP_QUERY_ETAG, WINHTTP_HEADER_NAME_BY_INDEX, tag, &tagLength, WINHTTP_NO_HEADER_INDEX)) {
+            auto text = utf8(std::wstring_view(tag, tagLength / sizeof(wchar_t)));
+            if (strongTag(text)) response.etag = std::move(text);
+        }
         unsigned char buffer[16384];
         for (;;) {
             DWORD read{};
@@ -215,6 +244,9 @@ private:
 }
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
+    return std::make_shared<Dav>(address, user, password);
+}
+std::shared_ptr<VaultTransport> vaultWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
     return std::make_shared<Dav>(address, user, password);
 }
 }

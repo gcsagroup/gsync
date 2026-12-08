@@ -1,0 +1,275 @@
+// WebDAV 直接读写加密对象。清单是唯一提交点，条目历史与索引页不可变，网络失败时不落盘。
+#include "remote_vault.hpp"
+#include "vault_wire.hpp"
+#include "browser_credentials.hpp"
+#include <windows.h>
+#include <bcrypt.h>
+
+namespace pb {
+namespace {
+constexpr auto manifest = "manifest.pbv";
+void check(bool ok, const char* message) { if (!ok) throw Fault(message); }
+std::string hex(const Bytes& data) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(data.size()*2);
+    for (auto b : data) { result.push_back(digits[b >> 4]); result.push_back(digits[b & 15]); }
+    return result;
+}
+std::string objectId(const Bytes& contents) { return hex(sha256(contents)) + ".pbo"; }
+std::string bucket(bool books, std::string_view id) {
+    check(id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == id.npos, "远端条目标识无效。");
+    return std::string(books ? "b/" : "p/") + std::string(id.substr(0,2));
+}
+std::string text(const Json& object, const char* name) { return object.at(name).get<std::string>(); }
+std::string aad(const std::string& id, std::string_view kind) { return "PBsync|2|" + id + "|1|" + std::string(kind); }
+
+class Remote final : public RevisionStore {
+public:
+    Remote(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create) : dav_(std::move(transport)) {
+        auto response = dav_->fetch(manifest);
+        if (create) {
+            check(response.code == 404, "远端目录已有保险库或无法访问。");
+            salt_.resize(32);
+            check(BCryptGenRandom(nullptr, salt_.data(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "系统随机数不可用。");
+            auto unique = hex(sha256(salt_));
+            id_ = unique.substr(0,8)+"-"+unique.substr(8,4)+"-"+unique.substr(12,4)+"-"+unique.substr(16,4)+"-"+unique.substr(20,12);
+            key_ = remotePasswordKey(password, salt_);
+            root_ = {{"generation",0}, {"name","WebDAV 保险库"}, {"pages",Json::object()}, {"max", {0,0}}};
+            const auto roots = Vault::initialBookmarks(id_);
+            save(true, 0, roots.get_ref<const Json::array_t&>(), true);
+        } else {
+            check(response.code == 200, "无法打开远端保险库，请检查地址和访问凭据。");
+            auto envelope = wire::decode(response.data);
+            id_ = text(envelope, "id");
+            bucket(true, id_);
+            salt_ = envelope.at("salt").get_binary();
+            key_ = remotePasswordKey(password, salt_);
+            install(response, envelope);
+        }
+        name_ = text(root_, "name");
+    }
+    ~Remote() override { if (!key_.empty()) SecureZeroMemory(key_.data(), key_.size()); }
+    const std::string& identity() const override { return id_; }
+    const std::string& name() const override { return name_; }
+    Bytes recoveryKey() const override { return key_; }
+    int64_t generation() const override {
+        std::lock_guard lock(mutex_);
+        refresh();
+        return root_.at("generation").get<int64_t>();
+    }
+    int64_t maxOrder(bool books) const override {
+        std::lock_guard lock(mutex_);
+        return root_.at("max").at(books ? 0 : 1).get<int64_t>();
+    }
+    Json current(bool books) const override {
+        std::lock_guard lock(mutex_);
+        refresh();
+        Json result = Json::array();
+        forEach(books, [&](const Json& row) { result.push_back(record(row)); });
+        return result;
+    }
+    Json revision(bool books, std::string_view id) const override {
+        std::lock_guard lock(mutex_);
+        refresh();
+        auto page = pageAt(root_, bucket(books, id));
+        return record(page.at(std::string(id)));
+    }
+    std::vector<Entry> summaries(bool books, bool deleted) const override {
+        std::lock_guard lock(mutex_);
+        refresh();
+        std::vector<Entry> rows;
+        forEach(books, [&](const Json& row) {
+            if (row.at("deleted") != deleted) return;
+            Entry e;
+            e.id = text(row,"id"); e.kind = text(row,"kind"); e.parent = text(row,"parent"); e.title = text(row,"title");
+            e.url = text(row,"url"); e.username = text(row,"username"); e.order = row.at("order").get<int64_t>(); e.deleted = deleted;
+            rows.push_back(std::move(e));
+        });
+        std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return std::tie(a.order,a.id) < std::tie(b.order,b.id); });
+        return rows;
+    }
+    void commit(bool books, int64_t generation, std::span<const Json> rows) override {
+        std::lock_guard lock(mutex_);
+        save(books, generation, rows, false);
+    }
+    bool confirmed(const UnconfirmedCommit& pending) const override {
+        std::lock_guard lock(mutex_);
+        return findReceipt(pending);
+    }
+    std::vector<Entry> site(std::string_view origin) const override {
+        auto rows=summaries(false,false);
+        std::erase_if(rows,[&](const auto& row){ return row.kind!="login" || credentialOrigin(row.url)!=origin; });
+        return rows;
+    }
+private:
+    // 成功只由已认证的清单历史证明。历史超出核对窗口时保持待确认，重试不会二次发布。
+    bool findReceipt(const UnconfirmedCommit& pending) const {
+        refresh();
+        auto proof = root_;
+        for (int i = 0; i < 64 && proof.at("generation").get<int64_t>() > pending.base; ++i) {
+            if (proof.at("operation") == pending.operation) return true;
+            if (!proof.contains("previous")) break;
+            proof = block(text(proof,"previous"), "manifest-history");
+        }
+        return false;
+    }
+    // 网络返回的内容地址、认证附加数据和清单身份分别校验，禁止将另一保险库或类型的块移入当前会话。
+    Json unpack(const Bytes& bytes, std::string_view kind) const {
+        auto clear = decryptAuthenticated(key_, bytes, aad(id_, kind));
+        struct Wipe { Bytes& b; ~Wipe() { SecureZeroMemory(b.data(),b.size()); } } wipe{clear};
+        return wire::decode(clear);
+    }
+    Bytes pack(const Json& value, std::string_view kind) const {
+        return encryptAuthenticated(key_, wire::encode(value), aad(id_, kind));
+    }
+    void install(const ObjectResponse& response, const Json& envelope) const {
+        check(response.code == 200 && envelope.at("format") == 2 && envelope.at("epoch") == 1 &&
+              text(envelope,"id") == id_ && std::ranges::equal(envelope.at("salt").get_binary(),salt_), "远端保险库身份或密钥代次已变化。");
+        auto next = unpack(envelope.at("sealed").get_binary(), "manifest");
+        check(next.at("pages").is_object() && next.at("pages").size() <= 512 &&
+              next.at("max").is_array() && next.at("max").size() == 2 && next.at("generation").is_number_integer(),
+              "远端清单结构无效。");
+        root_ = std::move(next);
+        tag_ = response.etag;
+    }
+    void refresh() const {
+        auto response = dav_->fetch(manifest, tag_);
+        if (response.code == 304) return;
+        check(response.code == 200, "连接已中断，无法核对远端版本。");
+        install(response, wire::decode(response.data));
+    }
+    Json block(const std::string& ref, std::string_view kind) const {
+        auto response = dav_->fetch(ref);
+        check(response.code == 200 && objectId(response.data) == ref, "远端对象缺失或摘要错误。");
+        return unpack(response.data, kind);
+    }
+    std::string store(const Json& value, std::string_view kind) const {
+        auto data = pack(value, kind);
+        auto ref = objectId(data);
+        auto result = dav_->publish(ref, data);
+        if (result.code == 412) {
+            auto current = dav_->fetch(ref);
+            check(current.code == 200 && current.data == data, "远端同名对象与提交内容不一致。");
+        } else check(result.code == 201 || result.code == 204, "远端对象上传失败。");
+        return ref;
+    }
+    Json pageAt(const Json& root, const std::string& slot) const {
+        const auto& pages = root.at("pages");
+        if (!pages.contains(slot)) return Json::object();
+        auto hash = pages.at(slot).get<std::string>();
+        auto cached = pages_.find(slot);
+        if (cached == pages_.end() || cached->second.first != hash)
+            cached = pages_.insert_or_assign(slot, std::make_pair(hash, block(hash,"index/"+slot))).first;
+        return cached->second.second;
+    }
+    template<class F> void forEach(bool books, F consume) const {
+        for (const auto& [slot,ref] : root_.at("pages").items()) {
+            if (!slot.starts_with(books ? "b/" : "p/")) continue;
+            auto page = pageAt(root_, slot);
+            for (const auto& row : page) consume(row);
+        }
+    }
+    Json record(const Json& row) const {
+        return block(text(row,"hash"), "entry/"+text(row,"id")).at("revision");
+    }
+    void verifyConditions() {
+        if (conditions_) return;
+        // 在专用不可变探针上测试服务能否拒绝错误前置条件。即使服务忽略条件，也只收到同一串字节。
+        const auto probe = sha256(salt_);
+        const auto name = objectId(probe);
+        auto first = dav_->publish(name, probe).code;
+        check(first == 201 || first == 204 || first == 412, "服务拒绝写入条件探针。");
+        check(dav_->publish(name,probe).code == 412, "此 WebDAV 未执行仅创建条件，无法安全写入。");
+        auto status = dav_->publish(name,probe,"\"pbsync-impossible-probe-tag\"").code;
+        check(status == 412 || status == 428, "此 WebDAV 未拒绝过期写入，无法安全写入。");
+        conditions_ = true;
+    }
+    void save(bool books, int64_t base, std::span<const Json> rows, bool creating);
+    std::shared_ptr<VaultTransport> dav_;
+    std::string id_, name_;
+    Bytes salt_, key_;
+    bool conditions_{};
+    mutable std::string tag_;
+    mutable Json root_;
+    mutable std::map<std::string,std::pair<std::string,Json>> pages_;
+    mutable std::mutex mutex_;
+};
+
+void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool creating) {
+    if (rows.empty()) return;
+    verifyConditions();
+    // 每次提交保留前一清单的不可变密文。客户端能据此核对丢失的提交回执和找回并发分支。
+    for (int attempt=0; attempt<4; ++attempt) {
+        if (!creating) {
+            refresh();
+            check(!tag_.empty(), "服务未提供强 ETag，此保险库只读。");
+        }
+        auto next = root_;
+        std::map<std::string,Json> changed;
+        for (const auto& revision : rows) {
+            const auto& item = revision.at("item");
+            const auto id = text(item,"id"), slot = bucket(books,id);
+            if (!changed.contains(slot)) changed.emplace(slot, pageAt(next, slot));
+            auto& page = changed.at(slot);
+            auto old = page.find(id);
+            const auto& parents = revision.at("parents");
+            const auto rev = text(revision,"id");
+            if (old != page.end() && old->at("revision") == rev) continue;
+            Json history = Json::array();
+            if (old != page.end()) history.push_back(old->at("hash"));
+            auto hash = store({{"revision",revision},{"previous",history}}, "entry/"+id);
+            const bool concurrent = old != page.end() && (parents.empty() || parents[0] != old->at("revision"));
+            if (!concurrent && old == page.end()) check(parents.empty(), "远端条目的父版本缺失。");
+            if (concurrent) {
+                // 保留双方的版本引用，逻辑时钟相同时按设备 ID、修订 ID 决出一致的显示顺序。
+                auto oldTime = old->at("time");
+                auto newTime = revision.at("time");
+                auto priority = [](const Json& t, const std::string& device, const std::string& r) {
+                    return std::tuple(t.at("milliseconds").get<int64_t>(),t.at("counter").get<uint64_t>(),device,r);
+                };
+                if (priority(newTime,text(revision,"deviceID"),rev) < priority(oldTime,text(*old,"deviceID"),text(*old,"revision"))) {
+                    (*old)["branches"].push_back(hash);
+                    continue;
+                }
+            }
+            Json branches = old == page.end() ? Json::array() : old->at("branches");
+            if (concurrent) branches.push_back(old->at("hash"));
+            const auto& urls = item.at("urls");
+            page[id] = {{"id",id},{"revision",rev},{"hash",hash},{"branches",branches},{"time",revision.at("time")},{"deviceID",revision.at("deviceID")},
+                {"kind",item.at("kind")},{"parent",item.value("parentID",std::string{})},{"title",item.at("title")},
+                {"order",item.at("order")},{"url",urls.empty() ? std::string{} : urls[0].get<std::string>()},
+                {"username",item.at("fields").value("username",std::string{})},{"deleted",revision.at("deleted")}};
+            auto& maximum = next.at("max").at(books ? 0 : 1);
+            maximum = std::max(maximum.get<int64_t>(),item.at("order").get<int64_t>());
+        }
+        for (const auto& [slot,page] : changed) next.at("pages")[slot] = store(page, "index/"+slot);
+        const auto seq = root_.at("generation").get<int64_t>();
+        check(seq >= base && seq < INT64_MAX, "远端版本已回退或超限。");
+        next["generation"] = seq+1;
+        next["operation"] = rows.back().at("id");
+        if (!creating) next["previous"] = store(root_,"manifest-history");
+        auto data = wire::encode({{"format",2},{"epoch",1},{"id",id_},{"salt",Json::binary(salt_)},
+                                  {"sealed",Json::binary(pack(next,"manifest"))}});
+        ObjectResponse result;
+        try { result = dav_->publish(manifest,data,tag_); }
+        catch (const Fault&) {
+            // 仅凭断线无法判定发布失败。从当前清单沿不可变历史核对操作 ID，不以旧草稿盲目覆盖。
+            UnconfirmedCommit pending(text(next, "operation"), seq);
+            try { if (findReceipt(pending)) return; }
+            catch (const std::exception&) {}
+            throw pending;
+        }
+        if (!creating && result.code == 412) continue;
+        check(result.code == 201 || result.code == 204, "清单发布失败，远端修改尚未确认。");
+        root_ = std::move(next);
+        tag_.clear();
+        return;
+    }
+    throw Fault("远端正在被持续修改，请稍后重试。");
+}
+}
+std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create) {
+    return std::make_shared<Remote>(std::move(transport), password, create);
+}
+}

@@ -26,16 +26,13 @@ enum FieldId {
     passwordBox,
     browseButton,
     statusLabel,
-    bookmarksBox,
     vaultBox,
-    noticeLabel,
+    noticeLabel = 312,
     toggleService,
     firstLabel = 330
 };
-constexpr std::array<const wchar_t*, 7> labels{L"监听地址", L"端口",       L"数据目录",  L"用户名",
-                                               L"密码",     L"收藏夹地址", L"密码库地址"};
-constexpr std::array<int, 7> inputs{addressBox,  portBox,      directoryBox, userBox,
-                                    passwordBox, bookmarksBox, vaultBox};
+constexpr std::array<const wchar_t*, 6> labels{L"监听地址", L"端口", L"数据目录", L"用户名", L"密码", L"保险库地址"};
+constexpr std::array<int, 6> inputs{addressBox, portBox, directoryBox, userBox, passwordBox, vaultBox};
 constexpr UINT_PTR copyFeedbackTimer = 1;
 constexpr UINT_PTR statusPulseTimer = 2;
 constexpr COLORREF warningInk = RGB(158, 58, 40);
@@ -69,16 +66,16 @@ public:
                 DWORD style = tab | ES_AUTOHSCROLL;
                 if (id == passwordBox) style |= ES_PASSWORD;
                 if (id == portBox) style |= ES_NUMBER;
-                if (id == bookmarksBox || id == vaultBox) style |= ES_READONLY;
+                if (id == vaultBox) style |= ES_READONLY;
                 auto field = child(hwnd, L"EDIT", nullptr, style, id, fonts.input);
                 if (id == userBox) usernameInput.attach(field);
                 send(field, EM_LIMITTEXT, id == portBox ? 5 : 32767);
                 if (id == userBox || id == passwordBox)
                     send(field, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(id == userBox ? L"输入英文用户名" : L"输入密码"));
-                if (id == bookmarksBox || id == vaultBox) {
+                if (id == vaultBox) {
                     send(field, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"—"));
-                    child(hwnd, L"BUTTON", id == bookmarksBox ? L"复制收藏夹地址" : L"复制密码库地址",
-                          tab | BS_OWNERDRAW, id == bookmarksBox ? copyBookmarks : copyVault, fonts.body);
+                    child(hwnd, L"BUTTON", L"复制保险库地址",
+                          tab | BS_OWNERDRAW, copyVault, fonts.body);
                 }
             }
             if (id == directoryBox) child(hwnd, L"BUTTON", L"浏览…", tab | BS_OWNERDRAW, browseButton, fonts.body);
@@ -176,8 +173,7 @@ public:
         position(enableHttps, view_.https);
         position(browseButton, view_.browse);
         position(toggleService, view_.action);
-        position(copyBookmarks, view_.copy[0]);
-        position(copyVault, view_.copy[1]);
+        position(copyVault, view_.copy);
         position(exitApp, view_.exit);
         position(statusLabel, view_.status);
         if (notice_.empty()) ShowWindow(control(noticeLabel), SW_HIDE);
@@ -207,7 +203,7 @@ public:
         section(view_.linksTitle, L"\uE71B", L"客户端连接地址");
         for (size_t i = 0; i < inputs.size(); ++i) {
             HWND field = control(inputs[i]);
-            const auto colors = fieldColors(field, inputs[i] == bookmarksBox || inputs[i] == vaultBox);
+            const auto colors = fieldColors(field, inputs[i] == vaultBox);
             const bool invalid = noticeField_ && static_cast<size_t>(*noticeField_) == i;
             RECT bounds = view_.fields[i];
             if (GetFocus() == field && IsWindowEnabled(field)) {
@@ -264,7 +260,7 @@ public:
             draw(dc, server_ ? L"\uE71A" : L"\uE768", icon, fonts.icons, text, DT_CENTER);
             r.left = icon.right;
             draw(dc, textOf(item.hwndItem), r, fonts.bodyBold, text);
-        } else if (id == copyBookmarks || id == copyVault) {
+        } else if (id == copyVault) {
             draw(dc, id == copiedAddress_ ? L"\uE73E" : L"\uE8C8", r, fonts.icons, disabled ? secondary : greenDark, DT_CENTER);
         } else draw(dc, textOf(item.hwndItem), r, fonts.body, text, DT_CENTER);
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
@@ -299,8 +295,7 @@ public:
             server_ = std::make_unique<Server>(
                 url, Path(textOf(control(directoryBox))), std::move(auth),
                 [target = hwnd](ULONG error) { PostMessageW(target, serverFinished, error, 0); });
-            SetWindowTextW(control(bookmarksBox), (url + L"bookmarks/").c_str());
-            SetWindowTextW(control(vaultBox), (url + L"vault/").c_str());
+            SetWindowTextW(control(vaultBox), url.c_str());
             setNotice(L"");
             update();
         } else if (id == stopService && server_ && !stopping_) {
@@ -324,8 +319,8 @@ public:
                 }
                 CoTaskMemFree(path);
             }
-        } else if ((id == copyBookmarks || id == copyVault) && server_ && !stopping_) {
-            auto value = textOf(control(id == copyBookmarks ? bookmarksBox : vaultBox));
+        } else if (id == copyVault && server_ && !stopping_) {
+            auto value = textOf(control(vaultBox));
             auto bytes = (value.size() + 1) * sizeof(wchar_t);
             auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
             if (!memory) throw Fault("无法复制连接地址。");
@@ -366,7 +361,6 @@ public:
         resetCopyFeedback();
         server_.reset();
         stopping_ = false;
-        SetWindowTextW(control(bookmarksBox), L"");
         SetWindowTextW(control(vaultBox), L"");
         setNotice(error ? L"服务已停止，系统错误码 " + std::to_wstring(error) : L"");
         update();
@@ -528,7 +522,6 @@ private:
         for (int id : editable) EnableWindow(control(id), !server_);
         SetWindowTextW(control(toggleService), stopping_ ? L"正在停止" : server_ ? L"停止服务" : L"启动服务");
         EnableWindow(control(toggleService), !stopping_ && !exiting_);
-        EnableWindow(control(copyBookmarks), running());
         EnableWindow(control(copyVault), running());
         SetWindowTextW(control(statusLabel), stopping_ ? L"正在停止" : running() ? L"运行中" : L"已停止");
         syncStatusPulse(IsWindowVisible(hwnd));
@@ -659,13 +652,13 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_CTLCOLOREDIT: {
             int id = GetDlgCtrlID(reinterpret_cast<HWND>(l));
             const bool input = id >= portBox && id <= passwordBox;
-            const bool output = id == bookmarksBox || id == vaultBox;
+            const bool output = id == vaultBox;
             COLORREF bg = input || output ? fieldColors(reinterpret_cast<HWND>(l), output).surface : white;
             HDC dc = reinterpret_cast<HDC>(w);
             SetBkColor(dc, bg);
             SetDCBrushColor(dc, bg);
             SetTextColor(dc, id == noticeLabel ? warningInk
-                             : id >= firstLabel && id < firstLabel + 7 ? secondary
+                             : id >= firstLabel && id < firstLabel + int(labels.size()) ? secondary
                                                                        : ink);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }

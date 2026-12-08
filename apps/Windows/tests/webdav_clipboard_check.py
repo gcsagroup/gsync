@@ -137,13 +137,12 @@ def check(exe, root):
         # 窗口站本身不可见，通过 WS_VISIBLE 验证进程确实恢复了窗口。
         assert user.GetWindowLongW(hwnd, -16) & 0x10000000 and read(hwnd, 306) == 'clipboard-test'
         exited(launch('--fixture'), 183)
-        for button, namespace in ((404, 'bookmarks'), (405, 'vault')):
-            click(hwnd, button)
-            expected = f'http://127.0.0.1:{port}/dav/{namespace}/'
-            wait('图标复制本行完整 URL', lambda: clipboard_text() == expected)
+        # 窗口和托盘使用同一个统一保险库地址，复制操作只触及当前测试窗口站。
+        click(hwnd, 404)
+        wait('复制保险库地址', lambda: clipboard_text() == f'http://127.0.0.1:{port}/dav/')
         click(hwnd, 313)
         wait('同一按钮停服', lambda: read(hwnd, 313) == '启动服务' and read(hwnd, 309) == '已停止')
-        assert not any(user.IsWindowEnabled(control(hwnd, button)) for button in (404, 405))
+        assert not user.IsWindowEnabled(control(hwnd, 404))
         click(hwnd, 406)
         exited(proc, 0)
         reopened = launch()
@@ -158,7 +157,7 @@ def check(exe, root):
                 kernel.WaitForSingleObject(p.process, 5000)
             kernel.CloseHandle(p.process)
     # 窗口站和桌面句柄随此专用进程退出关闭，均未切换到用户的输入桌面。
-    print('Concurrent launch, crash/exit recovery, hidden-window activation, service toggle and both clipboard URLs passed.')
+    print('Concurrent launch, crash/exit recovery, hidden-window activation, service toggle and unified vault clipboard URL passed.')
 
 
 if __name__ == '__main__':

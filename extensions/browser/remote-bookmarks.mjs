@@ -1,0 +1,133 @@
+// 将浏览器书签操作转换为远端条目修订。书签映射与基线按浏览器配置加密写入远端，会话中的工作数据只驻留内存。
+import {canonical, normalizeUUID, validateRemote} from './policy.mjs';
+
+const toolbar='62b3a4bb-4826-4856-8fb2-cff155b7d801';
+const systems=new Set([toolbar,...['2','3','4'].map(n=>toolbar.slice(0,-1)+n)]);
+
+// 接入已有书签合并引擎所用的 storage 接口。后台被回收后由远端检查点恢复已提交的映射。
+export function memoryStorage() {
+  const records=new Map();
+  return {
+    async get(keys) { return Object.fromEntries([keys].flat().filter(k=>records.has(k)).map(k=>[k,structuredClone(records.get(k))])); },
+    async set(items) { for(const [k,v] of Object.entries(items)) records.set(k,structuredClone(v)); },
+    async remove(keys) { for(const k of [keys].flat()) records.delete(k); }
+  };
+}
+
+// 浏览器节点编号不写入本机保险库。一台设备的编号映射和上次确认的书签字段按页保存在远端；
+// 解锁后可将离线改名识别为对原书签的编辑，避免按新标题再次导入同一条目。
+function snapshot(value) {
+  // 协议解码后的键顺序可以不同，比较时仍须包含嵌套字段，例如基线的网址和父目录。
+  return JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+}
+export function bookmarkCheckpoint(vault,profile) {
+  if(normalizeUUID(profile)!==profile) throw new Error('浏览器配置身份无效');
+  const memory=memoryStorage(), hashes=new Map(), known=new Map();
+  const context='browser/'+profile+'/';
+  let loaded=false;
+  function pageOf(key) {
+    let h=2166136261;
+    for (const c of key) h=Math.imul(h ^ c.charCodeAt(0),16777619);
+    return (h>>>24).toString(16).padStart(2,'0');
+  }
+  return {
+    memory,
+    async load() {
+      if(loaded) return;
+      await vault.refresh();
+      const pages=vault.root.clients?.[profile], mapping=Object.create(null), baseline=Object.create(null);
+      for(const [slot,hash] of Object.entries(pages??{})) {
+        const value=await vault.block(hash,context+slot);
+        for(const [key,data] of Object.entries(value)) {
+          (key.startsWith('m/')?mapping:baseline)[key.slice(2)]=data;
+        }
+        hashes.set(slot,hash); known.set(slot,snapshot(value));
+      }
+      await memory.set({bookmarkMapping:mapping,bookmarkBaseline:baseline,bookmarkConnected:!!pages});
+      loaded=true;
+    },
+    async save() {
+      const {bookmarkMapping,bookmarkBaseline}=await memory.get(['bookmarkMapping','bookmarkBaseline']);
+      const fields=new Map();
+      for(const [prefix,table] of [['m/',bookmarkMapping],['b/',bookmarkBaseline]]) {
+        for(const k of Object.keys(table??{}).sort()) {
+          const key=prefix+k, slot=pageOf(key);
+          if(!fields.has(slot)) fields.set(slot,Object.create(null));
+          fields.get(slot)[key]=table[k];
+        }
+      }
+      const changes=[];
+      for(const slot of new Set([...fields.keys(),...known.keys()])) {
+        const value=fields.get(slot), encoded=value?snapshot(value):undefined;
+        if(known.get(slot)!==encoded) changes.push([slot,value?await vault.put(value,context+slot):null,encoded]);
+      }
+      if(!changes.length) return;
+      await vault.writable();
+      const operation=crypto.randomUUID();
+      for(let attempt=0;attempt<4;attempt++) {
+        await vault.refresh();
+        if(!vault.tag) throw new Error('服务缺少强 ETag，无法保存浏览器身份映射');
+        const next=structuredClone(vault.root);
+        next.clients??={}; next.clients[profile]??={};
+        for(const [slot,hash] of changes) {
+          if((next.clients[profile][slot]??null)!==(hashes.get(slot)??null))
+            throw new Error('本浏览器配置的书签映射已变化，请重新解锁');
+          if(hash) next.clients[profile][slot]=hash; else delete next.clients[profile][slot];
+        }
+        if(await vault.publishManifest(next,operation,vault.root.generation)) {
+          for(const [slot,hash,encoded] of changes) {
+            if(hash) { hashes.set(slot,hash); known.set(slot,encoded); }
+            else { hashes.delete(slot); known.delete(slot); }
+          }
+          return;
+        }
+      }
+      throw new Error('远端正在变化，书签映射尚未确认');
+    }
+  };
+}
+function projection(rows) {
+  const live=new Map(rows.filter(r=>!r.deleted).map(r=>[r.id,r]));
+  return {items:Array.from(live.values(),r=>({id:r.id,title:r.title,kind:r.kind,order:r.order,
+    parentID:systems.has(r.id)?null:live.get(r.parent)?.kind==='folder'?r.parent:toolbar,urls:r.url?[r.url]:[]})),
+    deleted:rows.filter(r=>r.deleted && !systems.has(r.id)).map(r=>r.id)};
+}
+export async function remoteBookmarks(vault,request) {
+  const rows=await vault.list(true);
+  if(request.command==='bookmarks.pull') return projection(rows);
+  if(request.command!=='bookmarks.apply') throw new Error('未知书签操作');
+  validateRemote(request.items,request.deleted);
+  const index=new Map(rows.map(r=>[r.id,r])), revisions=[], seen=new Set();
+  for(const update of request.items) {
+    seen.add(update.id);
+    const row=index.get(update.id), old=row?await vault.record(true,update.id):null;
+    if(old && old.item.kind!==update.kind) throw new Error('书签类型已变更');
+    if(systems.has(update.id) && (row || update.kind!=='folder' || update.parentID)) continue;
+    const item=old?structuredClone(old.item):{id:update.id,kind:update.kind,fields:{},notes:'',tags:[],attachments:[],sourceData:{}};
+    if(systems.has(update.id)) item.fields.browserRoot=update.fields?.browserRoot;
+    const baseline=request.baselines?.[update.id];
+    for(const field of ['title','order','parentID','urls']) {
+      if(!old || !baseline || JSON.stringify(baseline[field])!==JSON.stringify(update[field])) {
+        if(field==='parentID' && !update.parentID) delete item.parentID;
+        else item[field]=update[field];
+      }
+    }
+    if(!old || old.deleted || canonical(item)!==canonical(old.item)) revisions.push(vault.revise(item,old,false));
+  }
+  const removed=new Set(request.deleted);
+  // 有仍存活子节点的目录保留。禁止根目录墓碑，以及同一请求中既保存又删除条目。
+  for(const row of rows) {
+    if(row.deleted || removed.has(row.id)) continue;
+    let parent=row.parent;
+    while(removed.delete(parent)) parent=index.get(parent)?.parent;
+  }
+  for(const id of removed) {
+    if(normalizeUUID(id)!==id || seen.has(id)) throw new Error('书签删除请求无效');
+    if(systems.has(id) || !index.has(id) || index.get(id).deleted) continue;
+    const prior=await vault.record(true,id);
+    revisions.push(vault.revise(prior.item,prior,true));
+  }
+  await vault.commit(true,revisions);
+  return projection(revisions.length?await vault.list(true):rows);
+}

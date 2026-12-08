@@ -226,8 +226,9 @@ struct BrowserBridge::Impl {
                 auto payload = wireJSON(clear);
                 if (enroll) {
                     if (payload.at("command") != "browser.enroll") throw Fault("邀请只允许配对。");
-                    payload["installationId"] = nonce(payload.at("installationId").get<std::string>());
                 }
+                // 每个已配对配置独立申请网站授权，沿用领取邀请时的规范化标识。
+                if (!channel.empty()) payload["installationId"] = nonce(payload.at("installationId").get<std::string>());
                 result = Json{{"ok", true}, {"payload", action(channel, enroll, payload)}};
             } catch (const Fault& error) { result = Json{{"ok", false}, {"error", error.what()}}; }
             catch (...) { result = Json{{"ok", false}, {"error", "浏览器收藏夹请求无效。"}}; }

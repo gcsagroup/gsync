@@ -1,5 +1,6 @@
 // Windows 原生桌面入口，负责空间解锁、连接和界面状态。
 #include "browser_bridge.hpp"
+#include "browser_credentials.hpp"
 #include "browser_setup.hpp"
 #include "windows_hello.hpp"
 #include "bookmark_web.hpp"
@@ -10,6 +11,9 @@
 #include "form_controls.hpp"
 #include "window_icon.hpp"
 #include "vault_landing.hpp"
+#include "sql_vault.hpp"
+#include "remote_vault.hpp"
+#include "dav_credentials.hpp"
 #include "bookmark_roots.hpp"
 #include "window_backdrop.hpp"
 #include "sync_view.hpp"
@@ -62,9 +66,9 @@ constexpr int pageHeaderBottom = frameContentTop + 86;
 enum Control {
     navBooks = 100, navVault, navSync, searchBox, foldersBox, itemsBox, primaryButton, lockButton,
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
-    revealButton, openFolderButton, connectBooksButton, connectVaultButton, syncBooksButton,
-    syncVaultButton, autoButton, fileButton, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton,
+    revealButton, openFolderButton, connectBooksButton,
+    fileButton = 122, detailButton, edgeButton, helloButton, webButton, webCancelButton,
+    chromeButton, firefoxButton, createButton, masterBox,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
@@ -442,13 +446,11 @@ struct Form {
 
 struct Space {
     std::shared_ptr<Vault> vault;
-    std::shared_ptr<Storage> remote;
     std::wstring status;
     std::string folder, selected;
     // 折叠状态仅属于本次解锁会话，锁定时随空间释放，不写入书签或同步数据。
     BookmarkFolderTree directories;
     bool trash{};
-    bool syncFailed{};
 };
 
 // 原生列表继续处理行选择、上下键和滚动。只有分支箭头和左右键交由主窗处理。
@@ -481,6 +483,15 @@ public:
         const wchar_t* data = _wgetenv(L"LOCALAPPDATA");
         if (!data || !*data) throw Fault("无法定位本机应用数据目录。");
         root = Path(data) / L"PBsync";
+        // 只记住上次成功打开的位置，口令只取自当前输入或 Windows Hello。
+        const auto last = root / L"last-location";
+        std::error_code locationError;
+        if (std::filesystem::file_size(last, locationError) <= 131072 && !locationError) {
+            try {
+                auto bytes = readFile(last);
+                recent = wide(std::string(bytes.begin(), bytes.end()));
+            } catch (const Fault&) { recent.clear(); }
+        }
         try {
             browser = std::make_unique<BrowserBridge>(window, root);
             browserSetup = std::make_unique<BrowserSetup>(root);
@@ -493,14 +504,15 @@ public:
             {folderButton, L"新建目录"}, {editButton, L"编辑"}, {deleteButton, L"移到回收站"},
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
-            {connectVaultButton, L"连接 WebDAV"}, {syncBooksButton, L"立即同步"}, {syncVaultButton, L"立即同步"},
-            {fileButton, L"打开加密备份"}, {detailButton, L"查看"},
+            {fileButton, L"打开保险库"}, {createButton, L"新建保险库"}, {detailButton, L"查看"},
             {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
             {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
-        controls.emplace(autoButton, child(window, L"BUTTON", L"定时同步", children | BS_AUTOCHECKBOX, autoButton, fonts.body));
 
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
+        controls.emplace(masterBox, child(window, L"EDIT", nullptr, children | ES_PASSWORD | ES_AUTOHSCROLL | WS_BORDER, masterBox, fonts.input));
+        send(control(masterBox), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"保险库主密码"));
+        send(control(masterBox), EM_LIMITTEXT, 16384);
         send(control(searchBox), EM_LIMITTEXT, 500);
         for (int id : {foldersBox, itemsBox}) {
             auto list = child(window, L"LISTBOX", nullptr,
@@ -515,6 +527,7 @@ public:
         SetTimer(window, syncTimer, 20000, nullptr);
         WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         refresh();
+        if (!recent.empty()) SetFocus(control(masterBox));
     }
 
     int px(int value) const { return fonts.px(value); }
@@ -570,25 +583,30 @@ public:
 
         if (page == Page::sync) {
             syncView.arrange({left, px(frameContentTop), edge, frame.bottom - px(12)}, fonts);
-            placeAction(autoButton, syncView.toggle);
-            placeAction(connectBooksButton, syncView.cards[0].connect);
-            placeAction(syncBooksButton, syncView.cards[0].sync);
-            placeAction(connectVaultButton, syncView.cards[1].connect);
-            placeAction(syncVaultButton, syncView.cards[1].sync);
+            placeAction(connectBooksButton, syncView.connect);
             for (size_t i = 0; i < browserButtons.size(); ++i) placeAction(browserButtons[i], syncView.pair[i]);
         } else if (!space.vault || locking) {
-            const bool local = exists(dataIndex());
-            const int alternate = locking ? 0 : !local ? fileButton : sessionKeys[dataIndex()] ? helloButton : 0;
-            landing.arrange({side(), px(frameContentTop + 48), frame.right, frame.bottom}, fonts.dpi, local,
-                            alternate == helloButton ? 176 : alternate ? 144 : 0);
-            placeAction(primaryButton, landing.primary);
-            if (alternate) placeAction(alternate, landing.alternative);
+            const bool known = !recent.empty();
+            landing.arrange({side(), px(frameContentTop), frame.right, frame.bottom - px(known ? 65 : 0)}, fonts.dpi, known);
+            const int x = (side() + frame.right) / 2, y = landing.actions.top;
+            if (!locking) {
+                if (known) {
+                    pos(masterBox, x - px(209), y, px(300), px(36));
+                    pos(primaryButton, x + px(100), y, px(109), px(36));
+                }
+                int actions = y + px(known ? 54 : 0);
+                pos(fileButton, x - px(209), actions, px(133), px(38));
+                pos(createButton, x - px(66), actions, px(133), px(38));
+                pos(connectBooksButton, x + px(77), actions, px(133), px(38));
+                if (known && sessionKeys[dataIndex()])
+                    pos(helloButton, x - px(90), actions + px(47), px(180), px(32));
+            }
         } else {
             library.arrange(frame, side(), center, fonts, showActions, space.trash);
             placeAction(searchBox, library.edit);
             placeAction(primaryButton, library.add);
             placeAction(lockButton, library.lock);
-            if (exists(dataIndex())) pos(helloButton, px(16), frame.bottom - px(90), side() - px(32), px(34));
+            if (!recent.empty() && !isRemoteLocation()) pos(helloButton, px(16), frame.bottom - px(90), side() - px(32), px(34));
 
             if (page == Page::bookmarks) {
                 placeAction(trashButton, library.trash);
@@ -625,9 +643,7 @@ public:
         }
         for (auto [id, handle] : controls) {
             if (!visible.contains(id) && (GetWindowLongPtrW(handle, GWL_STYLE) & WS_VISIBLE)) ShowWindow(handle, SW_HIDE);
-            bool enabled = (!busy || (silentSync && !nextAction && !locking) || id == lockButton || id == webCancelButton || isCaptionButton(id));
-            if (id == syncBooksButton) enabled = enabled && spaces[0].remote != nullptr;
-            if (id == syncVaultButton) enabled = enabled && spaces[1].remote != nullptr;
+            bool enabled = !busy || id == lockButton || id == webCancelButton || isCaptionButton(id);
             if (std::ranges::find(browserButtons, id) != browserButtons.end())
                 enabled = enabled && browserSetup && spaces[0].vault && !locking;
             EnableWindow(handle, enabled);
@@ -647,14 +663,9 @@ public:
             const HWND handle = control(id);
             if (textOf(handle) != text) SetWindowTextW(handle, text);
         };
-        label(primaryButton, !opened ? (locking ? L"正在锁定…" : (exists(dataIndex()) ? L"解锁保险库" :
-            L"连接 WebDAV")) : page == Page::bookmarks ? L"＋ 新增收藏" : L"＋ 新增密码");
+        label(primaryButton, !opened ? (locking ? L"正在锁定…" : L"解锁") : page == Page::bookmarks ? L"＋ 新增收藏" : L"＋ 新增密码");
         label(trashButton, space.trash ? L"返回条目" : L"回收站");
         label(revealButton, reveal ? L"隐藏密码" : L"显示密码");
-        const auto check = automatic ? BST_CHECKED : BST_UNCHECKED;
-        if (send(control(autoButton), BM_GETCHECK) != check) send(control(autoButton), BM_SETCHECK, check);
-        label(connectBooksButton, spaces[0].remote ? L"更改连接" : L"连接 WebDAV");
-        label(connectVaultButton, spaces[1].remote ? L"更改连接" : L"连接 WebDAV");
         label(helloButton, !opened ? L"用 Windows Hello 解锁" :
             sessionKeys[dataIndex()] ? L"关闭 Windows Hello" : L"启用 Windows Hello");
         layout();
@@ -703,16 +714,13 @@ public:
         if (page != Page::sync && space.vault && !locking) {
             RECT dot{px(26), frame.bottom - px(37), px(33), frame.bottom - px(30)};
             roundBox(dc, dot, px(7), green, green);
-            draw(dc, space.remote ? L"WebDAV 已连接" : L"本机保险库已解锁",
+            draw(dc, isRemoteLocation() ? L"WebDAV 已连接" : L"本机保险库已解锁",
                 {px(42), frame.bottom - px(48), side() - px(8), frame.bottom - px(20)}, fonts.caption, secondary);
         }
 
         if (page == Page::sync) {
-            for (int index = 0; index < 2; ++index) {
-                const auto& item = spaces[index];
-                auto status = item.status.empty() ? (item.remote ? L"WebDAV 已连接" : L"等待连接") : item.status;
-                SyncView::drawSpace(dc, syncView.cards[index], fonts, index == 0, status, bool(item.remote), item.syncFailed);
-            }
+            draw(dc, L"当前保险库", syncView.heading, fonts.bodyBold, ink);
+            drawTextBlock(dc, spaces[0].vault ? recent : L"尚未解锁", syncView.location, fonts.body, secondary, DT_WORDBREAK);
             std::array<std::wstring, 3> status;
             for (size_t i = 0; i < status.size(); ++i)
                 status[i] = !browserSetup ? L"本机连接不可用" : !spaces[0].vault ? L"请先解锁收藏夹" : browserSetup->status(i);
@@ -722,16 +730,16 @@ public:
 
         if (!space.vault || locking) {
             landing.drawEmblem(dc, brandIcon.get());
-            draw(dc, locking ? L"正在锁定保险库" : landing.local ? L"保险库已锁定" : L"打开保险库",
+            draw(dc, locking ? L"正在锁定保险库" : landing.recent ? L"保险库已锁定" : L"打开保险库",
                 landing.heading, fonts.title, ink, DT_CENTER);
-            const auto status = space.status.empty() ? (landing.local ? L"使用主密码或恢复密钥解锁。" :
-                L"连接现有 WebDAV 空间，或从加密备份恢复。") : space.status;
+            auto status = recent;
+            if (!space.status.empty()) status += (status.empty() ? L"" : L"\n") + space.status;
             drawTextBlock(dc, status, landing.description, fonts.body, secondary, DT_CENTER | DT_WORDBREAK);
             return;
         }
 
-        auto status = space.status.empty() ? (space.remote ? L"WebDAV 已连接" : L"已解锁 · 本机副本") : space.status;
-        draw(dc, status, library.status, fonts.small, space.syncFailed ? RGB(154, 63, 44) : secondary);
+        auto status = space.status.empty() ? (isRemoteLocation() ? L"WebDAV 已连接" : L"已解锁") : space.status;
+        draw(dc, status, library.status, fonts.small, secondary);
         roundBox(dc, library.search, px(16), white, border);
         draw(dc, L"\uE721", {library.search.left + px(7), library.search.top, library.edit.left, library.search.bottom},
              fonts.icons, secondary, DT_CENTER);
@@ -874,7 +882,7 @@ public:
         auto dc = item.hDC;
         COLORREF focusTone = green;
         const auto nav = navigationPage(id);
-        const bool onBackdrop = usesBackdrop() && (page != Page::sync || nav || id == autoButton || isCaptionButton(id));
+        const bool onBackdrop = usesBackdrop() && (page != Page::sync || nav || isCaptionButton(id));
         if (onBackdrop) paintBackdropUnder(window, item, frame);
         if (isCaptionButton(id)) {
             const bool maximized = IsZoomed(window) != FALSE;
@@ -882,8 +890,6 @@ public:
                 onBackdrop ? CLR_INVALID : page == Page::bookmarks ? libraryGround : paper, ink, theme.outline);
         } else if (nav) {
             drawNavigation(item, *nav, onBackdrop);
-        } else if (id == autoButton) {
-            drawToggle(dc, r, fonts, L"定时同步", automatic, !IsWindowEnabled(item.hwndItem));
         } else if (id == foldersBox || id == itemsBox) {
             const auto& list = id == foldersBox ? folderList : itemList;
             const auto* row = list.at(item.itemID);
@@ -919,8 +925,7 @@ public:
             drawLibraryAction(item);
             if (id == primaryButton) focusTone = white;
         } else {
-            bool strong = id == primaryButton || (id == connectBooksButton && !spaces[0].remote) ||
-                (id == connectVaultButton && !spaces[1].remote) || id == syncBooksButton || id == syncVaultButton;
+            bool strong = id == primaryButton || id == connectBooksButton;
             bool disabled = (item.itemState & ODS_DISABLED) != 0;
             if (!onBackdrop) fill(dc, r, page == Page::sync ? white : paper);
             COLORREF background = strong ? green : white;
@@ -942,11 +947,11 @@ public:
 
 #ifdef PBSYNC_UI_CAPTURE
     // 仅供隔离的窗口验收进程观测重排、重绘、同步完成次数和行位移，不返回任何条目内容。
-    unsigned layoutCount{}, paintCount{}, syncCount{};
+    unsigned layoutCount{}, paintCount{};
     LRESULT observation(WPARAM metric, LPARAM index) const {
         if (metric == 0) return layoutCount;
         if (metric == 1) return paintCount;
-        if (metric == 2) return syncCount;
+        if (metric == 2) return 0;
         if (metric == 3) return busy;
         auto row = itemList.at(static_cast<size_t>(index));
         return row ? itemList.offset(*row, 1000) : 0;
@@ -1071,6 +1076,7 @@ public:
             PostMessageW(window, WM_SYSCOMMAND, id == SC_MAXIMIZE && IsZoomed(window) ? SC_RESTORE : id, 0);
             return;
         }
+        if (id == IDOK && GetFocus() == control(masterBox)) id = primaryButton;
         if (id == searchBox && notification != EN_CHANGE) return;
         if ((id == foldersBox || id == itemsBox) && notification != LBN_SELCHANGE && notification != LBN_DBLCLK) return;
         if (id != searchBox && id != foldersBox && id != itemsBox && notification != BN_CLICKED) return;
@@ -1083,7 +1089,7 @@ public:
             return;
         }
         if (id == webCancelButton && webRunning) { operationCancelled = true; return; }
-        if (busy && (!silentSync || nextAction || locking || closing)) return;
+        if (busy) return;
         if (auto next = navigationPage(id)) {
             if (*next != page) {
                 page = *next;
@@ -1104,21 +1110,19 @@ public:
         switch (id) {
         case primaryButton:
             if (space.vault) edit(page == Page::bookmarks ? "bookmark" : "login", true);
-            else if (exists(index)) unlock(index, {});
-            else connect(index);
+            else if (!recent.empty()) {
+                auto password = textOf(control(masterBox));
+                SetWindowTextW(control(masterBox), L"");
+                auto master = std::make_shared<Secret>(password);
+                if (isRemoteLocation()) connect(index, master);
+                else openLocal(index, Path(recent), master, false, false);
+            }
             break;
         case fileButton: chooseFile(index); break;
+        case createButton: chooseFile(index, true); break;
         case helloButton: useHello(index); break;
-        case lockButton: lockSpace(index); break;
+        case lockButton: lockSpace(); break;
         case connectBooksButton: connect(0); break;
-        case connectVaultButton: connect(1); break;
-        case syncBooksButton: sync(0); break;
-        case syncVaultButton: sync(1); break;
-        case autoButton:
-            automatic = !automatic;
-            send(control(autoButton), BM_SETCHECK, automatic ? BST_CHECKED : BST_UNCHECKED);
-            InvalidateRect(control(autoButton), nullptr, FALSE);
-            break;
         case edgeButton: case chromeButton: case firefoxButton:
             if (browserSetup && spaces[0].vault && !locking) {
                 const auto target = std::ranges::find(browserButtons, id) - browserButtons.begin();
@@ -1214,7 +1218,7 @@ public:
         if (!browser) return;
         bool changed = false, applied = false;
         browser->receive([&](std::string_view channel, bool enroll) {
-            if (closing || !spaces[0].vault || (locking && dataIndex() == 0)) throw Fault("请先解锁 PBsync 收藏夹。");
+            if (closing || !spaces[0].vault || locking) throw Fault("请先解锁保险库。");
             if (busy || modal) throw Fault("PBsync 正在处理，请稍后再试。");
             if (enroll) return browserSetup->invitation(browserIndex(channel));
             return spaces[0].vault->browserPairingKey(false, channel);
@@ -1228,6 +1232,21 @@ public:
                 return Json{{"token", std::move(token)}};
             }
             auto command = request.at("command").get<std::string>();
+            if (command.starts_with("credential.")) {
+                if (channel.empty() || !spaces[1].vault) throw Fault("请从已配对的浏览器访问密码。");
+                const auto origin = credentialOrigin(request.at("url").get<std::string>());
+                if (origin.empty()) throw Fault("只支持 HTTPS 网站凭据。");
+                const auto installation = request.at("installationId").get<std::string>();
+                const auto grant = std::make_pair(std::string(channel) + "/" + installation,origin);
+                if (!credentialGrants.contains(grant)) {
+                    if (request.value("automatic",false)) throw Fault("此次解锁尚未授权网站自动填充。");
+                    auto notice = wide(std::string(channel) + " 请求访问 " + origin + " 的网站账号。授权持续到本次锁定。");
+                    if (!form(L"授权网站凭据", L"允许", {}, FormKind::standard, std::move(notice)) || !spaces[1].vault)
+                        throw Fault("未获网站凭据授权。");
+                    credentialGrants.insert(grant);
+                }
+                return browserCredential(*spaces[1].vault,request,origin);
+            }
             if (!channel.empty() && command == "browser.synced") {
                 browserSetup->connected(browserIndex(channel), request.at("installationId").get<std::string>());
                 InvalidateRect(window, nullptr, FALSE);
@@ -1249,18 +1268,9 @@ public:
 
     void tick() {
         if (browserSetup && browserSetup->expire() && page == Page::sync) InvalidateRect(window, nullptr, FALSE);
-        if (busy || modal || !automatic) return;
-        for (int i = 0; i < 2; ++i) {
-            auto index = (nextSync + i) % 2;
-            if (spaces[index].remote && spaces[index].vault) {
-                nextSync = (index + 1) % 2;
-                sync(index);
-                return;
-            }
-        }
     }
 
-    // 动画和 WebDAV 使用独立计时器，绘制一帧不会发起一次同步。
+    // 列表动画只刷新显示状态。
     void advanceLists(bool finish = false) {
         const bool leavingLast = rows.empty() && itemList.active();
         folderList.advance(control(foldersBox), finish);
@@ -1292,45 +1302,33 @@ public:
     void complete() {
         if (worker.joinable()) worker.join();
         busy = false;
-        const bool wasSync = std::exchange(silentSync, false);
-#ifdef PBSYNC_UI_CAPTURE
-        if (wasSync) ++syncCount;
-#endif
         auto& space = spaces[pendingIndex];
         std::wstring webReport;
         std::vector<PageIssues> issueGroups;
-        if (!wasSync) webRunning = false;
-        bool sameSession = pendingGeneration == lockGeneration && !locking;
-        bool statusChanged = false;
-        if (pendingGeneration == lockGeneration && (!locking || pendingIndex != dataIndex())) {
+        webRunning = false;
+        if (pendingGeneration == lockGeneration && !locking) {
             webReport = std::move(result.report);
             issueGroups = std::move(result.issueGroups);
-            if (result.vault) space.vault = std::move(result.vault);
-            if (result.remote) space.remote = std::move(result.remote);
-            if (result.sessionKey) sessionKeys[pendingIndex] = std::move(result.sessionKey);
-            if (wasSync && space.syncFailed && !result.syncFailed && result.status.empty())
-                result.status = L"WebDAV 已连接";
-            if (wasSync) space.syncFailed = result.syncFailed;
-            auto status = result.status.empty() ? (wasSync ? space.status : previousStatus) : std::move(result.status);
-            statusChanged = space.status != status;
-            space.status = std::move(status);
+            if (result.views[0]) {
+                spaces = {};
+                credentialGrants.clear();
+                if (!result.quickUnlock) sessionKeys = {};
+                spaces[0].vault = std::move(result.views[0]);
+                spaces[1].vault = std::move(result.views[1]);
+                spaces[1-pendingIndex].status = result.status;
+                recent = std::move(result.location);
+                auto location = utf8(recent);
+                try { writeAtomic(root / L"last-location", Bytes(location.begin(), location.end())); }
+                catch (const std::exception&) { result.status += L" · 未能记住位置"; }
+                if (browserSetup) browserSetup->reset();
+            }
+            if (result.sessionKey) sessionKeys.fill(result.sessionKey);
+            space.status = result.status.empty() ? previousStatus : std::move(result.status);
         }
-        // 上传失败前可能已持久化下载，只用实际落盘的增量决定是否更新列表。
-        const bool checkRows = result.sync && result.sync->downloaded != 0;
         result = {};
-        if (locking) lockSpace(dataIndex());
-        else if (!wasSync) refresh();
-        else if (sameSession && page != Page::sync && pendingIndex == dataIndex() && checkRows) refresh(true);
-        else if (sameSession && statusChanged && (page == Page::sync || pendingIndex == dataIndex())) {
-            RECT status = page == Page::sync ? syncView.cards[pendingIndex].status : library.status;
-            InvalidateRect(window, &status, FALSE);
-        }
+        if (locking) lockSpace();
+        else refresh();
         if (closing) { DestroyWindow(window); return; }
-        if (nextAction) {
-            auto action = std::exchange(nextAction, {});
-            begin(nextActionIndex, std::move(action));
-            return;
-        }
         if (!webReport.empty()) {
             std::vector<Field> fields{{L"逐项结果", std::move(webReport)}};
             fields[0].report = true;
@@ -1340,8 +1338,6 @@ public:
             }
             form(L"网页工具", L"完成", fields);
         }
-        for (int i = 0; i < 2 && !busy; ++i)
-            if (std::exchange(syncAgain[i], false)) sync(i);
     }
 
     void webProgress() {
@@ -1361,8 +1357,6 @@ public:
 
     void lockAll() {
         ++lockGeneration;
-        nextAction = {};
-        syncAgain = {};
         operationCancelled = true;
         // 后台提示可能叠在编辑框上。锁屏时从最内层取消到宿主，清空每一层口令输入。
         for (HWND dialog = activeForm ? activeForm->window : nullptr; dialog && dialog != window; ) {
@@ -1372,6 +1366,8 @@ public:
         }
         spaces = {};
         locking = false;
+        credentialGrants.clear();
+        SetWindowTextW(control(masterBox), L"");
         if (browserSetup) browserSetup->reset();
         clearDetail();
         refresh();
@@ -1397,14 +1393,13 @@ public:
 
 private:
     struct Result {
-        std::shared_ptr<Vault> vault;
-        std::shared_ptr<Storage> remote;
         std::wstring status;
         std::shared_ptr<SessionUnlockKey> sessionKey{};
         std::wstring report{};
         std::vector<PageIssues> issueGroups{};
-        std::optional<SyncResult> sync{};
-        bool syncFailed{};
+        std::array<std::shared_ptr<Vault>, 2> views{};
+        std::wstring location{};
+        bool quickUnlock{};
     };
     struct Secret {
         std::string value;
@@ -1426,6 +1421,8 @@ private:
     std::array<std::shared_ptr<SessionUnlockKey>, 2> sessionKeys;
     std::unordered_map<int, HWND> controls;
     Path root;
+    std::wstring recent;
+    std::set<std::pair<std::string,std::string>> credentialGrants;
     std::unique_ptr<BrowserBridge> browser;
     std::unique_ptr<BrowserSetup> browserSetup;
     RECT frame{};
@@ -1451,27 +1448,19 @@ private:
         if (folderActionsDue) KillTimer(window, folderActionsTimer);
         folderActionsDue = 0;
     }
-    bool silentSync{};
-    std::array<bool, 2> syncAgain{};
-    std::function<Result()> nextAction;
-    int nextActionIndex{};
     std::optional<Entry> selected;
-    bool busy{}, modal{}, reveal{}, automatic{true}, closing{}, locking{};
+    bool busy{}, modal{}, reveal{}, closing{}, locking{};
     bool webRunning{};
     size_t webDone{}, webTotal{};
     std::atomic_bool operationCancelled{false};
     unsigned long long lockGeneration{}, pendingGeneration{};
-    int pendingIndex{}, nextSync{};
+    int pendingIndex{};
     std::thread worker;
     Form* activeForm{};
     Result result;
     std::wstring previousStatus;
 
-    Path archive(int index) const { return root / (index == 0 ? L"bookmarks.pbsync" : L"vault.pbsync"); }
-    bool exists(int index) const {
-        std::error_code error;
-        return std::filesystem::is_regular_file(archive(index), error);
-    }
+    bool isRemoteLocation() const { return recent.starts_with(L"https://") || recent.starts_with(L"http://"); }
 
     void clearPassword() {
         if (selected) {
@@ -1647,51 +1636,69 @@ private:
         });
     }
 
-    void chooseFile(int index) {
+    void chooseFile(int index, bool create = false) {
         wchar_t selectedFile[32768]{};
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = window;
-        dialog.lpstrFilter = L"PBsync 加密备份 (*.pbsync)\0*.pbsync\0";
+        dialog.lpstrFilter = L"PBsync 保险库 (*.pbsync)\0*.pbsync\0";
+        dialog.lpstrDefExt = L"pbsync";
         dialog.lpstrFile = selectedFile;
         dialog.nMaxFile = static_cast<DWORD>(std::size(selectedFile));
-        dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        dialog.Flags = (create ? 0 : OFN_FILEMUSTEXIST) | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
         modal = true;
         bool accepted{};
         {
             ModalBackdrop backdrop(window);
-            accepted = GetOpenFileNameW(&dialog) != FALSE;
+            accepted = (create ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) != FALSE;
         }
         modal = false;
-        if (accepted) unlock(index, Path(selectedFile));
+        if (!accepted) return;
+        std::vector<Field> fields{{create ? L"设置主密码" : L"主密码或恢复密钥", {}, true}};
+        if (create) fields.emplace_back(L"再次输入主密码", L"", true);
+        bool recovery{};
+        if (!form(create ? L"新建保险库" : L"打开保险库", create ? L"创建" : L"打开", fields,
+                  create ? FormKind::standard : FormKind::unlock, {}, &recovery)) return;
+        auto secret = std::make_shared<Secret>(fields[0].value);
+        if (create && secret->value != Secret(fields[1].value).value) throw Fault("两次输入的主密码不同。");
+        openLocal(index, Path(selectedFile), secret, create, recovery);
     }
 
-    void unlock(int index, Path source) {
-        std::vector<Field> fields{{L"主密码或恢复密钥", {}, true}};
-        bool recovery{};
-        if (!form(L"解锁保险库", L"解锁", fields, FormKind::unlock, {}, &recovery)) return;
-        auto secret = std::make_shared<Secret>(fields[0].value);
-        auto file = archive(index);
-        begin(index, [index, file, source = std::move(source), secret, recovery] {
-            auto vault = source.empty() ? Vault::open(file, secret->value, recovery, index == 0) :
-                Vault::restore(file, readFile(source), secret->value, recovery, index == 0);
-            return Result{vault, {}, L"已解锁 · " + wide(vault->name())};
+    // 两个页面在同一后台操作成功后一起切换。错误口令不会覆盖最近位置。
+    Result openedStore(const std::shared_ptr<RevisionStore>& store, std::wstring location) const {
+        Result outcome{};
+        outcome.views = {Vault::view(store, root, true), Vault::view(store, root, false)};
+        outcome.status = L"已解锁 · " + wide(store->name());
+        outcome.location = std::move(location);
+        return outcome;
+    }
+
+    void openLocal(int index, Path file, std::shared_ptr<Secret> secret, bool create, bool recovery) {
+        begin(index, [this, file = std::move(file), secret, create, recovery] {
+            auto store = create ? SqlVault::create(file, secret->value) : SqlVault::open(file, secret->value, recovery);
+            return openedStore(store, file.wstring());
         });
     }
 
     void useHello(int index) {
-        auto file = archive(index);
+        auto file = Path(recent);
         if (!spaces[index].vault) {
             auto quick = sessionKeys[index];
             if (!quick) return;
-            begin(index, [this, quick, owner = window, file, index] {
-                auto vault = quick->openAfterVerification(owner, file, index == 0, &operationCancelled);
-                return Result{vault, {}, L"已用 Windows Hello 解锁"};
+            begin(index, [this, quick, owner = window, file] {
+                Result outcome{};
+                quick->withVerifiedKey(owner, [&](const Bytes& key) {
+                    auto material = base64(key);
+                    struct Wipe { std::string& s; ~Wipe() { SecureZeroMemory(s.data(), s.size()); } } wipe{material};
+                    outcome = openedStore(SqlVault::open(file, material, true), file.wstring());
+                }, &operationCancelled);
+                outcome.quickUnlock = true;
+                return outcome;
             });
             return;
         }
         if (sessionKeys[index]) {
-            sessionKeys[index].reset();
+            sessionKeys = {};
             spaces[index].status = L"已关闭 Windows Hello 解锁";
             refresh();
             return;
@@ -1699,80 +1706,54 @@ private:
         std::vector<Field> fields{{L"主密码 · 仅在本次运行期间启用", {}, true}};
         if (!form(L"启用 Windows Hello", L"验证并启用", fields, FormKind::verifyMaster)) return;
         auto secret = std::make_shared<Secret>(fields[0].value);
-        begin(index, [this, owner = window, file, index, secret] {
-            auto vault = Vault::open(file, secret->value, false, index == 0);
+        begin(index, [this, owner = window, file, secret] {
+            auto vault = SqlVault::open(file, secret->value);
             if (!verifyWindowsHello(owner, L"为本次 PBsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
                 throw Fault("Windows Hello 不可用或验证已取消。请检查 Windows 11 的登录选项。");
             }
-            auto key = std::make_shared<SessionUnlockKey>(vault->deviceUnlockKey());
-            return Result{{}, {}, L"已启用 Windows Hello · 本次运行有效", key};
+            auto key = std::make_shared<SessionUnlockKey>(vault->recoveryKey());
+            return Result{L"已启用 Windows Hello · 本次运行有效", key};
         });
     }
 
-    void connect(int index) {
-        auto current = spaces[index].vault;
-        if (!current && exists(index)) { unlock(index, {}); return; }
-        std::vector<Field> fields{{L"WebDAV 目录"}, {L"WebDAV 用户名"}, {L"WebDAV 密码", {}, true}};
-        if (!current) fields.emplace_back(L"保险库主密码", L"", true);
-        if (!form(index == 0 ? L"连接收藏夹" : L"连接密码库", L"连接", fields)) return;
-        auto file = archive(index);
-        auto authorization = std::make_shared<Secret>(fields[2].value);
-        std::shared_ptr<Secret> master;
-        if (!current) master = std::make_shared<Secret>(fields[3].value);
-        begin(index, [index, file, current, address = fields[0].value, login = fields[1].value, authorization, master] {
-            auto password = wide(authorization->value);
-            std::shared_ptr<Storage> remote;
-            try { remote = webdav(address, login, password); }
-            catch (...) { SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t)); throw; }
-            SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
-            if (current) {
-                current->sync(*remote);
-                return Result{current, remote, L"WebDAV 已连接"};
-            }
-            return Result{Vault::connect(file, *remote, master->value, index == 0), remote, L"WebDAV 已连接"};
-        });
-    }
-
-    void sync(int index) {
-        if (!spaces[index].vault || !spaces[index].remote) return;
-        if (busy) { syncAgain[index] = true; return; }
-        auto vault = spaces[index].vault;
-        auto remote = spaces[index].remote;
-        begin(index, [vault, remote] {
-            Result outcome;
-            auto& committed = outcome.sync.emplace();
-            try {
-                vault->sync(*remote, committed);
-                if (committed.downloaded || committed.uploaded)
-                    outcome.status = L"同步完成 · 接收 " + std::to_wstring(committed.downloaded) + L" · 上传 " + std::to_wstring(committed.uploaded);
-            } catch (const Fault& error) {
-                outcome.syncFailed = true;
-                outcome.status = wide(error.what());
-            } catch (const std::exception&) {
-                outcome.syncFailed = true;
-                outcome.status = L"同步失败，请检查保险库文件或连接。";
-            }
-            return outcome;
-        }, true);
-    }
-
-    void begin(int index, std::function<Result()> action, bool quiet = false) {
-        // 浏览、搜索和本机编辑可与静默同步并行。显式发起的第二个后台任务串行执行。
-        if (busy && silentSync) {
-            nextActionIndex = index;
-            nextAction = std::move(action);
-            layout();
-            return;
+    void connect(int index, std::shared_ptr<Secret> master = {}) {
+        auto address = isRemoteLocation() ? recent : std::wstring{};
+        auto access = master ? rememberedAccess(address) : nullptr;
+        bool remember = bool(access), create{};
+        if (!access) {
+            std::vector<Field> fields{{L"WebDAV 目录",address}, {L"WebDAV 用户名"}, {L"WebDAV 密码",{},true},
+                                      {L"访问凭据"}, {L"远端保险库"}};
+            fields[3].choices = {L"仅本次使用",L"保存在 Windows 凭据管理器"};
+            fields[4].choices = {L"打开已有保险库",L"在空目录中创建"};
+            if (!master) fields.emplace_back(L"保险库主密码",L"",true);
+            if (!form(L"连接 WebDAV",L"连接",fields)) return;
+            address = fields[0].value;
+            if (!address.starts_with(L"https://") && !address.starts_with(L"http://")) throw Fault("请输入完整的 WebDAV 地址。");
+            access = std::make_shared<DavCredentials>();
+            access->user.swap(fields[1].value);
+            access->password.swap(fields[2].value);
+            remember = fields[3].index == 1;
+            create = fields[4].index == 1;
+            if (!master) master = std::make_shared<Secret>(fields[5].value);
         }
+        begin(index, [this,address,access,master,remember,create] {
+            auto transport = vaultWebDAV(address,access->user,access->password);
+            auto store = openRemoteVault(std::move(transport),master->value,create);
+            auto outcome = openedStore(store,address);
+            if (!saveAccess(address,*access,remember)) outcome.status += L" · 访问凭据设置未保存";
+            return outcome;
+        });
+    }
+
+    void begin(int index, std::function<Result()> action) {
         busy = true;
-        silentSync = quiet;
         operationCancelled = false;
         pendingGeneration = lockGeneration;
         pendingIndex = index;
         previousStatus = spaces[index].status;
-        if (!quiet) spaces[index].status = L"正在处理…";
+        spaces[index].status = L"正在处理…";
         result = {};
-        if (!quiet) layout();
+        layout();
         worker = std::thread([this, action = std::move(action)] {
             try { result = action(); }
             catch (const Fault& error) { result.status = wide(error.what()); }
@@ -1781,12 +1762,11 @@ private:
         });
     }
 
-    void lockSpace(int index) {
-        if (nextAction && nextActionIndex == index) nextAction = {};
-        syncAgain[index] = false;
-        if (index == 0 && browserSetup) browserSetup->reset();
+    void lockSpace() {
+        if (browserSetup) browserSetup->reset();
         locking = false;
-        spaces[index] = {};
+        spaces = {};
+        credentialGrants.clear();
         clearDetail();
         refresh();
     }
@@ -1856,32 +1836,56 @@ private:
         }
         const wchar_t* title = kind == "folder" ? (fresh ? L"新建目录" : L"编辑目录") :
             kind == "login" ? (fresh ? L"新增密码" : L"编辑密码") : (fresh ? L"新增收藏" : L"编辑收藏");
-        bool accepted = form(title, L"保存", fields);
-        if (accepted) {
+        // 对话框的字段只在当前解锁代次内保留。上传失败后仍可编辑，回执不明时只允许核对。
+        const auto epoch = lockGeneration;
+        std::wstring notice;
+        std::optional<UnconfirmedCommit> pending;
+        struct WipeFields {
+            Entry& item;
+            std::vector<Field>& fields;
+            ~WipeFields() {
+                SecureZeroMemory(item.password.data(), item.password.size());
+                for (auto& f : fields) if (f.secret) SecureZeroMemory(f.value.data(), f.value.size()*sizeof(wchar_t));
+            }
+        } wipe{value,fields};
+        while (epoch == lockGeneration) {
+            bool accepted = pending ? form(L"保存结果待确认", L"核对提交", {}, FormKind::standard, notice)
+                                    : form(title, L"保存", fields, FormKind::standard, notice);
+            if (!accepted) {
+                if (epoch != lockGeneration || notice.empty() ||
+                    form(L"关闭编辑", L"关闭", {}, FormKind::standard, L"关闭后不能恢复当前会话中的草稿。")) return;
+                continue;
+            }
+            if (pending) {
+                try {
+                    if (space.vault->confirmed(*pending)) { saved(index); return; }
+                    notice = L"远端历史中尚未找到本次提交。请稍后再核对。";
+                } catch (const std::exception& e) { notice = wide(e.what()); }
+                continue;
+            }
             size_t field = 0;
             value.title = utf8(fields[field++].value);
             if (kind != "folder") value.url = utf8(fields[field++].value);
             if (kind == "login") {
                 value.username = utf8(fields[field++].value);
-                Secret password(fields[field++].value);
-                value.password = password.value;
+                SecureZeroMemory(value.password.data(), value.password.size());
+                value.password = utf8(fields[field++].value);
             }
             value.notes = utf8(fields[field++].value);
             if (index == 0 && fields[field].index >= 0)
                 value.parent = destinations.at(static_cast<size_t>(fields[field].index));
-            space.selected = space.vault->save(value);
+            try { space.selected = space.vault->save(value); }
+            catch (const UnconfirmedCommit& e) { pending = e; notice = wide(e.what()); continue; }
+            catch (const std::exception& e) { notice = wide(e.what()); continue; }
             saved(index);
+            return;
         }
-        if (!value.password.empty()) SecureZeroMemory(value.password.data(), value.password.size());
-        for (auto& field : fields) if (field.secret && !field.value.empty())
-            SecureZeroMemory(field.value.data(), field.value.size() * sizeof(wchar_t));
     }
 
     void saved(int index) {
-        spaces[index].status = L"已保存到本机";
+        spaces[index].status = isRemoteLocation() ? L"已保存到 WebDAV" : L"已保存到本机保险库";
         if (page != Page::sync && index == dataIndex()) refresh(true);
         else if (page == Page::sync) InvalidateRect(window, nullptr, FALSE);
-        if (spaces[index].remote) sync(index);
     }
 };
 
@@ -1942,21 +1946,6 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_DRAWITEM: return app->ownerDraw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         // 按钮缓冲区会覆盖整个客户区，原生 BUTTON 的预擦除不应先显示一帧底色。
         case WM_CTLCOLORBTN: return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
-        case WM_NOTIFY: {
-            const auto hdr = reinterpret_cast<NMHDR*>(l);
-            if (hdr->idFrom != autoButton || hdr->code != NM_CUSTOMDRAW) break;
-            const auto draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
-            if (draw->dwDrawStage != CDDS_PREPAINT) break;
-            DRAWITEMSTRUCT item{};
-            item.CtlID = autoButton;
-            item.hwndItem = hdr->hwndFrom;
-            item.hDC = draw->hdc;
-            item.rcItem = draw->rc;
-            if ((draw->uItemState & CDIS_FOCUS) && !(send(item.hwndItem, WM_QUERYUISTATE) & UISF_HIDEFOCUS))
-                item.itemState = ODS_FOCUS;
-            app->ownerDraw(item);
-            return CDRF_SKIPDEFAULT;
-        }
         case WM_MEASUREITEM:
             reinterpret_cast<MEASUREITEMSTRUCT*>(l)->itemHeight = app->px(48);
             return TRUE;

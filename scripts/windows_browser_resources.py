@@ -13,15 +13,16 @@ def write_browser_resources(output: Path) -> list[Path]:
     """每个浏览器拥有独立的扩展身份、原生宿主及包，书签合并和加密协议共用现有实现。"""
     identities = json.loads((WINDOWS / 'identities.json').read_text(encoding='utf-8'))
     files = {name: (WINDOWS / name).read_text(encoding='utf-8') for name in
-             ('background.mjs', 'connection.mjs', 'popup.html', 'popup.mjs')}
-    for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css'):
+             ('background.mjs', 'connection.mjs', 'credentials.mjs', 'popup.html', 'popup.mjs')}
+    for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css','remote-vault.mjs','remote-bookmarks.mjs','vault-wire.mjs'):
         files[name] = (SHARED / name).read_text(encoding='utf-8')
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
     result = []
     for browser, title in [('edge', 'Edge'), ('chrome', 'Chrome'), ('firefox', 'Firefox')]:
-        manifest = {'manifest_version': 3, 'version': '1.0.0', 'name': f'PBsync 书签 · {title}',
-                    'description': '连接本机 PBsync 收藏夹，保留首次合并快照。',
-                    'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging'],
+        manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'PBsync 保险库 · {title}',
+                    'description': '通过本机配对或 WebDAV 读写收藏夹与网站凭据。',
+                    'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging','activeTab','scripting'],
+                    'optional_host_permissions':['https://*/*','http://*/*'],
                     'action': {'default_popup': 'popup.html'}}
         if browser == 'firefox':
             identity = 'pbsync-firefox-bookmarks@gcsa.local'

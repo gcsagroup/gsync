@@ -1,28 +1,25 @@
 #pragma once
-// 收藏夹和密码库的锁定、首次连接页共用布局与背景；仅管理显示资源，不持有保险库内容。
+// 首屏图标、文字和打开方式的布局；可选显示最近的本地或远端位置。
 #include "window_icon.hpp"
 #include <algorithm>
 
 namespace pb {
 struct VaultLanding {
-    RECT emblem{}, heading{}, description{}, primary{}, alternative{};
-    bool local{};
+    RECT emblem{}, heading{}, description{}, actions{};
+    bool recent{};
 
     VaultLanding() = default;
     VaultLanding(const VaultLanding&) = delete;
     VaultLanding& operator=(const VaultLanding&) = delete;
 
-    // 前景在可操作区域居中。宽度不足时按钮换行，高度不足时先收紧图标和文字间距。
-    void arrange(RECT content, int dpi, bool hasLocalCopy, int alternativeWidth) {
-        local = hasLocalCopy;
+    // 前景在可操作区域居中。为最近位置的密码输入栏预留高度，高度不足时收紧图标与文字间距。
+    void arrange(RECT content, int dpi, bool hasRecent) {
+        recent = hasRecent;
         auto px = [dpi](int dip) { return MulDiv(dip, dpi, 96); };
         const int width = std::clamp<int>(content.right - content.left - px(32), 0, px(456));
-        const int action = std::min(px(160), width), other = std::min(px(alternativeWidth), width);
-        const bool stack = other && action + px(12) + other > width;
         const int available = std::max<int>(0, content.bottom - content.top);
-        const bool compact = available < px(stack ? 250 : 200);
-        const int actionHeight = px(compact ? 34 : 42), rowGap = px(compact ? 6 : 8);
-        const int footer = stack ? 2 * actionHeight + rowGap : actionHeight;
+        const bool compact = available < px(205);
+        const int footer = px(hasRecent ? 92 : 38);
         const int textHeight = px(compact ? 38 : 44), hintHeight = px(compact ? 28 : 42);
         const int textGap = px(compact ? 2 : 6), buttonGap = px(compact ? 6 : 12);
         const int fixed = textHeight + textGap + hintHeight + buttonGap + footer;
@@ -35,12 +32,8 @@ struct VaultLanding {
         const int left = cx - width / 2, titleTop = emblem.bottom + iconGap;
         heading = {left, titleTop, left + width, titleTop + textHeight};
         description = {left, heading.bottom + textGap, left + width, heading.bottom + textGap + hintHeight};
-        const int actionsWidth = action + (other && !stack ? px(12) + other : 0);
-        const int x = cx - actionsWidth / 2, y = description.bottom + buttonGap;
-        primary = {x, y, x + action, y + actionHeight};
-        const int otherLeft = stack ? cx - other / 2 : primary.right + px(12);
-        const int otherTop = stack ? primary.bottom + rowGap : primary.top;
-        alternative = {otherLeft, otherTop, otherLeft + other, otherTop + actionHeight};
+        const int y = description.bottom + buttonGap;
+        actions = {left, y, left + width, y + footer};
         icon.resize(size);
     }
 

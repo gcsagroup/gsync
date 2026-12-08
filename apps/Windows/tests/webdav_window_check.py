@@ -3,6 +3,7 @@ import argparse
 import base64
 import ctypes as c
 from ctypes import wintypes as w
+import hashlib
 import http.client
 from pathlib import Path
 import socket
@@ -134,11 +135,10 @@ def check_browser_download(port, path, expected):
 
 
 def check_fixture_wrapper(root):
-    """显式运行旧命令时仍能读取既有文件，启动脚本结束后原生服务应释放监听端口。"""
+    """显式运行测试命令时可读取已有清单，启动脚本结束后原生服务应释放监听端口。"""
     script = ROOT / 'apps/Windows/tests/fixture-dav.ps1'
-    folder = root / 'bookmarks'
-    folder.mkdir(parents=True)
-    (folder / 'space.pbsync').write_bytes(b'existing-fixture')
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'manifest.pbv').write_bytes(b'existing-fixture')
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
@@ -148,7 +148,7 @@ def check_fixture_wrapper(root):
     def ready():
         assert proc.poll() is None, '旧测试命令未能启动服务'
         try:
-            return request(port, 'GET', '/dav/bookmarks/space.pbsync', auth=auth) == (200, b'existing-fixture')
+            return request(port, 'GET', '/dav/manifest.pbv', auth=auth) == (200, b'existing-fixture')
         except OSError:
             return False
     try:
@@ -173,10 +173,10 @@ def tray_command(pid, hwnd, action, running):
     popup = wait('通知区域右键菜单', lambda: window(pid, '#32768'))
     menu = wait('右键菜单句柄', lambda: send(popup, 0x01e1, 0, 0))  # MN_GETHMENU
     ids = [user.GetMenuItemID(menu, i) for i in range(user.GetMenuItemCount(menu))]
-    for cmd in (401, 402, 403, 404, 405, 406):
+    for cmd in (401, 402, 403, 404, 406):
         assert cmd in ids
     assert bool(user.GetMenuState(menu, 402, 0) & 3) == running
-    assert all(bool(user.GetMenuState(menu, cmd, 0) & 3) != running for cmd in (403, 404, 405))
+    assert all(bool(user.GetMenuState(menu, cmd, 0) & 3) != running for cmd in (403, 404))
     def highlighted():
         return next((cmd for cmd in ids if cmd > 0 and user.GetMenuState(menu, cmd, 0) & 0x80), None)
     for _ in ids:
@@ -218,15 +218,14 @@ def check_layout(hwnd):
         for width, height, wide in ((700, 490, False), (1100, 575, True)):
             assert user.SetWindowPos(hwnd, None, 0, 0, round(width*dpi/96), round(height*dpi/96), 0x16)
             frame, caption = rect(hwnd), rect(control(hwnd, 0xf060))
-            boxes = {i: rect(control(hwnd, i)) for i in (300, 303, 304, 305, 306, 307, 308, 309, 310, 311, 313, 404, 405, 406)}
+            boxes = {i: rect(control(hwnd, i)) for i in (300, 303, 304, 305, 306, 307, 308, 309, 310, 313, 404, 406)}
             for bounds in boxes.values():
                 assert frame.left < bounds.left < bounds.right < frame.right
                 assert caption.bottom + round(16*dpi/96) <= bounds.top < bounds.bottom < frame.bottom
             assert boxes[303].right < boxes[304].left and boxes[305].right < boxes[308].left
             assert boxes[313].right < boxes[406].left and not control(hwnd, 402) and not control(hwnd, 403)
-            assert boxes[310].bottom < boxes[311].top and boxes[404].bottom < boxes[405].top
-            for field, button in ((310, 404), (311, 405)):
-                assert boxes[field].right < boxes[button].left and boxes[button].top <= boxes[field].top < boxes[button].bottom
+            assert not control(hwnd, 311) and not control(hwnd, 405)
+            assert boxes[310].right < boxes[404].left and boxes[404].top <= boxes[310].top < boxes[404].bottom
             assert boxes[309].bottom < boxes[300].top and boxes[309].left > frame.left + (frame.right-frame.left)//2
             assert boxes[306].top == boxes[307].top and boxes[306].right < boxes[307].left
             # 复选框自绘为滑块，确认完整协议名称与滑轨在最窄布局中也能并列。
@@ -248,13 +247,13 @@ def check_form_feedback(hwnd, screenshot):
         return r.left, r.top, r.right, r.bottom
 
     def submit(field, message):
-        positions = [bounds(i) for i in (313, 310, 311, 404, 405)]
+        positions = [bounds(i) for i in (313, 310, 404)]
         send(control(hwnd, 313), 0xf5, 0, 0)
         assert user.IsWindowVisible(control(hwnd, 312)) and read(hwnd, 312) == message
         assert focused_control(hwnd) == control(hwnd, field)
         label, hint, edit = bounds(330 + field - 303), bounds(312), bounds(field)
         assert label[2] < hint[0] < hint[2] and label[1] <= hint[1] < hint[3] <= edit[1]
-        assert positions == [bounds(i) for i in (313, 310, 311, 404, 405)]
+        assert positions == [bounds(i) for i in (313, 310, 404)]
 
     submit(306, '请填写用户名')
     if screenshot:
@@ -369,9 +368,8 @@ def check_lan_port(hwnd, address, root):
     write(hwnd, 307, password)
     click(hwnd, 313)
     base = f'http://{address}:{port}/dav/'
-    wait('绑定局域网自定义端口', lambda: read(hwnd, 310) == base + 'bookmarks/')
-    assert read(hwnd, 311) == base + 'vault/'
-    assert request(port, 'PROPFIND', '/dav/bookmarks/', auth=auth, host=address, Depth='1')[0] == 207
+    wait('绑定局域网自定义端口', lambda: read(hwnd, 310) == base)
+    assert request(port, 'PROPFIND', '/dav/', auth=auth, host=address, Depth='1')[0] == 207
     click(hwnd, 313)
     wait('停止后可编辑同一端口', lambda: user.IsWindowEnabled(control(hwnd, 304)) and read(hwnd, 304) == str(port))
     write(hwnd, 306, '')
@@ -387,7 +385,7 @@ def check(exe, root, screenshot=None, lan=False):
         idle_icon = wait('初始停止图标', lambda: send(hwnd, 0x7f, 0, 0))
         verify_icon(idle_icon, False)
         assert read(hwnd, 309) == '已停止' and not user.IsWindowVisible(control(hwnd, 312))
-        assert read(hwnd, 313) == '启动服务' and not any(user.IsWindowEnabled(control(hwnd, i)) for i in (404, 405))
+        assert read(hwnd, 313) == '启动服务' and not user.IsWindowEnabled(control(hwnd, 404))
         check_layout(hwnd)
         if screenshot:
             from PIL import ImageGrab
@@ -481,10 +479,10 @@ def check(exe, root, screenshot=None, lan=False):
             tls_port = available.getsockname()[1]
         write(hwnd, 304, str(tls_port))
         click(hwnd, 313)
-        wait('注册 HTTPS 监听', lambda: read(hwnd, 310) == f'https://127.0.0.1:{tls_port}/dav/bookmarks/')
-        assert read(hwnd, 311) == f'https://127.0.0.1:{tls_port}/dav/vault/' and not user.IsWindowEnabled(https)
+        wait('注册 HTTPS 监听', lambda: read(hwnd, 310) == f'https://127.0.0.1:{tls_port}/dav/')
+        assert not user.IsWindowEnabled(https)
         try:
-            assert request(tls_port, 'PROPFIND', '/dav/bookmarks/', Depth='1')[0] != 207
+            assert request(tls_port, 'PROPFIND', '/dav/', Depth='1')[0] != 207
         except (OSError, http.client.HTTPException):
             pass
         click(hwnd, 313)
@@ -503,24 +501,23 @@ def check(exe, root, screenshot=None, lan=False):
             assert not read(hwnd, 310)
         click(hwnd, 313)
         url = f'http://127.0.0.1:{port}/dav/'
-        wait('启动服务', lambda: read(hwnd, 310) == url + 'bookmarks/')
-        assert read(hwnd, 311) == url + 'vault/'
+        wait('启动服务', lambda: read(hwnd, 310) == url)
         assert read(hwnd, 309) == '运行中' and not user.IsWindowVisible(control(hwnd, 312))
-        assert read(hwnd, 313) == '停止服务' and all(user.IsWindowEnabled(control(hwnd, i)) for i in (404,405))
+        assert read(hwnd, 313) == '停止服务' and user.IsWindowEnabled(control(hwnd, 404))
         if screenshot:
             check_field_styles(hwnd, running=True)
             check_status_pulse(hwnd, True)
         assert not user.IsWindowEnabled(control(hwnd, 304))
-        assert (read(hwnd, 404), read(hwnd, 405)) == ('复制收藏夹地址','复制密码库地址')
+        assert read(hwnd, 404) == '复制保险库地址'
         active_icon = send(hwnd, 0x7f, 0, 0)
         assert active_icon and active_icon != idle_icon
         verify_icon(active_icon, True)
-        obj = '/dav/bookmarks/space.pbsync'
+        obj = '/dav/' + hashlib.sha256(b'first').hexdigest() + '.pbo'
         assert request(port, 'PUT', obj, b'first')[0] == 428
         assert request(port, 'PUT', obj, b'first', **{'If-None-Match': '*'})[0] == 201
         assert request(port, 'PUT', obj, b'other', **{'If-None-Match': '*'})[0] == 412
         check_browser_download(port, obj, b'first')
-        status, listing = request(port, 'PROPFIND', '/dav/bookmarks/', b'<propfind/>', Depth='1')
+        status, listing = request(port, 'PROPFIND', '/dav/', b'<propfind/>', Depth='1')
         assert status == 207 and obj.encode() in listing
         assert request(port, 'GET', '/dav/vault/space.pbsync')[0] == 404
         assert request(port, 'PUT', '/dav/vault/' + 'a' * 36 + '.extra.pbop', b'x', **{'If-None-Match': '*'})[0] == 404
@@ -542,11 +539,11 @@ def check(exe, root, screenshot=None, lan=False):
         assert request(port, 'GET', obj) == (200, b'first')
         # 在客户端暂停传输时从右键菜单停止；只在完整接收后才写入库。
         with socket.create_connection(('127.0.0.1', port), timeout=3) as upload:
-            upload.sendall((f'PUT /dav/vault/space.pbsync HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+            upload.sendall((f'PUT /dav/manifest.pbv HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
                             f'Authorization: {AUTH}\r\nIf-None-Match: *\r\nContent-Length: 80\r\n\r\npart').encode())
             tray_command(app.pid, hwnd, 403, True)
             wait('停止状态图标', lambda: send(hwnd, 0x7f, 0, 0) == idle_icon and read(hwnd, 309) == '已停止' and not read(hwnd, 310))
-        assert read(hwnd, 313) == '启动服务' and not any(user.IsWindowEnabled(control(hwnd, i)) for i in (404,405))
+        assert read(hwnd, 313) == '启动服务' and not user.IsWindowEnabled(control(hwnd, 404))
         assert user.IsWindowEnabled(control(hwnd, 304))
         if screenshot:
             tray_command(app.pid, hwnd, 401, False)
@@ -554,11 +551,11 @@ def check(exe, root, screenshot=None, lan=False):
             check_status_pulse(hwnd, False)
             click(hwnd, 0xf020)
             wait('再次收起已停止的窗口', lambda: not user.IsWindowVisible(hwnd))
-        assert not list((root / 'vault').iterdir()) and not user.IsWindowVisible(hwnd)
+        assert not (root / 'manifest.pbv').exists() and not list(root.glob('.pending-*')) and not user.IsWindowVisible(hwnd)
         tray_command(app.pid, hwnd, 402, False)
-        wait('托盘重启', lambda: read(hwnd, 310) == url + 'bookmarks/')
+        wait('托盘重启', lambda: read(hwnd, 310) == url)
         assert request(port, 'GET', obj) == (200, b'first')
-        assert request(port, 'PUT', '/dav/vault/space.pbsync', b'complete', **{'If-None-Match': '*'})[0] == 201
+        assert request(port, 'PUT', '/dav/manifest.pbv', b'complete', **{'If-None-Match': '*'})[0] == 201
         tray_command(app.pid, hwnd, 406, True)
         assert app.wait(5) == 0
         with socket.socket() as probe:

@@ -63,11 +63,11 @@ def check(exe, root, legacy):
         assert all(proc is owner or proc.returncode == 0 for proc in cold)
         command(hwnd, 101)  # 密码库
         check_restore(owner, hwnd)
-        command(hwnd, 106)
-        dialog = wait('保留密码库页面', lambda: find(owner.pid, 'PBsyncForm'))
+        command(hwnd, 117)
+        dialog = wait('打开首屏 WebDAV 连接表单', lambda: find(owner.pid, 'PBsyncForm'))
         title = c.create_unicode_buffer(64)
         user.GetWindowTextW(dialog, title, len(title))
-        assert title.value == '连接密码库'
+        assert title.value == '连接 WebDAV'
         field = control(dialog, 500)
         draft = 'https://example.invalid/unfinished'
         set_text(field, draft)
