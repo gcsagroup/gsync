@@ -11,12 +11,21 @@
 namespace pb::davhost {
 enum class Mode { local, https, privateHttp };
 
-// 窗体只列出本机可用的 IPv4 地址；局域网明文测试与客户端共享私网和固定端口约束。
+// 参数错误带有对应的设置项，窗体可就地提示；无窗口入口仍按普通启动失败处理。
+enum class Setting { address, port, directory, username, password };
+struct SettingError : Fault {
+    Setting setting;
+    SettingError(Setting field, const char* message) : Fault(message), setting(field) {}
+};
+
+// 窗体只列出本机可用的 IPv4 地址，局域网 HTTP 仅接受私网网卡地址。
 std::vector<std::wstring> addresses(Mode mode);
 // 只接受对应模式允许的本机地址和端口，历史脚本可以显式申请兼容的通配前缀。
 std::wstring endpoint(Mode mode, const std::wstring& address, unsigned port, bool legacyWildcard = false);
 // 按 UTF-8 编码本次会话的 Basic 凭据，返回值只用于内存中的请求验证。
 std::string authorization(const std::wstring& user, const std::wstring& password);
+// 返回 Basic 用户名需要修正的原因，空指针表示可以使用。
+const char* usernameIssue(std::wstring_view user);
 // 启动旧测试脚本需要的无窗体模式；父进程关闭匿名管道表示结束该服务。
 int runFixture();
 

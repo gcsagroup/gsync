@@ -1,6 +1,7 @@
 // 用合成数据验收 Windows 保险库与 WebDAV；地址策略检查只创建连接对象。
 #include "vault.hpp"
 #include "windows_hello.hpp"
+#include "browser_setup_check.hpp"
 #include <windows.h>
 #include <algorithm>
 #include <iostream>
@@ -28,7 +29,8 @@ void verifyDavPolicy() {
     auto permits = [](std::wstring_view url) {
         try { (void)webdav(url, L"qa", L""); return true; }
         catch (const Fault& error) {
-            if (std::string_view(error.what()) != "此 WebDAV 地址需要 HTTPS。") throw;
+            const std::string_view reason = error.what();
+            if (reason != "此 WebDAV 地址需要 HTTPS。" && reason != "请输入完整的 WebDAV 目录地址。") throw;
             return false;
         }
     };
@@ -37,11 +39,14 @@ void verifyDavPolicy() {
     for (auto host : {L"10.0.0.1", L"172.16.0.1", L"172.31.255.254", L"192.168.211.1"}) {
         const auto base = L"http://" + std::wstring(host);
         check(permits(base + L":49178/dav/"), "private DAV test endpoint");
-        check(!permits(base + L":49177/dav/") && !permits(base + L"/dav/"), "private HTTP port");
+        // 自定义端口和标准 HTTP 端口都可以使用，明文限制仍由目标地址决定。
+        check(permits(base + L":8081/dav/") && permits(base + L"/dav/"), "custom and default private HTTP ports");
+        check(permits(base + L":65535/dav/") && !permits(base + L":65536/dav/") && !permits(base + L":0/dav/"),
+              "valid HTTP port range");
     }
     for (auto host : {L"11.0.0.1", L"172.15.255.255", L"172.32.0.1", L"192.169.0.1", L"192.0.2.10",
                       L"example.invalid", L"192.168.211.1.example.invalid", L"10.1", L"010.0.0.1", L"10.0.0.256"}) {
-        check(!permits(L"http://" + std::wstring(host) + L":49178/dav/"), "HTTP address boundary");
+        check(!permits(L"http://" + std::wstring(host) + L":8081/dav/"), "HTTP address boundary");
     }
 }
 
@@ -142,6 +147,11 @@ void verifyBookmarks(const Path& fixture, const Path& profile, std::wstring_view
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--browser-setup") {
+            browser_tests::check(argv[2]);
+            std::cout << "Edge, Chrome and Firefox native setup passed\n";
+            return 0;
+        }
         verifyDavPolicy();
         if (argc == 2 && std::wstring_view(argv[1]) == L"--dav-policy") return 0;
         check(argc == 4, "usage: VaultCheck <fixture-root> <profile-root> <webdav-base>");

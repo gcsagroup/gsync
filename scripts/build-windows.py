@@ -12,6 +12,7 @@ import subprocess
 import urllib.request
 
 from build import ROOT, BUILD, bump, run
+from windows_browser_resources import write_browser_resources
 
 TARGET = BUILD / 'windows'
 SOURCE = ROOT / 'apps' / 'Windows'
@@ -46,6 +47,9 @@ def write_resource(exe_name: str, description: str, version: str, number: int) -
     if exe_name == 'PBsync.exe':
         navigation = '\n'.join(f'{resource_id} ICON {rc_path(SOURCE / "assets" / name)}'
                                for resource_id, name in ((102, 'nav-lock-filled.ico'), (103, 'nav-sync-filled.ico')))
+        # 单个 EXE 携带三份独立扩展，复制到另一台 Windows 后仍能从客户端开始安装。
+        for resource_id, package in enumerate(write_browser_resources(TARGET), 310):
+            navigation += f'\n{resource_id} RCDATA {rc_path(package)}'
     resource.write_text(f'''
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
 101 ICON {rc_path(SOURCE / 'PBsync.ico')}
@@ -83,11 +87,11 @@ END
 
 
 def verify_imports(objdump: str, staged: Path, extra_dlls: set[str]) -> set[str]:
-    """链接后检查 PE 的实际导入；WebDAV 仅增加 Windows 网络和 HTTP.sys 系统库。"""
+    """链接后检查 PE 的实际导入，允许各程序声明使用的额外 Windows 系统库。"""
     listing = subprocess.check_output([objdump, '-p', str(staged)], text=True)
     allowed = {'advapi32.dll', 'bcrypt.dll', 'combase.dll', 'comctl32.dll', 'comdlg32.dll', 'crypt32.dll',
-               'dwmapi.dll', 'gdi32.dll', 'kernel32.dll', 'msvcrt.dll', 'ole32.dll', 'shell32.dll',
-               'shlwapi.dll', 'user32.dll', 'winhttp.dll', 'ws2_32.dll', 'wtsapi32.dll', 'xmllite.dll'}
+               'dwmapi.dll', 'gdi32.dll', 'gdiplus.dll', 'kernel32.dll', 'msvcrt.dll', 'ole32.dll', 'shell32.dll',
+               'shlwapi.dll', 'user32.dll', 'uxtheme.dll', 'winhttp.dll', 'ws2_32.dll', 'wtsapi32.dll', 'xmllite.dll'}
     imports = {name.lower() for name in re.findall(r'DLL Name:\s+(\S+)', listing)}
     # Windows 10/11 自带 Universal CRT 的 API 集。工具链的 C++ 库和线程库始终静态链接。
     external = {name for name in imports - allowed - extra_dlls
@@ -137,7 +141,7 @@ def main() -> None:
              '-O2', '-Wall', '-Wextra', '-Werror', '-finput-charset=UTF-8',
              '-I' + str(header.parent), '-I' + str(SOURCE / 'src')]
     libraries = ['-static', '-static-libgcc', '-static-libstdc++', '-s', '-lbcrypt', '-lcrypt32',
-                 '-lole32', '-lruntimeobject', '-lwinhttp', '-lws2_32', '-lshlwapi', '-lxmllite', '-lcomctl32', '-lcomdlg32', '-ldwmapi', '-lgdi32', '-lshell32', '-lwtsapi32']
+                 '-lole32', '-lruntimeobject', '-lwinhttp', '-lws2_32', '-lshlwapi', '-lxmllite', '-lcomctl32', '-lcomdlg32', '-luxtheme', '-ldwmapi', '-lgdiplus', '-lgdi32', '-lshell32', '-lwtsapi32']
     reader = ROOT / 'Sources/BookmarkReader'
     flags.append('-I' + str(reader / 'include'))
     reader_objects = []
@@ -150,7 +154,7 @@ def main() -> None:
         run([prefix + 'g++', *flags, '-c', str(source), '-o', str(output)], logs / f'{source.stem}-{number}.log')
         reader_objects.append(str(output))
     objects = []
-    for name in ('vault', 'dav', 'browser_bridge', 'windows_hello', 'bookmark_web', 'main'):
+    for name in ('vault', 'dav', 'browser_setup', 'browser_bridge', 'windows_hello', 'bookmark_web', 'main'):
         output = target / (name + '.o')
         run([prefix + 'g++', *flags, '-c', str(SOURCE / 'src' / (name + '.cpp')), '-o', str(output)],
             logs / f'{name}-{number}.log')
@@ -174,14 +178,18 @@ def main() -> None:
     dav_staged = target / f'PBsync-WebDAV-{number}.tmp.exe'
     run([prefix + 'g++', '-municode', '-mwindows', *dav_objects, objects[0], str(dav_res_obj),
          '-static', '-s', '-lhttpapi', '-liphlpapi', '-lws2_32', '-lbcrypt', '-lcrypt32', '-ldwmapi',
-         '-lshell32', '-lcomctl32', '-lgdi32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
-    dav_imports = verify_imports(objdump, dav_staged, {'httpapi.dll', 'iphlpapi.dll'})
+         '-lshell32', '-lcomctl32', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
+    dav_imports = verify_imports(objdump, dav_staged, {'httpapi.dll', 'iphlpapi.dll', 'imm32.dll'})
     if options.tests:
+        # 真彩位图验收直接复用两个窗口的控件绘制路径，不依赖显示器或用户的桌面缩放。
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'control_render_check.cpp'),
+             '-static', '-s', '-luxtheme', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
+            logs / f'control-render-tests-{number}.log')
         run([prefix + 'g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              str(SOURCE / 'tests' / 'webdav_address_check.cpp'), '-o', str(target / 'WebDavAddressCheck.exe')],
             logs / f'webdav-address-tests-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'vault_check.cpp'), *objects[:2],
-             str(target / 'windows_hello.o'),
+             str(target / 'windows_hello.o'), str(target / 'browser_setup.o'), str(target / 'resource.o'),
              *libraries, '-o', str(target / 'VaultCheck.exe')], logs / f'tests-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'bookmark_web_check.cpp'),
              *objects[:2], str(target / 'bookmark_web.o'), *libraries, '-o', str(target / 'BookmarkWebCheck.exe')],

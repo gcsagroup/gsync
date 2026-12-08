@@ -1,7 +1,6 @@
 #pragma once
 // 收藏夹和密码库的锁定、首次连接页共用布局与背景；仅管理显示资源，不持有保险库内容。
-#include <windows.h>
-#include <commctrl.h>
+#include "window_icon.hpp"
 #include <algorithm>
 
 namespace pb {
@@ -12,7 +11,6 @@ struct VaultLanding {
     VaultLanding() = default;
     VaultLanding(const VaultLanding&) = delete;
     VaultLanding& operator=(const VaultLanding&) = delete;
-    ~VaultLanding() { if (icon) DestroyIcon(icon); }
 
     // 前景在可操作区域居中。宽度不足时按钮换行，高度不足时先收紧图标和文字间距。
     void arrange(RECT content, int dpi, bool hasLocalCopy, int alternativeWidth) {
@@ -43,24 +41,15 @@ struct VaultLanding {
         const int otherLeft = stack ? cx - other / 2 : primary.right + px(12);
         const int otherTop = stack ? primary.bottom + rowGap : primary.top;
         alternative = {otherLeft, otherTop, otherLeft + other, otherTop + actionHeight};
-        if (size && size != iconSize) {
-            // 从 EXE 的多分辨率锁图标选择合适的图层，避免放大侧栏用的小图。
-            HICON next{};
-            if (SUCCEEDED(LoadIconWithScaleDown(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), size, size, &next))) {
-                if (icon) DestroyIcon(icon);
-                icon = next;
-                iconSize = size;
-            }
-        }
+        icon.resize(size);
     }
 
     void drawEmblem(HDC dc, HICON fallback) const {
-        if (!IsRectEmpty(&emblem)) DrawIconEx(dc, emblem.left, emblem.top, icon ? icon : fallback,
+        if (!IsRectEmpty(&emblem)) DrawIconEx(dc, emblem.left, emblem.top, icon.get(fallback),
             emblem.right - emblem.left, emblem.bottom - emblem.top, 0, nullptr, DI_NORMAL);
     }
 
 private:
-    HICON icon{};
-    int iconSize{};
+    ui::SizedIcon icon{101};
 };
 }

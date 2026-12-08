@@ -104,7 +104,7 @@ def click_caption(hwnd, action, expected_hit, inside=True):
     assert user.PostMessageW(button, 0x0202, 0, local)
 
 
-def verify_form(owner, form, expected_title, body_control=500, single_button=False):
+def verify_form(owner, form, expected_title, body_control=500, single_button=False, dimmed=True):
     """核对真正的首次显示记录、宿主工作区和无边框命中区域，不读取或截取输入内容。"""
     title = c.create_unicode_buffer(64)
     user.GetWindowTextW(form, title, len(title))
@@ -141,10 +141,15 @@ def verify_form(owner, form, expected_title, body_control=500, single_button=Fal
     assert rect(control(form, body_control))[3] < rect(control(form, 1))[1], '正文不可进入底部操作区'
     # 通过 HWND 核对遮罩范围和透明度，不截取受保护的解锁或编辑窗口。
     shade = control(owner, 741)
+    if not dimmed:
+        assert not shade, '解锁时不应创建覆盖锁定页的遮罩'
+        return
     assert shade and user.IsWindowVisible(shade) and rect(shade) == rect(owner), '遮罩应完整覆盖当前宿主'
     alpha, flags = w.BYTE(), w.DWORD()
     assert user.GetLayeredWindowAttributes(shade, None, c.byref(alpha), c.byref(flags))
     assert flags.value & 2 and 0 < alpha.value < 128, '底层内容应可辨认并与弹窗拉开明暗差异'
+    # 即使不在交互桌面，也能确认系统后续擦除会使用与首次合成一致的纯黑底色。
+    assert user.GetClassLongPtrW(shade, -10) == c.windll.gdi32.GetStockObject(4), '遮罩重绘底色应为纯黑'
 
 
 def verify_activation_edges(hwnd):
@@ -211,6 +216,50 @@ def icon_ink(hwnd, left, top, right, bottom):
         user.ReleaseDC(hwnd, dc)
 
 
+def verify_tab_transition(hwnd):
+    """从收藏夹切到密码库，采样行间经过的底色，同时检查共用备份按钮的文字一直可见。"""
+    books, vault, backup = (control(hwnd, id) for id in (100, 101, 122))
+    dpi = user.GetDpiForWindow(hwnd)
+    px = lambda value: (value*dpi + 48)//96
+    left, top, right, bottom = rect(books)
+    x, middle, gap = right-left-px(18), px(22), bottom-top-1
+
+    def pixel(button, x, y):
+        dc = user.GetDC(button)
+        assert dc
+        try:
+            return get_pixel(dc, x, y)
+        finally:
+            user.ReleaseDC(button, dc)
+
+    # 从最小化还原后，窗口几何位置会先于桌面合成就绪；以按钮实际呈现为采样起点。
+    face = 210 | (231 << 8) | (218 << 16)
+    wait('收藏夹和备份按钮首帧', lambda: pixel(books, x, middle) == face
+         and pixel(books, x, gap) != face and pixel(vault, x, middle) != face
+         and pixel(backup, px(8), middle) == 0xffffff)
+    # 从实际文字中找一个深色笔画，避免字体版本及 DPI 改变固定字符的坐标。
+    dc = user.GetDC(backup)
+    assert dc
+    try:
+        stroke = next((x, y) for y in range(px(14), px(28)) for x in range(px(24), px(120))
+                      if (get_pixel(dc, x, y) & 255) < 80)
+    finally:
+        user.ReleaseDC(backup, dc)
+    motion = w.BOOL()
+    user.SystemParametersInfoW(0x1042, 0, c.byref(motion), 0)
+    command(hwnd, 101)
+    crossed_gap = False
+
+    def arrived():
+        nonlocal crossed_gap
+        crossed_gap |= pixel(books, x, gap) == face
+        assert (pixel(backup, *stroke) & 255) < 80, '共享按钮切换时丢失文字'
+        return pixel(vault, x, middle) == face and pixel(books, x, gap) != face
+
+    wait('选中背景停在密码库', arrived)
+    assert crossed_gap or not motion.value, '动画开启时，选中背景应连续穿过两行之间'
+
+
 def verify_navigation(hwnd):
     """对比真实导航图形的着色面积，选中为实心，切走后恢复空心。"""
     dpi = user.GetDpiForWindow(hwnd)
@@ -272,7 +321,10 @@ def verify_sync_view(hwnd, connected=None):
         send(toggle,0x00f5,0,0)
         assert send(toggle,0x00f0,0,0) == wanted
     bounds = rect(hwnd)
-    actions = [rect(control(hwnd,id)) for id in (117,119,118,120,124)]
+    # 三个浏览器都有独立原生按钮，可分别通过键盘选中，窗口缩放后也不能重叠。
+    browser_buttons = [control(hwnd, id) for id in (124, 128, 129)]
+    assert all(button and user.IsWindowVisible(button) for button in browser_buttons)
+    actions = [rect(control(hwnd,id)) for id in (117,119,118,120)] + [rect(button) for button in browser_buttons]
     for i,(x,y,r,b) in enumerate(actions):
         assert bounds[0] < x < r < bounds[2] and rect(toggle)[3] <= y < b < bounds[3]
         for ax,ay,ar,ab in actions[:i]:
@@ -333,6 +385,7 @@ class Fixture:
         self.path = path
         self.kind = kind
         self.key = os.urandom(32)
+        self.recovery_key = os.urandom(32)
         self.device = str(uuid.uuid4())
         self.revisions = []
         space = str(uuid.uuid4())
@@ -342,7 +395,7 @@ class Fixture:
         self.header = dict(format=1, spaceID=space, iterations=600000, keyEpoch=1,
                            salt=base64.b64encode(salt).decode(),
                            passwordSlot=self.seal(wrapping, self.key, b'password'),
-                           recoverySlot=self.seal(os.urandom(32), self.key, b'recovery'))
+                           recoverySlot=self.seal(self.recovery_key, self.key, b'recovery'))
         self.path.parent.mkdir(parents=True)
         for i in range(24):
             item = self.add(f'Example {i}')['item']
@@ -395,7 +448,48 @@ class PausableHandler(Handler):
             super().do_PUT()
 
 
-def verify_trash(pid, hwnd, count, obs):
+def open_unlock(owner, pid):
+    """打开、取消并重开解锁框；在可见桌面比较侧栏、边框和渐变，不采集弹窗内容。"""
+    left, top, right, bottom = rect(owner)
+    points = [(left + 55, bottom - 70), (right - 55, top + 128), (left, (top + bottom) // 2)]
+    user.WindowFromPoint.argtypes, user.WindowFromPoint.restype = [w.POINT], w.HWND
+    user.GetAncestor.argtypes, user.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
+    dc = user.GetDC(None)
+
+    def sample(x, y):
+        if user.GetAncestor(user.WindowFromPoint(w.POINT(x, y)), 2) == owner:
+            color = get_pixel(dc, x, y)
+            if color != 0xffffffff:
+                return color
+        return None
+
+    def check_transition(baseline):
+        deadline = time.monotonic() + .25
+        while baseline and time.monotonic() < deadline:
+            for point, original in baseline.items():
+                color = sample(*point)
+                assert color is None or color == original, ('解锁弹窗外的背景发生变化', point, original, color)
+
+    try:
+        baseline = {p: color for p in points if (color := sample(*p)) is not None}
+        button = control(owner, 106)
+        local = screen_point(10, 10)
+        for cancel in (True, False):
+            assert user.PostMessageW(button, 0x0201, 1, local)
+            assert user.PostMessageW(button, 0x0202, 0, local)
+            check_transition(baseline)
+            form = wait('解锁表单', lambda: find(pid, 'PBsyncForm'))
+            verify_form(owner, form, '解锁保险库', dimmed=False)
+            if not cancel:
+                return form
+            assert user.PostMessageW(control(form, 500), 0x0100, 0x1b, 1)
+            check_transition(baseline)
+            wait('Esc 关闭解锁表单并恢复宿主', lambda: not user.IsWindow(form) and user.IsWindowEnabled(owner))
+    finally:
+        user.ReleaseDC(None, dc)
+
+
+def verify_trash(pid, hwnd, count, obs, recovery_key):
     """在临时保险库验证取消、确认、恢复，以及锁定期间作废的删除确认。"""
     items = control(hwnd, 105)
     set_text(control(hwnd, 103), 'Example 7')
@@ -440,10 +534,11 @@ def verify_trash(pid, hwnd, count, obs):
     send(hwnd, 0x02b1, 7, 0)
     wait('锁定自动关闭确认框', lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(hwnd))
     verify_landing(hwnd, True)
-    command(hwnd, 106)
-    unlock = wait('重新解锁', lambda: find(pid, 'PBsyncForm'))
-    verify_form(hwnd, unlock, '解锁保险库')
-    set_text(control(unlock, 500), password)
+    unlock = open_unlock(hwnd, pid)
+    # 一个空间使用主密码，另一个通过复选框使用该合成库的恢复密钥，验证两条解锁路径。
+    if recovery_key:
+        send(control(unlock, 600), 0x00f5, 0, 0)  # BM_CLICK
+    set_text(control(unlock, 500), base64.b64encode(recovery_key).decode() if recovery_key else password)
     command(unlock, 1)
     wait('恢复已解锁列表', lambda: count() > 0 and not obs(3))
     set_text(control(hwnd, 103), 'Example 7')
@@ -463,6 +558,7 @@ def check(exe, root, service, kind):
         assert app_icon and app_icon != user.LoadIconW(None, 32512), '系统窗口应使用应用锁图标'
         if kind == 'bookmarks':
             verify_main_frame(hwnd)
+            verify_tab_transition(hwnd)
             verify_navigation(hwnd)
             verify_sync_view(hwnd)
             command(hwnd,100)
@@ -622,7 +718,9 @@ def check(exe, root, service, kind):
         service.reject_upload.clear()
         poll()
         assert list(fixture.path.parent.glob('*.pbop')), '本机编辑未上传'
-        verify_trash(app.pid, hwnd, count, obs)
+        # 偏屏定位验收已完成，把宿主移回原位以观察解锁时实际呈现的背景。
+        assert user.MoveWindow(hwnd, owner[0], owner[1], owner[2]-owner[0], owner[3]-owner[1], True)
+        verify_trash(app.pid, hwnd, count, obs, fixture.recovery_key if kind == 'vault' else None)
         # 键盘和辅助功能调用同一原生关闭按钮，最终应走应用既有的安全退出路径。
         send(control(hwnd, 0xf060), 0x00f5, 0, 0)
         assert app.wait(5) == 0

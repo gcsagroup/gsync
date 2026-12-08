@@ -35,6 +35,9 @@ patterns = {
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
     'scripts':['*.py'], 'services/local':['*.py'],
     'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json'],
+    # 三个 Windows 扩展的资源构建和后台协议测试共用这组源码。
+    'extensions/windows-bookmarks':['*.mjs','popup.html','identities.json'],
+    'apps/Windows/tests':['browser_connection_check.mjs'],
     'tools/format-check':['dotnet/FormatCheck.csproj','dotnet/Program.cs','java/FormatCheck.java'],
     'tools/connectors':['connector.py','requirements*.txt'],
     'fixtures':['README.md','bookmarks.html','logins.csv','synthetic.1pux','keepassxc-3.1.kdbx',

@@ -23,6 +23,8 @@ std::string utf8(std::wstring_view value);
 std::string base64(const Bytes& value);
 Bytes decode64(std::string_view value);
 Bytes readFile(const Path& path);
+// 在目标目录生成临时文件、刷盘后原子替换。调用方负责选定可信的应用目录。
+void writeAtomic(const Path& file, const Bytes& data);
 bool objectName(std::string_view value);
 Bytes sha256(const Bytes& data);
 Bytes encryptAuthenticated(const Bytes& key, Bytes clear, std::string_view context);
@@ -72,7 +74,8 @@ public:
     // 即使后续上传失败，调用方也能获知本轮已持久化的下载和已经确认的上传数。
     void sync(Storage& storage, SyncResult& committed);
     Bytes deviceUnlockKey() const;
-    Bytes browserPairingKey(bool authorize) const;
+    // 空通道保留旧版扩展的密钥；新浏览器分别派生授权凭据，只能在已解锁收藏夹上调用。
+    Bytes browserPairingKey(bool authorize, std::string_view channel = {}) const;
     Json browserSnapshot() const;
     std::pair<Json, bool> browserApply(const Json& updates, const Json& removed);
 

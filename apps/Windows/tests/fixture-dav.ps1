@@ -14,7 +14,8 @@ if ($PSCmdlet.ParameterSetName -ne 'Loopback') {
     $mode = 1
     $file = $HttpsCredentialFile
     if ($PSCmdlet.ParameterSetName -eq 'VmHttp') {
-        if ($Port -ne 49178) { throw 'VM HTTP test mode requires port 49178.' }
+        # 省略端口时使用局域网 HTTP 的默认值，显式指定时与窗体使用同一校验。
+        if (-not $PSBoundParameters.ContainsKey('Port')) { $Port = 49178 }
         $mode = 2
         $file = $VmHttpCredentialFile
     }
@@ -37,6 +38,7 @@ try {
     $process.StandardInput.Flush()
     # 短时等待允许 Ctrl+C 进入 finally；父进程意外退出也会自动关闭管道。
     while (!$process.WaitForExit(250)) {}
+    if ($process.ExitCode -eq 183) { throw 'A WebDAV instance is already running in this Windows session.' }
     if ($process.ExitCode -ne 0) { throw 'Native WebDAV service failed. Check the directory, port, and HTTP.sys permissions.' }
 } finally {
     $process.StandardInput.Close()

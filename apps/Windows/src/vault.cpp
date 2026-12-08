@@ -316,6 +316,8 @@ Entry entry(const Json& revision, const Current& current, bool secret) {
         signedNumber(item.at("order")), revision.at("deleted").get<bool>()};
 }
 
+}
+
 void writeAtomic(const Path& file, const Bytes& data) {
     auto temp = file;
     temp += L"." + wide(newID()) + L".tmp";
@@ -324,16 +326,17 @@ void writeAtomic(const Path& file, const Bytes& data) {
             Handle handle(CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
             DWORD written{};
             require(WriteFile(handle.value, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) &&
-                written == data.size() && FlushFileBuffers(handle.value), "本机保险库写入失败。");
+                written == data.size() && FlushFileBuffers(handle.value), "本机文件写入失败。");
         }
         require(MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
-            "本机保险库替换失败，原文件已保留。");
+            "本机文件替换失败，原文件已保留。");
     } catch (...) {
         DeleteFileW(temp.c_str());
         throw;
     }
 }
 
+namespace {
 Handle lock(const Path& path) {
     auto name = path;
     name += L".lock";
@@ -711,19 +714,21 @@ void checkBrowserSize(const Json& snapshot) {
 }
 }
 
-Bytes Vault::browserPairingKey(bool authorize) const {
+Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     std::lock_guard stateGuard(stateMutex_);
     require(state_["kind"] == "bookmarks", "浏览器仅能配对收藏夹空间。");
+    require(channel.empty() || channel == "edge" || channel == "chrome" || channel == "firefox", "未知浏览器。");
+    const std::string scope = channel.empty() ? "" : "-" + std::string(channel);
     auto deriveLabel = [&](std::string_view label) {
         Algorithm hmac(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
-        auto context = context_ + std::string(label) + "|" + device_;
+        auto context = context_ + std::string(label) + scope + "|" + device_;
         Bytes result(32);
         require(BCryptHash(hmac.value, const_cast<PUCHAR>(key_.data()), static_cast<ULONG>(key_.size()),
             reinterpret_cast<PUCHAR>(context.data()), static_cast<ULONG>(context.size()),
             result.data(), static_cast<ULONG>(result.size())) >= 0);
         return result;
     };
-    auto file = file_.parent_path() / L"bookmarks-pairing.grant";
+    auto file = file_.parent_path() / ("bookmarks-pairing" + scope + ".grant");
     auto grant = deriveLabel("browser-grant");
     Wipe clear{grant};
     if (authorize) {
@@ -732,7 +737,7 @@ Bytes Vault::browserPairingKey(bool authorize) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 PBsync 同步页复制收藏夹配对密钥。");
+            "请在 PBsync 的同步与连接页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
     return deriveLabel("browser-pairing");

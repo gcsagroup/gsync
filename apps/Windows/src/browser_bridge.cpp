@@ -1,4 +1,6 @@
+// Windows 本机书签 IPC：仅处理本机管道，校验加密消息后在主窗口线程分发。
 #include "browser_bridge.hpp"
+#include "browser_setup.hpp"
 #include <shellapi.h>
 #include <algorithm>
 #include <array>
@@ -131,7 +133,6 @@ bool chromiumOrigin(std::wstring_view value) {
 
 struct BrowserBridge::Impl {
     HWND app;
-    Path pairingFile;
     WinHandle stop{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     WinHandle pipe;
     std::thread worker;
@@ -140,7 +141,7 @@ struct BrowserBridge::Impl {
     std::map<std::string, int64_t> seen;
 
     Impl(HWND window, const Path& profile)
-        : app(window), pairingFile(profile / L"bookmarks-pairing.grant"),
+        : app(window),
           pipe(CreateNamedPipeW(pipeName(profile).c_str(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, nullptr)) {
@@ -200,14 +201,17 @@ struct BrowserBridge::Impl {
         return replied ? std::move(job->response) : report("PBsync 正在处理，请稍后再试。");
     }
 
-    Bytes answer(const Bytes& request, const std::function<Bytes()>& pairingKey,
-        const std::function<Json(const Json&)>& action) {
+    Bytes answer(const Bytes& request, const KeyProvider& pairingKey, const RequestHandler& action) {
         try {
             auto wire = wireJSON(request);
+            const auto channel = wire.value("channel", std::string{});
+            const bool enroll = wire.value("enroll", false);
+            if (!channel.empty()) browserIndex(channel);
+            if (channel.empty() && enroll) return report("旧通道不能领取浏览器邀请。");
             Bytes secret;
-            try { secret = pairingKey(); }
+            try { secret = pairingKey(channel, enroll); }
             catch (const Fault& error) { return report(error.what()); }
-            if (secret.size() != 32) return report("请在 PBsync 同步页复制收藏夹配对密钥。");
+            if (secret.size() != 32) return report("请在 PBsync 同步页连接此浏览器。");
             KeyWipe clearKey{secret};
             auto id = nonce(wire.at("id").get<std::string>());
             if (!wire.at("issuedAt").is_number_integer()) return report("浏览器请求时间无效。");
@@ -219,7 +223,12 @@ struct BrowserBridge::Impl {
             try {
                 std::erase_if(seen, [&](const auto& entry) { return entry.second < now - tokenLifetime; });
                 if (seen.size() >= 4096 || !seen.emplace(id, issued).second) throw Fault("浏览器请求已经处理。");
-                result = Json{{"ok", true}, {"payload", action(wireJSON(clear))}};
+                auto payload = wireJSON(clear);
+                if (enroll) {
+                    if (payload.at("command") != "browser.enroll") throw Fault("邀请只允许配对。");
+                    payload["installationId"] = nonce(payload.at("installationId").get<std::string>());
+                }
+                result = Json{{"ok", true}, {"payload", action(channel, enroll, payload)}};
             } catch (const Fault& error) { result = Json{{"ok", false}, {"error", error.what()}}; }
             catch (...) { result = Json{{"ok", false}, {"error", "浏览器收藏夹请求无效。"}}; }
             SecureZeroMemory(clear.data(), clear.size());
@@ -232,19 +241,14 @@ struct BrowserBridge::Impl {
                 response = pack(Json{{"ok", false}, {"error", "收藏夹超过浏览器单次响应上限。"}});
             }
             return response;
-        } catch (...) { return report("浏览器配对密钥无效，请重新核对。"); }
+        } catch (...) { return report("浏览器授权无效，请在 PBsync 中重新连接。"); }
     }
 };
 
 BrowserBridge::BrowserBridge(HWND window, const Path& profile) : impl_(std::make_unique<Impl>(window, profile)) {}
 BrowserBridge::~BrowserBridge() = default;
 
-bool BrowserBridge::paired() const {
-    std::error_code error;
-    return std::filesystem::is_regular_file(impl_->pairingFile, error);
-}
-
-void BrowserBridge::receive(const std::function<Bytes()>& pairingKey, const std::function<Json(const Json&)>& action) {
+void BrowserBridge::receive(const KeyProvider& pairingKey, const RequestHandler& action) {
     std::shared_ptr<Pending> job;
     {
         std::scoped_lock guard(impl_->mutex);
@@ -264,9 +268,10 @@ bool isBrowserHost() {
     auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!argv) return false;
     bool browser = count >= 2 && chromiumOrigin(argv[1]);
-    if (!browser && count == 3) {
+    if (!browser && count >= 3) {
         browser = std::wstring_view(argv[1]).ends_with(L".json") &&
-            std::wstring_view(argv[2]) == L"pbsync-bookmarks@gcsa.local";
+            (std::wstring_view(argv[2]) == L"pbsync-bookmarks@gcsa.local" ||
+             std::wstring_view(argv[2]) == L"pbsync-firefox-bookmarks@gcsa.local");
     }
     LocalFree(argv);
     return browser;

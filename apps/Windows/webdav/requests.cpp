@@ -33,6 +33,8 @@ void reply(HANDLE queue, HTTP_REQUEST_ID id, USHORT status, HTTP_DATA_CHUNK* bod
         response.pEntityChunks = body;
     }
     std::string_view type = xml ? "application/xml; charset=utf-8" : "application/octet-stream";
+    // 浏览器会将二进制响应交给下载流程。401 必须可直接显示，才能保留登录框等待输入。
+    if (status >= 400) type = "text/plain; charset=utf-8";
     response.Headers.KnownHeaders[HttpHeaderContentType] = {static_cast<USHORT>(type.size()), type.data()};
     response.Headers.KnownHeaders[HttpHeaderCacheControl] = {8, "no-store"};
     if (status == 401) response.Headers.KnownHeaders[HttpHeaderWwwAuthenticate] = {20, "Basic realm=\"PBsync\""};

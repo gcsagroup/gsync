@@ -13,6 +13,19 @@ inline constexpr int captionHeight = 32, captionGap = 16, frameContentTop = capt
 // 每个模态会话只遮暗自己的宿主客户区，不读取底层像素，不占焦点，也不覆盖其他应用。
 class ModalBackdrop {
     HWND owner_{}, shade_{};
+    // 分层窗口首次合成时底色为黑。让后续擦除也使用纯黑，避免系统 STATIC 再刷成主题深灰。
+    static ATOM shadeClass() {
+        static const ATOM atom = [] {
+            WNDCLASSW cls{};
+            cls.lpfnWndProc = DefWindowProcW;
+            cls.hInstance = GetModuleHandleW(nullptr);
+            cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            cls.lpszClassName = L"PBsyncModalBackdrop";
+            return RegisterClassW(&cls);
+        }();
+        return atom;
+    }
+
     static LRESULT CALLBACK trackOwner(HWND owner, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto& backdrop = *reinterpret_cast<ModalBackdrop*>(data);
         if (message == WM_SIZE && w != SIZE_MINIMIZED) backdrop.fit();
@@ -29,11 +42,14 @@ class ModalBackdrop {
     }
 public:
     explicit ModalBackdrop(HWND owner) : owner_(owner) {
-        shade_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, L"STATIC", L"",
-            WS_CHILD | WS_DISABLED | SS_BLACKRECT, 0, 0, 0, 0, owner_, reinterpret_cast<HMENU>(741),
+        const auto atom = shadeClass();
+        if (!atom) return;
+        shade_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, MAKEINTATOM(atom), L"",
+            WS_CHILD | WS_DISABLED, 0, 0, 0, 0, owner_, reinterpret_cast<HMENU>(741),
             GetModuleHandleW(nullptr), nullptr);
         if (!shade_) return;
-        if (SetLayeredWindowAttributes(shade_, 0, 44, LWA_ALPHA) &&
+        // 纯黑以固定透明度一次合成，浅色宿主保持原有的轻度变暗。
+        if (SetLayeredWindowAttributes(shade_, 0, 24, LWA_ALPHA) &&
             SetWindowSubclass(owner_, trackOwner, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this))) {
             fit();
         } else {

@@ -1,4 +1,5 @@
 #pragma once
+// Windows 原生消息桥。兼容旧扩展，新配对和日常消息由不同的密钥验证。
 #include <windows.h>
 #include <functional>
 #include "vault.hpp"
@@ -9,13 +10,15 @@ constexpr size_t browserResponseLimit = 1024 * 1024;
 
 class BrowserBridge {
 public:
+    // 通道在密钥查找前校验；解密后的请求才允许触发领取授权或书签操作。
+    using KeyProvider = std::function<Bytes(std::string_view, bool)>;
+    using RequestHandler = std::function<Json(std::string_view, bool, const Json&)>;
     BrowserBridge(HWND app, const Path& profile);
     ~BrowserBridge();
     BrowserBridge(const BrowserBridge&) = delete;
     BrowserBridge& operator=(const BrowserBridge&) = delete;
 
-    void receive(const std::function<Bytes()>& pairingKey, const std::function<Json(const Json&)>& action);
-    bool paired() const;
+    void receive(const KeyProvider& pairingKey, const RequestHandler& action);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

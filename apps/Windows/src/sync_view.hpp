@@ -10,7 +10,8 @@ struct SyncSpaceCard {
 
 struct SyncView {
     std::array<SyncSpaceCard, 2> cards{};
-    RECT toggle{}, browser{}, browserIcon{}, browserTitle{}, browserStatus{}, pair{};
+    RECT toggle{}, browser{}, browserTitle{};
+    std::array<RECT, 3> browserCards{}, browserStatus{}, pair{};
 
     void arrange(RECT area, const Fonts& fonts) {
         auto px = [&](int n) { return fonts.px(n); };
@@ -24,8 +25,7 @@ struct SyncView {
         toggle = {toggleX, toggleY, toggleX + toggleWidth, toggleY + px(34)};
         const int top = area.top + px(wrapToggle ? (tight ? 74 : 87) : (tight ? 52 : 64));
         const int gap = px(tight ? 6 : stacked ? 10 : 16);
-        const bool pairBelow = width < px(320);
-        const int browserHeight = px(pairBelow ? (tight ? 84 : 106) : stacked ? (tight ? 62 : 72) : 96);
+        const int browserHeight = px(tight ? 101 : 132);
         const int rows = stacked ? 2 : 1;
         const int height = std::clamp<int>((area.bottom - top - rows * gap - browserHeight) / rows,
                                           px(76), px(stacked ? 126 : 174));
@@ -53,20 +53,18 @@ struct SyncView {
         }
         const int y = cards.back().surface.bottom + gap;
         browser = {area.left, y, area.right, y + browserHeight};
-        const int pad = px(stacked ? 14 : 22);
-        const int size = px(tight ? 28 : stacked ? 34 : 44);
-        const int iconTop = pairBelow ? y+px(tight ? 7 : 12) : y+(browserHeight-size)/2;
-        browserIcon = {area.left+pad, iconTop, area.left+pad+size, iconTop+size};
-        const int pairWidth = std::min(px(140), std::max(0, width-2*pad));
-        const int pairX = pairBelow ? area.left+pad : area.right-pad-pairWidth;
-        const int pairHeight = px(tight ? 32 : 36);
-        const int pairY = pairBelow ? browser.bottom-px(7)-pairHeight : y+(browserHeight-pairHeight)/2;
-        pair = {pairX,pairY,pairX+pairWidth,pairY+pairHeight};
-        const int label = browserIcon.right + px(12);
-        const int labelRight = pairBelow ? area.right-pad : pair.left-px(10);
-        browserTitle = {label,iconTop-px(3),labelRight,iconTop+px(stacked ? 19 : 24)};
-        browserStatus = {label,browserTitle.bottom,labelRight,
-            std::min<LONG>(browserTitle.bottom+px(23), pairBelow ? pair.top-px(2) : browser.bottom)};
+        // 同一组按钮坐标也用于绘制各自的状态，三个浏览器始终分别可选。
+        const int inset = px(tight ? 4 : 8), spacing = px(6);
+        const int inner = std::max(0, width - 2 * spacing);
+        browserTitle = {area.left, y, area.right, y + px(24)};
+        for (int i = 0; i < 3; ++i) {
+            const auto x = area.left + inner * i / 3 + i * spacing;
+            const auto right = area.left + inner * (i+1) / 3 + i * spacing;
+            browserCards[i] = {x, browserTitle.bottom + px(3), right, browser.bottom};
+            const auto buttonY = browserCards[i].top + inset;
+            pair[i] = {x + inset, buttonY, right - inset, buttonY + px(tight ? 29 : 35)};
+            browserStatus[i] = {x + inset, pair[i].bottom + px(3), right - inset, browser.bottom - px(2)};
+        }
     }
 
     // 状态文字直接取自对应空间；颜色区分连接、等待和同步错误，状态变化仅重绘该区域。
@@ -83,20 +81,15 @@ struct SyncView {
         roundBox(dc, {c.status.left,y,c.status.left+dot,y+dot}, dot,tone,tone);
         RECT text = c.status;
         text.left += dot + f.px(6);
-        const int saved = SaveDC(dc);
-        SelectObject(dc, f.small);
-        SetTextColor(dc, failed || connected ? tone : secondary);
-        SetBkMode(dc, TRANSPARENT);
-        DrawTextW(dc, status.c_str(), -1, &text, DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
-        RestoreDC(dc, saved);
+        drawTextBlock(dc, status, text, f.small, failed || connected ? tone : secondary, DT_WORDBREAK);
     }
 
-    void drawBrowser(HDC dc, const Fonts& f, const std::wstring& status) const {
-        roundBox(dc, browser, f.px(22), white, border);
-        roundBox(dc, browserIcon, f.px(15), RGB(226,240,244), RGB(226,240,244));
-        draw(dc, L"\uE774", browserIcon, f.featureIcons, RGB(46,103,123), DT_CENTER);
-        draw(dc, L"浏览器收藏夹", browserTitle, f.bodyBold, ink);
-        draw(dc, status, browserStatus, f.small, secondary);
+    void drawBrowser(HDC dc, const Fonts& f, const std::array<std::wstring, 3>& status) const {
+        draw(dc, L"浏览器收藏夹 · 首次连接会合并双方书签", browserTitle, f.bodyBold, ink);
+        for (size_t i = 0; i < status.size(); ++i) {
+            roundBox(dc, browserCards[i], f.px(15), white, border);
+            drawTextBlock(dc, status[i], browserStatus[i], f.small, secondary, DT_CENTER | DT_WORDBREAK);
+        }
     }
 };
 }

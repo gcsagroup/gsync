@@ -31,12 +31,11 @@ struct Address {
     bool secure{};
 };
 
-// 回环之外，只有用户直接填写的 RFC 1918 IPv4 和局域网测试端口可用明文。
+// 回环之外，明文连接只允许用户直接填写的 RFC 1918 IPv4，端口由服务提供方配置。
 // 比对标准点分十进制写法，避免 WinHTTP 与地址解析器对缩写或前导零的解释不同。
 bool allowsPlainHttp(const Address& address) {
     if (address.host == L"127.0.0.1" || _wcsicmp(address.host.c_str(), L"localhost") == 0 ||
         address.host == L"[::1]" || address.host == L"::1") return true;
-    if (address.port != 49178) return false;
     IN_ADDR ip{};
     wchar_t canonical[INET_ADDRSTRLEN]{};
     if (InetPtonW(AF_INET, address.host.c_str(), &ip) != 1 ||
@@ -51,9 +50,10 @@ Address parseURL(const std::wstring& url) {
     c.dwStructSize = sizeof(c);
     c.dwSchemeLength = c.dwHostNameLength = c.dwUserNameLength = c.dwPasswordLength =
         c.dwUrlPathLength = c.dwExtraInfoLength = DWORD(-1);
+    // WinHTTP 会把显式端口 0 作为默认端口连接，在传入凭据前先拒绝这种地址。
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &c) ||
         (c.nScheme != INTERNET_SCHEME_HTTPS && c.nScheme != INTERNET_SCHEME_HTTP) ||
-        !c.dwHostNameLength || c.dwUserNameLength || c.dwPasswordLength || c.dwExtraInfoLength) {
+        !c.dwHostNameLength || !c.nPort || c.dwUserNameLength || c.dwPasswordLength || c.dwExtraInfoLength) {
         throw Fault("请输入完整的 WebDAV 目录地址。");
     }
     Address address{std::wstring(c.lpszHostName, c.dwHostNameLength),

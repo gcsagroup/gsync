@@ -1,9 +1,13 @@
 // Windows 原生桌面入口，负责空间解锁、连接和界面状态。
 #include "browser_bridge.hpp"
+#include "browser_setup.hpp"
 #include "windows_hello.hpp"
 #include "bookmark_web.hpp"
 #include "library_list.hpp"
-#include "window_controls.hpp"
+#include "sidebar_navigation.hpp"
+#include "single_instance.hpp"
+#include "form_controls.hpp"
+#include "window_icon.hpp"
 #include "vault_landing.hpp"
 #include "window_backdrop.hpp"
 #include "sync_view.hpp"
@@ -29,9 +33,25 @@ using namespace pb;
 using namespace pb::ui;
 
 namespace {
+constexpr wchar_t clientWindowClass[] = L"PBsyncMainWindow";
+
+// 只唤起可见的客户端；启动和安全退出阶段的隐藏窗口由实例锁等待。已有编辑或解锁弹窗继续接收输入。
+bool activateClient(HWND window) {
+    if (!IsWindowVisible(window)) return false;
+    if (IsIconic(window)) {
+        // 同一入口兼容无实例锁的旧版窗口，使用有时限的系统还原命令，避免被无响应的旧进程阻塞。
+        DWORD_PTR ignored{};
+        if (!SendMessageTimeoutW(window, WM_SYSCOMMAND, SC_RESTORE, 0,
+                                 SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 300, &ignored)) return false;
+    }
+    HWND popup = GetLastActivePopup(window);
+    SetForegroundWindow(popup && IsWindowVisible(popup) ? popup : window);
+    return true;
+}
+
 constexpr DWORD children = WS_CHILD | WS_TABSTOP;
 constexpr UINT finished = WM_APP + 1;
-constexpr UINT_PTR syncTimer = 1, listTimer = 2;
+constexpr UINT_PTR syncTimer = 1, listTimer = 2, navigationTimer = 3;
 constexpr int minWidth = 980, minHeight = 590;
 // 两行工具栏、搜索框绘制和内容分隔线共用同一组逻辑坐标，缩放后仍保持行间距。
 constexpr int toolbarHeight = 34, secondaryRowTop = frameContentTop + toolbarHeight + 8;
@@ -41,11 +61,17 @@ enum Control {
     navBooks = 100, navVault, navSync, searchBox, foldersBox, itemsBox, primaryButton, lockButton,
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton, connectVaultButton, syncBooksButton,
-    syncVaultButton, autoButton, fileButton, detailButton, pairBrowserButton, helloButton, webButton, webCancelButton,
+    syncVaultButton, autoButton, fileButton, detailButton, edgeButton, helloButton, webButton, webCancelButton,
+    chromeButton, firefoxButton,
 };
+constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
+constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
+                                     std::pair{navSync, Page::sync}};
 
-enum class Page { bookmarks, passwords, sync };
-
+std::optional<Page> navigationPage(int id) {
+    for (auto [button, tab] : navigationPages) if (button == id) return tab;
+    return {};
+}
 
 struct PageIssues {
     std::wstring title;
@@ -78,6 +104,9 @@ struct Field {
     int rowHeight() const { return expanded() ? 211 : 66; }
 };
 
+// 解锁表单保留锁定页底色并提供恢复密钥选项；只读提示只需确认，其余表单可确认或取消。
+enum class FormKind { standard, unlock, acknowledge };
+
 // 应用内模态表单只绘制自己的标题区，输入、默认按钮和键盘导航继续交给原生控件。
 struct Form {
     static constexpr int headerHeight = frameContentTop + 36, footerHeight = 64;
@@ -86,12 +115,12 @@ struct Form {
     Theme& theme;
     std::wstring title, button;
     std::span<Field> fields;
-    bool recoveryChoice{};
+    FormKind kind;
     std::wstring notice{};
-    bool acknowledgeOnly{};
     bool recovery{}, done{}, accepted{};
     std::vector<HWND> inputs{};
     Fonts fonts{};
+    SizedIcon headingIcon{101};
     int hotCaption{};
 #ifdef PBSYNC_UI_CAPTURE
     RECT firstShown{};
@@ -110,7 +139,7 @@ struct Form {
     // 首次以宿主为中心；跨 DPI 拖动采用系统建议的起点，并在目标工作区内一次确定尺寸与位置。
     RECT boundsFor(RECT anchor, HMONITOR display, bool centerOnOwner) const {
         LONG width = fonts.px(474);
-        LONG height = fonts.px(headerHeight + 15 + rowsHeight() + (recoveryChoice ? 29 : 0) + 12 + footerHeight);
+        LONG height = fonts.px(headerHeight + 15 + rowsHeight() + (kind == FormKind::unlock ? 29 : 0) + 12 + footerHeight);
         MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
         const bool hasWorkArea = GetMonitorInfoW(display, &monitor);
         const auto& work = monitor.rcWork;
@@ -144,7 +173,7 @@ struct Form {
         const int right = width - 24, inputWidth = right - 24;
         const int start = headerHeight + 15, footer = height - footerHeight;
         const int naturalRows = rowsHeight();
-        const int available = std::clamp(footer - 12 - (recoveryChoice ? 29 : 0) - start, 0, naturalRows);
+        const int available = std::clamp(footer - 12 - (kind == FormKind::unlock ? 29 : 0) - start, 0, naturalRows);
         position(SC_CLOSE, fonts.body, width - 47, 1, 46, captionHeight - 1);
         int consumed = 0;
         if (!notice.empty()) {
@@ -157,19 +186,19 @@ struct Form {
             const int y = start + MulDiv(consumed, available, naturalRows);
             consumed += field.rowHeight();
             const int row = start + MulDiv(consumed, available, naturalRows) - y;
-            const int label = std::min(20, row / 2);
+            const int label = std::min(22, row / 2);
             const int inputTop = label + 3;
             const bool combo = !field.multiple && !field.choices.empty();
             const int inputHeight = combo ? 164 : std::min(field.expanded() ? 170 : 31, row - inputTop - 2);
             position(700 + static_cast<int>(i), fonts.small, 24, y, field.multiple ? inputWidth - 141 : inputWidth, label);
             if (field.multiple) position(650, fonts.small, right - 137, y - 4, 137, 25);
-            position(500 + static_cast<int>(i), fonts.body, 24, y + inputTop, inputWidth, inputHeight);
+            position(500 + static_cast<int>(i), fonts.input, 24, y + inputTop, inputWidth, inputHeight);
             if (!field.expanded() && !combo)
                 send(inputs[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(fonts.px(7), fonts.px(7)));
         }
-        if (recoveryChoice) position(600, fonts.body, 24, footer - 37, 220, 25);
+        if (kind == FormKind::unlock) position(600, fonts.body, 24, footer - 37, 220, 25);
         position(IDOK, fonts.bodyBold, right - 110, footer + 15, 110, 34);
-        if (!acknowledgeOnly) position(IDCANCEL, fonts.body, right - 224, footer + 15, 104, 34);
+        if (kind != FormKind::acknowledge) position(IDCANCEL, fonts.body, right - 224, footer + 15, 104, 34);
     }
 
     void paint() const {
@@ -187,7 +216,7 @@ struct Form {
         FrameRect(dc, &client, theme.outline);
         const int titleTop = fonts.px(frameContentTop), icon = fonts.px(26);
         auto lock = reinterpret_cast<HICON>(GetClassLongPtrW(window, GCLP_HICON));
-        DrawIconEx(dc, fonts.px(24), titleTop, lock, icon, icon, 0, nullptr, DI_NORMAL);
+        DrawIconEx(dc, fonts.px(24), titleTop, headingIcon.get(lock), icon, icon, 0, nullptr, DI_NORMAL);
         draw(dc, title, {fonts.px(61), titleTop, client.right - fonts.px(24), titleTop + icon}, fonts.brand, ink);
         EndPaint(window, &ps);
     }
@@ -225,6 +254,13 @@ struct Form {
             if (pressCaptionButton(window, w, l)) return 0;
             break;
         case WM_DRAWITEM:
+            if (const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(l); item.CtlType == ODT_STATIC) {
+                fill(item.hDC, item.rcItem, paper);
+                const auto text = textOf(item.hwndItem);
+                if (w == noticeId) drawTextBlock(item.hDC, text, item.rcItem, form->fonts.body, ink, DT_WORDBREAK);
+                else draw(item.hDC, text, item.rcItem, form->fonts.small, ink);
+                return TRUE;
+            }
             if (w == SC_CLOSE) {
                 paintCaptionButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l), form->hotCaption == SC_CLOSE,
                     false, form->fonts.captionSymbols, tint, ink);
@@ -232,16 +268,21 @@ struct Form {
             }
             break;
         case WM_NOTIFY: {
-            // 只接管两个原生按钮的外观。默认按钮、回车、Esc、焦点及辅助功能沿用系统行为。
+            // 只接管表单按钮的外观。回车、Esc、空格、焦点及复选状态继续由原生控件处理。
             auto item = reinterpret_cast<NMCUSTOMDRAW*>(l);
             const auto id = item->hdr.idFrom;
-            if (item->hdr.code != NM_CUSTOMDRAW || (id != IDOK && id != IDCANCEL) || item->dwDrawStage != CDDS_PREPAINT) break;
-            bool primary = id == IDOK, pressed = (item->uItemState & CDIS_SELECTED) != 0;
-            COLORREF face = primary ? (pressed ? greenDark : green) : pressed ? tint : white;
-            fill(item->hdc, item->rc, soft);
-            roundBox(item->hdc, item->rc, form->fonts.px(14), face, primary ? face : border);
-            draw(item->hdc, primary ? form->button : L"取消", item->rc, primary ? form->fonts.bodyBold : form->fonts.body,
-                primary ? white : ink, DT_CENTER);
+            if (item->hdr.code != NM_CUSTOMDRAW || item->dwDrawStage != CDDS_PREPAINT) break;
+            if (id == 600) {
+                paintFormCheck(*item, form->fonts, textOf(item->hdr.hwndFrom));
+            } else if (id == IDOK || id == IDCANCEL || id == 650) {
+                const bool primary = id == IDOK, pressed = item->uItemState & CDIS_SELECTED;
+                const COLORREF face = primary ? (pressed ? greenDark : green) : pressed ? tint : white;
+                fill(item->hdc, item->rc, id == 650 ? paper : soft);
+                roundBox(item->hdc, item->rc, form->fonts.px(14), face, primary ? face : border);
+                draw(item->hdc, textOf(item->hdr.hwndFrom), item->rc,
+                    primary ? form->fonts.bodyBold : id == 650 ? form->fonts.small : form->fonts.body,
+                    primary ? white : ink, DT_CENTER);
+            } else break;
             if ((item->uItemState & CDIS_FOCUS) && !(send(item->hdr.hwndFrom, WM_QUERYUISTATE) & UISF_HIDEFOCUS)) {
                 RECT focus = item->rc;
                 InflateRect(&focus, -form->fonts.px(4), -form->fonts.px(4));
@@ -259,6 +300,7 @@ struct Form {
         if (message == WM_DPICHANGED && GetDlgItem(window, IDOK)) {
             auto suggested = reinterpret_cast<RECT*>(l);
             form->fonts.set(LOWORD(w));
+            form->headingIcon.resize(form->fonts.px(26));
             const auto bounds = form->boundsFor(*suggested, MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST), false);
             SetWindowPos(window, nullptr, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
                 SWP_NOACTIVATE | SWP_NOZORDER);
@@ -289,7 +331,7 @@ struct Form {
                 }
                 if (field.secret) SetWindowTextW(form->inputs[i], L"");
             }
-            form->recovery = form->recoveryChoice && send(GetDlgItem(window, 600), BM_GETCHECK) == BST_CHECKED;
+            form->recovery = form->kind == FormKind::unlock && send(GetDlgItem(window, 600), BM_GETCHECK) == BST_CHECKED;
             form->accepted = ok;
             form->done = true;
             return 0;
@@ -315,6 +357,7 @@ struct Form {
         cls.hIcon = LoadIconW(cls.hInstance, MAKEINTRESOURCEW(101));
         RegisterClassW(&cls);
         fonts.set(static_cast<int>(GetDpiForWindow(owner)));
+        headingIcon.resize(fonts.px(26));
         RECT parent{};
         GetWindowRect(owner, &parent);
         const auto bounds = boundsFor(parent, MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), true);
@@ -325,19 +368,19 @@ struct Form {
         if (!window) throw Fault("无法打开编辑窗口。");
         prepareWindow(window);
         // 确认说明是只读的原生静态文本，可由辅助功能读取，不参与字段编辑与提交。
-        if (!notice.empty()) child(window, L"STATIC", notice.c_str(), WS_CHILD | SS_NOPREFIX, noticeId, fonts.body);
+        if (!notice.empty()) child(window, L"STATIC", notice.c_str(), WS_CHILD | SS_OWNERDRAW, noticeId, fonts.body);
         for (size_t i = 0; i < fields.size(); ++i) {
             auto& field = fields[i];
-            child(window, L"STATIC", field.label.c_str(), WS_CHILD, 700 + static_cast<int>(i), fonts.small);
+            child(window, L"STATIC", field.label.c_str(), WS_CHILD | SS_OWNERDRAW, 700 + static_cast<int>(i), fonts.small);
             HWND input;
             if (field.multiple) {
                 input = child(window, L"LISTBOX", nullptr, children | LBS_MULTIPLESEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL,
-                    500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                    500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
                 for (const auto& choice : field.choices) send(input, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
                 child(window, L"BUTTON", L"全选 / 取消全选", children, 650, fonts.small);
             } else if (!field.issueGroups.empty()) {
                 input = child(window, WC_TREEVIEWW, nullptr, children | TVS_HASBUTTONS | TVS_LINESATROOT |
-                    TVS_HASLINES | TVS_SINGLEEXPAND | TVS_SHOWSELALWAYS, 500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                    TVS_HASLINES | TVS_SINGLEEXPAND | TVS_SHOWSELALWAYS, 500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
                 for (const auto& group : field.issueGroups) {
                     auto root = issueNode(input, TVI_ROOT, group.title + L"（" + std::to_wstring(group.resources.size()) + L" 项）");
                     for (const auto& issue : group.resources) {
@@ -348,31 +391,33 @@ struct Form {
                 }
             } else if (field.report) {
                 input = child(window, L"EDIT", field.value.c_str(), children | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
-                    500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                    500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
             } else if (field.choices.empty()) {
                 input = child(window, L"EDIT", field.value.c_str(),
-                    children | ES_AUTOHSCROLL | (field.secret ? ES_PASSWORD : 0), 500 + static_cast<int>(i), fonts.body, WS_EX_CLIENTEDGE);
+                    children | ES_AUTOHSCROLL | (field.secret ? ES_PASSWORD : 0), 500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
                 send(input, EM_LIMITTEXT, field.secret ? 4096 : 32768);
             } else {
                 input = child(window, L"COMBOBOX", nullptr, children | CBS_DROPDOWNLIST | WS_VSCROLL,
-                    500 + static_cast<int>(i), fonts.body);
+                    500 + static_cast<int>(i), fonts.input);
                 for (const auto& choice : field.choices) send(input, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
                 send(input, CB_SETCURSEL, field.index);
             }
             inputs.push_back(input);
         }
-        if (recoveryChoice) child(window, L"BUTTON", L"使用恢复密钥", children | BS_AUTOCHECKBOX, 600, fonts.body);
+        if (kind == FormKind::unlock) child(window, L"BUTTON", L"使用恢复密钥", children | BS_AUTOCHECKBOX, 600, fonts.body);
         child(window, L"BUTTON", button.c_str(), children | BS_DEFPUSHBUTTON, IDOK, fonts.bodyBold);
-        if (!acknowledgeOnly) child(window, L"BUTTON", L"取消", children | BS_PUSHBUTTON, IDCANCEL, fonts.body);
+        if (kind != FormKind::acknowledge) child(window, L"BUTTON", L"取消", children | BS_PUSHBUTTON, IDCANCEL, fonts.body);
         child(window, L"BUTTON", L"关闭", WS_CHILD | BS_OWNERDRAW, SC_CLOSE, fonts.body);
         layoutFields();
         SetWindowDisplayAffinity(window, 0x11);
         auto previousFocus = GetFocus();
         EnableWindow(owner, FALSE);
         {
-            ModalBackdrop backdrop(owner);
+            // 输入仍由已禁用的宿主交给模态窗口；解锁时只显示表单，避免整张锁定页随之改变亮度。
+            std::optional<ModalBackdrop> backdrop;
+            if (kind != FormKind::unlock) backdrop.emplace(owner);
             ShowWindow(window, SW_SHOW);
-            SetFocus(acknowledgeOnly || inputs.empty() ? GetDlgItem(window, IDOK) : inputs.front());
+            SetFocus(kind == FormKind::acknowledge || inputs.empty() ? GetDlgItem(window, IDOK) : inputs.front());
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
             MSG message{};
             while (!done) {
@@ -410,27 +455,15 @@ public:
     HWND window{};
     Fonts fonts;
     Theme theme;
-    HICON brandIcon{};
-    HICON selectedLock{}, selectedSync{};
+    SizedIcon brandIcon{101}, selectedLock{102}, selectedSync{103};
     int hotCaption{};
-
-    ~App() {
-        for (auto icon : {brandIcon, selectedLock, selectedSync}) if (icon) DestroyIcon(icon);
-    }
 
     // 图标资源按当前 DPI 选层。新图层加载成功后再释放旧句柄，跨屏时保留可见的导航标识。
     void setDisplayDpi(int dpi) {
         fonts.set(dpi);
-        auto load = [&](HICON& current, int resource, int dip) {
-            HICON next{};
-            if (SUCCEEDED(LoadIconWithScaleDown(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(resource), px(dip), px(dip), &next))) {
-                if (current) DestroyIcon(current);
-                current = next;
-            }
-        };
-        load(brandIcon, 101, 38);
-        load(selectedLock, 102, 20);
-        load(selectedSync, 103, 20);
+        brandIcon.resize(px(38));
+        selectedLock.resize(px(20));
+        selectedSync.resize(px(20));
     }
 
     void initialize() {
@@ -438,7 +471,10 @@ public:
         const wchar_t* data = _wgetenv(L"LOCALAPPDATA");
         if (!data || !*data) throw Fault("无法定位本机应用数据目录。");
         root = Path(data) / L"PBsync";
-        try { browser = std::make_unique<BrowserBridge>(window, root); }
+        try {
+            browser = std::make_unique<BrowserBridge>(window, root);
+            browserSetup = std::make_unique<BrowserSetup>(root);
+        }
         catch (const Fault&) { browser = nullptr; }
         for (auto [id, title] : std::initializer_list<std::pair<int, LPCWSTR>>{
             {navBooks, L"收藏夹"}, {navVault, L"密码库"}, {navSync, L"同步与连接"},
@@ -449,11 +485,12 @@ public:
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
             {connectVaultButton, L"连接 WebDAV"}, {syncBooksButton, L"立即同步"}, {syncVaultButton, L"立即同步"},
             {fileButton, L"打开加密备份"}, {detailButton, L"查看"},
-            {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {pairBrowserButton, L"复制配对密钥"}, {helloButton, L"启用 Windows Hello"}
+            {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
+            {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
         controls.emplace(autoButton, child(window, L"BUTTON", L"定时同步", children | BS_AUTOCHECKBOX, autoButton, fonts.body));
 
-        controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.body));
+        controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
         send(control(searchBox), EM_LIMITTEXT, 500);
         for (int id : {foldersBox, itemsBox}) {
             auto list = child(window, L"LISTBOX", nullptr,
@@ -476,12 +513,16 @@ public:
     VaultLanding landing;
     SyncView syncView;
 
-    void layout() {
+    void layout(bool redrawChildren = false) {
         if (controls.empty()) return;
 #ifdef PBSYNC_UI_CAPTURE
         ++layoutCount;
 #endif
+        RECT previousFrame = frame;
         GetClientRect(window, &frame);
+        const bool backdrop = usesBackdrop();
+        const bool backgroundChanged = !EqualRect(&frame, &previousFrame) || backdrop != previousBackdrop;
+        previousBackdrop = backdrop;
         const int edge = frame.right - px(26);
         const int left = side() + px(25);
         const int center = side() + middle();
@@ -489,7 +530,8 @@ public:
         std::set<int> visible;
         auto pos = [&](int id, int x, int y, int width, int height) {
             visible.insert(id);
-            place(control(id), x, y, width, height);
+            HWND handle = control(id);
+            if (place(handle, x, y, width, height)) InvalidateRect(handle, nullptr, FALSE);
         };
         auto placeAction = [&](int id, RECT r) { pos(id, r.left, r.top, r.right - r.left, r.bottom - r.top); };
 
@@ -500,9 +542,11 @@ public:
         pos(SC_CLOSE, frame.right - width, 0, width, buttonHeight);
         const auto maximizeLabel = maximized ? L"还原" : L"最大化";
         if (textOf(control(SC_MAXIMIZE)) != maximizeLabel) SetWindowTextW(control(SC_MAXIMIZE), maximizeLabel);
-        pos(navBooks, px(13), px(73), side() - px(26), px(45));
-        pos(navVault, px(13), px(122), side() - px(26), px(45));
-        pos(navSync, px(13), px(171), side() - px(26), px(45));
+        // 每行也负责绘制其下方留白，选中背景穿过行间时仍连续。文字、图标和焦点框保持在原按钮内。
+        for (auto [id, tab] : navigationPages) {
+            const int top = px(SidebarSelection::rowTop(tab));
+            pos(id, px(13), top, side() - px(26), px(SidebarSelection::rowBottom(tab)) - top);
+        }
 
         if (page == Page::sync) {
             syncView.arrange({left, px(frameContentTop), edge, frame.bottom - px(12)}, fonts);
@@ -511,7 +555,7 @@ public:
             placeAction(syncBooksButton, syncView.cards[0].sync);
             placeAction(connectVaultButton, syncView.cards[1].connect);
             placeAction(syncVaultButton, syncView.cards[1].sync);
-            placeAction(pairBrowserButton, syncView.pair);
+            for (size_t i = 0; i < browserButtons.size(); ++i) placeAction(browserButtons[i], syncView.pair[i]);
         } else if (!space.vault || locking) {
             const bool local = exists(dataIndex());
             const int alternate = locking ? 0 : !local ? fileButton : sessionKeys[dataIndex()] ? helloButton : 0;
@@ -556,32 +600,38 @@ public:
             }
         }
         for (auto [id, handle] : controls) {
-            if (!visible.contains(id)) ShowWindow(handle, SW_HIDE);
+            if (!visible.contains(id) && (GetWindowLongPtrW(handle, GWL_STYLE) & WS_VISIBLE)) ShowWindow(handle, SW_HIDE);
             bool enabled = (!busy || (silentSync && !nextAction && !locking) || id == lockButton || id == webCancelButton || isCaptionButton(id));
             if (id == syncBooksButton) enabled = enabled && spaces[0].remote != nullptr;
             if (id == syncVaultButton) enabled = enabled && spaces[1].remote != nullptr;
-            if (id == pairBrowserButton) enabled = enabled && browser && spaces[0].vault != nullptr;
+            if (std::ranges::find(browserButtons, id) != browserButtons.end())
+                enabled = enabled && browserSetup && spaces[0].vault && !locking;
             EnableWindow(handle, enabled);
         }
         InvalidateRect(window, nullptr, FALSE);
-        // 整窗渐变随尺寸或页面变化，位置相同的标题按钮和导航也要取到新底色。
-        for (int id : std::initializer_list<int>{navBooks, navVault, navSync, SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE,
-                                                 primaryButton, fileButton, helloButton, autoButton})
-            if (visible.contains(id)) InvalidateRect(control(id), nullptr, FALSE);
+        // 入口页之间保留相同按钮。系统从最小化还原时可能沿用相同尺寸，此时也要补画所有可见子窗口。
+        if (redrawChildren || backgroundChanged) {
+            for (int id : visible) InvalidateRect(control(id), nullptr, FALSE);
+        }
     }
 
     void refresh(bool animate = false) {
         const auto& space = spaces[dataIndex()];
         const bool opened = space.vault && !locking;
         updateLists(animate);
-        SetWindowTextW(control(primaryButton), !opened ? (locking ? L"正在锁定…" : (exists(dataIndex()) ? L"解锁保险库" :
+        auto label = [&](int id, LPCWSTR text) {
+            const HWND handle = control(id);
+            if (textOf(handle) != text) SetWindowTextW(handle, text);
+        };
+        label(primaryButton, !opened ? (locking ? L"正在锁定…" : (exists(dataIndex()) ? L"解锁保险库" :
             L"连接 WebDAV")) : page == Page::bookmarks ? L"＋ 新增收藏" : L"＋ 新增密码");
-        SetWindowTextW(control(trashButton), space.trash ? L"返回条目" : L"回收站");
-        SetWindowTextW(control(revealButton), reveal ? L"隐藏密码" : L"显示密码");
-        send(control(autoButton), BM_SETCHECK, automatic ? BST_CHECKED : BST_UNCHECKED);
-        SetWindowTextW(control(connectBooksButton), spaces[0].remote ? L"更改连接" : L"连接 WebDAV");
-        SetWindowTextW(control(connectVaultButton), spaces[1].remote ? L"更改连接" : L"连接 WebDAV");
-        SetWindowTextW(control(helloButton), !opened ? L"用 Windows Hello 解锁" :
+        label(trashButton, space.trash ? L"返回条目" : L"回收站");
+        label(revealButton, reveal ? L"隐藏密码" : L"显示密码");
+        const auto check = automatic ? BST_CHECKED : BST_UNCHECKED;
+        if (send(control(autoButton), BM_GETCHECK) != check) send(control(autoButton), BM_SETCHECK, check);
+        label(connectBooksButton, spaces[0].remote ? L"更改连接" : L"连接 WebDAV");
+        label(connectVaultButton, spaces[1].remote ? L"更改连接" : L"连接 WebDAV");
+        label(helloButton, !opened ? L"用 Windows Hello 解锁" :
             sessionKeys[dataIndex()] ? L"关闭 Windows Hello" : L"启用 Windows Hello");
         layout();
     }
@@ -620,7 +670,7 @@ public:
             fill(dc, {side() - 1, 0, side(), frame.bottom}, border);
         }
         auto logical = [&](int x, int y, int w, int h) -> RECT { return {px(x), px(y), px(x+w), px(y+h)}; };
-        DrawIconEx(dc, px(19), px(19), brandIcon, px(38), px(38), 0, nullptr, DI_NORMAL);
+        DrawIconEx(dc, px(19), px(19), brandIcon.get(), px(38), px(38), 0, nullptr, DI_NORMAL);
         draw(dc, L"PBsync", logical(65, 17, 120, 42), fonts.brand, ink);
 
         const auto& space = spaces[dataIndex()];
@@ -639,25 +689,20 @@ public:
                 auto status = item.status.empty() ? (item.remote ? L"WebDAV 已连接" : L"等待连接") : item.status;
                 SyncView::drawSpace(dc, syncView.cards[index], fonts, index == 0, status, bool(item.remote), item.syncFailed);
             }
-            const auto browserStatus = !browser ? L"本机连接不可用" : !spaces[0].vault ? L"请先解锁收藏夹" :
-                !browserNotice.empty() ? browserNotice.c_str() : browser->paired() ? L"已配对 · 等待浏览器同步" : L"等待配对";
-            syncView.drawBrowser(dc, fonts, browserStatus);
+            std::array<std::wstring, 3> status;
+            for (size_t i = 0; i < status.size(); ++i)
+                status[i] = !browserSetup ? L"本机连接不可用" : !spaces[0].vault ? L"请先解锁收藏夹" : browserSetup->status(i);
+            syncView.drawBrowser(dc, fonts, status);
             return;
         }
 
         if (!space.vault || locking) {
-            landing.drawEmblem(dc, brandIcon);
+            landing.drawEmblem(dc, brandIcon.get());
             draw(dc, locking ? L"正在锁定保险库" : landing.local ? L"保险库已锁定" : L"打开保险库",
                 landing.heading, fonts.title, ink, DT_CENTER);
             const auto status = space.status.empty() ? (landing.local ? L"使用主密码或恢复密钥解锁。" :
                 L"连接现有 WebDAV 空间，或从加密备份恢复。") : space.status;
-            RECT text = landing.description;
-            auto saved = SaveDC(dc);
-            SelectObject(dc, fonts.body);
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, secondary);
-            DrawTextW(dc, status.c_str(), -1, &text, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX);
-            RestoreDC(dc, saved);
+            drawTextBlock(dc, status, landing.description, fonts.body, secondary, DT_CENTER | DT_WORDBREAK);
             return;
         }
 
@@ -705,37 +750,16 @@ public:
 
     enum class SelectionIcon { collection, folder, bookmark, lock, sync };
 
-    // “全部收藏”的两种状态共用叠层轮廓，选中时仅填实顶层。
-    void drawCollectionIcon(HDC dc, RECT slot, bool active, COLORREF color) const {
-        const LONG x = (slot.left + slot.right) / 2, y = (slot.top + slot.bottom) / 2;
-        const int half = px(8), rise = px(4);
-        const int top = y - px(3);
-        POINT diamond[]{{x, top-rise}, {x+half, top}, {x, top+rise}, {x-half, top}};
-        auto pen = CreatePen(PS_SOLID, px(1), color);
-        auto oldPen = SelectObject(dc, pen);
-        auto oldBrush = SelectObject(dc, GetStockObject(active ? DC_BRUSH : HOLLOW_BRUSH));
-        auto oldColor = SetDCBrushColor(dc, color);
-        Polygon(dc, diamond, 4);
-        for (int edge : {top + px(3), top + px(6)}) {
-            POINT layer[]{{x-half, edge}, {x, edge+rise}, {x+half, edge}};
-            Polyline(dc, layer, 3);
-        }
-        SetDCBrushColor(dc, oldColor);
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
-        DeleteObject(pen);
-    }
-
     // 侧栏和列表共用图形；调用方传入当前页面或列表选中态，焦点移动不会单独触发填色。
     void drawSelectionIcon(HDC dc, RECT slot, SelectionIcon symbol, bool active, COLORREF color) const {
         LPCWSTR glyph{};
         HICON filled{};
         switch (symbol) {
-        case SelectionIcon::collection: drawCollectionIcon(dc, slot, active, color); return;
+        case SelectionIcon::collection: drawCollectionIcon(dc, slot, fonts.dpi, active, color); return;
         case SelectionIcon::bookmark: glyph = active ? L"\uE735" : L"\uE734"; break;
         case SelectionIcon::folder: glyph = active ? L"\uE8D5" : L"\uE8B7"; break;
-        case SelectionIcon::lock: glyph = L"\uE72E"; filled = selectedLock; break;
-        case SelectionIcon::sync: glyph = L"\uE895"; filled = selectedSync; break;
+        case SelectionIcon::lock: glyph = L"\uE72E"; filled = selectedLock.get(); break;
+        case SelectionIcon::sync: glyph = L"\uE895"; filled = selectedSync.get(); break;
         }
         if (active && filled) {
             const int size = px(20);
@@ -744,33 +768,51 @@ public:
         } else draw(dc, glyph, slot, fonts.icons, color, DT_CENTER);
     }
 
-    LRESULT ownerDraw(const DRAWITEMSTRUCT& item) {
+    // 同一帧的三个原生按钮读取同一个背景位置，每个只画落在自身客户区的部分。
+    void drawNavigation(const DRAWITEMSTRUCT& item, Page tab, bool backdrop) const {
+        const HDC dc = item.hDC;
+        RECT face = item.rcItem;
+        face.bottom = face.top + px(SidebarSelection::faceHeight);
+        if (!backdrop) fill(dc, item.rcItem, soft);
+        RECT highlight = face;
+        OffsetRect(&highlight, 0, selection.pixelTop(fonts.dpi) - px(SidebarSelection::rowTop(tab)));
+        if (highlight.top < item.rcItem.bottom && highlight.bottom > item.rcItem.top) {
+            const auto tone = backdrop ? RGB(210, 231, 218) : tint;
+            roundBox(dc, highlight, px(15), tone, tone);
+        }
+        const bool active = page == tab, disabled = (item.itemState & ODS_DISABLED) != 0;
+        const auto symbol = tab == Page::bookmarks ? SelectionIcon::bookmark :
+                            tab == Page::passwords ? SelectionIcon::lock : SelectionIcon::sync;
+        drawSelectionIcon(dc, {face.left + px(13), face.top, face.left + px(38), face.bottom}, symbol,
+                          active, active && !disabled ? green : secondary);
+        face.left += px(45);
+        const bool emphasized = active || (item.itemState & ODS_SELECTED);
+        const auto textColor = disabled ? secondary : emphasized ? greenDark : ink;
+        draw(dc, textOf(item.hwndItem), face, active ? fonts.bodyBold : fonts.body, textColor);
+    }
+
+    LRESULT ownerDraw(DRAWITEMSTRUCT item) {
+        ControlPaintBuffer buffer(item.hDC, item.rcItem);
+        item.hDC = buffer.dc();
         const auto id = static_cast<int>(item.CtlID);
         RECT r = item.rcItem;
         auto dc = item.hDC;
-        const bool nav = id == navBooks || id == navVault || id == navSync;
+        const auto nav = navigationPage(id);
         const bool onBackdrop = usesBackdrop() && (page != Page::sync || nav || id == autoButton || isCaptionButton(id));
         if (onBackdrop) paintBackdropUnder(window, item, frame);
         if (isCaptionButton(id)) {
             const bool maximized = IsZoomed(window) != FALSE;
             paintCaptionButton(item, hotCaption == id, maximized, fonts.captionSymbols,
                 onBackdrop ? CLR_INVALID : paper, ink, theme.outline);
+        } else if (nav) {
+            drawNavigation(item, *nav, onBackdrop);
         } else if (id == autoButton) {
             drawToggle(dc, r, fonts, L"定时同步", automatic, !IsWindowEnabled(item.hwndItem));
         } else if (id == foldersBox || id == itemsBox) {
             const auto& list = id == foldersBox ? folderList : itemList;
             const auto* row = list.at(item.itemID);
             if (!row) { fill(dc, r, paper); return TRUE; }
-            // 先在离屏位图中合成背景和位移后的行，再一次提交，虚拟显卡不会显示擦除帧。
-            const int width = r.right - r.left, height = r.bottom - r.top;
-            auto buffer = CreateCompatibleDC(dc);
-            auto bitmap = buffer ? CreateCompatibleBitmap(dc, width, height) : nullptr;
-            HGDIOBJ old = nullptr;
-            if (bitmap) {
-                old = SelectObject(buffer, bitmap);
-                SetWindowOrgEx(buffer, r.left, r.top, nullptr);
-                dc = buffer;
-            }
+            const int width = r.right - r.left;
             fill(dc, r, paper);
             OffsetRect(&r, list.offset(*row, width), 0);
             const bool active = (item.itemState & ODS_SELECTED) != 0;
@@ -802,38 +844,21 @@ public:
                 }
                 draw(dc, row->title, title, fonts.bodyBold, ink);
             }
-            if (bitmap) {
-                const auto& dest = item.rcItem;
-                BitBlt(item.hDC, dest.left, dest.top, width, height, buffer, dest.left, dest.top, SRCCOPY);
-                SelectObject(buffer, old);
-                DeleteObject(bitmap);
-                dc = item.hDC;
-            }
-            if (buffer) DeleteDC(buffer);
         } else {
-            const bool selectedNav = (id == navBooks && page == Page::bookmarks) ||
-                (id == navVault && page == Page::passwords) || (id == navSync && page == Page::sync);
             bool strong = id == primaryButton || (id == connectBooksButton && !spaces[0].remote) ||
                 (id == connectVaultButton && !spaces[1].remote) || id == syncBooksButton || id == syncVaultButton;
             bool disabled = (item.itemState & ODS_DISABLED) != 0;
-            if (!onBackdrop) fill(dc, r, nav ? soft : page == Page::sync ? white : paper);
-            COLORREF background = selectedNav ? (onBackdrop ? RGB(210, 231, 218) : tint) : nav ? soft : strong ? green : white;
-            COLORREF foreground = selectedNav ? greenDark : strong ? white : ink;
+            if (!onBackdrop) fill(dc, r, page == Page::sync ? white : paper);
+            COLORREF background = strong ? green : white;
+            COLORREF foreground = strong ? white : ink;
             if (disabled) { background = soft; foreground = secondary; }
             if ((item.itemState & ODS_SELECTED) && !disabled) background = strong ? greenDark : tint;
-            if (!onBackdrop || !nav || selectedNav || disabled || (item.itemState & ODS_SELECTED))
-                roundBox(dc, r, px(15), background, nav || strong ? background : border);
-            if (nav) {
-                RECT slot{r.left + px(13), r.top, r.left + px(38), r.bottom};
-                auto symbol = id == navBooks ? SelectionIcon::bookmark : id == navVault ? SelectionIcon::lock : SelectionIcon::sync;
-                drawSelectionIcon(dc, slot, symbol, selectedNav, selectedNav ? green : secondary);
-                r.left += px(45);
-            }
-            draw(dc, textOf(item.hwndItem), r, selectedNav || strong ? fonts.bodyBold : fonts.body,
-                foreground, nav ? DT_LEFT : DT_CENTER);
+            roundBox(dc, r, px(15), background, strong ? background : border);
+            draw(dc, textOf(item.hwndItem), r, strong ? fonts.bodyBold : fonts.body, foreground, DT_CENTER);
         }
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             RECT focus = item.rcItem;
+            if (nav) focus.bottom = focus.top + px(SidebarSelection::faceHeight);
             InflateRect(&focus, -px(3), -px(3));
             DrawFocusRect(dc, &focus);
         }
@@ -950,10 +975,15 @@ public:
         }
         if (id == webCancelButton && webRunning) { operationCancelled = true; return; }
         if (busy && (!silentSync || nextAction || locking || closing)) return;
-        if (id == navBooks || id == navVault || id == navSync) {
-            auto next = id == navBooks ? Page::bookmarks : id == navVault ? Page::passwords : Page::sync;
-            if (next != page) {
-                page = next;
+        if (auto next = navigationPage(id)) {
+            if (*next != page) {
+                page = *next;
+                BOOL motion = FALSE;
+                SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+                selection.select(page, GetTickCount64(), motion != FALSE);
+                // 关闭系统动画或无法分配定时器时，也要在本次切换交付准确的最终位置。
+                if (selection.moving() && !SetTimer(window, navigationTimer, 16, nullptr)) selection.finish();
+                repaintNavigation();
                 clearDetail();
                 clearSearch();
                 refresh();
@@ -980,7 +1010,13 @@ public:
             send(control(autoButton), BM_SETCHECK, automatic ? BST_CHECKED : BST_UNCHECKED);
             InvalidateRect(control(autoButton), nullptr, FALSE);
             break;
-        case pairBrowserButton: copyPairingToken(); break;
+        case edgeButton: case chromeButton: case firefoxButton:
+            if (browserSetup && spaces[0].vault && !locking) {
+                const auto target = std::ranges::find(browserButtons, id) - browserButtons.begin();
+                browserSetup->start(static_cast<size_t>(target), window);
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            break;
         case searchBox:
             if (page != Page::sync && !clearingSearch && space.vault) {
                 const auto prior = space.selected;
@@ -1033,7 +1069,7 @@ public:
                 // 确认框也会派发同步、锁屏消息，只允许删除弹出时选中的同一库和条目。
                 auto vault = space.vault;
                 auto target = space.selected;
-                const bool confirmed = form(L"移到回收站", L"移到回收站", {}, nullptr, L"条目将移到回收站，可以恢复。");
+                const bool confirmed = form(L"移到回收站", L"移到回收站", {}, FormKind::standard, L"条目将移到回收站，可以恢复。");
                 if (confirmed && vault == space.vault && space.selected == target) {
                     vault->remove(target);
                     saved(index);
@@ -1059,12 +1095,26 @@ public:
     void receiveBrowser() {
         if (!browser) return;
         bool changed = false, applied = false;
-        browser->receive([&] {
+        browser->receive([&](std::string_view channel, bool enroll) {
             if (closing || !spaces[0].vault || (locking && dataIndex() == 0)) throw Fault("请先解锁 PBsync 收藏夹。");
             if (busy || modal) throw Fault("PBsync 正在处理，请稍后再试。");
-            return spaces[0].vault->browserPairingKey(false);
-        }, [&](const Json& request) {
+            if (enroll) return browserSetup->invitation(browserIndex(channel));
+            return spaces[0].vault->browserPairingKey(false, channel);
+        }, [&](std::string_view channel, bool enroll, const Json& request) {
+            if (enroll) {
+                browserSetup->claim(browserIndex(channel), request.at("installationId").get<std::string>());
+                auto key = spaces[0].vault->browserPairingKey(true, channel);
+                auto token = base64(key);
+                SecureZeroMemory(key.data(), key.size());
+                InvalidateRect(window, nullptr, FALSE);
+                return Json{{"token", std::move(token)}};
+            }
             auto command = request.at("command").get<std::string>();
+            if (!channel.empty() && command == "browser.synced") {
+                browserSetup->connected(browserIndex(channel), request.at("installationId").get<std::string>());
+                InvalidateRect(window, nullptr, FALSE);
+                return Json::object();
+            }
             if (command == "bookmarks.pull") return spaces[0].vault->browserSnapshot();
             if (command != "bookmarks.apply") throw Fault("此连接只支持浏览器收藏夹。");
             auto [snapshot, updated] = spaces[0].vault->browserApply(request.at("items"), request.at("deleted"));
@@ -1073,13 +1123,13 @@ public:
             return snapshot;
         });
         if (applied) {
-            browserNotice = L"已与浏览器同步";
             if (changed) saved(0);
             else InvalidateRect(window, nullptr, FALSE);
         }
     }
 
     void tick() {
+        if (browserSetup && browserSetup->expire() && page == Page::sync) InvalidateRect(window, nullptr, FALSE);
         if (busy || modal || !automatic) return;
         for (int i = 0; i < 2; ++i) {
             auto index = (nextSync + i) % 2;
@@ -1098,6 +1148,13 @@ public:
         itemList.advance(control(itemsBox), finish);
         if (leavingLast && !itemList.active()) layout();
         if (!folderList.active() && !itemList.active()) KillTimer(window, listTimer);
+    }
+
+    // 动画帧只刷新三个导航按钮，不触发页面重排、列表查询或保险库读取。
+    void advanceNavigation() {
+        if (!selection.moving()) return;
+        selection.advance(GetTickCount64());
+        repaintNavigation();
     }
 
     void sizeLists() {
@@ -1190,7 +1247,7 @@ public:
         }
         spaces = {};
         locking = false;
-        browserNotice.clear();
+        if (browserSetup) browserSetup->reset();
         clearDetail();
         refresh();
     }
@@ -1200,13 +1257,13 @@ public:
         InvalidateRect(window, nullptr, FALSE);
         try {
             if (message.size() <= 48 && message.find_first_of(L"\r\n") == std::wstring::npos) {
-                form(L"操作提示", L"确定", {}, nullptr, std::move(message), true);
+                form(L"操作提示", L"确定", {}, FormKind::acknowledge, std::move(message));
                 return;
             }
             // 较长的错误说明放进可滚动的只读正文，缩小的工作区仍能读到完整消息。
             Field detail{L"说明", std::move(message)};
             detail.report = true;
-            form(L"操作提示", L"确定", std::span(&detail, 1), nullptr, {}, true);
+            form(L"操作提示", L"确定", std::span(&detail, 1), FormKind::acknowledge);
         } catch (const std::exception&) {
             // 自绘窗口资源无法建立时，仍允许用户读取错误并关闭系统提示。
             MessageBoxW(window, spaces[dataIndex()].status.c_str(), L"PBsync", MB_OK | MB_ICONERROR);
@@ -1233,12 +1290,19 @@ private:
         ~Secret() { SecureZeroMemory(value.data(), value.size()); }
     };
     Page page = Page::bookmarks;
+    SidebarSelection selection;
+    bool previousBackdrop{};
+
+    void repaintNavigation() {
+        for (const auto& entry : navigationPages) InvalidateRect(control(entry.first), nullptr, FALSE);
+        if (!selection.moving()) KillTimer(window, navigationTimer);
+    }
     std::array<Space, 2> spaces;
     std::array<std::shared_ptr<SessionUnlockKey>, 2> sessionKeys;
     std::unordered_map<int, HWND> controls;
     Path root;
     std::unique_ptr<BrowserBridge> browser;
-    std::wstring browserNotice;
+    std::unique_ptr<BrowserSetup> browserSetup;
     RECT frame{};
     std::vector<Folder> folders;
     // 仅缓存当前空间的列表摘要，搜索期间不重复遍历修订或重建目录，锁定时一并清空。
@@ -1266,36 +1330,6 @@ private:
     bool exists(int index) const {
         std::error_code error;
         return std::filesystem::is_regular_file(archive(index), error);
-    }
-
-    void copyPairingToken() {
-        if (!browser || !spaces[0].vault) return;
-        auto key = spaces[0].vault->browserPairingKey(true);
-        auto encoded = base64(key);
-        SecureZeroMemory(key.data(), key.size());
-        auto token = wide(encoded);
-        SecureZeroMemory(encoded.data(), encoded.size());
-        if (!OpenClipboard(window)) {
-            SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
-            throw Fault("无法打开剪贴板，请重试。");
-        }
-        HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (token.size() + 1) * sizeof(wchar_t));
-        bool copied = false;
-        if (memory) {
-            auto* text = static_cast<wchar_t*>(GlobalLock(memory));
-            if (text) {
-                std::copy(token.begin(), token.end(), text);
-                text[token.size()] = L'\0';
-                GlobalUnlock(memory);
-                copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
-            }
-        }
-        if (!copied && memory) GlobalFree(memory);
-        CloseClipboard();
-        SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
-        if (!copied) throw Fault("无法写入剪贴板，请重试。");
-        browserNotice = L"密钥已复制 · 粘贴到 PBsync 书签扩展";
-        InvalidateRect(window, nullptr, FALSE);
     }
 
     void clearPassword() {
@@ -1412,13 +1446,13 @@ private:
 
     // 编辑与确认共用模态会话，锁屏会取消正在显示的窗口并使本次返回值失效。
     bool form(std::wstring title, std::wstring button, std::span<Field> fields,
-              bool* recovery = nullptr, std::wstring notice = {}, bool acknowledgeOnly = false) {
+              FormKind kind = FormKind::standard, std::wstring notice = {}, bool* recovery = nullptr) {
         const bool previouslyModal = modal;
         auto* previousForm = activeForm;
         modal = true;
         auto generation = lockGeneration;
         Form form{previousForm ? previousForm->window : window, nullptr, theme, std::move(title), std::move(button),
-            fields, recovery != nullptr, std::move(notice), acknowledgeOnly};
+            fields, kind, std::move(notice)};
         activeForm = &form;
         try {
             auto accepted = form.show();
@@ -1503,7 +1537,7 @@ private:
     void unlock(int index, Path source) {
         std::vector<Field> fields{{L"主密码或恢复密钥", {}, true}};
         bool recovery{};
-        if (!form(L"解锁保险库", L"解锁", fields, &recovery)) return;
+        if (!form(L"解锁保险库", L"解锁", fields, FormKind::unlock, {}, &recovery)) return;
         auto secret = std::make_shared<Secret>(fields[0].value);
         auto file = archive(index);
         begin(index, [index, file, source = std::move(source), secret, recovery] {
@@ -1618,7 +1652,7 @@ private:
     void lockSpace(int index) {
         if (nextAction && nextActionIndex == index) nextAction = {};
         syncAgain[index] = false;
-        if (index == 0) browserNotice.clear();
+        if (index == 0 && browserSetup) browserSetup->reset();
         locking = false;
         spaces[index] = {};
         clearDetail();
@@ -1665,7 +1699,7 @@ private:
             // 标题和备注一起放入可滚动正文，超长标题仍可完整阅读和复制。
             Field detail{L"内容", wide(value.title) + L"\r\n\r\n" + wide(value.notes)};
             detail.report = true;
-            form(L"条目详情", L"确定", std::span(&detail, 1), nullptr, {}, true);
+            form(L"条目详情", L"确定", std::span(&detail, 1), FormKind::acknowledge);
             return;
         }
         const wchar_t* title = kind == "folder" ? (fresh ? L"新建目录" : L"编辑目录") :
@@ -1710,6 +1744,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     try {
         switch (message) {
         case WM_CREATE: app->initialize(); return 0;
+        case activateInstance: return activateClient(window);
         case WM_NCCALCSIZE: return 0;
         case WM_NCPAINT: return 0;
         case WM_NCACTIVATE: return activateFrame(window, w);
@@ -1719,7 +1754,15 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK:
             if (pressCaptionButton(window, w, l)) return 0;
             break;
-        case WM_SIZE: if (w != SIZE_MINIMIZED) app->layout(); return 0;
+        case WM_SYSCOMMAND:
+            if ((w & 0xfff0) == SC_RESTORE) {
+                const auto result = DefWindowProcW(window, message, w, l);
+                // 等系统完成还原及位图复制，再补画最终位置的控件；WM_SIZE 中的失效区域可能已被复制覆盖。
+                RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                return result;
+            }
+            break;
+        case WM_SIZE: if (w != SIZE_MINIMIZED) app->layout(true); return 0;
         case WM_GETMINMAXINFO: {
             mainWindowLimits(window, *reinterpret_cast<MINMAXINFO*>(l), app->px(minWidth), app->px(minHeight));
             return 0;
@@ -1727,7 +1770,8 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_DPICHANGED: {
             app->setDisplayDpi(LOWORD(w));
             EnumChildWindows(window, [](HWND child, LPARAM l) -> BOOL {
-                send(child, WM_SETFONT, reinterpret_cast<WPARAM>(reinterpret_cast<Fonts*>(l)->body), TRUE);
+                const auto& fonts = *reinterpret_cast<const Fonts*>(l);
+                send(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetDlgCtrlID(child) == searchBox ? fonts.input : fonts.body), FALSE);
                 return TRUE;
             }, reinterpret_cast<LPARAM>(&app->fonts));
             const auto* bounds = reinterpret_cast<RECT*>(l);
@@ -1735,7 +1779,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 bounds->bottom-bounds->top, SWP_NOACTIVATE | SWP_NOZORDER);
             // 缩放只变更展示尺寸，后台同步期间不可读取工作线程正在合并的保险库。
             app->sizeLists();
-            app->layout();
+            app->layout(true);
             return 0;
         }
         case WM_PAINT: app->paint(); return 0;
@@ -1743,6 +1787,8 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_ERASEBKGND: return 1;
         case WM_COMMAND: app->onCommand(LOWORD(w), HIWORD(w)); return 0;
         case WM_DRAWITEM: return app->ownerDraw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        // 按钮缓冲区会覆盖整个客户区，原生 BUTTON 的预擦除不应先显示一帧底色。
+        case WM_CTLCOLORBTN: return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
         case WM_NOTIFY: {
             const auto hdr = reinterpret_cast<NMHDR*>(l);
             if (hdr->idFrom != autoButton || hdr->code != NM_CUSTOMDRAW) break;
@@ -1772,6 +1818,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_TIMER:
             if (w == syncTimer) app->tick();
             else if (w == listTimer) app->advanceLists();
+            else if (w == navigationTimer) app->advanceNavigation();
             return 0;
         case WM_WTSSESSION_CHANGE:
             if (w == WTS_SESSION_LOCK || w == WTS_SESSION_LOGOFF ||
@@ -1813,6 +1860,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         try { return runBrowserHost(Path(local) / L"PBsync"); }
         catch (...) { return 1; }
     }
+    // 浏览器宿主使用独立的标准输入输出通道。仅桌面启动在访问保险库、注册连接和创建窗口前竞争实例。
+    InstanceLock instanceLock;
+    switch (instanceLock.enter(L"Local\\GCSA.PBsync.Client.Instance", clientWindowClass, true, activateClient)) {
+    case LaunchResult::primary: break;
+    case LaunchResult::activated: return 0;
+    case LaunchResult::busy: return ERROR_ALREADY_EXISTS;
+    case LaunchResult::failed: return 1;
+    }
+    WindowGraphicsRuntime graphics;
+    if (!graphics.ready()) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES};
     InitCommonControlsEx(&controls);
@@ -1822,13 +1879,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     cls.hInstance = instance;
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
-    cls.lpszClassName = L"PBsyncMainWindow";
+    cls.lpszClassName = clientWindowClass;
     if (!RegisterClassW(&cls)) return 1;
 
     App app;
-    auto window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT, cls.lpszClassName, L"PBsync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    auto window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT,
+        cls.lpszClassName, L"PBsync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1160, 742, nullptr, nullptr, instance, &app);
     if (!window || !prepareMainFrame(window)) return 1;
+    // 允许不同完整性级别的重复启动显示窗口；此消息只处理前台激活。
+    ChangeWindowMessageFilterEx(window, activateInstance, MSGFLT_ALLOW, nullptr);
     prepareWindow(window);
     ShowWindow(window, show == SW_HIDE ? SW_SHOWNORMAL : show);
     // 系统可以用启动信息覆盖第一次显示请求。

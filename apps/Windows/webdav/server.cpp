@@ -62,20 +62,25 @@ std::vector<std::wstring> addresses(Mode mode) {
 }
 
 std::wstring endpoint(Mode mode, const std::wstring& address, unsigned port, bool legacyWildcard) {
-    if (!port || port > 65535) throw Fault("端口须在 1 到 65535 之间。");
-    if (mode == Mode::privateHttp && port != 49178) throw Fault("局域网 HTTP 测试端口须为 49178。");
+    if (!port || port > 65535) throw SettingError(Setting::port, "1–65535");
     // 通配地址仅用于旧脚本显式选择的虚拟机入口；窗体始终绑定指定网卡。
     if (!(legacyWildcard && mode != Mode::local && address == L"+")) {
         auto available = addresses(mode);
-        if (std::ranges::find(available, address) == available.end()) throw Fault("请选择当前可用的监听地址。");
+        if (std::ranges::find(available, address) == available.end())
+            throw SettingError(Setting::address, "请重新选择可用地址");
     }
     return (mode == Mode::https ? L"https://" : L"http://") + address + L":" + std::to_wstring(port) + L"/dav/";
 }
 
+const char* usernameIssue(std::wstring_view user) {
+    if (user.find_first_not_of(L" \r\n\t") == user.npos) return "请填写用户名";
+    if (user.find(L':') != user.npos) return "不能包含冒号";
+    return nullptr;
+}
+
 std::string authorization(const std::wstring& user, const std::wstring& password) {
-    if (user.find_first_not_of(L" \r\n\t") == user.npos || user.find(L':') != user.npos)
-        throw Fault("请填写用户名，用户名不能包含冒号。");
-    if (password.empty()) throw Fault("请填写 WebDAV 密码。");
+    if (const char* issue = usernameIssue(user)) throw SettingError(Setting::username, issue);
+    if (password.empty()) throw SettingError(Setting::password, "请填写密码");
     auto login = utf8(user + L":" + password);
     Bytes raw(login.begin(), login.end());
     SecureZeroMemory(login.data(), login.size());
@@ -88,7 +93,7 @@ std::string authorization(const std::wstring& user, const std::wstring& password
 Server::Server(std::wstring prefix, Path root, std::string auth, std::function<void(ULONG)> finished)
     : root_(std::move(root)), auth_(std::move(auth)) {
     try {
-        if (root_.empty()) throw Fault("请选择数据目录。");
+        if (root_.empty()) throw SettingError(Setting::directory, "请选择数据目录");
         root_ = std::filesystem::absolute(root_);
         const HTTPAPI_VERSION version{2, 0};
         check(HttpInitialize(version, HTTP_INITIALIZE_SERVER, nullptr));
@@ -103,17 +108,19 @@ Server::Server(std::wstring prefix, Path root, std::string auth, std::function<v
         check(HttpAddUrlToUrlGroup(group_, prefix.c_str(), 0, 0));
         directories_.reserve(3);
         for (const auto& path : {root_, root_ / L"bookmarks", root_ / L"vault"}) {
-            std::filesystem::create_directories(path);
+            std::error_code ec;
+            std::filesystem::create_directories(path, ec);
+            if (ec) throw SettingError(Setting::directory, "无法创建或打开目录，请检查路径和权限");
             // 不共享删除，服务期间库目录不能被换成联接点。用户直接选择的根路径为信任边界。
             DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (path == root_ ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
             auto handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                       nullptr, OPEN_EXISTING, flags, nullptr);
-            if (handle == INVALID_HANDLE_VALUE) throw Fault("无法打开所选数据目录。");
+            if (handle == INVALID_HANDLE_VALUE) throw SettingError(Setting::directory, "无法打开目录，请检查访问权限");
             directories_.push_back(handle);
             BY_HANDLE_FILE_INFORMATION info{};
             if (!GetFileInformationByHandle(handle, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
                 (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-                throw Fault("库目录不能是符号链接或目录联接。");
+                throw SettingError(Setting::directory, "不能使用符号链接或目录联接");
         }
         worker_ = std::thread([this, finished = std::move(finished)] {
             ULONG error = ERROR_NOT_ENOUGH_MEMORY;
