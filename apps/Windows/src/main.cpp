@@ -510,7 +510,7 @@ public:
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
 
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
-        controls.emplace(masterBox, child(window, L"EDIT", nullptr, children | ES_PASSWORD | ES_AUTOHSCROLL | WS_BORDER, masterBox, fonts.input));
+        controls.emplace(masterBox, child(window, L"EDIT", nullptr, children | ES_PASSWORD | ES_AUTOHSCROLL, masterBox, fonts.input));
         send(control(masterBox), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"保险库主密码"));
         send(control(masterBox), EM_LIMITTEXT, 16384);
         send(control(searchBox), EM_LIMITTEXT, 500);
@@ -527,15 +527,17 @@ public:
         SetTimer(window, syncTimer, 20000, nullptr);
         WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         refresh();
-        if (!recent.empty()) SetFocus(control(masterBox));
+        SetFocus(control(recent.empty() ? fileButton : masterBox));
     }
 
     int px(int value) const { return fonts.px(value); }
-    int side() const { return px(208); }
+    // 两个视图共用一次解锁。首屏及锁定过渡均不保留工作区导航或其命中区域。
+    bool onLanding() const { return locking || !spaces[0].vault; }
+    int side() const { return onLanding() ? 0 : px(208); }
     int header(int offset = 0) const { return px(pageHeaderBottom + offset); }
     int middle() const { return px(page == Page::bookmarks ? 192 : 310); }
     int dataIndex() const { return page == Page::passwords ? 1 : 0; }
-    bool usesBackdrop() const { return page == Page::sync || !spaces[dataIndex()].vault || locking; }
+    bool usesBackdrop() const { return onLanding() || page == Page::sync; }
     HWND control(int id) const { return controls.at(id); }
     VaultLanding landing;
     SyncView syncView;
@@ -575,32 +577,34 @@ public:
         pos(SC_CLOSE, frame.right - width, 0, width, buttonHeight);
         const auto maximizeLabel = maximized ? L"还原" : L"最大化";
         if (textOf(control(SC_MAXIMIZE)) != maximizeLabel) SetWindowTextW(control(SC_MAXIMIZE), maximizeLabel);
-        // 每行也负责绘制其下方留白，选中背景穿过行间时仍连续。文字、图标和焦点标记保持在原按钮内。
-        for (auto [id, tab] : navigationPages) {
-            const int top = px(SidebarSelection::rowTop(tab));
-            pos(id, px(13), top, side() - px(26), px(SidebarSelection::rowBottom(tab)) - top);
+        if (!onLanding()) {
+            for (auto [id, tab] : navigationPages) {
+                const int top = px(SidebarSelection::rowTop(tab));
+                pos(id, px(13), top, side() - px(26), px(SidebarSelection::rowBottom(tab)) - top);
+            }
         }
 
-        if (page == Page::sync) {
+        if (onLanding()) {
+            const bool known=!recent.empty(), hello=known && sessionKeys[dataIndex()];
+            landing.arrange(frame,fonts,known,hello,!space.status.empty());
+            if (!locking) {
+                if (known) {
+                    RECT edit=landing.password;
+                    InflateRect(&edit,-px(12),0);
+                    edit.top+=(edit.bottom-edit.top-fonts.inputLineHeight)/2;
+                    edit.bottom=edit.top+fonts.inputLineHeight;
+                    placeAction(masterBox,edit);
+                    placeAction(primaryButton,landing.primary);
+                    placeAction(fileButton,landing.alternatives[0]);
+                    if(hello) placeAction(helloButton,landing.hello);
+                } else placeAction(fileButton,landing.primary);
+                placeAction(createButton,landing.alternatives[known?1:0]);
+                placeAction(connectBooksButton,landing.alternatives[known?2:1]);
+            }
+        } else if (page == Page::sync) {
             syncView.arrange({left, px(frameContentTop), edge, frame.bottom - px(12)}, fonts);
             placeAction(connectBooksButton, syncView.connect);
             for (size_t i = 0; i < browserButtons.size(); ++i) placeAction(browserButtons[i], syncView.pair[i]);
-        } else if (!space.vault || locking) {
-            const bool known = !recent.empty();
-            landing.arrange({side(), px(frameContentTop), frame.right, frame.bottom - px(known ? 65 : 0)}, fonts.dpi, known);
-            const int x = (side() + frame.right) / 2, y = landing.actions.top;
-            if (!locking) {
-                if (known) {
-                    pos(masterBox, x - px(209), y, px(300), px(36));
-                    pos(primaryButton, x + px(100), y, px(109), px(36));
-                }
-                int actions = y + px(known ? 54 : 0);
-                pos(fileButton, x - px(209), actions, px(133), px(38));
-                pos(createButton, x - px(66), actions, px(133), px(38));
-                pos(connectBooksButton, x + px(77), actions, px(133), px(38));
-                if (known && sessionKeys[dataIndex()])
-                    pos(helloButton, x - px(90), actions + px(47), px(180), px(32));
-            }
         } else {
             library.arrange(frame, side(), center, fonts, showActions, space.trash);
             placeAction(searchBox, library.edit);
@@ -705,6 +709,10 @@ public:
             fill(dc, frame, page == Page::bookmarks ? libraryGround : paper);
             fill(dc, {0, 0, side(), frame.bottom}, libraryRail);
         }
+        if(onLanding()) {
+            landing.paint(dc,fonts,brandIcon.get(),recent,spaces[dataIndex()].status,locking);
+            return;
+        }
         auto logical = [&](int x, int y, int w, int h) -> RECT { return {px(x), px(y), px(x+w), px(y+h)}; };
         DrawIconEx(dc, px(19), px(19), brandIcon.get(), px(38), px(38), 0, nullptr, DI_NORMAL);
         draw(dc, L"PBsync", logical(65, 17, 120, 42), fonts.brand, ink);
@@ -727,16 +735,6 @@ public:
             for (size_t i = 0; i < status.size(); ++i)
                 status[i] = !browserSetup ? L"本机连接不可用" : !spaces[0].vault ? L"请先解锁收藏夹" : browserSetup->status(i);
             syncView.drawBrowser(dc, fonts, status);
-            return;
-        }
-
-        if (!space.vault || locking) {
-            landing.drawEmblem(dc, brandIcon.get());
-            draw(dc, locking ? L"正在锁定保险库" : landing.recent ? L"保险库已锁定" : L"打开保险库",
-                landing.heading, fonts.title, ink, DT_CENTER);
-            auto status = recent;
-            if (!space.status.empty()) status += (status.empty() ? L"" : L"\n") + space.status;
-            drawTextBlock(dc, status, landing.description, fonts.body, secondary, DT_CENTER | DT_WORDBREAK);
             return;
         }
 
@@ -884,7 +882,7 @@ public:
         auto dc = item.hDC;
         COLORREF focusTone = green;
         const auto nav = navigationPage(id);
-        const bool onBackdrop = usesBackdrop() && (page != Page::sync || nav || isCaptionButton(id));
+        const bool onBackdrop = usesBackdrop() && (nav || isCaptionButton(id));
         if (onBackdrop) paintBackdropUnder(window, item, frame);
         if (isCaptionButton(id)) {
             const bool maximized = IsZoomed(window) != FALSE;
@@ -927,9 +925,9 @@ public:
             drawLibraryAction(item);
             if (id == primaryButton) focusTone = white;
         } else {
-            bool strong = id == primaryButton || id == connectBooksButton;
+            bool strong = onLanding() ? id == (landing.recent ? primaryButton : fileButton) : id == connectBooksButton;
             bool disabled = (item.itemState & ODS_DISABLED) != 0;
-            if (!onBackdrop) fill(dc, r, page == Page::sync ? white : paper);
+            if (!onBackdrop) fill(dc, r, white);
             COLORREF background = strong ? green : white;
             COLORREF foreground = strong ? white : ink;
             if (disabled) { background = soft; foreground = secondary; }
@@ -1093,7 +1091,7 @@ public:
         if (id == webCancelButton && webRunning) { operationCancelled = true; return; }
         if (busy) return;
         if (auto next = navigationPage(id)) {
-            if (*next != page) {
+            if (!onLanding() && *next != page) {
                 page = *next;
                 BOOL motion = FALSE;
                 SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
@@ -1125,7 +1123,7 @@ public:
         case fileButton: chooseFile(index); break;
         case createButton: chooseFile(index, true); break;
         case helloButton: useHello(index); break;
-        case lockButton: lockSpace(); break;
+        case lockButton: lockAll(); break;
         case connectBooksButton: connect(0); break;
         case edgeButton: case chromeButton: case firefoxButton:
             if (browserSetup && spaces[0].vault && !locking) {
@@ -1307,6 +1305,7 @@ public:
     void complete() {
         if (worker.joinable()) worker.join();
         busy = false;
+        const bool wasOnLanding = onLanding();
         auto& space = spaces[pendingIndex];
         std::wstring webReport;
         std::vector<PageIssues> issueGroups;
@@ -1331,8 +1330,13 @@ public:
             space.status = result.status.empty() ? previousStatus : std::move(result.status);
         }
         result = {};
-        if (locking) lockSpace();
-        else refresh();
+        if (locking) lockAll();
+        else {
+            refresh();
+            // 等控件恢复可用再交还键盘焦点：失败可重输，成功可直接搜索。
+            if (wasOnLanding && !closing && GetForegroundWindow() == window)
+                SetFocus(control(onLanding() ? (recent.empty() ? fileButton : masterBox) : searchBox));
+        }
         if (closing) { DestroyWindow(window); return; }
         if (!webReport.empty()) {
             std::vector<Field> fields{{L"逐项结果", std::move(webReport)}};
@@ -1369,6 +1373,9 @@ public:
             send(dialog, WM_COMMAND, IDCANCEL);
             dialog = owner;
         }
+        page = Page::bookmarks;
+        selection.select(page, GetTickCount64(), false);
+        clearSearch();
         spaces = {};
         locking = false;
         credentialGrants.clear();
@@ -1376,10 +1383,12 @@ public:
         if (browserSetup) browserSetup->reset();
         clearDetail();
         refresh();
+        SetFocus(control(recent.empty()?fileButton:masterBox));
     }
 
     void error(std::wstring message) {
         spaces[dataIndex()].status = message;
+        if(onLanding()) layout();
         InvalidateRect(window, nullptr, FALSE);
         try {
             if (message.size() <= 48 && message.find_first_of(L"\r\n") == std::wstring::npos) {
@@ -1865,15 +1874,6 @@ private:
             catch (const std::exception&) { result.status = L"操作失败，请检查保险库文件或连接。"; }
             PostMessageW(window, finished, 0, 0);
         });
-    }
-
-    void lockSpace() {
-        if (browserSetup) browserSetup->reset();
-        locking = false;
-        spaces = {};
-        credentialGrants.clear();
-        clearDetail();
-        refresh();
     }
 
     // 收起选中目录的祖先时让两栏一起定位到祖先，操作其他分支时保留内容和搜索。

@@ -61,7 +61,7 @@ def check(exe, root, legacy):
 
         owner, hwnd = wait('五个启动请求选出唯一实例', elected)
         assert all(proc is owner or proc.returncode == 0 for proc in cold)
-        command(hwnd, 101)  # 密码库
+        assert not user.IsWindowVisible(control(hwnd, 101)), "首屏不应显示密码库导航"
         check_restore(owner, hwnd)
         command(hwnd, 117)
         dialog = wait('打开首屏 WebDAV 连接表单', lambda: find(owner.pid, 'PBsyncForm'))

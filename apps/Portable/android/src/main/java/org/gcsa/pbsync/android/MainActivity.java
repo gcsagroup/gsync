@@ -13,6 +13,7 @@ import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -150,7 +151,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openSync() {
-        if (busy || syncPage) return;
+        if (busy || syncPage || session==null) return;
         cancelBiometric();
         dismissKeyboard();
         syncPage = true;
@@ -164,14 +165,18 @@ public final class MainActivity extends Activity {
         screen.setBackgroundColor(CANVAS);
         screen.setFocusableInTouchMode(true);
 
+        if(session==null) {
+            screen.addView(lockedContent(),new LinearLayout.LayoutParams(-1,-1));
+            setContentView(screen);
+            screen.requestFocus();
+            return;
+        }
         LinearLayout page = ui.column();
         screen.addView(page, new LinearLayout.LayoutParams(-1, 0, 1f));
         page.addView(header());
 
         if (syncPage) {
             page.addView(scroll(syncContent()), new LinearLayout.LayoutParams(-1, 0, 1f));
-        } else if (session == null) {
-            page.addView(scroll(lockedContent()), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
             try {
                 showLibrary(page);
@@ -190,7 +195,7 @@ public final class MainActivity extends Activity {
             () -> switchSpace(false)), new LinearLayout.LayoutParams(0, dp(66), 1));
         navigation.addView(ui.nav(Icon.SYNC, "连接", syncPage, this::openSync),
             new LinearLayout.LayoutParams(0, dp(66), 1));
-        if (session != null) screen.addView(navigation);
+        screen.addView(navigation);
         setContentView(screen);
         screen.requestFocus();
     }
@@ -205,7 +210,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(0, -2, 1);
         name.leftMargin = dp(9);
         brand.addView(wordmark, name);
-        if (session != null && !syncPage) {
+        if (!syncPage) {
             Button lock = ui.button("锁定", false, () -> {
                 if (busy) return;
                 dismissKeyboard();
@@ -216,7 +221,7 @@ public final class MainActivity extends Activity {
         }
         header.addView(brand, new LinearLayout.LayoutParams(-1, dp(46)));
 
-        String heading = syncPage ? "保险库位置" : session == null ? "打开保险库" : trash ? "回收站" : libraryTitle(bookmarks);
+        String heading = syncPage ? "保险库位置" : trash ? "回收站" : libraryTitle(bookmarks);
         TextView title = ui.text(heading, 33, INK, true);
         title.setAccessibilityHeading(true);
         LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
@@ -274,32 +279,49 @@ public final class MainActivity extends Activity {
     }
 
     private View lockedContent() {
-        LinearLayout content = paddedContent();
-        LinearLayout panel = card();
         String recent = locations.recent();
-        if (!recent.isEmpty()) {
-            panel.addView(ui.text("最近打开", 17, INK, true));
-            panel.addView(ui.text(recent, 14, MUTED, false));
+        boolean known = !recent.isEmpty();
+        VaultLandingView landing = new VaultLandingView(this, ui, known);
+        LinearLayout panel = landing.body;
+        Button open = ui.button("打开保险库", !known, this::chooseLocal);
+        Button create = ui.button("新建保险库", false, this::chooseDirectory);
+        Button remote = ui.button("连接 WebDAV", false, () -> connect(VaultLocations.remote(recent) ? recent : "", null));
+        if (known) {
+            panel.addView(ui.text("最近打开", 13, MUTED, true));
+            TextView location = ui.text(recent, 15, INK, false);
+            location.setPadding(0, dp(3), 0, dp(12));
+            panel.addView(location);
             EditText master = input("保险库主密码", "", true);
-            addField(panel, master, "主密码");
-            addAction(panel, "解锁", true, () -> {
-                if (busy) return;
+            panel.addView(master, new LinearLayout.LayoutParams(-1, -2));
+            Runnable unlock = () -> {
+                if (busy || master.length() == 0) return;
                 char[] password = take(master);
                 if (VaultLocations.remote(recent)) {
                     if (locations.hasLogin(recent)) openRemote(recent, null, null, password, false);
                     else connect(recent, password);
                 } else openLocal(recent, password, false);
+            };
+            master.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            master.setOnEditorActionListener((field, action, event) -> {
+                if (action != EditorInfo.IME_ACTION_DONE) return false;
+                unlock.run();
+                return true;
             });
+            addAction(panel, "解锁", true, unlock);
             if (!VaultLocations.remote(recent) && biometric.available() && biometric.configured(true)
                     && recent.equals(biometricLocation())) {
                 addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false));
             }
+        } else {
+            landing.primary(open);
         }
-        addAction(panel, "打开保险库", recent.isEmpty(), this::chooseLocal);
-        addAction(panel, "新建保险库", false, this::chooseDirectory);
-        addAction(panel, "连接 WebDAV", false, () -> connect(VaultLocations.remote(recent) ? recent : "", null));
-        content.addView(panel);
-        return content;
+        status = ui.text("", 14, MUTED, false);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(status);
+        updateStatus();
+        if (known) landing.alternatives(open, create, remote);
+        else landing.alternatives(create, remote);
+        return landing;
     }
 
     private String biometricLocation() {

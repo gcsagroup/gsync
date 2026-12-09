@@ -31,17 +31,23 @@ struct UnifiedVaultView: View {
     @State private var chosen: VaultLocation?
     @FocusState private var passwordFocus: Bool
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.session == nil { landing } else { library }
+        Group {
+            if model.session == nil {
+                landing.disabled(model.busy)
+            } else {
+                NavigationStack {
+                    VStack {
+                        library
+                        if !model.message.isEmpty { Text(model.message).font(.callout).padding(8) }
+                    }
+                    .disabled(model.busy)
+                    .navigationTitle(model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
+                    .toolbar {
+                        if model.busy { ProgressView() }
+                        Button("锁定") { model.lock() }
+                    }
+                }
             }
-            .disabled(model.busy)
-            .navigationTitle(model.session == nil ? "打开保险库" : (model.trash ? "回收站":(model.books ? "收藏夹":"密码库")))
-            .toolbar {
-                if model.busy { ProgressView() }
-                if model.session != nil { Button("锁定") { model.lock() } }
-            }
-            if !model.message.isEmpty { Text(model.message).font(.callout).accessibilityLabel(model.message).padding(8) }
         }
         .simultaneousGesture(TapGesture().onEnded { model.touch() })
         .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds:30_000_000_000); model.checkIdle() } }
@@ -69,25 +75,54 @@ struct UnifiedVaultView: View {
         if pendingPicker { pendingPicker=false; picking=true }
     }
     private var landing: some View {
-        Form {
-            if let location=chosen ?? model.recent {
-                Text(location.display).textSelection(.enabled)
-                SecureField("主密码",text:$master).focused($passwordFocus).onSubmit { unlock(location) }
-                Button("解锁") { unlock(location) }.disabled(master.isEmpty)
-                if !location.remote && location.child == nil {
-                    Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
+        let location=chosen ?? model.recent
+        return VaultLandingCard(recent:location != nil) {
+            if let location {
+                VStack(alignment:.leading,spacing:4) {
+                    HStack {
+                        Text(chosen == nil ? "最近打开":"所选位置").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        if !location.remote && location.child == nil {
+                            Menu {
+                                Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
+                            } label: { Image(systemName:"ellipsis.circle") }
+                            .accessibilityLabel("位置选项").fixedSize()
+                        }
+                    }
+                    Text(location.display).font(.callout).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                 }
+                SecureField("保险库主密码",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
+                    .frame(minHeight:44).overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.45)))
+                    .focused($passwordFocus).onSubmit { unlock(location) }
+                Button("解锁") { unlock(location) }.buttonStyle(VaultLandingButton(primary:true)).disabled(master.isEmpty)
                 if let name=BiometricUnlock.name, let binding=try? model.deviceBinding(location), BiometricUnlock.configured(binding) {
                     Button("使用 "+name+" 解锁") { master=""; model.run { try await model.useBiometrics(location,enabling:false) } }
+                        .buttonStyle(VaultLandingButton())
                 }
+            } else {
+                openButton.buttonStyle(VaultLandingButton(primary:true))
             }
-            Button("打开保险库") { action = .open; picking=true }
-            Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
-            Button("连接 WebDAV") {
-                address=model.recent?.remote==true ? model.recent!.display:""
-                access=""; master=""; restoringRemote=false; showRemote=true
-            }
-        }.formStyle(.grouped).onAppear { passwordFocus=true }
+            if model.busy { ProgressView().frame(maxWidth:.infinity) }
+            if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.secondary) }
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
+                VStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
+            }.buttonStyle(VaultLandingButton())
+        }
+        #if os(macOS)
+        .onAppear { passwordFocus = location != nil }
+        #endif
+    }
+    private var openButton:some View {
+        Button("打开保险库") { action = .open; picking=true }
+    }
+    @ViewBuilder private func alternativeButtons(hasLocation:Bool)->some View {
+        if hasLocation { openButton }
+        Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
+        Button("连接 WebDAV") {
+            address=model.recent?.remote==true ? model.recent?.display ?? "":""
+            access=""; master=""; restoringRemote=false; showRemote=true
+        }
     }
     private func unlock(_ location: VaultLocation) {
         let key=master; master=""
@@ -222,7 +257,7 @@ struct UnifiedVaultView: View {
         }
     }
     private func selected(_ url:URL) throws {
-        if action == .open { chosen=try VaultLocation.file(url); passwordFocus=true; return }
+        if action == .open { chosen=try VaultLocation.file(url); master=""; passwordFocus=true; return }
         if action == .authorizeFolder {
             // 部分文档提供方只授权单文件。选择父目录后，SQLite 才能在同一授权范围创建事务日志。
             guard let previous=chosen else { throw PBError.unauthorized }

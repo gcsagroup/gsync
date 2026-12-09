@@ -1,0 +1,70 @@
+// macOS 和 iOS 使用同一未解锁面板。短窗口、软件键盘和大字号下可滚动，操作保持原生键盘与辅助功能语义。
+import SwiftUI
+
+struct VaultLandingCard<Content:View>: View {
+    let recent:Bool
+    let content:Content
+    @Environment(\.colorScheme) private var scheme
+
+    init(recent:Bool,@ViewBuilder content:()->Content) {
+        self.recent=recent
+        self.content=content()
+    }
+
+    var body:some View {
+        GeometryReader { area in
+            ScrollView {
+                VStack(spacing:0) {
+                    VStack(alignment:.leading,spacing:16) {
+                        HStack(spacing:10) {
+                            Image(systemName:"lock.fill").foregroundStyle(.white)
+                                .frame(width:32,height:32).background(pbsyncAccent,in:RoundedRectangle(cornerRadius:9))
+                                .accessibilityHidden(true)
+                            Text("PBsync").font(.headline).foregroundStyle(.white.opacity(0.9))
+                        }
+                        Text(recent ? "解锁保险库":"我的保险库").font(.largeTitle.bold()).foregroundStyle(.white)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .padding(.horizontal,26).padding(.vertical,22).frame(maxWidth:.infinity,alignment:.leading)
+                    .background {
+                        Canvas { context,size in
+                            for radius in [CGFloat(84),116,148] {
+                                let rect=CGRect(x:size.width-8-radius,y:size.height+38-radius,width:radius*2,height:radius*2)
+                                context.stroke(Path(ellipseIn:rect),with:.color(Color(red:0.19,green:0.39,blue:0.34)),lineWidth:1)
+                            }
+                        }.background(Color(red:0.08,green:0.26,blue:0.23)).accessibilityHidden(true)
+                    }.clipped()
+                    VStack(alignment:.leading,spacing:12) { content }
+                        .padding(24).frame(maxWidth:.infinity)
+                }
+                .frame(maxWidth:464)
+                .background(scheme == .dark ? Color(white:0.13):.white)
+                .clipShape(RoundedRectangle(cornerRadius:17))
+                .shadow(color:.black.opacity(0.09),radius:9,y:3)
+                .padding(16)
+                .frame(maxWidth:.infinity,minHeight:area.size.height)
+            }
+        }
+        .background {
+            LinearGradient(colors:scheme == .dark ? [Color(white:0.08),Color(red:0.07,green:0.14,blue:0.12)] :
+                [Color(red:0.96,green:0.97,blue:0.94),Color(red:0.84,green:0.91,blue:0.87)],
+                startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
+        }
+    }
+}
+
+// 两种状态各有一个主操作。次级按钮保留完整标题，空间不足时由外层改为纵排。
+struct VaultLandingButton:ButtonStyle {
+    var primary=false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.fixedSize(horizontal:true,vertical:false)
+            .font(primary ? .headline:.subheadline).padding(.horizontal,8)
+            .frame(maxWidth:.infinity,minHeight:primary ? 48:44)
+            .foregroundStyle(primary ? Color.white:Color.primary)
+            .background(primary ? Color(red:0,green:0.42,blue:0.35):Color.clear,in:RoundedRectangle(cornerRadius:8))
+            .overlay(RoundedRectangle(cornerRadius:8).stroke(primary ? Color.clear:Color.secondary.opacity(0.3)))
+            .contentShape(RoundedRectangle(cornerRadius:8))
+            .opacity(!enabled ? 0.5:configuration.isPressed ? 0.76:1)
+    }
+}

@@ -17,6 +17,7 @@
 		20E68529D7DEDF4C4303CE75 /* PBsyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */; };
 		C6614B9E4D656BEF1BDEB79E /* UnifiedPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B52A89E9E9E1D91633AD66 /* UnifiedPairing.swift */; };
 		FA615337E22F6D41CDD9F674 /* UnifiedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */; };
+		E69652B4B508CF65156538F2 /* VaultLandingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F4C0FA8F1C372B0173CDBC /* VaultLandingCard.swift */; };
 		8767D27DC77FD1450975A670 /* UnifiedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4215DA7F2BB1A98F53182F1B /* UnifiedVaultModel.swift */; };
 		2F7FB9A20A5DED1991216A95 /* ZIPFoundation-MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = 131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */; };
 		30AD57A2012E2EDAF413C16E /* SpaceSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803A8645EEAFA4ECA1B4838B /* SpaceSync.swift */; };
@@ -50,6 +51,7 @@
 		ABFD36D9968572DC6F828937 /* PBsyncApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */; };
 		295D9B37618C944CE0F3C8B5 /* UnifiedPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B52A89E9E9E1D91633AD66 /* UnifiedPairing.swift */; };
 		EFB61373767AC24C6CE0E5A0 /* UnifiedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */; };
+		C8C6D425A7D9EFB0A63D2806 /* VaultLandingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F4C0FA8F1C372B0173CDBC /* VaultLandingCard.swift */; };
 		B39B3B81EAFD8987A44E54F1 /* UnifiedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4215DA7F2BB1A98F53182F1B /* UnifiedVaultModel.swift */; };
 		AE082085B7548F21092EBF75 /* DesktopConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */; };
 		C009443D1FBB5E3F2A823DBF /* DesktopLibraries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D623DA97480C093283316FC /* DesktopLibraries.swift */; };
@@ -118,6 +120,7 @@
 		387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PBsyncApp.swift; sourceTree = "<group>"; };
 		A0B52A89E9E9E1D91633AD66 /* UnifiedPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedPairing.swift; sourceTree = "<group>"; };
 		99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedVaultView.swift; sourceTree = "<group>"; };
+		52F4C0FA8F1C372B0173CDBC /* VaultLandingCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLandingCard.swift; sourceTree = "<group>"; };
 		4215DA7F2BB1A98F53182F1B /* UnifiedVaultModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedVaultModel.swift; sourceTree = "<group>"; };
 		4B335349CDE979ACF1F72BA0 /* MacBiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBiometricUnlock.swift; sourceTree = "<group>"; };
 		4BE7CBFCFDB687380E4B2DAF /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
@@ -249,6 +252,7 @@
 				387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */,
 				A0B52A89E9E9E1D91633AD66 /* UnifiedPairing.swift */,
 				99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */,
+				52F4C0FA8F1C372B0173CDBC /* VaultLandingCard.swift */,
 				4215DA7F2BB1A98F53182F1B /* UnifiedVaultModel.swift */,
 				08526BB4F665F5CF8E5BAD94 /* SettingsViews.swift */,
 				803A8645EEAFA4ECA1B4838B /* SpaceSync.swift */,
@@ -468,6 +472,7 @@
 				ABFD36D9968572DC6F828937 /* PBsyncApp.swift in Sources */,
 				295D9B37618C944CE0F3C8B5 /* UnifiedPairing.swift in Sources */,
 				EFB61373767AC24C6CE0E5A0 /* UnifiedVaultView.swift in Sources */,
+				C8C6D425A7D9EFB0A63D2806 /* VaultLandingCard.swift in Sources */,
 				B39B3B81EAFD8987A44E54F1 /* UnifiedVaultModel.swift in Sources */,
 				A7B4DB671DB44C42942A4DA8 /* SettingsViews.swift in Sources */,
 				F4DD8BC10C2D439AB7411547 /* SpaceSync.swift in Sources */,
@@ -502,6 +507,7 @@
 				20E68529D7DEDF4C4303CE75 /* PBsyncApp.swift in Sources */,
 				C6614B9E4D656BEF1BDEB79E /* UnifiedPairing.swift in Sources */,
 				FA615337E22F6D41CDD9F674 /* UnifiedVaultView.swift in Sources */,
+				E69652B4B508CF65156538F2 /* VaultLandingCard.swift in Sources */,
 				8767D27DC77FD1450975A670 /* UnifiedVaultModel.swift in Sources */,
 				72625D1FD89075A864E4CF19 /* SettingsViews.swift in Sources */,
 				30AD57A2012E2EDAF413C16E /* SpaceSync.swift in Sources */,

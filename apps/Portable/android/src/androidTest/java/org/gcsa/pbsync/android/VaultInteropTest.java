@@ -33,25 +33,44 @@ public final class VaultInteropTest extends Instrumentation {
         }
         return null;
     }
+    // 首屏不创建底部资料库导航；避免不可见控件仍被读屏或键盘访问。
+    private static void verifyLockedHome(View root,boolean recent) {
+        for(String tab:new String[]{"收藏夹","密码库","连接"})
+            check(find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
+        check(find(root,TextView.class,recent?"解锁保险库":"我的保险库")!=null,"首屏标题与当前状态不符");
+        for(String action:new String[]{"打开保险库","新建保险库","连接 WebDAV"})
+            check(find(root,Button.class,action)!=null,"首屏缺少"+action);
+        check((find(root,EditText.class,null)!=null)==recent,"密码框与最近位置状态不符");
+    }
     /** 通过实际首屏控件打开 APK 内的保险库并锁定，两次进入都须看到同一位置。 */
     private void checkLanding(Context app) throws Exception {
         VaultLocations locations = new VaultLocations(app);
         Path file = java.nio.file.Paths.get(locations.newLocation(null,"ui-"+java.util.UUID.randomUUID()));
         String previous = locations.recent();
         try (var fixture=SqlVault.create(app,file,"ui-fixture".toCharArray())) {
-            locations.remember(file.toString());
+            locations.remember("");
         }
         Activity screen=startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
-            AtomicReference<Throwable> problem=new AtomicReference<>();
+            AtomicReference<Throwable> problem = new AtomicReference<>();
+            runOnMainSync(() -> {
+                try {
+                    verifyLockedHome(screen.getWindow().getDecorView(), false);
+                    locations.remember(file.toString());
+                    ((MainActivity)screen).show();
+                } catch (Throwable failure) { problem.set(failure); }
+            });
+            if (problem.get() != null) throw new AssertionError(problem.get());
+            waitForIdleSync();
             runOnMainSync(()->{
                 try {
                     View root=screen.getWindow().getDecorView();
-                    for(String label:new String[]{"打开保险库","新建保险库","连接 WebDAV","解锁"})
-                        check(find(root,Button.class,label)!=null,"首屏缺少"+label);
+                    verifyLockedHome(root,true);
                     check(find(root,TextView.class,file.toString())!=null,"最近位置未显示");
-                    ((EditText)find(root,EditText.class,null)).setText("ui-fixture");
-                    find(root,Button.class,"解锁").performClick();
+                    check(find(root, Button.class, "解锁") != null, "最近位置缺少解锁操作");
+                    EditText password = (EditText)find(root, EditText.class, null);
+                    password.setText("ui-fixture");
+                    password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
                 } catch(Throwable t) { problem.set(t); }
             });
             if(problem.get()!=null) throw new AssertionError(problem.get());
@@ -66,6 +85,11 @@ public final class VaultInteropTest extends Instrumentation {
                 });
                 if(!locked[0]) android.os.SystemClock.sleep(150);
             }
+            runOnMainSync(() -> {
+                try { verifyLockedHome(screen.getWindow().getDecorView(), true); }
+                catch (Throwable failure) { problem.set(failure); }
+            });
+            if (problem.get() != null) throw new AssertionError(problem.get());
             check(locked[0],"最近保险库未能经首屏解锁并重新锁定");
         } finally {
             runOnMainSync(screen::finish);
