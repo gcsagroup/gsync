@@ -2,12 +2,14 @@
 import SwiftUI
 
 struct VaultLandingCard<Content:View>: View {
-    let recent:Bool
+    let title:String
+    let activity:String?
     let content:Content
     @Environment(\.colorScheme) private var scheme
 
-    init(recent:Bool,@ViewBuilder content:()->Content) {
-        self.recent=recent
+    init(title:String,activity:String?=nil,@ViewBuilder content:()->Content) {
+        self.activity=activity
+        self.title=title
         self.content=content()
     }
 
@@ -22,7 +24,7 @@ struct VaultLandingCard<Content:View>: View {
                                 .accessibilityHidden(true)
                             Text("PBsync").font(.headline).foregroundStyle(.white.opacity(0.9))
                         }
-                        Text(recent ? "解锁保险库":"我的保险库").font(.largeTitle.bold()).foregroundStyle(.white)
+                        Text(title).font(.largeTitle.bold()).foregroundStyle(.white)
                             .accessibilityAddTraits(.isHeader)
                     }
                     .padding(.horizontal,26).padding(.vertical,22).frame(maxWidth:.infinity,alignment:.leading)
@@ -34,8 +36,24 @@ struct VaultLandingCard<Content:View>: View {
                             }
                         }.background(Color(red:0.08,green:0.26,blue:0.23)).accessibilityHidden(true)
                     }.clipped()
+                    // 提交后保留表单的布局高度，隐藏输入和辅助功能节点，进度层在原位置接替。
                     VStack(alignment:.leading,spacing:12) { content }
                         .padding(24).frame(maxWidth:.infinity)
+                        .opacity(activity == nil ? 1:0)
+                        .allowsHitTesting(activity == nil)
+                        .accessibilityHidden(activity != nil)
+                        .overlay {
+                            if let activity {
+                                VStack(spacing:12) {
+                                    ProgressView().controlSize(.regular).tint(pbsyncAccent)
+                                        .frame(width:52,height:52)
+                                        .background(pbsyncAccent.opacity(0.10),in:Circle())
+                                        .accessibilityHidden(true)
+                                    Text(activity).font(.headline)
+                                }
+                                .accessibilityElement(children:.combine)
+                            }
+                        }
                 }
                 .frame(maxWidth:464)
                 .background(scheme == .dark ? Color(white:0.13):.white)

@@ -6,6 +6,7 @@
 namespace pb {
 struct VaultLanding {
     RECT panel{}, banner{}, brand{}, heading{}, location{}, password{}, primary{}, hello{}, feedback{};
+    RECT progress{};
     std::array<RECT,3> alternatives{};
     bool recent{};
 
@@ -23,6 +24,7 @@ struct VaultLanding {
         const int top=std::max<int>(px(34),(frame.bottom-px(height))/2);
         panel={left,top,right,top+px(height)};
         banner={left,top,right,top+px(136)};
+        progress={inner,banner.bottom+px(10),end,panel.bottom-px(10)};
         brand={inner,top+px(22),end,top+px(54)};
         heading={inner,top+px(68),end,top+px(114)};
         int y=banner.bottom+px(24);
@@ -42,7 +44,7 @@ struct VaultLanding {
     }
 
     // 品牌区的三条细弧在边界内裁切，与 Apple、Android 入口使用相同位置和色阶。
-    void paint(HDC dc,const ui::Fonts& fonts,HICON icon,std::wstring_view path,std::wstring_view status,bool locking) const {
+    void paint(HDC dc,const ui::Fonts& fonts,HICON icon,std::wstring_view path,std::wstring_view status,bool locking,bool waiting,bool chosen) const {
         using namespace ui;
         auto px=[&](int n){return fonts.px(n);};
         RECT shadow=panel; OffsetRect(&shadow,0,px(3));
@@ -64,14 +66,39 @@ struct VaultLanding {
         RECT wordmark=brand; wordmark.left+=px(42);
         draw(dc,L"PBsync",wordmark,fonts.bodyBold,RGB(224,241,230));
         draw(dc,locking?L"正在锁定保险库":recent?L"解锁保险库":L"我的保险库",heading,fonts.title,RGB(255,255,255));
+        if(waiting) return;
         if(recent) {
             RECT label=location; label.bottom=label.top+px(18);
-            draw(dc,L"最近打开",label,fonts.caption,RGB(78,105,94));
+            draw(dc,chosen?L"所选位置":L"最近打开",label,fonts.caption,RGB(78,105,94));
             RECT value=location; value.top=label.bottom+px(2);
             drawTextBlock(dc,path,value,fonts.small,RGB(32,53,45),DT_WORDBREAK|DT_END_ELLIPSIS);
             if(!locking) roundBox(dc,password,px(16),RGB(255,255,255),RGB(156,180,167));
         }
-        drawTextBlock(dc,status,feedback,fonts.caption,RGB(69,89,81),DT_WORDBREAK|DT_END_ELLIPSIS);
+        drawTextBlock(dc,status,feedback,fonts.caption,RGB(139,59,43),DT_WORDBREAK|DT_END_ELLIPSIS);
     }
+    // 等待控件覆盖原表单区域。动画只重绘这一子窗口，不改变卡片和标题的位置。
+    static void paintProgress(HDC dc, RECT area, const ui::Fonts& fonts, std::wstring_view label, float angle) {
+        using namespace ui;
+        auto px = [&](int n) { return fonts.px(n); };
+        fill(dc, area, RGB(255,255,255));
+        const int center = (area.left + area.right) / 2;
+        const int top = (area.top + area.bottom - px(88)) / 2;
+        RECT badge{center-px(26), top, center+px(26), top+px(52)};
+        roundBox(dc, badge, px(52), RGB(232,244,237), RGB(232,244,237));
+        {
+            Gdiplus::Graphics graphics(dc);
+            shapes::configure(graphics);
+            const float stroke = static_cast<float>(px(3));
+            Gdiplus::Pen track(shapes::color(RGB(184,213,199)),stroke);
+            Gdiplus::Pen arc(shapes::color(RGB(0,107,89)),stroke);
+            arc.SetLineCap(Gdiplus::LineCapRound,Gdiplus::LineCapRound,Gdiplus::DashCapRound);
+            Gdiplus::RectF circle(static_cast<float>(center-px(12)),static_cast<float>(top+px(14)),
+                                 static_cast<float>(px(24)),static_cast<float>(px(24)));
+            graphics.DrawEllipse(&track,circle);
+            graphics.DrawArc(&arc,circle,angle,112.0f);
+        }
+        draw(dc,label,{area.left,top+px(64),area.right,top+px(88)},fonts.bodyBold,RGB(36,66,55),DT_CENTER);
+    }
+
 };
 }

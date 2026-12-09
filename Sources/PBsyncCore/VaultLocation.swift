@@ -34,8 +34,9 @@ public struct VaultLocation: Codable, Sendable {
         return (child.map { scope.appendingPathComponent($0) } ?? scope, scope)
     }
     /// 先验证口令并打开会话，再记录用户选择保存的 WebDAV 访问凭据。
-    public func open(password:String,create:Bool=false,deviceKey:Bool=false,user:String="",access:String="",remember:Bool?=nil) async throws -> UnifiedVaultSession {
+    public func open(password:String,create:Bool=false,deviceKey:Bool=false,recovery:Bool=false,user:String="",access:String="",remember:Bool?=nil) async throws -> UnifiedVaultSession {
         try await Task.detached(priority:.userInitiated) {
+            guard !(create && (deviceKey || recovery)) else { throw PBError.invalid("新建保险库需要设置主密码。") }
             if remote {
                 guard !deviceKey else { throw PBError.unauthorized }
                 var login=[user,access]
@@ -44,7 +45,7 @@ public struct VaultLocation: Codable, Sendable {
                     login=try JSONDecoder().decode([String].self,from:saved)
                 }
                 guard login.count==2 else { throw PBError.damaged }
-                let opened=try UnifiedVaultSession(address:display,user:login[0],access:login[1],password:password,create:create)
+                let opened=try UnifiedVaultSession(address:display,user:login[0],access:login[1],password:password,create:create,recovery:recovery)
                 if let remember {
                     if remember { try Keychain.save(JSONEncoder().encode(login),account:account) }
                     else { try Keychain.remove(account:account) }
@@ -52,7 +53,7 @@ public struct VaultLocation: Codable, Sendable {
                 return opened
             }
             let (file,scope)=try resolve()
-            return try UnifiedVaultSession(file:file,scopeURL:scope,password:password,create:create,deviceKey:deviceKey)
+            return try UnifiedVaultSession(file:file,scopeURL:scope,password:password,create:create,deviceKey:deviceKey || recovery)
         }.value
     }
 

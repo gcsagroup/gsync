@@ -2,7 +2,9 @@
 import argparse
 from contextlib import contextmanager
 import ctypes
+from ctypes import wintypes
 import os
+import msvcrt
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +47,110 @@ def verify_landing(window, recent, screenshots=None):
         ImageGrab.grab(window=window).save(screenshots / ("vault-recent.png" if recent else "vault-first.png"))
 
 
+def window_for(owner, name):
+    """窗口必须属于本次启动的进程，避免驱动其他程序的文件选择器。"""
+    pid = ctypes.c_ulong()
+    user.GetWindowThreadProcessId(owner, ctypes.byref(pid))
+    return wait(name, lambda: find(pid.value, name))
+
+
+def choose_path(owner, button, path):
+    command(owner, button)
+    dialog = window_for(owner, "#32770")
+    # 不同系统版本会把文件名框嵌套在 DirectUI 或 ComboBox 中；仅枚举当前对话框。
+    def filename_edit():
+        candidates = []
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def collect(child, _):
+            name = ctypes.create_unicode_buffer(48)
+            user.GetClassNameW(child, name, len(name))
+            if name.value == "Edit" and user.IsWindowVisible(child):
+                candidates.append(child)
+            return True
+        user.EnumChildWindows(dialog, collect, 0)
+        return next((child for child in candidates if user.GetDlgCtrlID(child) in (1001, 1152)),
+                    candidates[0] if candidates else None)
+    field = wait("文件名输入框", filename_edit)
+    set_text(field, str(path))
+    command(dialog, 1)
+    wait("文件选择完成", lambda: not user.IsWindow(dialog))
+
+
+def verify_creation(window, root):
+    """用新建页实际展示的合成密钥重开同一文件。测试不输出密钥，也不写入剪贴板。"""
+    target = root / "新建恢复测试.pbsync"
+    choose_path(window, 130, target)
+    form = window_for(window, "PBsyncForm")
+    set_text(control(form, 500), "creation-fixture")
+    set_text(control(form, 501), "creation-fixture")
+    command(form, 1)
+    def recovery_form():
+        current = user.GetLastActivePopup(window)
+        return current if current != window and control(current, 500) and not control(current, 501) else None
+    key_dialog = wait("保存恢复密钥", recovery_form)
+    key = ctypes.create_unicode_buffer(128)
+    try:
+        assert send(control(key_dialog, 500), 0x000d, len(key), ctypes.addressof(key)) == 44
+        command(key_dialog, 1)
+        wait("确认后可锁定", lambda: user.IsWindowEnabled(window) and user.IsWindowVisible(control(window, 107)))
+        command(window, 107)
+        wait("回到解锁页", lambda: user.IsWindowVisible(control(window, 131)))
+        choose_path(window, 122, target)
+        wait("所选保险库使用内联凭据", lambda: user.IsWindowVisible(control(window, 135)) and user.IsWindowEnabled(window))
+        command(window, 135)
+        wait("恢复模式", lambda: window_text(control(window, 135)) == "使用主密码")
+        assert send(control(window, 131), 0x000c, 0, ctypes.addressof(key))
+        command(window, 106)
+        wait("展示的恢复密钥能解锁", lambda: user.IsWindowVisible(control(window, 107)) and user.IsWindowEnabled(window))
+        command(window, 102)
+        wait("连接页的补存入口", lambda: user.IsWindowVisible(control(window, 136)))
+        for password, expected in (("incorrect", "操作提示"), ("creation-fixture", "保存恢复密钥")):
+            command(window, 136)
+            verify = window_for(window, "PBsyncForm")
+            set_text(control(verify, 500), password)
+            command(verify, 1)
+            wait("主密码确认窗已关闭", lambda: not user.IsWindow(verify))
+            result = window_for(window, "PBsyncForm")
+            assert window_text(result) == expected
+            if password == "incorrect":
+                assert not control(result, 500), "错误主密码后展示了密钥"
+            else:
+                assert window_text(control(result, 500)) == key.value, "补存时密钥发生变化"
+            command(result, 1)
+            wait("返回连接页", lambda: user.IsWindowEnabled(window))
+    finally:
+        ctypes.memset(key, 0, ctypes.sizeof(key))
+
+
+def window_text(hwnd):
+    value = ctypes.create_unicode_buffer(80)
+    send(hwnd, 0x000d, len(value), ctypes.addressof(value))
+    return value.value
+
+
+def submit_and_check_progress(window, vault, screenshots):
+    """暂持合成 SQLite 文件的读锁区间，观察真正的等待帧，不给产品增加延时。"""
+    with vault.open("r+b") as file:
+        file.seek(0x40000000)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 512)
+        try:
+            primary = rect(control(window, 106))
+            set_text(control(window, 131), "测试口令")
+            assert user.PostMessageW(control(window, 131), 0x0100, 0x0d, 0)
+            busy = control(window, 134)
+            wait("解锁进度可见", lambda: user.IsWindowVisible(busy))
+            assert window_text(busy) == "正在解锁保险库"
+            assert not any(user.IsWindowVisible(control(window,i)) for i in (100,101,102,106,117,122,130,131,135))
+            assert rect(busy)[::2] == primary[::2]
+            if screenshots:
+                from PIL import ImageGrab
+                user.RedrawWindow(window, None, None, 0x0181)
+                ImageGrab.grab(window=window).save(screenshots / "vault-unlocking.png")
+        finally:
+            file.seek(0x40000000)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 512)
+
+
 def check(exe, seed, screenshots):
     if user.FindWindowW("PBsyncMainWindow", None):
         raise RuntimeError("此测试需要空闲的 PBsync 客户端会话")
@@ -57,6 +163,7 @@ def check(exe, seed, screenshots):
             # 即使已排队的导航命令送达，锁定状态也不能显示资料库或配对控件。
             send(window, 0x0111, 102, control(window, 102))
             verify_landing(window, False)
+            verify_creation(window, root)
         subprocess.run([seed, root], check=True, timeout=30)
         vault = root / "中文保险库.pbsync"
         (profile / "last-location").write_text(str(vault), encoding="utf-8")
@@ -69,8 +176,7 @@ def check(exe, seed, screenshots):
             wait("错误口令后可重试", lambda: user.IsWindowEnabled(control(window, 131)))
             verify_landing(window, True)
             assert send(control(window, 131), 0x000e, 0, 0) == 0  # WM_GETTEXTLENGTH
-            set_text(control(window, 131), "测试口令")
-            assert user.PostMessageW(control(window, 131), 0x0100, 0x0d, 0)
+            submit_and_check_progress(window, vault, screenshots)
 
             wait("已解锁收藏夹",lambda:visible(107) and visible(104))
             # 经实际目录和“显示更多”列表项续读，确认 64 条以后能到达最后一条。

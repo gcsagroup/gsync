@@ -14,6 +14,8 @@ public interface RevisionBackend extends AutoCloseable {
     interface Visitor { void row(boolean books,boolean current,JSONObject revision) throws Exception; }
     void visitHistory(Visitor visitor) throws Exception;
     byte[] deviceKey();
+    /** 补存当前库的恢复密钥前必须重新验证主密码。 */
+    void verifyMasterPassword(char[] password) throws Exception;
     long generation() throws Exception;
     long maxOrder(boolean books) throws Exception;
     JSONObject revision(boolean books,String id) throws Exception;

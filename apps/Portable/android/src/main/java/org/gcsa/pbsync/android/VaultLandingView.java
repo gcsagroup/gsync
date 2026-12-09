@@ -6,7 +6,11 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.View;
+import android.content.res.ColorStateList;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -17,6 +21,8 @@ final class VaultLandingView extends ScrollView {
     private static final int[] RING_RADII = {84, 116, 148};
     final LinearLayout body;
     private final LibraryUi ui;
+    private final LinearLayout progress;
+    private final TextView operation;
 
     VaultLandingView(Context context, LibraryUi ui, boolean recent) {
         super(context);
@@ -62,7 +68,34 @@ final class VaultLandingView extends ScrollView {
         banner.addView(title);
         panel.addView(banner);
         body=ui.column(); body.setPadding(ui.dp(20),ui.dp(20),ui.dp(20),ui.dp(20));
-        panel.addView(body);
+        FrameLayout content = new FrameLayout(context);
+        panel.addView(content);
+        content.addView(body, new FrameLayout.LayoutParams(-1, -2));
+
+        progress = ui.column();
+        progress.setGravity(Gravity.CENTER);
+        FrameLayout badge = new FrameLayout(context);
+        badge.setBackground(ui.shape(0xffe8f4ed, 26, 0));
+        ProgressBar spinner = new ProgressBar(context);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        badge.addView(spinner, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        progress.addView(badge, new LinearLayout.LayoutParams(ui.dp(52), ui.dp(52)));
+        operation = ui.text("", 16, INK, true);
+        operation.setGravity(Gravity.CENTER);
+        operation.setPadding(0, ui.dp(12), 0, 0);
+        operation.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        progress.addView(operation);
+        progress.setVisibility(GONE);
+        content.addView(progress, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+    }
+
+    // INVISIBLE 保留原表单高度并移出读屏和触摸导航；任务结束后只恢复同一页面的输入。
+    void setActivity(String label) {
+        boolean waiting = label != null;
+        body.setVisibility(waiting ? INVISIBLE : VISIBLE);
+        progress.setVisibility(waiting ? VISIBLE : GONE);
+        operation.setText(waiting ? label : "");
     }
 
     void primary(Button button) {

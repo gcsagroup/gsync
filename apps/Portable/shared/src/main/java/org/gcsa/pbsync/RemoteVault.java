@@ -49,13 +49,18 @@ public final class RemoteVault implements RevisionBackend {
 
     /** 仅凭在线清单解锁，错误主密码、缺文件和认证失败都不会初始化新库。 */
     public RemoteVault(DavStorage dav,char[] password) throws Exception {
+        this(dav,password,null);
+    }
+    /** 恢复密钥仅替代主密码派生；仍验证 WebDAV 访问权限及在线清单的认证标签。 */
+    public RemoteVault(DavStorage dav,char[] password,byte[] recovery) throws Exception {
         this.dav=dav;
         var reply=dav.objectRequest(MANIFEST,null,null);
         check(reply.code()==200,"远端保险库不存在或无法访问。");
         JSONObject header=(JSONObject)VaultWire.decode(reply.data());
         id=header.getString("id"); salt=(byte[])header.get("salt");
         check(salt.length==32 && UUID.fromString(id).toString().equals(id),"保险库标识无效。");
-        key=derive(password,salt);
+        check(recovery==null || recovery.length==32,"恢复密钥长度无效。");
+        key=recovery==null ? derive(password,salt) : recovery.clone();
         try { install(reply,header); } catch(Exception e) { Arrays.fill(key,(byte)0); throw e; }
     }
     private static byte[] derive(char[] password,byte[] salt) throws Exception {
@@ -191,6 +196,11 @@ public final class RemoteVault implements RevisionBackend {
         }
     }
     public String name(){ return root.optString("name"); }
+    public void verifyMasterPassword(char[] password) throws Exception {
+        byte[] candidate=derive(password,salt);
+        try { check(MessageDigest.isEqual(candidate,key),"主密码不正确。"); }
+        finally { Arrays.fill(candidate,(byte)0); }
+    }
     public byte[] deviceKey(){ return key.clone(); }
     public long generation() throws Exception { refresh(); return root.getLong("generation"); }
     public long maxOrder(boolean books) throws Exception { return root.getJSONArray("max").getLong(books?0:1); }

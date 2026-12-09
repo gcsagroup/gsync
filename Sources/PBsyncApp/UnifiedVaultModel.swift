@@ -14,6 +14,7 @@ struct UnifiedRow: Codable, Identifiable {
     @Published var rows: [UnifiedRow] = []
     @Published var books = true
     @Published var more = false
+    @Published private(set) var landingActivity:String?
     @Published var busy = false
     @Published var trash = false
     @Published var trail: [UnifiedRow] = []
@@ -34,34 +35,54 @@ struct UnifiedRow: Codable, Identifiable {
         bridge.clearClipboard()
         #endif
         let previous=session
-        session=nil; rows=[]; trail=[]; more=false; busy=false; message=""
+        landingActivity=nil; session=nil; rows=[]; trail=[]; more=false; busy=false; message=""
         Task { await previous?.lock() }
     }
-    func run(_ action: @escaping () async throws -> Void) {
+    func run(landingActivity label:String?=nil, _ action: @escaping () async throws -> Void) {
         guard !busy else { return }
-        touch(); busy=true; message=""
+        touch(); busy=true; landingActivity = session == nil ? label:nil
+        if landingActivity == nil { message="" }
         let token=epoch
         Task {
-            defer { if epoch==token { busy=false } }
+            defer { if epoch==token { landingActivity=nil; busy=false } }
             do { try await action() } catch { if epoch==token { message=error.localizedDescription } }
         }
     }
-    func open(_ location: VaultLocation, password: String, create: Bool, deviceKey: Bool=false, user: String="", access: String="", remember: Bool?=nil) async throws {
+    @discardableResult func open(_ location: VaultLocation, password: String, create: Bool, deviceKey: Bool=false, recovery: Bool=false, user: String="", access: String="", remember: Bool?=nil) async throws -> String? {
         guard !password.isEmpty else { throw PBError.invalid("请输入主密码。") }
         let token=epoch
-        let opened=try await location.open(password:password,create:create,deviceKey:deviceKey,user:user,access:access,remember:remember)
+        let opened=try await location.open(password:password,create:create,deviceKey:deviceKey,recovery:recovery,user:user,access:access,remember:remember)
         guard token==epoch else { await opened.lock(); throw PBError.locked }
-        try location.remember(); recent=location
-        #if os(macOS)
-        let passwords=UnifiedFeatureStore(session:opened,bookmarks:false), identity=try await passwords.identity()
-        guard token==epoch else { await opened.lock(); throw PBError.locked }
-        let bookmarkID=Coding.stableID("unified-bookmarks-"+identity.uuidString.lowercased())
-        bridge.unifiedStores=[bookmarkID:UnifiedFeatureStore(session:opened,bookmarks:true),identity:passwords]
-        bridge.entries=[CatalogEntry(id:bookmarkID,filename:"",kind:.bookmarks),CatalogEntry(id:identity,filename:"",kind:.vault)]
-        bridge.states=[bookmarkID:SpaceState(name:"收藏夹",kind:.bookmarks),identity:SpaceState(name:"密码库",kind:.vault)]
-        #endif
-        touch(); session=opened; books=true; trash=false; trail=[]
-        try await load()
+        do {
+            let request=try JSONSerialization.data(withJSONObject:["books":true,"trash":false,"parent":""] as [String:Any])
+            let first=try JSONDecoder().decode(DirectoryPage.self,from:try await opened.perform("directory",request:request))
+            #if os(macOS)
+            let passwords=UnifiedFeatureStore(session:opened,bookmarks:false), identity=try await passwords.identity()
+            let bookmarkID=Coding.stableID("unified-bookmarks-"+identity.uuidString.lowercased())
+            #endif
+            let recoveryKey = create ? try await opened.recoveryKey():nil
+            // 首批内容准备好再发布会话。后台锁定或读取失败时关闭本次句柄，保留原最近位置。
+            guard token==epoch else { throw PBError.locked }
+            try location.remember()
+            #if os(macOS)
+            bridge.unifiedStores=[bookmarkID:UnifiedFeatureStore(session:opened,bookmarks:true),identity:passwords]
+            bridge.entries=[CatalogEntry(id:bookmarkID,filename:"",kind:.bookmarks),CatalogEntry(id:identity,filename:"",kind:.vault)]
+            bridge.states=[bookmarkID:SpaceState(name:"收藏夹",kind:.bookmarks),identity:SpaceState(name:"密码库",kind:.vault)]
+            #endif
+            touch(); recent=location; books=true; trash=false; trail=[]; message=""
+            display(first); session=opened
+            return recoveryKey
+        } catch {
+            await opened.lock()
+            throw error
+        }
+    }
+    /// 已有库重新验证主密码；锁定时丢弃过期任务返回的恢复材料。
+    func requestRecoveryKey(password:String) async throws -> String {
+        guard let session else { throw PBError.locked }
+        let token=epoch, key=try await session.recoveryKey(verifying:password)
+        guard epoch==token else { throw PBError.locked }
+        return key
     }
     func call(_ op:String,_ fields:[String:Any]) async throws -> Data {
         guard let session else { throw PBError.locked }
@@ -93,6 +114,12 @@ struct UnifiedRow: Codable, Identifiable {
     }
     private struct DirectoryPage:Decodable { let rows:[UnifiedRow]; let generation:Int64; let continuing:Bool }
     private var directoryGeneration:Int64 = -1
+    private func display(_ page:DirectoryPage) {
+        directoryGeneration=page.generation
+        more=page.rows.count>64
+        let visible=Array(page.rows.prefix(64))
+        rows=page.continuing ? rows+visible:visible
+    }
     func load(append:Bool=false) async throws {
         var fields:[String:Any]=["books":books,"trash":trash,"parent":trail.last?.id ?? ""]
         if books && !trash {
@@ -101,10 +128,7 @@ struct UnifiedRow: Codable, Identifiable {
             }
             let data=try await call("directory",fields)
             let page=try JSONDecoder().decode(DirectoryPage.self,from:data)
-            directoryGeneration=page.generation
-            more=page.rows.count>64
-            let visible=Array(page.rows.prefix(64))
-            rows=page.continuing ? rows+visible:visible
+            display(page)
         } else {
             rows=try JSONDecoder().decode([UnifiedRow].self,from:try await call("list",fields))
             more=false; directoryGeneration = -1

@@ -70,7 +70,13 @@ public final class VaultInteropTest extends Instrumentation {
                     check(find(root, Button.class, "解锁") != null, "最近位置缺少解锁操作");
                     EditText password = (EditText)find(root, EditText.class, null);
                     password.setText("ui-fixture");
+                    View form = find(root, Button.class, "打开保险库");
+                    int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                    // 在同一 UI 回调中检查提交帧，任务完成快慢不影响验收。
+                    View waiting = find(root, TextView.class, "正在解锁保险库");
+                    check(waiting != null && waiting.isShown(), "提交后缺少解锁状态");
+                    check(!password.isShown() && !form.isShown() && form.getHeight() == height, "等待时表单仍可见或脱离布局");
                 } catch(Throwable t) { problem.set(t); }
             });
             if(problem.get()!=null) throw new AssertionError(problem.get());
@@ -97,6 +103,105 @@ public final class VaultInteropTest extends Instrumentation {
             Files.deleteIfExists(file);
         }
     }
+    // 等待可交互的下一帧；从当前进程窗口树操作合成表单，不截图、不使用系统剪贴板。
+    private void untilUi(String label, java.util.function.BooleanSupplier action) {
+        long end=android.os.SystemClock.elapsedRealtime()+12000;
+        while(android.os.SystemClock.elapsedRealtime()<end) {
+            boolean[] completed={false};
+            AtomicReference<Throwable> failure=new AtomicReference<>();
+            runOnMainSync(()->{
+                try { completed[0]=action.getAsBoolean(); }
+                catch(Throwable error){ failure.set(error); }
+            });
+            if(failure.get()!=null) throw new AssertionError(label,failure.get());
+            if(completed[0]) return;
+            android.os.SystemClock.sleep(50);
+        }
+        throw new AssertionError(label);
+    }
+
+    private static View visible(Class<?> type,String label) {
+        for(View window:android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+            View view=find(window,type,label);
+            if(view!=null && view.isShown()) return view;
+        }
+        return null;
+    }
+    private static boolean clickButton(String label) {
+        View view=visible(Button.class,label);
+        return view!=null && view.performClick();
+    }
+
+    private void checkCreationKey(Context app) throws Exception {
+        VaultLocations locations=new VaultLocations(app);
+        String previous=locations.recent(), name="creation-"+java.util.UUID.randomUUID();
+        Path file=java.nio.file.Paths.get(locations.newLocation(null,name));
+        Activity screen=startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        AtomicReference<String> material=new AtomicReference<>();
+        try {
+            untilUi("进入新建",()->clickButton("新建保险库"));
+            untilUi("选择临时应用目录",()->{
+                var list=(android.widget.ListView)visible(android.widget.ListView.class,null);
+                return list!=null && list.getChildCount()>0 && list.performItemClick(list.getChildAt(0),0,0);
+            });
+            untilUi("提交创建表单",()->{
+                View create=visible(Button.class,"创建");
+                if(create==null) return false;
+                View root=create.getRootView();
+                String[] labels={"文件名","主密码","确认主密码"};
+                for(String label:labels) {
+                    TextView title=(TextView)find(root,TextView.class,label);
+                    ((EditText)root.findViewById(title.getLabelFor())).setText(label.equals("文件名") ? name : "ui-fixture");
+                }
+                return create.performClick();
+            });
+            untilUi("新建后展示恢复材料",()->{
+                View saved=visible(Button.class,"我已保存");
+                if(saved==null) return false;
+                // 在系统实际呈现的可选中文本中读取，验证用户拿到的材料可以解锁同一库。
+                for(View v:saved.getRootView().getTouchables()) {
+                    if(v instanceof TextView text && text.isTextSelectable() && text.length()==44) {
+                        material.set(text.getText().toString()); break;
+                    }
+                }
+                check(material.get()!=null,"没有可保存的 32 字节恢复密钥");
+                return saved.performClick();
+            });
+            untilUi("锁定创建的保险库",()->clickButton("锁定"));
+            untilUi("恢复密钥解锁",()->{
+                View mode=visible(android.widget.CheckBox.class,"使用恢复密钥");
+                if(mode==null) return false;
+                mode.performClick();
+                EditText input=(EditText)visible(EditText.class,null);
+                input.setText(material.get());
+                return clickButton("解锁");
+            });
+            untilUi("恢复后可访问保险库",()->visible(Button.class,"锁定")!=null);
+            untilUi("进入连接设置",()->{
+                View nav=visible(TextView.class,"连接");
+                while(nav!=null && !nav.isClickable()) nav=nav.getParent() instanceof View p ? p:null;
+                return nav!=null && nav.performClick();
+            });
+            untilUi("补存密钥入口",()->clickButton("保存恢复密钥"));
+            untilUi("复验主密码",()->{
+                EditText input=(EditText)visible(EditText.class,null);
+                if(input==null) return false;
+                input.setText("ui-fixture"); return clickButton("验证");
+            });
+            untilUi("补存得到原密钥",()->{
+                View saved=visible(Button.class,"我已保存");
+                if(saved==null) return false;
+                check(find(saved.getRootView(),TextView.class,material.get())!=null,"补存返回了不同密钥");
+                return saved.performClick();
+            });
+        } finally {
+            material.set(null);
+            runOnMainSync(screen::finish);
+            locations.remember(previous);
+            Files.deleteIfExists(file);
+        }
+    }
+
     /** 验证 Windows 生成的分页索引和附件块，替换一个块后导出，再从加密备份读回。 */
     private void checkFeatures(Context context,SpaceSession session,Path run,boolean windows) throws Exception {
         session.select(true);
@@ -146,6 +251,12 @@ public final class VaultInteropTest extends Instrumentation {
         Bundle report = new Bundle();
         try {
             Context app = getTargetContext();
+            if(options.containsKey("recovery")) {
+                checkCreationKey(app);
+                report.putString("verification","recovery-passed");
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             if(options.containsKey("landing")) {
                 checkLanding(app);
                 report.putString("verification","landing-passed");
@@ -179,6 +290,19 @@ public final class VaultInteropTest extends Instrumentation {
                 DavStorage transport = new DavStorage(url, "fixture", "fixture-only".toCharArray());
                 try (SpaceSession session = new SpaceSession(new RemoteVault(transport, "fixture-master".toCharArray()), run, true)) {
                     check(session.entries(false).stream().anyMatch(row -> row.title().equals("concurrent")), "远端收藏不匹配");
+                    // Windows 创建的远端库在 Android 使用相同的材料校验清单；错误密钥不能打开它。
+                    session.storage().verifyMasterPassword("fixture-master".toCharArray());
+                    byte[] recovery=session.deviceKey();
+                    try {
+                        try(var same=new RemoteVault(transport,null,recovery)) {
+                            check(same.identity().equals(session.storage().identity()),"恢复密钥打开了错误的远端库");
+                        }
+                        recovery[0]^=1;
+                        boolean rejected=false;
+                        try(var invalid=new RemoteVault(transport,null,recovery)) { }
+                        catch(Exception expected) { rejected=true; }
+                        check(rejected,"错误的远端恢复密钥获准访问");
+                    } finally { java.util.Arrays.fill(recovery,(byte)0); }
                     checkFeatures(app,session,run,true);
                     session.save(null, "login", "Android remote", "https://android.example.test/", "android", "device-test", "", null);
                     check(session.entries(false).stream().anyMatch(row -> row.title().equals("Android remote")), "远端保存失败");

@@ -55,6 +55,8 @@ public:
     virtual const std::string& identity() const = 0;
     virtual const std::string& name() const = 0;
     virtual Bytes recoveryKey() const = 0;
+    // 补存恢复密钥须针对当前会话重新验证主密码，不改变磁盘或远端对象。
+    virtual void verifyMasterPassword(std::string_view password) const = 0;
     virtual int64_t generation() const = 0;
     virtual int64_t maxOrder(bool bookmarks) const = 0;
     virtual Json current(bool bookmarks) const = 0;

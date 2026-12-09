@@ -22,6 +22,7 @@ struct PBVault {
     std::shared_ptr<RevisionStore> store;
     std::string device;
     std::optional<PendingWrite> pending;
+    bool canPresentKey;
 };
 namespace {
 Path fromUTF8(std::string_view text) {
@@ -32,8 +33,11 @@ PBBuffer copy(std::string_view s) {
     if(!p) throw std::bad_alloc();
     std::memcpy(p,s.data(),s.size()); p[s.size()]=0; return {p,s.size()};
 }
-template<class F> PBVault* openStore(PBBuffer* error,F open) {
-    try { return new PBVault{open(),appleUUID(),std::nullopt}; }
+template<class F> PBVault* openStore(PBBuffer* error,int mode,F open) {
+    try {
+        if(mode<0 || mode>2) throw Fault("保险库打开方式无效。");
+        return new PBVault{open(),appleUUID(),std::nullopt,mode==1};
+    }
     catch(const std::exception& e) { *error=copy(e.what()); return nullptr; }
 }
 Json summaries(const std::vector<Entry>& entries) {
@@ -189,10 +193,27 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
 }
 }
 extern "C" PBVault* pb_local(const char* path,const char* pass,int create,PBBuffer* error) {
-    return openStore(error,[&]{return create==1?SqlVault::create(fromUTF8(path),pass):SqlVault::open(fromUTF8(path),pass,create==2);});
+    return openStore(error,create,[&]{return create==1?SqlVault::create(fromUTF8(path),pass):SqlVault::open(fromUTF8(path),pass,create==2);});
 }
 extern "C" PBVault* pb_remote(const char* url,const char* user,const char* access,const char* pass,int create,PBBuffer* error) {
-    return openStore(error,[&]{return openRemoteVault(appleDAV(url,user,access),pass,create);});
+    return openStore(error,create,[&]{return openRemoteVault(appleDAV(url,user,access),pass,create==1,create==2);});
+}
+// 新建或重新验证主密码后可领取一次材料；密钥不进入通用 JSON 或浏览器消息。
+extern "C" int pb_verify_recovery_password(PBVault* vault,const char* password,PBBuffer* error) {
+    if(!vault || !password) return 0;
+    vault->canPresentKey=false;
+    try { vault->store->verifyMasterPassword(password); vault->canPresentKey=true; return 1; }
+    catch(const std::exception& e) { *error=copy(e.what()); return 0; }
+}
+extern "C" PBBuffer pb_take_recovery_key(PBVault* vault) {
+    if(!vault || !vault->canPresentKey) return {};
+    try {
+        auto key=vault->store->recoveryKey();
+        struct Wipe { Bytes& value; ~Wipe(){secureClear(value.data(),value.size());} } wipe{key};
+        auto result=copy(std::string_view(reinterpret_cast<const char*>(key.data()),key.size()));
+        vault->canPresentKey=false;
+        return result;
+    } catch (...) { return {}; }
 }
 extern "C" int pb_call(PBVault* handle,const char* op,const char* json,PBBuffer* result,PBBuffer* error) {
     try { *result=copy(dispatch(*handle,op,Json::parse(json)).dump()); return 1; }

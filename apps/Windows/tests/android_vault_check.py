@@ -50,6 +50,7 @@ def verify(options):
             call([*adb, "shell", "rm", "-f", transfer])
         instrument("local-vault-passed")
         instrument("landing-passed", "-e", "landing", "true")
+        instrument("recovery-passed", "-e", "recovery", "true")
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]

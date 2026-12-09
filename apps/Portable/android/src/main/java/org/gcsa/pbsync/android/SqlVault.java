@@ -30,10 +30,10 @@ final class SqlVault implements RevisionBackend {
     static { System.loadLibrary("sqlcipher"); System.loadLibrary("vault_files"); }
     private static native int publish(byte[] source, byte[] target);
     private final SQLiteDatabase db;
-    private final byte[] key;
+    private final byte[] key,salt;
     private final String name,identity;
     private final Path file;
-    private SqlVault(SQLiteDatabase db,byte[] key,String name,String identity,Path file) { this.db=db; this.key=key.clone(); this.name=name; this.identity=identity; this.file=file; }
+    private SqlVault(SQLiteDatabase db,byte[] key,byte[] salt,String name,String identity,Path file) { this.db=db; this.key=key.clone(); this.salt=salt.clone(); this.name=name; this.identity=identity; this.file=file; }
 
     private static byte[] derive(char[] password,byte[] salt) throws Exception {
         if(password.length==0) throw new IOException("请输入保险库主密码。");
@@ -71,7 +71,7 @@ final class SqlVault implements RevisionBackend {
                     throw new IOException("保险库格式不受支持。");
                 try(Cursor row=db.rawQuery("SELECT name,identity FROM vault_info WHERE singleton=1",null)) {
                     if(!row.moveToFirst()) throw new IOException("保险库缺少身份信息。");
-                    return new SqlVault(db,key,row.getString(0),row.getString(1),file);
+                    return new SqlVault(db,key,salt,row.getString(0),row.getString(1),file);
                 }
             } catch(Exception e) { db.close(); throw e; }
         } finally { Arrays.fill(key,(byte)0); }
@@ -198,6 +198,12 @@ final class SqlVault implements RevisionBackend {
         } finally { db.endTransaction(); }
     }
     public String name(){return name;}
+    public void verifyMasterPassword(char[] password) throws Exception {
+        byte[] candidate=derive(password,salt);
+        try {
+            if(!java.security.MessageDigest.isEqual(candidate,key)) throw new IOException("主密码不正确。");
+        } finally { Arrays.fill(candidate,(byte)0); }
+    }
     public byte[] deviceKey(){return key.clone();}
     public long generation() throws IOException {return scalar(db,"SELECT generation FROM vault_info WHERE singleton=1");}
     public long maxOrder(boolean books) throws IOException {return scalar(db,"SELECT coalesce(max(position),0) FROM items WHERE bookmarks=?",books?"1":"0");}

@@ -58,6 +58,25 @@ int wmain(int argc,wchar_t** argv) {
     try {
         Path root=argv[1], file=root/"apple.pbsync", backup=root/"restored.pbsync";
         auto vault=open(file,true,"abi-fixture"); auto v=vault.get();
+        // 创建后可直接领取一次；已有库先复验主密码。用户保存的材料须能重新打开该文件。
+        auto material=pb_take_recovery_key(v);
+        ensure(material.data && material.size==32,"创建结果缺少恢复材料");
+        auto encoded=base64(Bytes(material.data,material.data+material.size));
+        pb_release(material);
+        ensure(!pb_take_recovery_key(v).data,"重复领取创建密钥");
+        PBBuffer openError{};
+        Session recovered(pb_local(pathUTF8(file).c_str(),encoded.c_str(),2,&openError),pb_close);
+        secureClear(encoded.data(),encoded.size());
+        ensure(recovered && call(recovered.get(),"identity",Json::object())==call(v,"identity",Json::object()),"恢复密钥未打开原保险库");
+        ensure(!pb_take_recovery_key(recovered.get()).data,"普通会话被误作新建");
+        PBBuffer failure{};
+        ensure(!pb_verify_recovery_password(recovered.get(),"wrong",&failure),"错误口令放行密钥");
+        pb_release(failure);
+        ensure(!pb_take_recovery_key(recovered.get()).data,"验证失败后可以取密钥");
+        ensure(pb_verify_recovery_password(recovered.get(),"abi-fixture",&failure),"正确主密码无法补存密钥");
+        auto again=pb_take_recovery_key(recovered.get());
+        ensure(again.data && again.size==32,"补存缺少密钥"); pb_release(again);
+        recovered.reset();
         auto folderPage=call(v,"directory",{{"parent",""}});
         auto roots=folderPage.at("rows");
         ensure(roots.size()==2,"ABI 根目录错误");

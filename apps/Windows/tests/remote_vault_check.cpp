@@ -75,6 +75,19 @@ int wmain(int argc, wchar_t** argv) {
             return 0;
         }
         auto store = openRemoteVault(link,"fixture-master",true);
+        // 恢复材料须验证在线清单，并且错误材料不能写入或创建远端库。
+        bool rejectedMaster=false;
+        try { store->verifyMasterPassword("incorrect"); } catch(const Fault&) { rejectedMaster=true; }
+        check(rejectedMaster,"远端补存未验证主密码");
+        store->verifyMasterPassword("fixture-master");
+        auto raw=store->recoveryKey();
+        auto encoded=base64(raw);
+        auto recovered=openRemoteVault(link,encoded,false,true);
+        check(recovered->identity()==store->identity(),"远端恢复密钥打开了其他库");
+        raw.front()^=1;
+        bool invalid=false;
+        try { openRemoteVault(link,base64(raw),false,true); } catch(const Fault&) { invalid=true; }
+        check(invalid,"错误恢复密钥被接受");
         auto a = Vault::view(store,argv[2],true), passwords = Vault::view(store,argv[2],false);
         auto other = openRemoteVault(link,"fixture-master",false);
         auto b = Vault::view(other,argv[2],true);

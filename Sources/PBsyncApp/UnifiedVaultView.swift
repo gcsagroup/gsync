@@ -11,6 +11,11 @@ private struct VaultEditor: Identifiable {
 }
 struct UnifiedVaultView: View {
     @ObservedObject var model: UnifiedVaultModel
+    // 恢复密钥只在发起操作的窗口展示，锁定或确认后立即释放。
+    @State private var recoveryToSave:String?
+    @State private var askRecoveryPassword=false
+    @State private var recoveryMode=false
+    @State private var remoteRecovery=false
     @State private var master=""
     @State private var confirm=""
     @State private var filename="我的保险库.pbsync"
@@ -32,7 +37,15 @@ struct UnifiedVaultView: View {
     @FocusState private var passwordFocus: Bool
     var body: some View {
         Group {
-            if model.session == nil {
+            if model.session != nil, let key=recoveryToSave {
+                VaultLandingCard(title:"保存恢复密钥") {
+                    Text("忘记主密码时，可用此密钥解锁这个保险库。请保存在保险库之外。").font(.callout)
+                    Text(key).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
+                        .fixedSize(horizontal:false,vertical:true).padding(12)
+                        .frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                    Button("我已保存") { recoveryToSave=nil }.buttonStyle(VaultLandingButton(primary:true))
+                }
+            } else if model.session == nil {
                 landing.disabled(model.busy)
             } else {
                 NavigationStack {
@@ -55,6 +68,16 @@ struct UnifiedVaultView: View {
         .sheet(isPresented:$showPairing) { UnifiedPairing(bridge:model.bridge) }
         .background(UnifiedApproval(bridge:model.bridge))
         #endif
+        .sheet(isPresented:$askRecoveryPassword) {
+            Form {
+                SecureField("保险库主密码",text:$master)
+                Button("查看恢复密钥") {
+                    let key=master; master=""; askRecoveryPassword=false
+                    model.run { recoveryToSave=try await model.requestRecoveryKey(password:key) }
+                }.disabled(master.isEmpty)
+                Button("取消") { master=""; askRecoveryPassword=false }
+            }.formStyle(.grouped).padding().onDisappear { master="" }
+        }
         .sheet(isPresented:$showRemote) { connection }
         .sheet(isPresented:$showOutput,onDismiss:presentPendingPicker) { output }
         .sheet(item:$editor,onDismiss:presentPendingPicker) { draft in editorForm(draft) }
@@ -67,7 +90,7 @@ struct UnifiedVaultView: View {
             Button("取消",role:.cancel) { pendingBackup=nil }
         }
         .onChange(of:model.epoch) { _,_ in
-            showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; picking=false; chosen=nil
+            recoveryToSave=nil; askRecoveryPassword=false; recoveryMode=false; remoteRecovery=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; picking=false; chosen=nil
         }
     }
     /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
@@ -76,12 +99,15 @@ struct UnifiedVaultView: View {
     }
     private var landing: some View {
         let location=chosen ?? model.recent
-        return VaultLandingCard(recent:location != nil) {
+        return VaultLandingCard(title:location == nil ? "我的保险库":"解锁保险库",activity:model.landingActivity) {
             if let location {
                 VStack(alignment:.leading,spacing:4) {
                     HStack {
                         Text(chosen == nil ? "最近打开":"所选位置").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Spacer()
+                        Button(recoveryMode ? "使用主密码":"使用恢复密钥") {
+                            recoveryMode.toggle(); master=""; passwordFocus=true
+                        }.buttonStyle(.plain).font(.caption).foregroundStyle(pbsyncAccent)
                         if !location.remote && location.child == nil {
                             Menu {
                                 Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
@@ -91,19 +117,18 @@ struct UnifiedVaultView: View {
                     }
                     Text(location.display).font(.callout).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                 }
-                SecureField("保险库主密码",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
+                SecureField(recoveryMode ? "保险库恢复密钥":"保险库主密码",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
                     .frame(minHeight:44).overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.45)))
                     .focused($passwordFocus).onSubmit { unlock(location) }
                 Button("解锁") { unlock(location) }.buttonStyle(VaultLandingButton(primary:true)).disabled(master.isEmpty)
                 if let name=BiometricUnlock.name, let binding=try? model.deviceBinding(location), BiometricUnlock.configured(binding) {
-                    Button("使用 "+name+" 解锁") { master=""; model.run { try await model.useBiometrics(location,enabling:false) } }
+                    Button("使用 "+name+" 解锁") { master=""; model.run(landingActivity:"正在解锁保险库") { try await model.useBiometrics(location,enabling:false) } }
                         .buttonStyle(VaultLandingButton())
                 }
             } else {
                 openButton.buttonStyle(VaultLandingButton(primary:true))
             }
-            if model.busy { ProgressView().frame(maxWidth:.infinity) }
-            if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.secondary) }
+            if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.red) }
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
                 VStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
@@ -111,6 +136,9 @@ struct UnifiedVaultView: View {
         }
         #if os(macOS)
         .onAppear { passwordFocus = location != nil }
+        .onChange(of:model.busy) { _,busy in
+            if !busy && location != nil { passwordFocus=true }
+        }
         #endif
     }
     private var openButton:some View {
@@ -121,12 +149,12 @@ struct UnifiedVaultView: View {
         Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
         Button("连接 WebDAV") {
             address=model.recent?.remote==true ? model.recent?.display ?? "":""
-            access=""; master=""; restoringRemote=false; showRemote=true
+            remoteRecovery=false; createRemote=false; access=""; master=""; restoringRemote=false; showRemote=true
         }
     }
     private func unlock(_ location: VaultLocation) {
-        let key=master; master=""
-        model.run { try await model.open(location,password:key,create:false) }
+        let key=master, recovery=recoveryMode; master=""
+        model.run(landingActivity:location.remote ? "正在连接 WebDAV":"正在解锁保险库") { _ = try await model.open(location,password:key,create:false,recovery:recovery) }
     }
     private var connection: some View {
         Form {
@@ -134,18 +162,21 @@ struct UnifiedVaultView: View {
             TextField("WebDAV 用户名",text:$user)
             SecureField("WebDAV 访问密码",text:$access)
             if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
-            SecureField("保险库主密码",text:$master)
-            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote) }
+            if !restoringRemote && !createRemote {
+                Toggle("使用恢复密钥",isOn:$remoteRecovery).onChange(of:remoteRecovery) { _,_ in master="" }
+            }
+            SecureField(remoteRecovery && !restoringRemote && !createRemote ? "保险库恢复密钥":"保险库主密码",text:$master)
+            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in remoteRecovery=false; master=""; confirm="" } }
             if createRemote || restoringRemote { SecureField("确认主密码",text:$confirm) }
             Button(restoringRemote ? "恢复到空 WebDAV 目录":"连接") {
                 guard !master.isEmpty, !(createRemote || restoringRemote) || master==confirm else { return }
                 let location=VaultLocation(display:address,permission:nil), key=master, login=access
                 master=""; access=""; confirm=""; showRemote=false
-                model.run {
+                model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接 WebDAV") {
                     if restoringRemote {
                         _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
                         model.message="已恢复到 WebDAV"
-                    } else { try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
+                    } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,recovery:!createRemote && remoteRecovery,user:user,access:login,remember:remember) }
                 }
             }.disabled(address.isEmpty || master.isEmpty || ((createRemote || restoringRemote) && master != confirm))
             Button("取消") { master=""; access=""; confirm=""; showRemote=false }
@@ -187,6 +218,7 @@ struct UnifiedVaultView: View {
                             Button("启用 "+name+" 解锁") { model.run { try await model.useBiometrics(location,enabling:true) } }
                         }
                     }
+                    Button("保存恢复密钥") { master=""; askRecoveryPassword=true }
                     Button("导出完整备份") { prepare(.backup) }
                     Button("恢复到新保险库") { prepare(.restore) }
                     if model.recent?.remote==false {
@@ -257,7 +289,7 @@ struct UnifiedVaultView: View {
         }
     }
     private func selected(_ url:URL) throws {
-        if action == .open { chosen=try VaultLocation.file(url); master=""; passwordFocus=true; return }
+        if action == .open { chosen=try VaultLocation.file(url); recoveryMode=false; master=""; passwordFocus=true; return }
         if action == .authorizeFolder {
             // 部分文档提供方只授权单文件。选择父目录后，SQLite 才能在同一授权范围创建事务日志。
             guard let previous=chosen else { throw PBError.unauthorized }
@@ -302,7 +334,7 @@ struct UnifiedVaultView: View {
         let name=filename.hasSuffix(".pbsync") ? filename:filename+".pbsync"
         if mode == .create {
             let location=try VaultLocation.file(url,child:name)
-            model.run { try await model.open(location,password:key,create:true) }
+            model.run(landingActivity:"正在创建保险库") { recoveryToSave=try await model.open(location,password:key,create:true) }
         } else {
             let file=url.appendingPathComponent(name)
             let granted=url.startAccessingSecurityScopedResource()

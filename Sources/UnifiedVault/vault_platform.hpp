@@ -45,4 +45,13 @@ void reserveNew(const Path& path);
 bool publishFile(const Path& source,const Path& target,bool replace);
 const char* appleSchema();
 #endif
+// 两端均派生 32 字节。完整比较候选材料后立即擦除，不暴露错误位置。
+inline void verifyDerivedKey(Bytes candidate,const Bytes& expected) {
+    unsigned difference=0;
+    const bool valid=candidate.size()==32 && expected.size()==32;
+    if(valid) for(size_t i=0;i<candidate.size();++i) difference|=candidate[i]^expected[i];
+    secureClear(candidate.data(),candidate.size());
+    if(!valid || difference!=0) throw Fault("主密码不正确。");
+}
+
 }

@@ -140,7 +140,12 @@ void SqlVault::connect(const Path& file, const Bytes& key, const Bytes& salt, bo
                    "主密码错误、保险库已损坏或版本不受支持。");
     }
     key_ = key;
+    salt_ = salt;
     file_ = file;
+}
+
+void SqlVault::verifyMasterPassword(std::string_view password) const {
+    verifyDerivedKey(passwordKey(password,salt_),key_);
 }
 
 std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view password, bool recovery) {

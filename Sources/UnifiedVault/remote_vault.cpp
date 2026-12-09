@@ -61,7 +61,8 @@ std::vector<std::string> scopes(bool books,const Json& row) {
 
 class Remote final : public RevisionStore {
 public:
-    Remote(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create,const SqlVault* source=nullptr) : dav_(std::move(transport)) {
+    Remote(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create,bool recovery=false,const SqlVault* source=nullptr) : dav_(std::move(transport)) {
+        check(!(create && recovery), "新建保险库需要设置主密码。");
         auto response = dav_->fetch(manifest);
         if (create) {
             check(response.code == 404, "远端目录已有保险库或无法访问。");
@@ -82,14 +83,22 @@ public:
             id_ = text(envelope, "id");
             bucket(true, id_);
             salt_ = envelope.at("salt").get_binary();
-            key_ = remotePasswordKey(password, salt_);
-            install(response, envelope);
+            check(salt_.size()==32,"保险库盐长度无效。");
+            key_ = recovery ? decode64(password) : remotePasswordKey(password, salt_);
+            try {
+                check(key_.size()==32,"恢复密钥长度无效。");
+                install(response, envelope);
+            } catch (...) {
+                secureClear(key_.data(),key_.size());
+                throw;
+            }
         }
         name_ = text(root_, "name");
     }
     ~Remote() override { if (!key_.empty()) secureClear(key_.data(), key_.size()); }
     const std::string& identity() const override { return id_; }
     const std::string& name() const override { return name_; }
+    void verifyMasterPassword(std::string_view password) const override { verifyDerivedKey(remotePasswordKey(password,salt_),key_); }
     Bytes recoveryKey() const override { return key_; }
     int64_t generation() const override {
         std::lock_guard lock(mutex_);
@@ -423,11 +432,11 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
     throw Fault("远端正在被持续修改，请稍后重试。");
 }
 }
-std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create) {
-    return std::make_shared<Remote>(std::move(transport), password, create);
+std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create, bool recovery) {
+    return std::make_shared<Remote>(std::move(transport), password, create, recovery);
 }
 void restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source) {
-    Remote restored(std::move(target),password,true,&source);
+    Remote restored(std::move(target),password,true,false,&source);
 }
 
 }

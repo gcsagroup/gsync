@@ -39,11 +39,26 @@ public actor UnifiedVaultSession {
         scope = access ? scopeURL : nil
     }
     /// 只通过在线清单解锁，网络故障和密码错误均不会转入本地存储。
-    public init(address: String, user: String, access: String, password: String, create: Bool) throws {
+    public init(address: String, user: String, access: String, password: String, create: Bool, recovery: Bool = false) throws {
         try Self.configure()
         var error = PBBuffer()
-        guard let opened = pb_remote(address, user, access, password, create ? 1 : 0, &error) else { throw Self.failure(error) }
+        guard let opened = pb_remote(address, user, access, password, recovery ? 2 : (create ? 1 : 0), &error) else { throw Self.failure(error) }
         handle = opened
+    }
+    /// 新建直接领取一次；已有库需重新输入主密码。仅由串行会话提取，原生副本在返回前擦除。
+    public func recoveryKey(verifying password:String?=nil) throws -> String {
+        guard let handle else { throw PBError.locked }
+        if let password {
+            var error=PBBuffer()
+            guard pb_verify_recovery_password(handle,password,&error)==1 else { throw Self.failure(error) }
+        }
+        let buffer=pb_take_recovery_key(handle)
+        guard let bytes=buffer.data else { throw PBError.unavailable }
+        defer { pb_release(buffer) }
+        guard buffer.size==32 else { throw PBError.damaged }
+        var key=Data(bytes:bytes,count:buffer.size)
+        defer { key.resetBytes(in:0..<key.count) }
+        return key.base64EncodedString()
     }
     deinit { if let handle { pb_close(handle) }; scope?.stopAccessingSecurityScopedResource() }
     public func lock() {

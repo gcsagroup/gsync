@@ -15,7 +15,8 @@ public:
     SqlVault& operator=(const SqlVault&) = delete;
     const std::string& identity() const override { return identity_; }
     const std::string& name() const override { return name_; }
-    // 恢复密钥与本文件随机盐绑定；调用方只在用户明确要求恢复或启用设备解锁时取用。
+    // 补存时按本文件原盐重新派生并比对。密钥副本只用于创建提示、用户复验后的补存或设备解锁。
+    void verifyMasterPassword(std::string_view password) const override;
     Bytes recoveryKey() const override { return key_; }
     int64_t generation() const override;
     int64_t maxOrder(bool bookmarks) const override;
@@ -38,7 +39,7 @@ private:
     void connect(const Path& file, const Bytes& key, const Bytes& salt, bool create);
     sqlite3* db_{};
     Path file_;
-    Bytes key_;
+    Bytes key_, salt_;
     std::string identity_, name_;
     // 恢复访问者只在本线程的一致读快照中按摘要读取不可变块。
     mutable std::recursive_mutex mutex_;
