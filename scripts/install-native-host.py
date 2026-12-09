@@ -18,7 +18,7 @@ paths={'chrome':'Google/Chrome/NativeMessagingHosts','edge':'Microsoft Edge/Nati
 if args.browser=='aegis' and not args.manifest_dir:raise SystemExit('Aegis 需明确 --manifest-dir，不能猜测其他项目配置路径')
 directory=args.manifest_dir or Path.home()/'Library/Application Support'/paths[args.browser]
 directory.mkdir(parents=True,exist_ok=True)
-manifest={'name':'com.gcsa.pbsync','description':'PBsync 加密本机通信','path':str(launcher),'type':'stdio'}
+manifest={'name':'com.gcsa.pbsync','description':'PB Sync 加密本机通信','path':str(launcher),'type':'stdio'}
 manifest['allowed_extensions' if args.browser=='firefox' else 'allowed_origins']=[caller]
 path=directory/'com.gcsa.pbsync.json'
 if path.exists() and json.loads(path.read_text())!=manifest:raise SystemExit('已有不同清单，未覆盖。请另选验收目录或先保留现有配置。')

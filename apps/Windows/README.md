@@ -1,10 +1,10 @@
-# PBsync Windows
+# PB Sync Windows
 
 Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程库静态链接，发布物是一个 `PBsync.exe`。程序使用 Windows 自带的 WinHTTP、CNG、系统控件和 Universal CRT API，用户可以直接启动 EXE。收藏夹导出 PDF 时会调用已安装的 Microsoft Edge 或 Google Chrome，在单独的临时浏览器配置中排版离线网页。
 
-同一 Windows 登录会话只打开一个 PBsync 客户端。再次双击 EXE 或启动改名后的副本，都会唤起已有窗口。窗口已最小化时会还原，正在编辑或解锁时会回到当前弹窗并保留输入。WebDAV 服务可以同时运行，浏览器扩展也能独立启动所需的后台宿主。
+同一 Windows 登录会话只打开一个 PB Sync 客户端。再次双击 EXE 或启动改名后的副本，都会唤起已有窗口。窗口已最小化时会还原，正在编辑或解锁时会回到当前弹窗并保留输入。WebDAV 服务可以同时运行，浏览器扩展也能独立启动所需的后台宿主。
 
-主窗口采用无边框布局，普通窗口用细线标出边缘，最大化时内容铺满工作区。拖动侧栏锁标识或顶部空白区可以移动窗口，双击可最大化或还原，拖动边缘可调整大小。侧栏、收藏目录和条目列表都用实心图标标识选中项，其余图标使用线框。首次进入时，居中面板提供打开保险库、新建保险库和连接 WebDAV。再次进入或锁定后，最近位置单行显示，长路径从中间省略。在同一个输入框输入主密码或恢复密钥即可解锁。解锁后才显示侧栏和内容页。
+主窗口采用无边框布局，普通窗口用细线标出边缘，最大化时内容铺满工作区。拖动侧栏锁标识或顶部空白区可以移动窗口，双击可最大化或还原，拖动边缘可调整大小。侧栏、收藏目录和条目列表都用实心图标标识选中项，其余图标使用线框。首次进入时可在卡片内打开保险库，或通过下方入口新建保险库、连接 WebDAV。再次进入或锁定后，「数据库路径」下显示文件路径或远端地址，过长时从中间省略。点路径同行的文件夹可更换文件，点眼睛可核对输入。输入主密码或恢复密钥后按回车或点「解锁」。解锁后才显示侧栏和内容页。
 
 主窗口、弹窗和 WebDAV 窗体的标签、标题和按钮共用微软雅黑 UI。主标题用 24、分区标题用 17、正文和按钮用 14、辅助标签用 13 逻辑像素。输入文字和空值提示共用 15 逻辑像素的编辑字体，随窗口 DPI 缩放。原生输入框、下拉选项和报告树优先使用系统已安装的 Noto Sans SC，依次回退到等线和微软雅黑 UI，并采用灰阶平滑。
 
@@ -20,7 +20,7 @@ Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程�
 
 主窗口和 WebDAV 窗体在顶部窗口控制区下方预留 16 个逻辑像素。打开和取消解锁框或 Windows Hello 主密码确认框时，焦点由弹窗接管，背景保持原有亮度。编辑、删除确认和提示框打开时，宿主窗口会变暗。弹窗共用浅绿色标题区、独立轮廓和底部操作区，可用回车确认、Esc 取消。
 
-本地保险库的收藏夹和密码共用一次 Windows Hello 授权。点侧栏的「启用」，先输入当前库的主密码，再在 Windows 安全窗口完成本人验证。启用后点应用内的「锁定」，即可用 Windows Hello 再次打开该库。授权保留到退出 PBsync，取消系统验证时仍可使用主密码。
+本地保险库的收藏夹和密码共用一次 Windows Hello 授权。点侧栏的「启用」，先输入当前库的主密码，再在 Windows 安全窗口完成本人验证。启用后点应用内的「锁定」，即可用 Windows Hello 再次打开该库。授权保留到退出 PB Sync，取消系统验证时仍可使用主密码。
 
 新增、编辑以及移到回收站的确认框共用无边框窗口。打开前按主窗口中心和屏幕工作区确定位置。拖动标题可以移动窗口，点右上角关闭或按 Esc 可以取消。在删除确认框选择「移到回收站」后，仍可从回收站恢复收藏或密码。
 
@@ -64,7 +64,7 @@ python3 -B scripts/build-windows.py --tests
 
 虚拟机访问时选择宿主机网卡地址。勾选 HTTPS 后默认端口为 49177，需要为所选端口配置下节所述的 HTTP.sys 证书绑定和客户端信任。取消勾选并选择私网地址时，局域网 HTTP 默认端口为 49178。监听权限和防火墙须允许所选地址及端口。
 
-WebDAV 窗体和服务均由 C++ / Win32 实现，复用 PBsync 的标题栏、字体、配色与 MinGW-w64 构建。运行 `python -B scripts/build-windows.py` 可同时生成两个独立 EXE。服务在本进程调用 Windows HTTP Server API，运行时无需 PowerShell、.NET 或 Python。
+WebDAV 窗体和服务均由 C++ / Win32 实现，复用 PB Sync 的标题栏、字体、配色与 MinGW-w64 构建。运行 `python -B scripts/build-windows.py` 可同时生成两个独立 EXE。服务在本进程调用 Windows HTTP Server API，运行时无需 PowerShell、.NET 或 Python。
 
 运行 `python -B apps/Windows/tests/webdav_vault_check.py build/windows/PBsync-WebDAV.exe --client build/windows/RemoteVaultCheck.exe --node <node路径>` 验证浏览器和原生客户端交叉读写、统一入口、条件提交、并发竞争及服务重启。运行 `python -B apps/Windows/tests/webdav_window_check.py`，使用临时目录和回环端口验证窗体、托盘菜单、认证读写和上传中断后的重试。加 `--lan` 可用临时凭据在本机私网网卡上验证自定义端口。加 `--screenshot <PNG 路径>` 可保存初始窗体并检查输入框样式和运行状态动画。`WebDavAddressCheck.exe` 可离线验证多网卡优先级和回环回退。下节的 PowerShell 脚本仅为已有命令提供兼容入口，通过匿名管道传入测试配置，使用同一个原生服务。
 
@@ -122,10 +122,10 @@ Get-Credential | Export-Clixml -LiteralPath .\build\webdav-demo\vm-http-credenti
 
 1. 点「连接 Firefox」，再点「复制地址并打开 Firefox」。需要时在地址栏粘贴 `about:debugging#/runtime/this-firefox` 并回车。
 2. 在「此 Firefox」点「临时加载附加组件」。向导会选择随附扩展的 `manifest.json`。若选择框仍打开，点「复制清单路径」，粘贴到「文件名」并点「打开」。
-3. 等待「已连接 Firefox，书签同步完成」。扩展仍在运行时，可用「已安装，直接连接」等待上次配对的配置自动同步。要立即同步或选择另一配置，可在该配置的 PBsync 扩展中点「立即同步」。重启 Firefox 后需重复临时加载步骤。[Mozilla 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+3. 等待「已连接 Firefox，书签同步完成」。扩展仍在运行时，可用「已安装，直接连接」等待上次配对的配置自动同步。要立即同步或选择另一配置，可在该配置的 PB Sync 扩展中点「立即同步」。重启 Firefox 后需重复临时加载步骤。[Mozilla 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 扩展会保存首次合并前的浏览器书签快照，再合并双方书签。邀请有效期为十分钟，过期可在向导内重新连接。提前关闭向导会结束本轮邀请。
 
-后续通过书签事件和定时任务同步。PBsync 运行且收藏夹已解锁时可后台同步。各浏览器独立授权，无需复制扩展 ID 或配对密钥。
+后续通过书签事件和定时任务同步。PB Sync 运行且收藏夹已解锁时可后台同步。各浏览器独立授权，无需复制扩展 ID 或配对密钥。
 
 插件弹窗可手动查询、填充及保存当前 HTTPS 网站的账号。勾选「本次解锁期间在此网站自动填充所选账号」后，插件会请求该主机权限，仅在活动页面的来源和表单提交目标匹配时填充。锁定或切换保险库后须重新授权。

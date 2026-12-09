@@ -114,7 +114,7 @@
 		0AFF4374C9573B195A22CA59 /* BiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricUnlock.swift; sourceTree = "<group>"; };
 		0BB831A738510AACF9E3794B /* BrowserBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserBridge.swift; sourceTree = "<group>"; };
 		0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PBsyncCredentialsIOS.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PBsyncIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		126B0E69D88C908A0E7A61BB /* PB Sync.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "PB Sync.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ZIPFoundation-MIT.txt"; sourceTree = "<group>"; };
 		26782E0DBFF2498416B1E71E /* ExternalSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalSources.swift; sourceTree = "<group>"; };
 		387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PBsyncApp.swift; sourceTree = "<group>"; };
@@ -124,7 +124,7 @@
 		4215DA7F2BB1A98F53182F1B /* UnifiedVaultModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedVaultModel.swift; sourceTree = "<group>"; };
 		4B335349CDE979ACF1F72BA0 /* MacBiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBiometricUnlock.swift; sourceTree = "<group>"; };
 		4BE7CBFCFDB687380E4B2DAF /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
-		57969B312D864321735013E7 /* PBsyncMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PBsyncMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		57969B312D864321735013E7 /* PB Sync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "PB Sync.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		67E85D52ADD41EB946D7098E /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ConnectorNotices; path = "../../build/mac-connector/ConnectorNotices"; sourceTree = SOURCE_ROOT; };
 		803A8645EEAFA4ECA1B4838B /* SpaceSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceSync.swift; sourceTree = "<group>"; };
@@ -193,8 +193,8 @@
 			children = (
 				0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */,
 				CCC90FA6EA645EE1C013ACBD /* PBsyncCredentialsMac.appex */,
-				126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */,
-				57969B312D864321735013E7 /* PBsyncMac.app */,
+				126B0E69D88C908A0E7A61BB /* PB Sync.app */,
+				57969B312D864321735013E7 /* PB Sync.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -298,7 +298,7 @@
 				343F2650C29318B28D9475EC /* PBsyncCore */,
 			);
 			productName = PBsyncMac;
-			productReference = 57969B312D864321735013E7 /* PBsyncMac.app */;
+			productReference = 57969B312D864321735013E7 /* PB Sync.app */;
 			productType = "com.apple.product-type.application";
 		};
 		B2F2B0FC54C504B0C36252AF /* PBsyncCredentialsMac */ = {
@@ -340,7 +340,7 @@
 				5687DE64037AC8B2CA36429F /* PBsyncCore */,
 			);
 			productName = PBsyncIOS;
-			productReference = 126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */;
+			productReference = 126B0E69D88C908A0E7A61BB /* PB Sync.app */;
 			productType = "com.apple.product-type.application";
 		};
 		E0DAF0519490D1624D95838C /* PBsyncCredentialsIOS */ = {
@@ -551,7 +551,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gcsa.pbsync.ios;
-				PRODUCT_NAME = PBsync;
+				PRODUCT_NAME = "PB Sync";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -730,7 +730,7 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gcsa.pbsync.ios;
-				PRODUCT_NAME = PBsync;
+				PRODUCT_NAME = "PB Sync";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -766,7 +766,7 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gcsa.pbsync;
-				PRODUCT_NAME = "GCSA-PBsync";
+				PRODUCT_NAME = "PB Sync";
 				SDKROOT = macosx;
 			};
 			name = Debug;
@@ -784,7 +784,7 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gcsa.pbsync;
-				PRODUCT_NAME = "GCSA-PBsync";
+				PRODUCT_NAME = "PB Sync";
 				SDKROOT = macosx;
 			};
 			name = Release;

@@ -109,7 +109,7 @@ std::shared_ptr<Vault> SessionUnlockKey::openAfterVerification(HWND window, cons
 
 void SessionUnlockKey::withVerifiedKey(HWND window, const std::function<void(const Bytes&)>& use,
                                        const std::atomic_bool* cancelled) const {
-    if (!verifyWindowsHello(window, L"解锁 PBsync 当前空间", cancelled)) {
+    if (!verifyWindowsHello(window, L"解锁 PB Sync 当前空间", cancelled)) {
         throw Fault("Windows Hello 未完成，可使用主密码或恢复密钥。");
     }
     auto clear = protectedKey;

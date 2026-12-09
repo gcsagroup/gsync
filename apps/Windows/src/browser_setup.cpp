@@ -65,10 +65,10 @@ Json unpack(const BrowserTarget& target, const Path& directory) {
 void registerHost(HKEY userRegistry, const BrowserTarget& target, const Path& manifest, const Json& identity) {
     std::wstring exe(32768, L'\0');
     auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-    if (!length || length >= exe.size()) throw Fault("无法定位 PBsync 程序。");
+    if (!length || length >= exe.size()) throw Fault("无法定位 PB Sync 程序。");
     exe.resize(length);
     const auto host = std::string("com.gcsa.pbsync.") + target.channel;
-    Json config{{"name", host}, {"path", utf8(exe)}, {"description", "PBsync bookmarks"}, {"type", "stdio"}};
+    Json config{{"name", host}, {"path", utf8(exe)}, {"description", "PB Sync bookmarks"}, {"type", "stdio"}};
     config[target.channel == std::string_view("firefox") ? "allowed_extensions" : "allowed_origins"] = Json::array({identity});
     const auto subkey = std::wstring(L"Software\\") + target.registry + L"\\NativeMessagingHosts\\" + wide(host);
     HKEY key{};
@@ -153,7 +153,7 @@ Path BrowserSetup::prepare(size_t index, HKEY userRegistry) {
 Bytes BrowserSetup::invitation(size_t index) {
     expire();
     const auto& key = slots_.at(index).key;
-    if (key.empty()) throw Fault("请在 PBsync 中重新连接此浏览器。");
+    if (key.empty()) throw Fault("请在 PB Sync 中重新连接此浏览器。");
     return key;
 }
 

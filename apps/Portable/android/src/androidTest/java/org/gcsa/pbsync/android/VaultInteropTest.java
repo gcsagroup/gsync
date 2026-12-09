@@ -26,7 +26,7 @@ public final class VaultInteropTest extends Instrumentation {
         if (!condition) throw new AssertionError(message);
     }
     private static View find(View view, Class<?> type,String label) {
-        if(type.isInstance(view) && (label==null || (view instanceof TextView text && label.contentEquals(text.getText())))) return view;
+        if(type.isInstance(view) && (label==null || label.equals(view.getContentDescription()) || (view instanceof TextView text && label.contentEquals(text.getText())))) return view;
         if(view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) {
             View result=find(group.getChildAt(i),type,label);
             if(result!=null) return result;
@@ -37,11 +37,45 @@ public final class VaultInteropTest extends Instrumentation {
     private static void verifyLockedHome(View root,boolean recent) {
         for(String tab:new String[]{"收藏夹","密码库","连接"})
             check(find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
-        check(find(root,TextView.class,recent?"解锁保险库":"我的保险库")!=null,"首屏标题与当前状态不符");
+        check(find(root,TextView.class,"PB Sync")!=null,"首屏缺少产品名");
+        check((find(root,TextView.class,"数据库路径")!=null)==recent,"路径标签与当前状态不符");
         for(String action:new String[]{"打开保险库","新建保险库","连接 WebDAV"})
             check(find(root,Button.class,action)!=null,"首屏缺少"+action);
         check((find(root,EditText.class,null)!=null)==recent,"密码框与最近位置状态不符");
     }
+    // 同一份凭据控件在宽屏横排、窄屏纵排，旋转重排不得丢失输入及选区。
+    private static void verifyUnlockWidths(Activity screen) {
+        LibraryUi ui=new LibraryUi(screen);
+        VaultLandingView card=new VaultLandingView(screen,ui);
+        View title=find(card,TextView.class,"PB Sync");
+        ViewGroup header=(ViewGroup)title.getParent();
+        View mark=header.getChildAt(0);
+        Button browse=ui.button("打开保险库",false,()->{});
+        String path="/data/fixture.pbsync";
+        card.location(path,browse);
+        View value=find(card,TextView.class,path);
+        EditText field=new EditText(screen);
+        field.setTextSize(15); field.setHint("主密码或恢复密钥"); field.setText("layout-fixture"); field.setSelection(2,4);
+        Button submit=ui.button("解锁",true,()->{});
+        card.credentials(field,submit);
+        for(int width:new int[]{640,240,640}) {
+            card.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(width),View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(ui.dp(600),View.MeasureSpec.EXACTLY));
+            card.layout(0,0,ui.dp(width),ui.dp(600));
+            // 图标和字标共用中轴，并在不同宽度下保持上下顺序。
+            check(mark.getBottom()<=title.getTop() && Math.abs(mark.getLeft()+mark.getRight()-header.getWidth())<=1 &&
+                    Math.abs(title.getLeft()+title.getRight()-header.getWidth())<=1,"品牌未在卡片上方居中");
+            // 路径与文件夹按钮在同一行，奇数像素取整最多相差半个像素。
+            check(value.getParent()==browse.getParent() &&
+                    Math.abs(value.getTop()+value.getBottom()-browse.getTop()-browse.getBottom())<=1,
+                    "文件夹按钮未与路径文字居中对齐");
+            View box=(View)field.getParent();
+            check(width<300 ? box.getBottom()<=submit.getTop() : box.getRight()<=submit.getLeft(),"凭据框与按钮布局错误");
+            check(field.getSelectionStart()==2 && field.getSelectionEnd()==4 && "layout-fixture".contentEquals(field.getText()),
+                    "重排丢失输入或选区");
+        }
+    }
+
     /** 通过实际首屏控件打开 APK 内的保险库并锁定，两次进入都须看到同一位置。 */
     private void checkLanding(Context app) throws Exception {
         VaultLocations locations = new VaultLocations(app);
@@ -55,6 +89,7 @@ public final class VaultInteropTest extends Instrumentation {
             AtomicReference<Throwable> problem = new AtomicReference<>();
             runOnMainSync(() -> {
                 try {
+                    verifyUnlockWidths(screen);
                     verifyLockedHome(screen.getWindow().getDecorView(), false);
                     locations.remember(file.toString());
                     ((MainActivity)screen).show();
@@ -70,6 +105,11 @@ public final class VaultInteropTest extends Instrumentation {
                     check(find(root, Button.class, "解锁") != null, "最近位置缺少解锁操作");
                     EditText password = (EditText)find(root, EditText.class, null);
                     password.setText("ui-fixture");
+                    password.setSelection(1,4);
+                    View eye=find(root,Button.class,"显示解锁凭据");
+                    check(eye!=null && eye.performClick() && password.getTransformationMethod()==null,"解锁凭据未显示");
+                    check(password.getSelectionStart()==1 && password.getSelectionEnd()==4,"显隐丢失选区");
+                    check(eye.performClick() && password.getTransformationMethod()!=null,"解锁凭据未遮盖");
                     View form = find(root, Button.class, "打开保险库");
                     int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
@@ -116,7 +156,7 @@ public final class VaultInteropTest extends Instrumentation {
         // 超时只记录预定义的界面状态，便于区分创建失败和展示失败，避免把凭据带入日志。
         var states = new java.util.ArrayList<String>();
         runOnMainSync(() -> {
-            for (String state : new String[]{"我的保险库","解锁保险库","新建保险库","创建","正在创建保险库",
+            for (String state : new String[]{"PB Sync","数据库路径","新建保险库","创建","正在创建保险库",
                     "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络和解锁材料。"}) {
                 if (visible(TextView.class,state) != null) states.add(state);
             }

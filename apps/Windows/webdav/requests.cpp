@@ -40,7 +40,11 @@ void reply(HANDLE queue, HTTP_REQUEST_ID id, USHORT status, HTTP_DATA_CHUNK* bod
     response.Headers.KnownHeaders[HttpHeaderCacheControl] = {8, "no-store"};
     if (!etag.empty())
         response.Headers.KnownHeaders[HttpHeaderEtag] = {static_cast<USHORT>(etag.size()), etag.data()};
-    if (status == 401) response.Headers.KnownHeaders[HttpHeaderWwwAuthenticate] = {20, "Basic realm=\"PBsync\""};
+    if (status == 401) {
+        // realm 会直接显示在客户端的登录框，按字节数填写 HTTP.sys 的响应头长度。
+        constexpr std::string_view challenge = "Basic realm=\"PB Sync\"";
+        response.Headers.KnownHeaders[HttpHeaderWwwAuthenticate] = {static_cast<USHORT>(challenge.size()), challenge.data()};
+    }
     ULONG sent{};
     // 提前拒绝的请求可能仍有正文；关闭其连接，避免把未消费的字节带入下一次请求。
     HttpSendHttpResponse(queue, id, status >= 400 ? HTTP_SEND_RESPONSE_FLAG_DISCONNECT : 0, &response, nullptr,

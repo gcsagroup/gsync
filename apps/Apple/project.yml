@@ -16,6 +16,7 @@ packages:
     path: ../..
 targets:
   PBsyncMac:
+    productName: PB Sync
     type: application
     platform: macOS
     sources:
@@ -42,7 +43,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: GCSA-PBsync
+        CFBundleDisplayName: PB Sync
         LSApplicationCategoryType: public.app-category.productivity
         NSPrincipalClass: NSApplication
         PBsyncSharedContainer: true
@@ -52,10 +53,11 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gcsa.pbsync
-        PRODUCT_NAME: GCSA-PBsync
+        PRODUCT_NAME: PB Sync
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: Resources/Mac.entitlements
   PBsyncIOS:
+    productName: PB Sync
     type: application
     platform: iOS
     sources:
@@ -75,8 +77,8 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: PBsync
-        NSFaceIDUsageDescription: 使用面容 ID 解锁此设备上的 PBsync 数据空间。
+        CFBundleDisplayName: PB Sync
+        NSFaceIDUsageDescription: 使用面容 ID 解锁此设备上的 PB Sync 数据空间。
         PBsyncSharedContainer: true
         NSUserActivityTypes: [ASCredentialExchangeActivityType]
         UILaunchScreen: {}
@@ -88,7 +90,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gcsa.pbsync.ios
-        PRODUCT_NAME: PBsync
+        PRODUCT_NAME: PB Sync
         TARGETED_DEVICE_FAMILY: '1,2'
         CODE_SIGN_ENTITLEMENTS: Resources/iOS.entitlements
   PBsyncCredentialsMac:
@@ -111,7 +113,8 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: PBsync 凭据
+        CFBundleDisplayName: PB Sync 凭据
+        CFBundleName: PB Sync 凭据
         PBsyncSharedContainer: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
@@ -143,7 +146,8 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: PBsync 凭据
+        CFBundleDisplayName: PB Sync 凭据
+        CFBundleName: PB Sync 凭据
         PBsyncSharedContainer: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui

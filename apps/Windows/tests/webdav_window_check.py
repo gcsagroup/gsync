@@ -128,7 +128,7 @@ def check_browser_download(port, path, expected):
                 assert response.status == 200 and response.headers.get_content_type() == 'application/octet-stream'
                 assert response.read() == expected
             else:
-                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="PBsync"'
+                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="PB Sync"'
                 assert response.getheader('Content-Type', '').split(';')[0] == 'text/plain' and response.read() == b''
         finally:
             connection.close()
@@ -337,19 +337,25 @@ def check_status_pulse(hwnd, running):
     """采样实际显示的状态点，启用系统动画时外圈应变化；停止或减少动画时应保持静止。"""
     from PIL import ImageGrab
     badge = control(hwnd, 309)
-    bounds = w.RECT()
-    assert user.GetWindowRect(badge, c.byref(bounds))
-    center = w.POINT(bounds.left, (bounds.top + bounds.bottom)//2)
-    user.ScreenToClient(hwnd, c.byref(center))
     motion = w.BOOL()
     assert user.SystemParametersInfoW(0x1042, 0, c.byref(motion), 0)  # SPI_GETCLIENTAREAANIMATION
     dpi = user.GetDpiForWindow(badge)
-    # 从窗体自身的画面取样，避免托盘菜单退场及桌面合成的过渡帧遮住停止图标。
-    samples = set()
-    for _ in range(10):
+    tone = (0, 110, 92) if running else (232, 238, 235)
+    def sample():
+        # ImageGrab 抓取整窗。托盘恢复时按当前窗口和子控件的实际位置换算像素坐标。
+        bounds, frame = w.RECT(), w.RECT()
+        assert user.GetWindowRect(badge, c.byref(bounds)) and user.GetWindowRect(hwnd, c.byref(frame))
+        x, y = bounds.left-frame.left, (bounds.top+bounds.bottom)//2-frame.top
         picture = ImageGrab.grab(window=hwnd).convert('RGB')
-        row = tuple(picture.getpixel((center.x + round(x*dpi/96), center.y)) for x in range(10, 31))
-        assert ((0, 110, 92) if running else (232, 238, 235)) in row
+        return tuple(picture.getpixel((x+round(offset*dpi/96), y)) for offset in range(10,31))
+    # 窗口先可见，托盘恢复后的首帧稍后送达。从正确的首帧开始，连续检查整段状态动画。
+    def painted():
+        row = sample()
+        return row if tone in row else None
+    samples = {wait('状态徽标完成首帧绘制', painted)}
+    for _ in range(10):
+        row = sample()
+        assert tone in row
         samples.add(row)
         time.sleep(.1)
     assert (len(samples) > 1) == bool(running and motion.value), (len(samples), running, motion.value)
@@ -380,6 +386,7 @@ def check(exe, root, screenshot=None, lan=False):
     app = subprocess.Popen([exe])
     try:
         hwnd = wait('显示 WebDAV 窗体', lambda: window(app.pid, 'PBsyncWebDavWindow'))
+        assert user.FindWindowExW(None, None, 'PBsyncWebDavWindow', 'PB Sync WebDAV 服务') == hwnd
         wait('创建编辑控件', lambda: control(hwnd, 303))
         wait('显示无边框窗体', lambda: user.IsWindowVisible(hwnd) and not user.GetWindowLongW(hwnd, -16) & 0x00c00000)
         idle_icon = wait('初始停止图标', lambda: send(hwnd, 0x7f, 0, 0))

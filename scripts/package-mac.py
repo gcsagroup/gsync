@@ -3,14 +3,14 @@
 import os, plistlib, subprocess, tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
-app = root/'build/GCSA-PBsync.app'
+app = root/'build/PB Sync.app'
 out = root/'build/distribution'
 out.mkdir(exist_ok=True)
 subprocess.run(['codesign','--verify','--deep','--strict',app],check=True)
 if not os.access(app/'Contents/Resources/pbsync-connector',os.X_OK):
     raise SystemExit('缺少可执行的包内连接器')
 info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
-name = f"PBsync-Mac-{info['CFBundleShortVersionString']}-{info['CFBundleVersion']}"
+name = f"PB Sync-Mac-{info['CFBundleShortVersionString']}-{info['CFBundleVersion']}"
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     stage = Path(tmp)/'image'
     stage.mkdir()

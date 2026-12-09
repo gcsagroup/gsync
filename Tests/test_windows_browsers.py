@@ -23,6 +23,10 @@ class WindowsBrowsers(unittest.TestCase):
                 with self.subTest(channel=channel):
                     package = json.loads(bundle.read_text(encoding='utf-8'))
                     manifest = json.loads(package['files']['manifest.json'])
+                    # 检查真正写入内置包的清单与弹窗，各浏览器显示同一品牌且仍可辨别渠道。
+                    title = {'edge':'Edge','chrome':'Chrome','firefox':'Firefox'}[channel]
+                    self.assertEqual(manifest['name'], f'PB Sync 保险库 · {title}')
+                    self.assertIn('<title>PB Sync 保险库</title>', package['files']['popup.html'])
                     if channel == 'firefox':
                         identity = manifest['browser_specific_settings']['gecko']['id']
                         self.assertEqual(manifest['background']['scripts'], ['background.mjs'])

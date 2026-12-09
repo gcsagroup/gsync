@@ -7,7 +7,7 @@ async function native(payload) {
   if (!pairingToken) throw new Error('请先保存收藏夹配对密钥');
   const request = await encrypt(payload,pairingToken);
   const response = await api.runtime.sendNativeMessage('com.gcsa.pbsync',request);
-  if (!response?.sealed) throw new Error(response?.error ?? '本机 PBsync 无响应');
+  if (!response?.sealed) throw new Error(response?.error ?? '本机 PB Sync 无响应');
   const result = await decrypt(response,pairingToken,request);
   if (!result.ok) throw new Error(result.error);
   return result.payload;

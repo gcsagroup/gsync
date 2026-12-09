@@ -96,7 +96,7 @@ def build(platform, team=None, configuration='Debug'):
         if platform == 'ios': destination = 'generic/platform=iOS'
     run(['/usr/bin/xcodebuild','-project',str(ROOT/'apps/Apple/PBsync.xcodeproj'),'-scheme',scheme,'-configuration',configuration,'-destination',destination,'-derivedDataPath',str(BUILD/'apple'),*signing,f'MARKETING_VERSION={version}',f'CURRENT_PROJECT_VERSION={number}','build'],BUILD/f'{platform}-{number}.log')
     if platform=='mac':
-        source=BUILD/'apple/Build/Products'/configuration/'GCSA-PBsync.app';target=BUILD/'GCSA-PBsync.app'
+        source=BUILD/'apple/Build/Products'/configuration/'PB Sync.app';target=BUILD/'PB Sync.app'
         # 只更新本项目固定 App 目录；运行中版本由调用方先退出。
         if target.exists():shutil.rmtree(target)
         shutil.copytree(source,target)
@@ -113,7 +113,7 @@ def build(platform, team=None, configuration='Debug'):
         run(['codesign','--verify','--deep','--strict',str(target)],BUILD/f'verify-signature-{number}.log')
     else:
         sdk='iphoneos' if signed else 'iphonesimulator'
-        target=BUILD/'apple/Build/Products'/f'{configuration}-{sdk}'/'PBsync.app'
+        target=BUILD/'apple/Build/Products'/f'{configuration}-{sdk}'/'PB Sync.app'
     records=verify_product(target, platform, version, number)
     if signed:
         for product in records:

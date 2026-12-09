@@ -62,7 +62,7 @@ globalThis.fetch = async url => {
 await import(moduleURL('background.mjs'));
 // 未经当前配置的安装事件或弹窗操作，不得在后台占用邀请。
 const connection = new BrowserConnection(browser, channel, async () => ({invitation}));
-await assert.rejects(connection.pair(), /PBsync/);
+await assert.rejects(connection.pair(), /PB Sync/);
 assert.equal(attempts, 0);
 failReply = true;
 await assert.rejects(connection.pair(true), /中断/);

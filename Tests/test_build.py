@@ -32,4 +32,14 @@ class BuildReceiptTests(unittest.TestCase):
         text=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8')
         self.assertEqual(text.count('CFBundleVersion: $(CURRENT_PROJECT_VERSION)'),4)
         self.assertEqual(text.count('CFBundleShortVersionString: $(MARKETING_VERSION)'),4)
+    def test_apple_display_names(self):
+        """工程重新生成后，启动器和系统凭据提供器应保留相同的品牌写法。"""
+        spec=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8').splitlines()
+        for provider, names in ((False, ['Mac','iOS']),(True, ['ProviderMac','ProviderIOS'])):
+            display='PB Sync 凭据' if provider else 'PB Sync'
+            self.assertEqual(sum(line.strip()=='CFBundleDisplayName: '+display for line in spec),len(names))
+            for name in names:
+                info=plistlib.loads((ROOT/'apps/Apple/Resources'/f'{name}-Info.plist').read_bytes())
+                self.assertEqual(info['CFBundleDisplayName'],display)
+                self.assertEqual(info['CFBundleName'],display if provider else '$(PRODUCT_NAME)')
 if __name__=='__main__':unittest.main()

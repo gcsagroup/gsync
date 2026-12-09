@@ -1,6 +1,6 @@
 # Firefox 常驻扩展准备与签名
 
-2026-11-20。当前扩展为 2.1.6，Firefox 最低版本 142。默认日常接入只使用“PBsync 书签”，不需要完整保险库扩展的网页权限。
+2026-11-20。当前扩展为 2.1.6，Firefox 最低版本 142。默认日常接入只使用“PB Sync 书签”，不需要完整保险库扩展的网页权限。
 
 ## 当前结果
 
@@ -34,4 +34,4 @@ node build/firefox-signing-tools/node_modules/web-ext/bin/web-ext.js lint \
 
 仅书签扩展身份固定为 `pbsync-bookmarks@gcsa.local`，权限为 `bookmarks`、`storage`、`alarms`、`nativeMessaging`。现有日常配对仍使用这个身份；换成完整扩展 `pbsync@gcsa.local` 会改变身份与权限，不能混作同一个升级。
 
-扩展通过认证加密消息向本机 PBsync 传递书签；App 再按用户选择的存储位置同步。包内当前数据声明为 `none`，正式提交时仍需按这条完整数据流核对 AMO 的采集声明，不能把本机检查通过当作隐私声明或人工审核已经通过。
+扩展通过认证加密消息向本机 PB Sync 传递书签；App 再按用户选择的存储位置同步。包内当前数据声明为 `none`，正式提交时仍需按这条完整数据流核对 AMO 的采集声明，不能把本机检查通过当作隐私声明或人工审核已经通过。

@@ -28,7 +28,7 @@ import Darwin
         func output<T: Encodable>(_ value: T) throws { FileHandle.standardOutput.write(try Coding.encode(value) + Data([10])) }
         if command == "help" {
             print("""
-            PBsync 本地开发工具
+            PB Sync 本地开发工具
               create --file PATH --kind bookmarks|vault --name NAME --recovery-out PATH
               inspect --file PATH
               import --file PATH --input PATH --format html|safari-zip|csv|connector

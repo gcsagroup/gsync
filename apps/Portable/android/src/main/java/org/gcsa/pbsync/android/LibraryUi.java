@@ -69,6 +69,53 @@ final class LibraryUi {
         return view;
     }
 
+    // 图标按钮保留原生按钮语义；读屏和悬停共用动作名称。
+    void iconAction(Button button, Icon icon, String label) {
+        button.setTypeface(icons);
+        button.setTextSize(21);
+        labelIcon(button,icon,label);
+        button.setPadding(0,0,0,0);
+        button.setBackground(ripple(SURFACE,10,0));
+    }
+
+    private void labelIcon(Button button,Icon icon,String label) {
+        button.setText(new String(Character.toChars(icon.code)));
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
+
+    /** 仅切换字段回显，保留选区；窗口失焦时重新遮盖口令。 */
+    final class PasswordEye extends Button {
+        private final android.widget.EditText field;
+        private final String subject;
+
+        PasswordEye(android.widget.EditText field,String subject) {
+            super(context);
+            this.field=field;
+            this.subject=subject;
+            setAllCaps(false);
+            setStateListAnimator(null);
+            iconAction(this,Icon.EYE,"显示"+subject);
+            setOnClickListener(v->reveal(field.getTransformationMethod()!=null));
+        }
+
+        private void reveal(boolean visible) {
+            int start=field.getSelectionStart(), end=field.getSelectionEnd();
+            field.setTransformationMethod(visible ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            if (start>=0 && end>=0) field.setSelection(start,end);
+            labelIcon(this,visible ? Icon.EYE_OFF : Icon.EYE,(visible ? "隐藏" : "显示")+subject);
+        }
+
+        void mask() {
+            if (field!=null && field.getTransformationMethod()==null) reveal(false);
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (!focused) mask();
+        }
+    }
+
     TextView badge(Icon icon, int size, int color, int fill) {
         TextView view = icon(icon, size, color);
         view.setBackground(shape(fill, 13, 0));

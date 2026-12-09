@@ -33,7 +33,7 @@ final class RecoveryKeyExport {
     void choose(Activity activity, String current, SpaceSession session) throws Exception {
         String identity = session.storage().identity();
         Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "PBsync 恢复密钥.txt");
+            .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "PB Sync 恢复密钥.txt");
         activity.startActivityForResult(pick, REQUEST);
         vaultId = identity;
         location = current;

@@ -12,7 +12,7 @@ struct MainView: View {
     @State private var editing: Item?
     @State private var selection: UUID?
     @State private var exportDocument = ExportDocument(data: Data())
-    @State private var exportName = "PBsync-加密备份.pbsync"
+    @State private var exportName = "PB Sync-加密备份.pbsync"
     @State private var showExport = false
     @State private var confirmPlaintext = false
     @State private var deleteCandidate: Item?
@@ -25,7 +25,7 @@ struct MainView: View {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
                     Image(systemName: "square.stack.3d.up.fill").font(.title).foregroundStyle(.tint)
-                    Text("PBsync").font(.title2.bold())
+                    Text("PB Sync").font(.title2.bold())
                 }.padding(.top, 22).padding(.horizontal, 18)
                 if model.usesSeparateProfile {
                     VStack(alignment: .leading, spacing: 4) {
@@ -93,7 +93,7 @@ struct MainView: View {
                 }
             }
             #if os(macOS)
-            .navigationTitle("PBsync")
+            .navigationTitle("PB Sync")
             .frame(minWidth: 650, minHeight: 590)
             #else
             .navigationTitle("")

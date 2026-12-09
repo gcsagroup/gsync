@@ -166,7 +166,7 @@ final class BookmarkWebDialog {
                         Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                         mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
                     } else {
-                        name = "PBsync-网页-" + format + ".zip"; mime = "application/zip";
+                        name = "PB Sync-网页-" + format + ".zip"; mime = "application/zip";
                         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
                             for (File file : files) {
                                 zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();

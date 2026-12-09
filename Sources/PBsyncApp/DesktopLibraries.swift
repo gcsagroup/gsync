@@ -161,7 +161,7 @@ struct DesktopBookmarkLibrary: View {
 }
 
 enum VaultItemSource: String, CaseIterable {
-    case local = "PBsync", csv = "CSV 导入", keepass = "KeePass", onePassword = "1Password"
+    case local = "PB Sync", csv = "CSV 导入", keepass = "KeePass", onePassword = "1Password"
 
     init(_ item: Item) {
         if item.sourceData.keys.contains(where: { $0.hasPrefix("keepass:") }) { self = .keepass }
@@ -172,7 +172,7 @@ enum VaultItemSource: String, CaseIterable {
 
     var writeback: String {
         switch self {
-        case .local: return "保存在 PBsync"
+        case .local: return "保存在 PB Sync"
         case .csv: return "从文件导入 · 来源写回待接入"
         case .keepass: return "写回仅生成 KDBX 候选文件"
         case .onePassword: return "来源写回待验证"

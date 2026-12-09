@@ -19,7 +19,7 @@ def write_browser_resources(output: Path) -> list[Path]:
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
     result = []
     for browser, title in [('edge', 'Edge'), ('chrome', 'Chrome'), ('firefox', 'Firefox')]:
-        manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'PBsync 保险库 · {title}',
+        manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'PB Sync 保险库 · {title}',
                     'description': '通过本机配对或 WebDAV 读写收藏夹与网站凭据。',
                     'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging','activeTab','scripting'],
                     'optional_host_permissions':['https://*/*','http://*/*'],

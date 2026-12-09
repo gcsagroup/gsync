@@ -151,7 +151,7 @@ struct ProviderView: View {
     @ObservedObject var model: ProviderModel
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label("PBsync · 安全填充", systemImage: "lock.shield").font(.title2.bold())
+            Label("PB Sync · 安全填充", systemImage: "lock.shield").font(.title2.bold())
             if let registration = model.registration, let identity = registration.credentialIdentity as? ASPasskeyCredentialIdentity {
                 Text("为 \(identity.relyingPartyIdentifier) 创建通行密钥").font(.headline)
                 Text(identity.userName).foregroundStyle(.secondary)
@@ -166,7 +166,7 @@ struct ProviderView: View {
                 }
                 SecureField("主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }
                 Button("解锁并核对网站") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).disabled(model.password.isEmpty || model.busy)
-                if model.location == nil { Text("请先在 PBsync App 创建保险库并确认共享容器已获签名授权。").font(.caption) }
+                if model.location == nil { Text("请先在 PB Sync App 创建保险库并确认共享容器已获签名授权。").font(.caption) }
             } else if model.registration != nil { Button("确认创建通行密钥") { Task { await model.register() } }.buttonStyle(.borderedProminent) }
             else {
                 if model.items.isEmpty { Text("没有精确匹配此服务的凭据。未获得服务身份时不会猜测。").foregroundStyle(.secondary) }

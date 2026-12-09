@@ -286,6 +286,33 @@ void checkLibraryLayout(int dpi) {
                 fullHeight - view.items.bottom >= px(40), "trash and selected row actions");
     }
 }
+
+// 首次打开、最近位置、错误与生物识别各自使用独立空间；缩放后按钮不得盖住凭据或路径。
+void checkLandingLayout(int dpi) {
+    Fonts fonts;
+    fonts.set(dpi);
+    RECT frame{0,0,fonts.px(980),fonts.px(590)};
+    pb::VaultLanding card;
+    for (bool recent : {false,true}) for (bool message : {false,true}) {
+        card.arrange(frame,fonts,recent,recent,message);
+        require(card.brand.bottom<card.heading.top && card.heading.bottom<card.progress.top &&
+                std::abs(card.brand.left+card.brand.right-card.panel.left-card.panel.right)<=1 &&
+                card.heading.left+card.heading.right==card.panel.left+card.panel.right, "centered brand above form");
+        require(card.progress.left==card.panel.left+fonts.px(24) && card.progress.right==card.primary.right,
+                "progress covers form width");
+        require(card.panel.bottom<card.alternatives[0].top && card.alternatives[0].right<card.alternatives[1].left &&
+                card.alternatives[1].bottom<frame.bottom, "landing links outside card");
+        if (recent) {
+            require(card.locationLabel.bottom<=card.location.top && card.location.top==card.browse.top &&
+                    card.location.bottom==card.browse.bottom, "browse aligned with path text");
+            require(card.location.right<card.browse.left && card.browse.bottom<card.password.top &&
+                    card.password.top==card.primary.top && card.password.bottom==card.primary.bottom &&
+                    card.password.right<card.primary.left && card.eye.right<card.password.right, "inline unlock alignment");
+            require(card.hello.top>card.primary.bottom && (!message || card.feedback.top>card.hello.bottom),
+                    "biometric and feedback spacing");
+        } else require(card.primary.left==card.progress.left, "first open primary spans card");
+    }
+}
 }
 
 int wmain() {
@@ -297,6 +324,7 @@ int wmain() {
             checkControls(surface.dc(), dpi);
             checkFormText(surface.dc(), dpi);
             checkNavigation(dpi);
+            checkLandingLayout(dpi);
             checkLibraryLayout(dpi);
             std::printf("%d DPI passed\n", dpi);
         }

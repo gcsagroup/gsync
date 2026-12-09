@@ -83,7 +83,7 @@ enum BiometricUnlock {
 
     static func read(_ file: URL, context: LAContext) throws -> Data? {
         context.localizedFallbackTitle = ""
-        context.localizedReason = "解锁 PBsync 当前空间"
+        context.localizedReason = "解锁 PB Sync 当前空间"
         #if os(macOS)
         return try MacBiometricUnlock.read(file, authentication: context)
         #else

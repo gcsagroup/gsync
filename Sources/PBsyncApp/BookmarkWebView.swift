@@ -107,7 +107,7 @@ struct BookmarkWebView: View {
             defer { if scoped { parent?.stopAccessingSecurityScopedResource() }; job = nil }
             var folder: URL?
             if let parent {
-                let target = parent.appendingPathComponent("PBsync-" + UUID().uuidString.prefix(8), isDirectory: true)
+                let target = parent.appendingPathComponent("PB Sync-" + UUID().uuidString.prefix(8), isDirectory: true)
                 do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false); folder = target }
                 catch { notice = error.localizedDescription; return }
             }

@@ -8,8 +8,8 @@ from pathlib import Path
 
 from build import BUILD, ROOT, verify_product
 
-BUNDLES = {'mac': BUILD / 'GCSA-PBsync.app',
-           'ios': BUILD / 'apple/Build/Products/Debug-iphonesimulator/PBsync.app'}
+BUNDLES = {'mac': BUILD / 'PB Sync.app',
+           'ios': BUILD / 'apple/Build/Products/Debug-iphonesimulator/PB Sync.app'}
 UI_CASES = {'mac': {'restore', 'locked', 'wrong-password', 'unlock'},
             'ios': {'fresh-install', 'restore', 'open-items'}}
 

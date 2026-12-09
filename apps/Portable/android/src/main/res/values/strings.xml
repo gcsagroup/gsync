@@ -1,0 +1,4 @@
+<resources>
+    <!-- 启动器、系统应用信息和客户端页眉共用产品名称。 -->
+    <string name="app_name" translatable="false">PB Sync</string>
+</resources>

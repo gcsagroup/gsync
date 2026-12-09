@@ -34,7 +34,7 @@ inline bool copyRecoveryKey(HWND owner, const std::wstring& key) {
 
 // 选择器内部也会派发锁屏消息，返回时须再次确认表单仍有效，然后才编码和写盘。
 inline const wchar_t* saveRecoveryKey(HWND owner, const std::wstring& key, const bool& closed) {
-    wchar_t filename[32768] = L"PBsync 恢复密钥.txt";
+    wchar_t filename[32768] = L"PB Sync 恢复密钥.txt";
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = owner;

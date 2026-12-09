@@ -510,7 +510,7 @@ Vault::Vault(Path file, const Bytes& data, bool local, std::string_view secret, 
     auto recoverySlot = binary(header_, "recoverySlot");
     require(header_.at("format").is_number_integer() && header_["format"] == 1 && epoch > 0 &&
         epoch <= INT64_MAX && count >= 600000 && count <= 2000000 && salt.size() == 32 &&
-        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 PBsync 备份格式。");
+        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 PB Sync 备份格式。");
     context_ = "PBsync|1|" + id(str(header_, "spaceID")) + "|" + std::to_string(epoch) + "|";
     if (localKey) {
         require(localKey->size() == 32, "本机解锁密钥无效。");
@@ -915,7 +915,7 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 PBsync 的同步与连接页连接此浏览器。");
+            "请在 PB Sync 的同步与连接页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
     return deriveLabel("browser-pairing");

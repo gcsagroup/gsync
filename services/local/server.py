@@ -199,7 +199,7 @@ if __name__ == '__main__':
     secrets = json.loads(Path(args.secrets_file).read_text())
     if not all(isinstance(secrets.get(k), str) and len(secrets[k]) >= (1 if k == 'dav_user' else 16) for k in ('dav_user', 'dav_password', 'cloud_token')): raise SystemExit('测试凭据格式错误')
     server = StorageServer(('127.0.0.1', args.port), args.root, **secrets)
-    print(f'PBsync 本地验证服务已监听 127.0.0.1:{server.server_port}', flush=True)
+    print(f'PB Sync 本地验证服务已监听 127.0.0.1:{server.server_port}', flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

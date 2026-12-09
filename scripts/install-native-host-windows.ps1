@@ -30,9 +30,9 @@ if ($Remove) {
 if (!$Exe -or !$ExtensionId) { throw '请指定 PBsync.exe 路径和扩展 ID。' }
 $binary = (Resolve-Path -LiteralPath $Exe).Path
 if (![IO.File]::Exists($binary) -or [IO.Path]::GetFileName($binary) -ne 'PBsync.exe') { throw '需要 Windows 版 PBsync.exe。' }
-$value = [ordered]@{name=$hostName;description='PBsync bookmark native messaging';path=$binary;type='stdio'}
+$value = [ordered]@{name=$hostName;description='PB Sync bookmark native messaging';path=$binary;type='stdio'}
 if ($Browser -eq 'Firefox') {
-    if ($ExtensionId -cne 'pbsync-bookmarks@gcsa.local') { throw '需要 PBsync 仅书签扩展的 Firefox ID。' }
+    if ($ExtensionId -cne 'pbsync-bookmarks@gcsa.local') { throw '需要 PB Sync 仅书签扩展的 Firefox ID。' }
     $value.allowed_extensions = @($ExtensionId)
 } else {
     if ($ExtensionId -cnotmatch '^[a-p]{32}$') { throw '浏览器扩展 ID 无效。' }

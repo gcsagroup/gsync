@@ -32,7 +32,11 @@ struct UnifiedVaultView: View {
     @State private var pendingPicker=false
     @State private var showPairing=false
     @State private var chosen: VaultLocation?
-    @FocusState private var passwordFocus: Bool
+    private enum UnlockFocus:Hashable { case masked, visible }
+    @FocusState private var passwordFocus: UnlockFocus?
+    @State private var showUnlockCredential=false
+    @ScaledMetric(relativeTo:.body) private var minimumField:CGFloat=190
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         Group {
             if model.session != nil, let key=recoveryToSave {
@@ -103,25 +107,49 @@ struct UnifiedVaultView: View {
     }
     private var landing: some View {
         let location=chosen ?? model.recent
-        return VaultLandingCard(title:location == nil ? "我的保险库":"解锁保险库",activity:model.landingActivity) {
+        return VaultLandingCard(title:"PB Sync",activity:model.landingActivity,centeredBrand:true) {
             if let location {
-                VStack(alignment:.leading,spacing:4) {
-                    HStack {
-                        Text(chosen == nil ? "最近打开":"所选位置").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Spacer()
+                VStack(alignment:.leading,spacing:0) {
+                    Text("数据库路径").font(.caption).foregroundStyle(.secondary)
+                    // 路径、文件选择和目录授权共用一行，图标随路径文字居中。
+                    HStack(alignment:.center,spacing:4) {
+                        Text(location.display).font(.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        Spacer(minLength:0)
                         if !location.remote && location.child == nil {
                             Menu {
-                                Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
+                                Button("授权保险库所在目录") { hideCredential(); chosen=location; action = .authorizeFolder; picking=true }
                             } label: { Image(systemName:"ellipsis.circle") }
                             .accessibilityLabel("位置选项").fixedSize()
                         }
+                        Button(action:chooseExisting) {
+                            Image(systemName:"folder").frame(width:44,height:44)
+                        }.buttonStyle(.plain).foregroundStyle(pbsyncAccent).accessibilityLabel("打开保险库").help("打开保险库")
                     }
-                    Text(location.display).font(.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Divider()
                 }
-                SecureField("主密码或恢复密钥",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
-                    .frame(minHeight:44).overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.45)))
-                    .focused($passwordFocus).onSubmit { unlock(location) }
-                Button("解锁") { unlock(location) }.buttonStyle(VaultLandingButton(primary:true)).disabled(master.isEmpty)
+                VaultUnlockRow(minimumField:minimumField) {
+                    HStack(spacing:6) {
+                        Image(systemName:"lock").foregroundStyle(pbsyncAccent).accessibilityHidden(true)
+                        Group {
+                            if showUnlockCredential { TextField("主密码或恢复密钥",text:$master) }
+                            else { SecureField("主密码或恢复密钥",text:$master) }
+                        }.textFieldStyle(.plain).privacySensitive().textContentType(.password).autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .focused($passwordFocus,equals:showUnlockCredential ? .visible:.masked).onSubmit { unlock(location) }
+                        Button {
+                            showUnlockCredential.toggle()
+                            passwordFocus=showUnlockCredential ? .visible:.masked
+                        } label: {
+                            Image(systemName:showUnlockCredential ? "eye.slash":"eye").frame(width:40,height:44)
+                        }.buttonStyle(.plain).foregroundStyle(pbsyncAccent)
+                        .accessibilityLabel(showUnlockCredential ? "隐藏解锁凭据":"显示解锁凭据")
+                    }.padding(.leading,10).frame(minHeight:46)
+                    .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(passwordFocus != nil ? pbsyncAccent:Color.secondary.opacity(0.55)).allowsHitTesting(false))
+                    Button { unlock(location) } label: { Text("解锁").frame(minWidth:58) }
+                        .buttonStyle(VaultLandingButton(primary:true)).disabled(master.isEmpty)
+                }
                 if let name=BiometricUnlock.name, let binding=try? model.deviceBinding(location), BiometricUnlock.configured(binding) {
                     Button("使用 "+name+" 解锁") { master=""; model.run(landingActivity:"正在解锁保险库") { try await model.useBiometrics(location,enabling:false) } }
                         .buttonStyle(VaultLandingButton())
@@ -130,31 +158,36 @@ struct UnifiedVaultView: View {
                 openButton.buttonStyle(VaultLandingButton(primary:true))
             }
             if !model.message.isEmpty { Text(model.message).font(.callout).foregroundStyle(.red) }
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
-                VStack(spacing:8) { alternativeButtons(hasLocation:location != nil) }
-            }.buttonStyle(VaultLandingButton())
+        } footer: {
+            HStack(spacing:20) {
+                Button("新建保险库") { hideCredential(); action = .create; confirm=""; showOutput=true }
+                Button("连接 WebDAV") {
+                    hideCredential()
+                    address=model.recent?.remote==true ? model.recent?.display ?? "":""
+                    createRemote=false; access=""; restoringRemote=false; showRemote=true
+                }
+            }.buttonStyle(VaultLandingLink())
         }
+        .onChange(of:phase) { _,state in if state != .active { showUnlockCredential=false } }
+        .onDisappear { showUnlockCredential=false }
         #if os(macOS)
-        .onAppear { passwordFocus = location != nil }
+        .onAppear { passwordFocus = location != nil ? .masked:nil }
         .onChange(of:model.busy) { _,busy in
-            if !busy && location != nil { passwordFocus=true }
+            if !busy && location != nil { passwordFocus = .masked }
         }
         #endif
     }
     private var openButton:some View {
-        Button("打开保险库") { action = .open; picking=true }
+        Button("打开保险库",action:chooseExisting)
     }
-    @ViewBuilder private func alternativeButtons(hasLocation:Bool)->some View {
-        if hasLocation { openButton }
-        Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
-        Button("连接 WebDAV") {
-            address=model.recent?.remote==true ? model.recent?.display ?? "":""
-            createRemote=false; access=""; master=""; restoringRemote=false; showRemote=true
-        }
+    private func chooseExisting() {
+        hideCredential(); action = .open; picking=true
+    }
+    private func hideCredential() {
+        master=""; showUnlockCredential=false
     }
     private func unlock(_ location: VaultLocation) {
-        let key=master; master=""
+        let key=master; hideCredential()
         model.run(landingActivity:location.remote ? "正在连接 WebDAV":"正在解锁保险库") { _ = try await model.open(location,password:key,create:false) }
     }
     private var connection: some View {
@@ -287,7 +320,7 @@ struct UnifiedVaultView: View {
         }
     }
     private func selected(_ url:URL) throws {
-        if action == .open { chosen=try VaultLocation.file(url); master=""; passwordFocus=true; return }
+        if action == .open { chosen=try VaultLocation.file(url); master=""; passwordFocus = .masked; return }
         if action == .authorizeFolder {
             // 部分文档提供方只授权单文件。选择父目录后，SQLite 才能在同一授权范围创建事务日志。
             guard let previous=chosen else { throw PBError.unauthorized }
@@ -295,7 +328,7 @@ struct UnifiedVaultView: View {
             let location=try VaultLocation.file(url,child:name)
             guard url.appendingPathComponent(name).standardizedFileURL.path==URL(fileURLWithPath:previous.display).standardizedFileURL.path
             else { throw PBError.invalid("请选择所示保险库的父目录。") }
-            chosen=location; passwordFocus=true; return
+            chosen=location; passwordFocus = .masked; return
         }
         if action == .attach || action == .exportAttachment {
             guard let ref=fileDraft, model.session != nil else { throw PBError.locked }

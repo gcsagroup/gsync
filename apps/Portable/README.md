@@ -1,4 +1,4 @@
-# PBsync Android
+# PB Sync Android
 
 Android 客户端在一个保险库内管理收藏夹和密码。首屏可以打开本地文件、新建保险库或连接远端 WebDAV 目录。再次打开时显示上次成功使用的位置。
 
@@ -21,4 +21,4 @@ python3 -B scripts/build-android.py
 
 界面图标使用 Google Material Icons 4.0.0，Apache 2.0 许可随 Android 安装包保留。[上游图标](https://github.com/google/material-design-icons/tree/4.0.0)
 
-Windows 构建说明见 [PBsync Windows](../Windows/README.md)。
+Windows 构建说明见 [PB Sync Windows](../Windows/README.md)。

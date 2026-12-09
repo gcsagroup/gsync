@@ -73,24 +73,24 @@ struct Guide {
         case Page::start:
             heading = L"第 1 步 · 打开 " + name + L" 扩展管理页";
             body = L"点击下方按钮打开 " + name + L"。如果没有进入管理页，在地址栏粘贴 " + target.managementPage + L" 并回车。\n\n";
-            body += firefox ? L"在「此 Firefox」中点击「临时加载附加组件」。PBsync 将选中随附扩展的清单。重启 Firefox 后需重新加载。"
-                : std::wstring(L"确认要同步的浏览器配置，开启开发者模式，点击「") + loadLabel + L"」。PBsync 将自动选择随附扩展。";
+            body += firefox ? L"在「此 Firefox」中点击「临时加载附加组件」。PB Sync 将选中随附扩展的清单。重启 Firefox 后需重新加载。"
+                : std::wstring(L"确认要同步的浏览器配置，开启开发者模式，点击「") + loadLabel + L"」。PB Sync 将自动选择随附扩展。";
             buttons(start);
             break;
         case Page::load:
             heading = L"第 2 步 · 在 " + name + L" 加载书签扩展";
             body = std::wstring(L"1. 在地址栏打开 ") + target.managementPage + L"。\n";
-            body += firefox ? L"2. 点击「临时加载附加组件」。PBsync 将自动选择 manifest.json。\n3. 若选择框仍打开，复制下方路径，粘贴到「文件名」并点「打开」。\n\n"
-                : std::wstring(L"2. 开启开发者模式，点「") + loadLabel + L"」。PBsync 将自动选择目录。\n3. 若选择框仍打开，复制下方路径，粘贴到「文件夹」框并点「选择文件夹」。\n\n";
+            body += firefox ? L"2. 点击「临时加载附加组件」。PB Sync 将自动选择 manifest.json。\n3. 若选择框仍打开，复制下方路径，粘贴到「文件名」并点「打开」。\n\n"
+                : std::wstring(L"2. 开启开发者模式，点「") + loadLabel + L"」。PB Sync 将自动选择目录。\n3. 若选择框仍打开，复制下方路径，粘贴到「文件夹」框并点「选择文件夹」。\n\n";
             body += selection.native();
             config.pszFooter = L"安装后会自动配对并同步。";
             buttons(load);
             break;
         case Page::wait:
             heading = L"第 3 步 · 等待 " + name + L" 连接";
-            body = L"请保持收藏夹解锁。PBsync 将等待扩展保存首次合并快照并完成书签同步。\n\n";
-            body += firefox ? L"已安装时会等待上次配对的 Firefox 配置同步，通常在一分钟内完成。也可以在目标配置的 PBsync 扩展中点「立即同步」。重启过 Firefox 请回到安装步骤重新加载。"
-                : L"请确认当前配置已启用扩展。可重试，或在该配置的 PBsync 扩展中点「立即同步」。";
+            body = L"请保持收藏夹解锁。PB Sync 将等待扩展保存首次合并快照并完成书签同步。\n\n";
+            body += firefox ? L"已安装时会等待上次配对的 Firefox 配置同步，通常在一分钟内完成。也可以在目标配置的 PB Sync 扩展中点「立即同步」。重启过 Firefox 请回到安装步骤重新加载。"
+                : L"请确认当前配置已启用扩展。可重试，或在该配置的 PB Sync 扩展中点「立即同步」。";
             buttons(wait);
             break;
         case Page::paired:
@@ -100,7 +100,7 @@ struct Guide {
             break;
         case Page::done:
             heading = L"已连接 " + name + L"，书签同步完成";
-            body = L"打开 PBsync 并解锁收藏夹即可继续同步。";
+            body = L"打开 PB Sync 并解锁收藏夹即可继续同步。";
             if (firefox) body += L" 重启 Firefox 后，请重新临时加载扩展。";
             break;
         case Page::expired:

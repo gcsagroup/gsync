@@ -27,7 +27,7 @@ async function refresh() {
     return;
   }
   status.textContent = state.bookmarkLastError || (state.lastSync
-    ? '最近同步 ' + new Date(state.lastSync).toLocaleString() : '等待 PBsync 完成连接');
+    ? '最近同步 ' + new Date(state.lastSync).toLocaleString() : '等待 PB Sync 完成连接');
 }
 async function synchronize(action) {
   button.disabled = true;

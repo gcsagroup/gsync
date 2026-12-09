@@ -62,9 +62,9 @@ bool Tray::update(HWND window, bool running, bool stopping, bool explorerRestart
     // 任务切换器的小图标与通知区域使用同一个句柄，主窗口品牌仍使用类图标。
     if (reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_SMALL, 0)) != data_.hIcon)
         SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(data_.hIcon));
-    wcscpy_s(data_.szTip, stopping  ? L"PBsync WebDAV · 正在停止"
-                          : running ? L"PBsync WebDAV · 运行中"
-                                    : L"PBsync WebDAV · 已停止");
+    wcscpy_s(data_.szTip, stopping  ? L"PB Sync WebDAV · 正在停止"
+                          : running ? L"PB Sync WebDAV · 运行中"
+                                    : L"PB Sync WebDAV · 已停止");
     if (added_ && Shell_NotifyIconW(NIM_MODIFY, &data_)) return true;
     added_ = Shell_NotifyIconW(NIM_ADD, &data_) != FALSE;
     // 延迟或重复的 TaskbarCreated 广播可能到达已恢复的图标，复用其注册。

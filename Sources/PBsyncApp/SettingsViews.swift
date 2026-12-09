@@ -64,7 +64,7 @@ struct ConnectionView: View {
                     Text("固定交换目录：\(model.exchangeFiles(id).directory.path)\n来源放在“待导入”，结果以未加密的书签文件写到“已导出”。锁屏、手动锁定或退出时暂停。").font(.caption).textSelection(.enabled)
                 }
                 #else
-                capability("Safari 收藏夹", detail: "在 PBsync 通过文件选择器交换书签 HTML／ZIP。Safari 端的导入和回读单独确认。", icon: "safari")
+                capability("Safari 收藏夹", detail: "在 PB Sync 通过文件选择器交换书签 HTML／ZIP。Safari 端的导入和回读单独确认。", icon: "safari")
                 #endif
                 capability("Apple／Google／浏览器密码", detail: "通过用户主动导出的 CSV 迁移。扩展不能读取浏览器内置密码库。", icon: "key")
                 capability("1Password 与 KeePass", detail: "桌面连接器处理 1PUX、KDBX 和已授权的来源库。来源授权与写回验证单独进行。", icon: "externaldrive.badge.person.crop")
@@ -89,7 +89,7 @@ struct ConnectionView: View {
                 TextField("自动保存的登录成功页（每个网站一行）", text: $model.autoSavePages, axis: .vertical).lineLimit(2...6)
                 Text("为上面所选保险库填写登录成功后才会出现的固定 HTTPS 地址。留空时逐次确认。生成配对密钥后，请到扩展设置授权网站。").font(.caption)
                 Toggle("Mac 解锁期间允许此收藏夹后台同步", isOn: $model.backgroundBookmarks)
-                Text("生成配对密钥后生效。PBsync 运行时，切换窗口或空闲仍可同步。手动锁定、锁屏或退出将暂停。").font(.caption)
+                Text("生成配对密钥后生效。PB Sync 运行时，切换窗口或空闲仍可同步。手动锁定、锁屏或退出将暂停。").font(.caption)
                 Button("生成新的配对密钥") { model.pairBrowser() }
                 if !model.bridgeToken.isEmpty {
                     Button("复制配对密钥，粘贴到扩展设置") { if model.canCopyBridgeToken { model.copy(model.bridgeToken) } }.disabled(!model.canCopyBridgeToken)
@@ -177,7 +177,7 @@ struct SettingsView: View {
             Section("保存与填充") {
                 Label("默认确认保存；默认主动触发填充", systemImage: "hand.tap")
                 Text("在“同步与连接”中为指定保险库设置自动填入网站和自动保存成功页，再到扩展授权。不会自动提交登录，多账号时由你选择。").foregroundStyle(.secondary)
-                Text("系统凭据填充需在设备设置中启用 PBsync 提供器。开发签名及扩展权限未完成时不显示为已启用。").foregroundStyle(.secondary)
+                Text("系统凭据填充需在设备设置中启用 PB Sync 提供器。开发签名及扩展权限未完成时不显示为已启用。").foregroundStyle(.secondary)
             }
             Section("锁定与隐私") {
                 Label("闲置 5 分钟后锁定；进入后台或系统锁定时锁定", systemImage: "lock")

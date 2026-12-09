@@ -1,4 +1,4 @@
-# GCSA-PBsync
+# PB Sync
 
 个人收藏夹与保险库的跨平台开发项目，包含 macOS、iOS、Android 和 Windows 客户端，以及数据核心、浏览器扩展和本地验证服务。产品范围与原始验收标准见 [文档导航](docs/README.md)。
 
@@ -31,17 +31,17 @@ python3 -m venv build/f14-pack-env
 build/f14-pack-env/bin/python -m pip install -r tools/connectors/requirements-build.txt
 python3 scripts/build.py mac
 python3 scripts/package-mac.py
-open build/GCSA-PBsync.app --args --profile "$PWD/build/acceptance"
+open "build/PB Sync.app" --args --profile "$PWD/build/acceptance"
 ```
 
-每次构建会递增 `BUILD_NUMBER`；Mac App 固定输出到 `build/GCSA-PBsync.app`。默认本机临时签名，用于开发界面与数据流程；系统凭据提供器的真实使用仍需正确开发团队、共享容器授权与真机验收。不要向开发候选放入真实密码。
+每次构建会递增 `BUILD_NUMBER`；Mac App 固定输出到 `build/PB Sync.app`。默认本机临时签名，用于开发界面与数据流程；系统凭据提供器的真实使用仍需正确开发团队、共享容器授权与真机验收。不要向开发候选放入真实密码。
 
 ```sh
 python3 scripts/build.py ios
 python3 scripts/build.py cli
 ```
 
-iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PBsync.app`；模拟器包不是可直接安装到真机的分发包。Apple 工程定义位于 `apps/Apple/project.yml`，由构建脚本统一生成。
+iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB Sync.app`；模拟器包不是可直接安装到真机的分发包。Apple 工程定义位于 `apps/Apple/project.yml`，由构建脚本统一生成。
 
 ## 生物识别解锁
 
@@ -71,7 +71,7 @@ Windows 解锁保险库后可配对 Edge、Chrome 或 Firefox，插件也可直�
 
 仅书签扩展 2.1.5 自动协调写回，并携带上次确认的字段，避免排序变更覆盖另一端的新标题或 App 内备注；旧扩展的变更请求会提示升级。对于经实测的浏览器版本、单一且可核对的配置、已有纯网址目录，原生通道可在现有网址前插入或修改标题。删除直接由浏览器书签接口执行，整目录先删子项再删父项；移动、末尾追加、空目录、文件夹操作、混排和无法确认的配置也自动使用扩展。原生写入回执不确定时先核对实际书签；原生新增结果未能唯一识别时暂缓这一轮，避免重复创建。[Edge 和 Aegis 的逐项测试及 iPhone 方案](docs/02-compatibility-and-feasibility.md#edge-和-aegis-自动选路)
 
-在「同步与连接」中仅选择收藏夹，启用「Mac 解锁期间允许此收藏夹后台同步」后生成配对密钥。每个配置首次确认合并后，扩展自动传播本地变动并定期拉取。Mac 会话锁定、睡眠、手动锁库或退出 PBsync 后暂停。
+在「同步与连接」中仅选择收藏夹，启用「Mac 解锁期间允许此收藏夹后台同步」后生成配对密钥。每个配置首次确认合并后，扩展自动传播本地变动并定期拉取。Mac 会话锁定、睡眠、手动锁库或退出 PB Sync 后暂停。
 
 本次已恢复日常资料及 Chrome、Firefox 的原配对，实测自动新增、标题修改和删除；结束时原有 332 条书签、目录及顺序与备份一致。Firefox 当前使用临时加载，退出浏览器后需要重新加载。独立 `--profile` 启动会明确标注资料隔离；“仅保存在本机”表示尚未设置设备间同步位置，与本机浏览器同步分别显示。过程与能力缺口见 [日常来源恢复记录](reports/2026-11-19-real-source-sync.md)。
 

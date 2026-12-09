@@ -9,7 +9,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.text.InputType;
-import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -211,7 +210,7 @@ public final class MainActivity extends Activity {
         LinearLayout brand = ui.row();
         brand.addView(ui.badge(Icon.SHIELD, 19, SURFACE, ACCENT),
             new LinearLayout.LayoutParams(dp(33), dp(33)));
-        TextView wordmark = ui.text("PBsync", 17, INK, true);
+        TextView wordmark = ui.text(getString(R.string.app_name), 17, INK, true);
         LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(0, -2, 1);
         name.leftMargin = dp(9);
         brand.addView(wordmark, name);
@@ -286,20 +285,14 @@ public final class MainActivity extends Activity {
     private View lockedContent() {
         String target = chosenFile == null ? locations.recent() : chosenFile;
         boolean known = !target.isEmpty();
-        landing = new VaultLandingView(this, ui, known);
+        landing = new VaultLandingView(this, ui);
         LinearLayout panel = landing.body;
         Button open = ui.button("打开保险库", !known, this::chooseLocal);
         Button create = ui.button("新建保险库", false, this::chooseDirectory);
         Button remote = ui.button("连接 WebDAV", false, () -> connect(VaultLocations.remote(target) ? target : "", null));
         if (known) {
-            panel.addView(ui.text(chosenFile == null ? "最近打开" : "所选位置", 13, MUTED, true));
-            TextView location = ui.text(target, 14, INK, false);
-            location.setSingleLine(true);
-            location.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            location.setPadding(0, dp(3), 0, dp(12));
-            panel.addView(location);
+            landing.location(target,open);
             EditText master = input("主密码或恢复密钥", "", true);
-            panel.addView(master, new LinearLayout.LayoutParams(-1, -2));
             Runnable unlock = () -> {
                 if (busy || master.length() == 0) return;
                 char[] password = take(master);
@@ -308,13 +301,13 @@ public final class MainActivity extends Activity {
                     else connect(target, password, false);
                 } else openLocal(target, password, false);
             };
-            master.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            master.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
             master.setOnEditorActionListener((field, action, event) -> {
                 if (action != EditorInfo.IME_ACTION_DONE) return false;
                 unlock.run();
                 return true;
             });
-            addAction(panel, "解锁", true, unlock);
+            landing.credentials(master,ui.button("解锁",true,unlock));
             if (chosenFile == null && !VaultLocations.remote(target) && biometric.available() && biometric.configured(true)
                     && target.equals(biometricLocation())) {
                 addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false));
@@ -326,8 +319,7 @@ public final class MainActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(status);
         updateStatus();
-        if (known) landing.alternatives(open, create, remote);
-        else landing.alternatives(create, remote);
+        landing.alternatives(create, remote);
         return landing;
     }
 
@@ -1165,22 +1157,9 @@ public final class MainActivity extends Activity {
 
     /** 显隐只改变这个编辑框的显示方式，保留选区，不改变密码输入类型或写入系统剪贴板。 */
     private void addPasswordField(LinearLayout fields, EditText password) {
-        TextView eye = ui.icon(Icon.EYE, 22, ACCENT);
-        eye.setContentDescription("显示密码");
-        eye.setTooltipText("显示密码");
-        eye.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        eye.setFocusable(true);
-        eye.setBackground(ui.ripple(TINT, 12, 0));
-        eye.setOnClickListener(v -> {
-            boolean show = password.getTransformationMethod() != null;
-            int start = password.getSelectionStart(), end = password.getSelectionEnd();
-            password.setTransformationMethod(show ? null : PasswordTransformationMethod.getInstance());
-            if (start >= 0 && end >= 0) password.setSelection(start, end);
-            eye.setText(new String(Character.toChars((show ? Icon.EYE_OFF : Icon.EYE).code)));
-            String action = show ? "隐藏密码" : "显示密码";
-            eye.setContentDescription(action);
-            eye.setTooltipText(action);
-        });
+        Button eye = ui.new PasswordEye(password,"密码");
+        eye.setBackground(ui.ripple(TINT,12,0));
+        eye.setTextSize(22);
         addFieldLabel(fields, password, "密码");
         LinearLayout row = ui.row();
         row.addView(password, new LinearLayout.LayoutParams(0, -2, 1));

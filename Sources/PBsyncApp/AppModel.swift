@@ -266,7 +266,7 @@ struct ExportDocument: FileDocument {
         await unlockSession { store, id, generation, file in
             let context = beginBiometricUnlock(id)
             defer { finishBiometricUnlock(context) }
-            try await BiometricUnlock.authenticate(context: context, reason: "解锁 PBsync 当前空间")
+            try await BiometricUnlock.authenticate(context: context, reason: "解锁 PB Sync 当前空间")
             guard var key = try await Task.detached(operation: {
                 try BiometricUnlock.read(file, context: context)
             }).value else { return false }
@@ -515,9 +515,9 @@ struct ExportDocument: FileDocument {
         guard let current else { throw PBError.locked }
         switch kind {
         case "safari-zip": return (try SafariBookmarks.export(current), "Safari-收藏夹.zip")
-        case "html": return (try BookmarkHTML.export(current), "PBsync-收藏夹.html")
-        case "csv": return (try PasswordCSV.export(current), "PBsync-登录账号-明文.csv")
-        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "PBsync-加密备份.pbsync")
+        case "html": return (try BookmarkHTML.export(current), "PB Sync-收藏夹.html")
+        case "csv": return (try PasswordCSV.export(current), "PB Sync-登录账号-明文.csv")
+        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "PB Sync-加密备份.pbsync")
         }
     }
     func changePassword(_ password: String) async {

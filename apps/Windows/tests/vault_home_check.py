@@ -42,10 +42,15 @@ def verify_landing(window, recent, screenshots=None):
     assert not any(visible(i) for i in (100, 101, 102, 103, 104, 105, 107, 126))
     left, top, right, bottom = rect(control(window, 106 if recent else 122))
     win_left, _, win_right, _ = rect(window)
-    assert abs(left + right - win_left - win_right) < 6, "主操作未在窗口居中"
-    others = [rect(control(window, i)) for i in ((122, 130, 117) if recent else (130, 117))]
-    assert all(y > bottom and end > start for start, y, end, _ in others)
-    assert others[0][0] == left and others[-1][2] == right
+    links=[rect(control(window,i)) for i in (130,117)]
+    assert links[0][2]<links[1][0] and min(r[1] for r in links)>bottom
+    assert abs(links[0][0]+links[1][2]-win_left-win_right)<6
+    if recent:
+        field,eye,browse=(rect(control(window,i)) for i in (131,138,122))
+        assert field[2]<=eye[0]<eye[2]<left and top<=field[1]<field[3]<=bottom
+        assert browse[3]<top and abs(browse[2]-right)<3
+    else:
+        assert not visible(138) and abs(left+right-win_left-win_right)<6
     if screenshots:
         from PIL import ImageGrab
         screenshots.mkdir(parents=True, exist_ok=True)
@@ -222,8 +227,9 @@ def submit_and_check_progress(window, vault, screenshots):
             busy = control(window, 134)
             wait("解锁进度可见", lambda: user.IsWindowVisible(busy))
             assert window_text(busy) == "正在解锁保险库"
-            assert not any(user.IsWindowVisible(control(window,i)) for i in (100,101,102,106,117,122,130,131))
-            assert rect(busy)[::2] == primary[::2]
+            assert not any(user.IsWindowVisible(control(window,i)) for i in (100,101,102,106,117,122,130,131,138))
+            progress=rect(busy)
+            assert progress[0]<primary[0] and progress[2]==primary[2]
             if screenshots:
                 from PIL import ImageGrab
                 user.RedrawWindow(window, None, None, 0x0181)
@@ -255,6 +261,15 @@ def check(exe, seed, screenshots):
         with client(exe, root) as window:
             visible = lambda i: user.IsWindowVisible(control(window, i))
             verify_landing(window, True, screenshots)
+            # 显隐只切换 EDIT 回显，原字段文字与选区保留，窗口失活时恢复遮罩。
+            field=control(window,131)
+            set_text(field,"fixture")
+            send(field,0x00b1,1,4)
+            command(window,138)
+            assert not send(field,0x00d2,0,0) and window_text(field)=="fixture"
+            assert send(field,0x00b0,0,0)==(4<<16|1)
+            send(window,0x0006,0,0)
+            assert send(field,0x00d2,0,0) and window_text(control(window,138))=="显示解锁凭据"
             # 错误口令清空输入并留在首屏，再经同一个输入框按 Enter 解锁。
             set_text(control(window, 131), "wrong-test-password")
             send(window, 0x0111, 106, control(window, 106))

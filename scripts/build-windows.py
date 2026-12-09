@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用同一 MinGW-w64 工具链构建原生 PBsync 与 WebDAV 服务，按需另行编译验收工具。"""
+"""用同一 MinGW-w64 工具链构建原生 PB Sync 与 WebDAV 服务，按需另行编译验收工具。"""
 from __future__ import annotations
 
 import argparse
@@ -81,7 +81,7 @@ BEGIN
    VALUE "CompanyName", "GCSA"
    VALUE "FileDescription", "{description}"
    VALUE "FileVersion", "{version}.{number}"
-   VALUE "ProductName", "PBsync"
+   VALUE "ProductName", "PB Sync"
    VALUE "ProductVersion", "{version}.{number}"
    VALUE "OriginalFilename", "{exe_name}"
   END
@@ -146,7 +146,7 @@ def main() -> None:
     logs = target / 'logs'
     logs.mkdir(exist_ok=True)
     (logs / f'toolchain-{number}.log').write_text(compiler_version + '\n' + str(shutil.which(prefix+'g++')) + '\n', encoding='utf-8')
-    resource = write_resource(exe_name, 'PBsync Windows', version, number)
+    resource = write_resource(exe_name, 'PB Sync Windows', version, number)
     run([windres, '--input', str(resource), '--output', str(target / 'resource.o')], logs / f'resource-{number}.log')
     flags = ['-std=c++20', '-municode', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-D_WIN32_WINNT=0x0A00',
              '-O2', '-Wall', '-Wextra', '-Werror', '-finput-charset=UTF-8',
@@ -181,7 +181,7 @@ def main() -> None:
 
     imports = verify_imports(objdump, staged, set())
     dav_name = 'PBsync-WebDAV.exe'
-    dav_resource = write_resource(dav_name, 'PBsync WebDAV', version, number)
+    dav_resource = write_resource(dav_name, 'PB Sync WebDAV', version, number)
     dav_res_obj = target / 'webdav-resource.o'
     run([windres, '--input', str(dav_resource), '--output', str(dav_res_obj)], logs / f'webdav-resource-{number}.log')
     dav_objects = []
