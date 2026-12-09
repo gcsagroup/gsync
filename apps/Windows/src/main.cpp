@@ -11,6 +11,7 @@
 #include "form_controls.hpp"
 #include "window_icon.hpp"
 #include "vault_landing.hpp"
+#include "recovery_key_actions.hpp"
 #include "sql_vault.hpp"
 #include "remote_vault.hpp"
 #include "dav_credentials.hpp"
@@ -117,6 +118,7 @@ enum class FormKind { standard, unlock, verifyMaster, acknowledge };
 struct Form {
     static constexpr int headerHeight = frameContentTop + 36, footerHeight = 64;
     static constexpr int noticeId = 710, noticeHeight = 44;
+    static constexpr int copyKey = 611, saveKey = 612;
     HWND owner{}, window{};
     Theme& theme;
     std::wstring title, button;
@@ -135,6 +137,19 @@ struct Form {
 #endif
 
     ~Form() { if (window) DestroyWindow(window); }
+
+    bool hasRecoveryKey() const { return fields.size() == 1 && fields[0].recoveryOutput; }
+
+    // 两个次操作保留当前窗口，用户可以重复复制、取消选址或在失败后重试。
+    void exportRecoveryKey(int command) {
+        if (done || !hasRecoveryKey()) return;
+        const wchar_t* status;
+        try {
+            status = command == copyKey ? (copyRecoveryKey(window, fields[0].value) ? L"已复制" : L"复制失败，请重试")
+                                        : saveRecoveryKey(window, fields[0].value, done);
+        } catch (const std::exception&) { status = L"保存失败，请检查目标位置后重试"; }
+        if (status && !done) SetDlgItemTextW(window, 700, (std::wstring(L"恢复密钥 · ") + status).c_str());
+    }
 
     int rowsHeight() const {
         int total = notice.empty() ? 0 : noticeHeight;
@@ -203,6 +218,10 @@ struct Form {
                 send(inputs[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(fonts.px(7), fonts.px(7)));
         }
         if (kind == FormKind::unlock) position(600, fonts.body, 24, footer - 37, 220, 25);
+        if (hasRecoveryKey()) {
+            position(copyKey, fonts.body, 24, footer + 15, 74, 34);
+            position(saveKey, fonts.body, 106, footer + 15, 112, 34);
+        }
         position(IDOK, fonts.bodyBold, right - 110, footer + 15, 110, 34);
         if (kind != FormKind::acknowledge) position(IDCANCEL, fonts.body, right - 224, footer + 15, 104, 34);
     }
@@ -280,7 +299,7 @@ struct Form {
             if (item->hdr.code != NM_CUSTOMDRAW || item->dwDrawStage != CDDS_PREPAINT) break;
             if (id == 600) {
                 paintFormCheck(*item, form->fonts, textOf(item->hdr.hwndFrom));
-            } else if (id == IDOK || id == IDCANCEL || id == 650) {
+            } else if (id == IDOK || id == IDCANCEL || id == 650 || id == copyKey || id == saveKey) {
                 const bool primary = id == IDOK, pressed = item->uItemState & CDIS_SELECTED;
                 const COLORREF face = primary ? (pressed ? greenDark : green) : pressed ? tint : white;
                 fill(item->hdc, item->rc, id == 650 ? paper : soft);
@@ -312,6 +331,10 @@ struct Form {
                 SWP_NOACTIVATE | SWP_NOZORDER);
             form->layoutFields();
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            return 0;
+        }
+        if (message == WM_COMMAND && (LOWORD(w) == copyKey || LOWORD(w) == saveKey)) {
+            form->exportRecoveryKey(LOWORD(w));
             return 0;
         }
         if (message == WM_COMMAND && LOWORD(w) == 650) {
@@ -411,6 +434,10 @@ struct Form {
             inputs.push_back(input);
         }
         if (kind == FormKind::unlock) child(window, L"BUTTON", L"使用恢复密钥", children | BS_AUTOCHECKBOX, 600, fonts.body);
+        if (hasRecoveryKey()) {
+            child(window, L"BUTTON", L"复制", children | BS_PUSHBUTTON, copyKey, fonts.body);
+            child(window, L"BUTTON", L"保存到文件", children | BS_PUSHBUTTON, saveKey, fonts.body);
+        }
         child(window, L"BUTTON", button.c_str(), children | BS_DEFPUSHBUTTON, IDOK, fonts.bodyBold);
         if (kind != FormKind::acknowledge) child(window, L"BUTTON", L"取消", children | BS_PUSHBUTTON, IDCANCEL, fonts.body);
         child(window, L"BUTTON", L"关闭", WS_CHILD | BS_OWNERDRAW, SC_CLOSE, fonts.body);
@@ -1890,7 +1917,7 @@ private:
         struct Wipe { std::wstring& text; ~Wipe(){ SecureZeroMemory(text.data(),text.size()*sizeof(wchar_t)); } } wipe{fields[0].value};
         fields[0].recoveryOutput = true;
         form(L"保存恢复密钥",L"我已保存",fields,FormKind::acknowledge,
-             L"忘记主密码时可用此密钥解锁。请抄在纸上，或选中复制到独立的密码管理器。");
+             L"此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。");
     }
 
     void openLocal(int index, Path file, std::shared_ptr<Secret> secret, bool create, bool recovery) {

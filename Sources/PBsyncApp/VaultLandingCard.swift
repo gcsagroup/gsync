@@ -1,5 +1,6 @@
 // macOS 和 iOS 使用同一未解锁面板。短窗口、软件键盘和大字号下可滚动，操作保持原生键盘与辅助功能语义。
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct VaultLandingCard<Content:View>: View {
     let title:String
@@ -84,5 +85,49 @@ struct VaultLandingButton:ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius:8).stroke(primary ? Color.clear:Color.secondary.opacity(0.3)))
             .contentShape(RoundedRectangle(cornerRadius:8))
             .opacity(!enabled ? 0.5:configuration.isPressed ? 0.76:1)
+    }
+}
+
+/// 两个 Apple 客户端共用的恢复密钥面板。在用户点击导出时才把文本交给系统选择器。
+struct RecoveryKeyCard: View {
+    let key: String
+    let copy: () -> Bool
+    let finish: () -> Void
+    @State private var exporting = false
+    @State private var document: ExportDocument?
+    @State private var feedback = ""
+
+    var body: some View {
+        VaultLandingCard(title:"保存恢复密钥") {
+            Text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。").font(.callout)
+            Text(key).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
+                .fixedSize(horizontal:false,vertical:true).padding(12)
+                .frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:8) { actions }
+                VStack(spacing:8) { actions }
+            }
+            if !feedback.isEmpty { Text(feedback).font(.callout) }
+            Button("我已保存", action:finish).buttonStyle(VaultLandingButton(primary:true))
+        }
+        .fileExporter(isPresented:$exporting, document:document, contentType:.plainText,
+                      defaultFilename:"PBsync 恢复密钥.txt") { result in
+            switch result {
+            case .success: feedback = "文件已保存"
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { feedback = "保存失败，请检查目标位置后重试" }
+            }
+        }
+        .onChange(of:exporting) { _, shown in if !shown { document = nil } }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("复制") { feedback = copy() ? "已复制" : "复制失败，请重试" }.buttonStyle(VaultLandingButton())
+        Button("保存到文件") {
+            feedback = ""
+            // 四端均导出无 BOM、无换行的 UTF-8 密钥原文。
+            document = ExportDocument(data: Data(key.utf8))
+            exporting = true
+        }.buttonStyle(VaultLandingButton())
     }
 }

@@ -7,8 +7,10 @@ import os
 import msvcrt
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from silent_sync_check import command, control, find, rect, send, set_text, user, wait
+from webdav_clipboard_check import clipboard_text, private_desktop
 
 
 @contextmanager
@@ -54,7 +56,7 @@ def window_for(owner, name):
     return wait(name, lambda: find(pid.value, name))
 
 
-def choose_path(owner, button, path):
+def choose_path(owner, button, path, before_save=None):
     command(owner, button)
     dialog = window_for(owner, "#32770")
     # 不同系统版本会把文件名框嵌套在 DirectUI 或 ComboBox 中；仅枚举当前对话框。
@@ -72,12 +74,15 @@ def choose_path(owner, button, path):
                     candidates[0] if candidates else None)
     field = wait("文件名输入框", filename_edit)
     set_text(field, str(path))
-    command(dialog, 1)
+    if before_save:
+        before_save()
+    if user.IsWindow(dialog):
+        command(dialog, 1)
     wait("文件选择完成", lambda: not user.IsWindow(dialog))
 
 
 def verify_creation(window, root):
-    """用新建页实际展示的合成密钥重开同一文件。测试不输出密钥，也不写入剪贴板。"""
+    """验证新建页 TXT 的实际内容、取消和重试，以及用同一密钥重开原库。"""
     target = root / "新建恢复测试.pbsync"
     choose_path(window, 130, target)
     form = window_for(window, "PBsyncForm")
@@ -91,6 +96,25 @@ def verify_creation(window, root):
     key = ctypes.create_unicode_buffer(128)
     try:
         assert send(control(key_dialog, 500), 0x000d, len(key), ctypes.addressof(key)) == 44
+        assert window_text(control(key_dialog, 611)) == "复制"
+        assert window_text(control(key_dialog, 612)) == "保存到文件"
+        command(key_dialog, 612)
+        picker = window_for(key_dialog, "#32770")
+        command(picker, 2)
+        wait("取消保存后返回密钥页", lambda: not user.IsWindow(picker) and user.IsWindowEnabled(key_dialog))
+        assert window_text(control(key_dialog, 700)) == "恢复密钥"
+        rejected = root / "不应覆盖.pbsync"
+        choose_path(key_dialog, 612, rejected)
+        # 部分系统选择器会主动补上 .txt；若按原名返回，客户端必须拒绝保险库扩展名。
+        suffixed = rejected.with_suffix(".pbsync.txt")
+        wait("导出不能覆盖保险库", lambda: ".txt" in window_text(control(key_dialog, 700)) or suffixed.exists())
+        assert not rejected.exists()
+        if suffixed.exists():
+            assert suffixed.read_bytes() == key.value.encode("utf-8")
+        exported = root / "恢复材料.txt"
+        choose_path(key_dialog, 612, exported)
+        wait("导出 UTF-8 文本", lambda: exported.exists() and "文件已保存" in window_text(control(key_dialog, 700)))
+        assert exported.read_bytes() == key.value.encode("utf-8"), "导出的内容与原密钥不符"
         command(key_dialog, 1)
         wait("确认后可锁定", lambda: user.IsWindowEnabled(window) and user.IsWindowVisible(control(window, 107)))
         command(window, 107)
@@ -114,10 +138,16 @@ def verify_creation(window, root):
             assert window_text(result) == expected
             if password == "incorrect":
                 assert not control(result, 500), "错误主密码后展示了密钥"
+                command(result, 1)
             else:
                 assert window_text(control(result, 500)) == key.value, "补存时密钥发生变化"
-            command(result, 1)
-            wait("返回连接页", lambda: user.IsWindowEnabled(window))
+                assert user.IsWindowVisible(control(result, 611)) and user.IsWindowVisible(control(result, 612))
+                # 系统选择器仍在派发消息时锁定保险库，选址返回也不能再写出原密钥。
+                expired = root / "锁定后禁止导出.txt"
+                choose_path(result, 612, expired, lambda: send(window, 0x02b1, 7, 0))
+                wait("锁定后关闭恢复密钥窗口", lambda: not user.IsWindow(result))
+                assert not expired.exists() and user.IsWindowVisible(control(window, 131))
+            wait("宿主恢复可用", lambda: user.IsWindowEnabled(window))
     finally:
         ctypes.memset(key, 0, ctypes.sizeof(key))
 
@@ -128,6 +158,51 @@ def window_text(hwnd):
     return value.value
 
 
+def verify_private_copy(exe, seed):
+    """在独立窗口站实点复制，检查剪贴板占用、完整文本和敏感标记，全程使用临时保险库。"""
+    with tempfile.TemporaryDirectory(prefix="pbsync-copy-") as tmp:
+        root = Path(tmp)
+        profile = root / "PBsync"
+        profile.mkdir()
+        subprocess.run([seed, root], check=True, timeout=30)
+        (profile / "last-location").write_text(str(root / "中文保险库.pbsync"), encoding="utf-8")
+        os.environ["LOCALAPPDATA"] = tmp
+        with private_desktop(exe) as (launch, exited):
+            proc = launch()
+            window = wait("隔离客户端", lambda: find(proc.pid, "PBsyncMainWindow"))
+            # 私有窗口站没有桌面外壳，需要显式显示并为窗口分配工作区。
+            user.ShowWindow(window, 5)
+            user.MoveWindow(window, 0, 0, 1160, 742, True)
+            def shown(i):
+                return bool(user.GetWindowLongW(control(window, i), -16) & 0x10000000)
+            wait("隔离配置中的最近保险库", lambda: shown(131))
+            set_text(control(window, 131), "测试口令")
+            assert send(control(window, 131), 0x000e, 0, 0) == len("测试口令")
+            command(window, 106)
+            wait("已解锁", lambda: shown(107))
+            command(window, 102)
+            wait("连接页", lambda: shown(136))
+            command(window, 136)
+            form = window_for(window, "PBsyncForm")
+            set_text(control(form, 500), "测试口令")
+            command(form, 1)
+            key_form = wait("密钥操作", lambda: (d if (d := find(proc.pid, "PBsyncForm")) and control(d, 611) else None))
+            assert user.OpenClipboard(None)
+            try:
+                command(key_form, 611)
+                wait("剪贴板占用可重试", lambda: "复制失败" in window_text(control(key_form, 700)))
+            finally:
+                user.CloseClipboard()
+            command(key_form, 611)
+            wait("复制成功", lambda: "已复制" in window_text(control(key_form, 700)))
+            assert clipboard_text() == window_text(control(key_form, 500))
+            assert user.IsClipboardFormatAvailable(user.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"))
+            command(key_form, 1)
+            wait("返回应用", lambda: user.IsWindowEnabled(window))
+            user.PostMessageW(window, 0x0010, 0, 0)
+            exited(proc, 0)
+
+
 def submit_and_check_progress(window, vault, screenshots):
     """暂持合成 SQLite 文件的读锁区间，观察真正的等待帧，不给产品增加延时。"""
     with vault.open("r+b") as file:
@@ -135,8 +210,12 @@ def submit_and_check_progress(window, vault, screenshots):
         msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 512)
         try:
             primary = rect(control(window, 106))
-            set_text(control(window, 131), "测试口令")
-            assert user.PostMessageW(control(window, 131), 0x0100, 0x0d, 0)
+            field = control(window, 131)
+            # 按实际输入顺序聚焦再按 Enter。WM_SETTEXT 本身不会把键盘焦点交给输入框。
+            send(field, 0x0201, 1, 0x00080008)
+            send(field, 0x0202, 0, 0x00080008)
+            set_text(field, "测试口令")
+            assert user.PostMessageW(field, 0x0100, 0x0d, 0)
             busy = control(window, 134)
             wait("解锁进度可见", lambda: user.IsWindowVisible(busy))
             assert window_text(busy) == "正在解锁保险库"
@@ -206,5 +285,10 @@ if __name__=="__main__":
     parser.add_argument("--exe",type=Path,default=Path("build/windows/PBsync.exe"))
     parser.add_argument("--seed",type=Path,default=Path("build/windows/UnifiedVaultCheck.exe"))
     parser.add_argument("--screenshots", type=Path, help="保存使用合成数据的首次和最近位置首屏")
+    parser.add_argument("--private-copy", action="store_true", help=argparse.SUPPRESS)
     args=parser.parse_args()
-    check(args.exe.resolve(), args.seed.resolve(), args.screenshots)
+    if args.private_copy:
+        verify_private_copy(args.exe.resolve(), args.seed.resolve())
+    else:
+        check(args.exe.resolve(), args.seed.resolve(), args.screenshots)
+        subprocess.run([sys.executable, "-B", __file__, "--private-copy", "--exe", args.exe, "--seed", args.seed], check=True)

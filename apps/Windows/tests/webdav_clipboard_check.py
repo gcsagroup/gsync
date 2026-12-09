@@ -1,5 +1,6 @@
 """在一次性的 Windows 窗口站检查真实复制操作。窗口站拥有独立剪贴板，不读取或替换用户内容。"""
 import argparse
+from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -52,8 +53,9 @@ def check_username_paste(hwnd):
                 assert read(hwnd, 312) == '请使用半角英文字符'
 
 
-def check(exe, root):
-    # 独立测试进程先切换窗口站与桌面，确保测试工具与被测程序读写同一份私有剪贴板。
+@contextmanager
+def private_desktop(exe):
+    """为指定 GUI 程序分配独立窗口站；复制测试不能读取或覆盖日常桌面剪贴板。"""
     name = 'PBsyncClipboard' + uuid.uuid4().hex
     user.CreateWindowStationW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p]
     user.CreateWindowStationW.restype = w.HANDLE
@@ -98,6 +100,19 @@ def check(exe, root):
         assert kernel.GetExitCodeProcess(info.process, c.byref(code)) and code.value == expected, code.value
 
     try:
+        yield launch, exited
+    finally:
+        for p in children:
+            if kernel.WaitForSingleObject(p.process, 0) == 258:
+                kernel.TerminateProcess(p.process, 1)
+                kernel.WaitForSingleObject(p.process, 5000)
+            kernel.CloseHandle(p.process)
+    # 窗口站和桌面句柄随此专用进程退出关闭，均未切换到用户的输入桌面。
+
+
+def check(exe, root):
+    kernel = c.windll.kernel32
+    with private_desktop(exe) as (launch, exited):
         # 冷启动竞争时即使首个窗口尚未建好也只能留下一个进程，崩溃后内核释放互斥量。
         cold = [launch() for _ in range(5)]
         def elected():
@@ -150,13 +165,6 @@ def check(exe, root):
         wait('新实例就绪', lambda: control(hwnd, 406))
         click(hwnd, 406)
         exited(reopened, 0)
-    finally:
-        for p in children:
-            if kernel.WaitForSingleObject(p.process, 0) == 258:
-                kernel.TerminateProcess(p.process, 1)
-                kernel.WaitForSingleObject(p.process, 5000)
-            kernel.CloseHandle(p.process)
-    # 窗口站和桌面句柄随此专用进程退出关闭，均未切换到用户的输入桌面。
     print('Concurrent launch, crash/exit recovery, hidden-window activation, service toggle and unified vault clipboard URL passed.')
 
 

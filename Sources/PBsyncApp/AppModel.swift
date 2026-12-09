@@ -9,8 +9,10 @@ import AppKit
 import UIKit
 #endif
 
+/// 系统文件选择器按调用方声明的类型，原样写出用户选择导出的二进制或 UTF-8 内容。
 struct ExportDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
+    static var writableContentTypes: [UTType] { [.data, .plainText] }
     var data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
@@ -547,19 +549,30 @@ struct ExportDocument: FileDocument {
             try await refresh(id); status[id] = "已迁移并轮换密钥 · 请让其他设备连接新位置，并撤销旧存储凭据"
         } catch { report(error) }
     }
-    func copy(_ text: String) {
+    /// 只在用户发起复制时写入本机剪贴板，按 changeCount 清理自己的内容，保留用户随后的复制。
+    @discardableResult func copy(_ text: String) -> Bool {
         let token = UUID(); clipboardToken = token; touch()
         #if os(macOS)
-        pasteboard.clearContents(); pasteboard.setString(text, forType: .string)
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        guard item.setString(text, forType: .string), pasteboard.writeObjects([item]) else { return false }
         #else
-        pasteboard.setItems([[UIPasteboard.typeAutomatic: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+        Self.copyLocal(text)
         #endif
         copiedChange = pasteboard.changeCount; copiedSpace = selectedID
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 30_000_000_000)
             if self?.clipboardToken == token { self?.clearClipboard() }
         }
+        return true
     }
+    #if os(iOS)
+    /// iOS 统一保险库和原有复制入口共用本机范围与系统过期时间。
+    static func copyLocal(_ text: String) {
+        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+    }
+    #endif
     func clearClipboard() {
         defer { copiedChange = nil; copiedSpace = nil; clipboardToken = UUID() }
         guard let copiedChange, pasteboard.changeCount == copiedChange else { return }

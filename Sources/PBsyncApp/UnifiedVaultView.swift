@@ -38,13 +38,14 @@ struct UnifiedVaultView: View {
     var body: some View {
         Group {
             if model.session != nil, let key=recoveryToSave {
-                VaultLandingCard(title:"保存恢复密钥") {
-                    Text("忘记主密码时，可用此密钥解锁这个保险库。请保存在保险库之外。").font(.callout)
-                    Text(key).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
-                        .fixedSize(horizontal:false,vertical:true).padding(12)
-                        .frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
-                    Button("我已保存") { recoveryToSave=nil }.buttonStyle(VaultLandingButton(primary:true))
-                }
+                RecoveryKeyCard(key:key, copy:{
+                    #if os(macOS)
+                    return model.bridge.copy(key)
+                    #else
+                    AppModel.copyLocal(key)
+                    return true
+                    #endif
+                }, finish:{ recoveryToSave=nil })
             } else if model.session == nil {
                 landing.disabled(model.busy)
             } else {

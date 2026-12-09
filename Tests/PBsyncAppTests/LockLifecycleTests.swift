@@ -106,7 +106,10 @@ import PBsyncCore
         await model.create(name:"A",kind:.vault,password:password)
         let a = try XCTUnwrap(model.selectedID)
         await model.create(name:"B",kind:.vault,password:password)
-        model.copy("合成内容"); await model.lockSpace(a)
+        // 敏感复制保留原文并向剪贴板管理器标记保密；锁定其他保险库不影响刚复制的内容。
+        XCTAssertTrue(model.copy("合成内容"))
+        XCTAssertNotNil(board.data(forType:NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")))
+        await model.lockSpace(a)
         XCTAssertEqual(board.string(forType:.string),"合成内容")
         board.clearContents(); board.setString("合成内容",forType:.string)
         await model.lockAll(); XCTAssertEqual(board.string(forType:.string),"合成内容")

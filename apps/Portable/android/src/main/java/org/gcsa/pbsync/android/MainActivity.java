@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VaultLocations locations;
     private VaultFileActions fileActions;
+    private final RecoveryKeyExport recoveryExport = new RecoveryKeyExport();
     private SpaceSession session;
     private LibraryUi ui;
     private VaultLandingView landing;
@@ -687,6 +688,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == RecoveryKeyExport.REQUEST) {
+            recoveryExport.selected(result, data);
+            recoveryExport.resume(this, locations.recent(), session);
+            return;
+        }
         if(fileActions.result(request,result,data,session)) return;
         if (request == BookmarkWebDialog.SAVE) webTools.save(result == RESULT_OK && data != null ? data.getData() : null);
         if ((request == PICK_VAULT || request == PICK_DIRECTORY) && result == RESULT_OK && data != null && data.getData() != null) {
@@ -751,6 +757,7 @@ public final class MainActivity extends Activity {
         locations.remember(location);
         notice = "";
         syncPage = false;
+        if (recoveryExport.resume(this, location, opened)) return;
         if(fileActions.resume(opened)) return;
         show();
     }
@@ -785,7 +792,7 @@ public final class MainActivity extends Activity {
             }
         }, opened -> {
             enter(target, opened);
-            if (create) showRecoveryKey(opened);
+            if (create) showRecoveryKey(opened, "");
         });
     }
 
@@ -802,12 +809,13 @@ public final class MainActivity extends Activity {
                 work(()->{
                     try { opened.storage().verifyMasterPassword(password); return true; }
                     finally { Arrays.fill(password,'\0'); }
-                }, ignored->{ setStatus(""); showRecoveryKey(opened); });
+                }, ignored->{ setStatus(""); showRecoveryKey(opened, ""); });
             }).create());
     }
 
-    /** 创建或主密码复验成功后显示本库密钥。确认或转入后台时丢弃文本，用户自行选择是否复制。 */
-    private void showRecoveryKey(SpaceSession opened) {
+    /** 创建、主密码复验和文件选择器共用同一面板；关闭或锁定时清除显示的密钥。 */
+    void showRecoveryKey(SpaceSession opened, String feedback) {
+        if (opened != session) return;
         try {
             byte[] key=opened.deviceKey();
             TextView value=ui.text("",17,INK,false);
@@ -816,11 +824,26 @@ public final class MainActivity extends Activity {
             value.setTypeface(android.graphics.Typeface.MONOSPACE);
             value.setTextIsSelectable(true);
             LinearLayout content=fields();
-            content.addView(ui.text("忘记主密码时可用此密钥解锁。请抄在纸上，或长按复制到独立的密码管理器。",15,MUTED,false));
+            content.addView(ui.text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。",15,MUTED,false));
             value.setPadding(0,dp(16),0,dp(8));
             content.addView(value);
             AlertDialog dialog=new AlertDialog.Builder(this).setTitle("保存恢复密钥")
                 .setView(scroll(content)).setPositiveButton("我已保存",null).create();
+            TextView result = ui.text(feedback, 14, MUTED, false);
+            result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            LinearLayout actions = ui.row();
+            actions.addView(ui.button("复制", false, () -> {
+                try { RecoveryKeyExport.copy(this, value.getText()); result.setText("已复制"); }
+                catch (RuntimeException error) { result.setText("复制失败，请重试"); }
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams saveSize = new LinearLayout.LayoutParams(0, -2, 1);
+            saveSize.leftMargin = dp(8);
+            actions.addView(ui.button("保存到文件", false, () -> {
+                try { recoveryExport.choose(this, locations.recent(), opened); dialog.dismiss(); }
+                catch (Exception error) { result.setText("无法打开文件选择器"); }
+            }), saveSize);
+            content.addView(actions);
+            content.addView(result);
             protect(dialog, () -> value.setText(""));
         } catch (Exception error) { setStatus(message(error)); }
     }
@@ -1126,13 +1149,14 @@ public final class MainActivity extends Activity {
         work(action, done, true);
     }
 
-    <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress) {
-        work(action, done, showProgress, error -> setStatus(message(error)));
+    // 返回是否已入队，文件选择器回调据此处理与目录加载重叠的情况。
+    <T> boolean work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress) {
+        return work(action, done, showProgress, error -> setStatus(message(error)));
     }
 
-    private <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress,
+    private <T> boolean work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress,
                           java.util.function.Consumer<Exception> failed) {
-        if (busy) return;
+        if (busy) return false;
         busy = true;
         long epoch = sessionEpoch;
         if (showProgress) setStatus("正在处理…");
@@ -1151,6 +1175,7 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+        return true;
     }
 
     void protect(AlertDialog dialog) { protect(dialog, () -> {}); }

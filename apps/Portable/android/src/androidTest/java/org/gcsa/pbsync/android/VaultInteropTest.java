@@ -103,9 +103,14 @@ public final class VaultInteropTest extends Instrumentation {
             Files.deleteIfExists(file);
         }
     }
-    // 等待可交互的下一帧；从当前进程窗口树操作合成表单，不截图、不使用系统剪贴板。
+    // 等待可交互的下一帧；直接访问专用模拟器中的合成表单，不截图或记录文本。
     private void untilUi(String label, java.util.function.BooleanSupplier action) {
-        long end=android.os.SystemClock.elapsedRealtime()+12000;
+        untilUi(label, 12000, action);
+    }
+
+    // 软件模拟器执行真实密钥派生可能跨过普通 UI 操作的期限。生产参数保持与设备一致。
+    private void untilUi(String label, long timeoutMillis, java.util.function.BooleanSupplier action) {
+        long end=android.os.SystemClock.elapsedRealtime()+timeoutMillis;
         while(android.os.SystemClock.elapsedRealtime()<end) {
             boolean[] completed={false};
             AtomicReference<Throwable> failure=new AtomicReference<>();
@@ -117,7 +122,15 @@ public final class VaultInteropTest extends Instrumentation {
             if(completed[0]) return;
             android.os.SystemClock.sleep(50);
         }
-        throw new AssertionError(label);
+        // 超时只记录预定义的界面状态，便于区分创建失败和展示失败，避免把凭据带入日志。
+        var states = new java.util.ArrayList<String>();
+        runOnMainSync(() -> {
+            for (String state : new String[]{"我的保险库","解锁保险库","新建保险库","创建","正在创建保险库",
+                    "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络和解锁材料。"}) {
+                if (visible(TextView.class,state) != null) states.add(state);
+            }
+        });
+        throw new AssertionError(label + " " + states);
     }
 
     private static View visible(Class<?> type,String label) {
@@ -155,7 +168,7 @@ public final class VaultInteropTest extends Instrumentation {
                 }
                 return create.performClick();
             });
-            untilUi("新建后展示恢复材料",()->{
+            untilUi("新建后展示恢复材料",90000,()->{
                 View saved=visible(Button.class,"我已保存");
                 if(saved==null) return false;
                 // 在系统实际呈现的可选中文本中读取，验证用户拿到的材料可以解锁同一库。
@@ -165,8 +178,10 @@ public final class VaultInteropTest extends Instrumentation {
                     }
                 }
                 check(material.get()!=null,"没有可保存的 32 字节恢复密钥");
-                return saved.performClick();
+                return true;
             });
+            verifyKeyActions(app, material.get());
+            untilUi("确认已保存", () -> clickButton("我已保存"));
             untilUi("锁定创建的保险库",()->clickButton("锁定"));
             untilUi("恢复密钥解锁",()->{
                 View mode=visible(android.widget.CheckBox.class,"使用恢复密钥");
@@ -188,10 +203,11 @@ public final class VaultInteropTest extends Instrumentation {
                 if(input==null) return false;
                 input.setText("ui-fixture"); return clickButton("验证");
             });
-            untilUi("补存得到原密钥",()->{
+            untilUi("补存得到原密钥",90000,()->{
                 View saved=visible(Button.class,"我已保存");
                 if(saved==null) return false;
                 check(find(saved.getRootView(),TextView.class,material.get())!=null,"补存返回了不同密钥");
+                check(visible(Button.class,"复制") != null && visible(Button.class,"保存到文件") != null, "补存缺少导出操作");
                 return saved.performClick();
             });
         } finally {
@@ -200,6 +216,73 @@ public final class VaultInteropTest extends Instrumentation {
             locations.remember(previous);
             Files.deleteIfExists(file);
         }
+    }
+
+    /** 用专用模拟器的剪贴板和临时文档验证两个按钮；取消或文档不可写时仍可重试。 */
+    private void verifyKeyActions(Context app, String key) throws Exception {
+        var clipboard = app.getSystemService(android.content.ClipboardManager.class);
+        untilUi("显式复制完整密钥", () -> {
+            if (!clickButton("复制")) return false;
+            var clip = clipboard.getPrimaryClip();
+            check(clip != null && key.contentEquals(clip.getItemAt(0).getText()), "复制的密钥不完整");
+            check(clip.getDescription().getExtras().getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE), "剪贴板缺少敏感标记");
+            clipboard.clearPrimaryClip();
+            return true;
+        });
+        var values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "pbsync-test-" + java.util.UUID.randomUUID() + ".txt");
+        values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        var resolver = app.getContentResolver();
+        var file = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        check(file != null, "测试文档创建失败");
+        try {
+            cancelInSystemPicker(key);
+            pickExport(Activity.RESULT_OK, android.net.Uri.parse("content://invalid.pbsync.test/absent"));
+            untilUi("失败可重试", () -> visible(TextView.class,"保存失败，请检查目标位置后重试") != null);
+            pickExport(Activity.RESULT_OK, file);
+            untilUi("导出成功", () -> visible(TextView.class,"文件已保存") != null);
+            try (var input = resolver.openInputStream(file)) {
+                check(input != null && java.util.Arrays.equals(input.readAllBytes(), key.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    "TXT 与显示的密钥不同");
+            }
+        } finally { resolver.delete(file, null, null); }
+    }
+
+    /** 真实文件选择器会让应用转入后台，取消后须先解锁同一保险库才能再次看到密钥。 */
+    private void cancelInSystemPicker(String key) {
+        untilUi("打开系统文件选择器", () -> clickButton("保存到文件"));
+        var automation = getUiAutomation();
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20000;
+        boolean opened = false;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            var root = automation.getRootInActiveWindow();
+            if (root != null && String.valueOf(root.getPackageName()).endsWith(".documentsui")) { opened = true; break; }
+            android.os.SystemClock.sleep(100);
+        }
+        check(opened, "未进入系统文件选择器");
+        check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
+        untilUi("返回后须解锁", () -> {
+            View mode = visible(android.widget.CheckBox.class,"使用恢复密钥");
+            if (mode == null) return false;
+            check(visible(Button.class,"我已保存") == null, "在锁定界面展示了密钥");
+            mode.performClick();
+            ((EditText)visible(EditText.class,null)).setText(key);
+            return clickButton("解锁");
+        });
+        untilUi("解锁后仍能保存", () -> visible(Button.class,"保存到文件") != null);
+    }
+
+    // 替系统选择器注入结果；真实 Activity 回调和 ContentResolver 完成实际文档写入。
+    private void pickExport(int code, android.net.Uri target) {
+        var filter = new android.content.IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);
+        try { filter.addDataType("text/plain"); }
+        catch (android.content.IntentFilter.MalformedMimeTypeException error) { throw new AssertionError(error); }
+        var monitor = addMonitor(filter, new ActivityResult(code, target == null ? null : new Intent().setData(target)), true);
+        try {
+            untilUi("打开文本保存选择器", () -> clickButton("保存到文件"));
+            check(checkMonitorHit(monitor, 1), "未使用系统文本文档选择器");
+        } finally { removeMonitor(monitor); }
     }
 
     /** 验证 Windows 生成的分页索引和附件块，替换一个块后导出，再从加密备份读回。 */
