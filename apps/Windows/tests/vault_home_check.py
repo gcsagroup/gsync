@@ -1,10 +1,11 @@
 """在隔离配置目录驱动真实 Win32 主窗口，验证最近位置、两类视图共用解锁和手动锁定。"""
 import argparse
+import ctypes
 import os
 from pathlib import Path
 import subprocess
 import tempfile
-from silent_sync_check import command, control, find, set_text, user, wait
+from silent_sync_check import command, control, find, send, set_text, user, wait
 
 
 def check(exe, seed):
@@ -26,6 +27,18 @@ def check(exe, seed):
             set_text(control(window,131),"测试口令")
             command(window,106)
             wait("已解锁收藏夹",lambda:visible(107) and visible(104))
+            # 经实际目录和“显示更多”列表项续读，确认 64 条以后能到达最后一条。
+            tree,items=control(window,104),control(window,105)
+            def select(listing,control_id,index):
+                assert send(listing,0x0186,index,0)>=0  # LB_SETCURSEL
+                send(window,0x0111,control_id | (1<<16),listing)  # LBN_SELCHANGE
+            name=ctypes.create_unicode_buffer("Paged folder")
+            index=send(tree,0x01a2,-1,ctypes.addressof(name))  # LB_FINDSTRINGEXACT
+            assert index>=0,"测试目录未显示"
+            select(tree,104,index)
+            wait("目录首段",lambda:send(items,0x018b,0,0)==65)
+            select(items,105,64)
+            wait("目录末段",lambda:send(items,0x018b,0,0)==103)
             command(window,101)
             wait("切换到同一保险库的账号",lambda:visible(107) and visible(115))
             assert not visible(131)
@@ -37,7 +50,7 @@ def check(exe, seed):
             if window: user.PostMessageW(window,0x0010,0,0)
             try: app.wait(4)
             except subprocess.TimeoutExpired: app.terminate(); app.wait(5)
-    print("Windows home, recent vault, shared unlock and lock passed")
+    print("Windows home, recent vault, directory pagination, shared unlock and lock passed")
 
 
 if __name__=="__main__":

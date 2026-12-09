@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private static final int PICK_DIRECTORY = 22;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VaultLocations locations;
+    private VaultFileActions fileActions;
     private SpaceSession session;
     private LibraryUi ui;
     private BiometricUnlock biometric;
@@ -53,6 +54,10 @@ public final class MainActivity extends Activity {
     private TextView status, count, empty;
     private EditText search;
     private EntryRows rowAdapter;
+    private Button nextPage;
+    private final java.util.Map<String,Entry> folderTrail=new java.util.HashMap<>();
+    private boolean globalRows;
+    private long directoryGeneration=-1;
     private List<Entry> allRows = java.util.Collections.emptyList();
     private boolean bookmarks = true;
     private boolean syncPage;
@@ -70,6 +75,7 @@ public final class MainActivity extends Activity {
         webTools = new BookmarkWebDialog(this, state);
         biometric = new BiometricUnlock(this);
         locations = new VaultLocations(this);
+        fileActions = new VaultFileActions(this,locations);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setStatusBarColor(CANVAS);
         getWindow().setNavigationBarColor(SURFACE);
@@ -105,6 +111,7 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    boolean currentBooks(){ return bookmarks; }
     private String libraryTitle(boolean collection) { return collection ? "收藏夹" : "密码库"; }
 
     private Icon libraryIcon(boolean collection) { return collection ? Icon.BOOKMARK : Icon.VAULT; }
@@ -120,6 +127,7 @@ public final class MainActivity extends Activity {
             trash = false;
             searchQuery = "";
             allRows = java.util.Collections.emptyList();
+            folderTrail.clear();
         }
         syncPage = false;
         show();
@@ -138,6 +146,7 @@ public final class MainActivity extends Activity {
         searchQuery = "";
         notice = "";
         allRows = java.util.Collections.emptyList();
+        folderTrail.clear();
     }
 
     private void openSync() {
@@ -148,7 +157,7 @@ public final class MainActivity extends Activity {
         show();
     }
 
-    private void show() {
+    void show() {
         rowAdapter = null;
         search = null;
         LinearLayout screen = ui.column();
@@ -233,7 +242,7 @@ public final class MainActivity extends Activity {
         status.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private void setStatus(String label) {
+    void setStatus(String label) {
         notice = label;
         updateStatus();
     }
@@ -355,6 +364,9 @@ public final class MainActivity extends Activity {
         empty.setPadding(dp(26), dp(10), dp(26), dp(34));
         listShell.addView(empty, new android.widget.FrameLayout.LayoutParams(-1, -1));
         page.addView(listShell, new LinearLayout.LayoutParams(-1, 0, 1));
+        nextPage=ui.button("显示更多收藏",false,()->loadRows(true));
+        nextPage.setVisibility(View.GONE);
+        page.addView(nextPage);
         refreshRows();
     }
 
@@ -409,7 +421,8 @@ public final class MainActivity extends Activity {
             public void onTextChanged(CharSequence text, int start, int before, int count) {
                 searchQuery = text.toString();
                 clear.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
-                filterRows();
+                if (bookmarks && !trash && globalRows==searchQuery.isBlank()) loadRows(false);
+                else filterRows();
             }
             public void afterTextChanged(android.text.Editable text) {}
         });
@@ -421,6 +434,8 @@ public final class MainActivity extends Activity {
         List<String> actions = new ArrayList<>();
         if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); }
         actions.add(trash ? "返回条目" : "回收站");
+        actions.add("完整备份"); actions.add("恢复到新保险库");
+        if(!VaultLocations.remote(locations.recent())) actions.add("恢复到空 WebDAV 目录");
         actions.add("保险库位置");
         new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
             .setItems(actions.toArray(new String[0]), (dialog, which) -> {
@@ -430,6 +445,8 @@ public final class MainActivity extends Activity {
                     SpaceSession current = session;
                     if (current != null) work(current::bookmarkURLs, webTools::choose, false);
                 }
+                else if(action.equals("恢复到空 WebDAV 目录")) connect("",null,true);
+                else if(action.equals("完整备份") || action.equals("恢复到新保险库")) fileActions.backup(session,action.equals("完整备份"));
                 else if (action.equals("保险库位置")) openSync();
                 else {
                     trash = !trash;
@@ -443,21 +460,47 @@ public final class MainActivity extends Activity {
     private void changeFolder(String id) {
         if (busy) return;
         dismissKeyboard();
+        for(Entry row:allRows) if(row.id().equals(id)) folderTrail.put(id,row);
         folder = id;
         searchQuery = "";
         show();
     }
 
     private void refreshRows() throws Exception {
-        if (rowAdapter == null) return;
-        SpaceSession current = session;
-        boolean deleted = trash;
-        work(() -> current.entries(deleted), rows -> { allRows = rows; filterRows(); }, false);
+        loadRows(false);
+    }
+
+    // 目录读取 64 行，额外一行用于控制续页入口。搜索范围变化时重新读取相应索引。
+    private record DirectoryResult(List<Entry> rows,long generation,boolean continuing) {}
+    private void loadRows(boolean append) {
+        if(rowAdapter==null || busy) return;
+        SpaceSession current=session;
+        boolean global=!bookmarks || trash || !searchQuery.isBlank(), deleted=trash;
+        String parent=folder;
+        Entry after=append && !allRows.isEmpty()?allRows.get(allRows.size()-1):null;
+        long savedGeneration=directoryGeneration;
+        work(()->{
+            if(global) return new DirectoryResult(current.entries(deleted),-1,false);
+            long generation=current.storage().generation();
+            boolean continuing=after!=null && savedGeneration==generation;
+            var result=current.directory(parent,continuing?after:null,65);
+            if(generation!=current.storage().generation()) throw new java.io.IOException("读取期间保险库已变化，请刷新目录。");
+            return new DirectoryResult(result,generation,continuing);
+        },result->{
+            globalRows=global;
+            if(!java.util.Objects.equals(folder,parent) || trash!=deleted || global!=(!bookmarks || trash || !searchQuery.isBlank())) { loadRows(false); return; }
+            var page=result.rows(); directoryGeneration=result.generation();
+            boolean more=!global && page.size()>64;
+            List<Entry> next=result.continuing()?new ArrayList<>(allRows):new ArrayList<>();
+            next.addAll(more?page.subList(0,64):page);
+            allRows=next;
+            nextPage.setVisibility(more?View.VISIBLE:View.GONE);
+            filterRows();
+        },false);
     }
 
     private Entry folderSummary() {
-        for (Entry entry : allRows) if (entry.id().equals(folder)) return entry;
-        return null;
+        return folderTrail.get(folder);
     }
 
     private void filterRows() {
@@ -607,6 +650,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(fileActions.result(request,result,data,session)) return;
         if (request == BookmarkWebDialog.SAVE) webTools.save(result == RESULT_OK && data != null ? data.getData() : null);
         if ((request == PICK_VAULT || request == PICK_DIRECTORY) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
@@ -618,7 +662,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private char[] take(EditText field) {
+    char[] take(EditText field) {
         char[] result = new char[field.length()];
         field.getText().getChars(0, result.length, result, 0);
         field.getText().clear();
@@ -661,6 +705,7 @@ public final class MainActivity extends Activity {
         locations.remember(location);
         notice = "";
         syncPage = false;
+        if(fileActions.resume(opened)) return;
         show();
     }
 
@@ -733,11 +778,12 @@ public final class MainActivity extends Activity {
         }, result -> {
             session = result;
             notice = enable ? "已启用本机生物识别解锁" : "";
-            show();
+            if(!fileActions.resume(result)) show();
         });
     }
 
-    private void connect(String initial, char[] supplied) {
+    private void connect(String initial,char[] supplied) { connect(initial,supplied,false); }
+    private void connect(String initial, char[] supplied,boolean restore) {
         if (busy) return;
         LinearLayout fields = fields();
         EditText address = input("HTTPS WebDAV 目录", initial, false);
@@ -751,11 +797,23 @@ public final class MainActivity extends Activity {
         addField(fields, master, "保险库主密码");
         CheckBox remember = new CheckBox(this);
         remember.setText("在本机记住 WebDAV 登录信息");
-        fields.addView(remember);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接 WebDAV").setView(scroll(fields))
-            .setNegativeButton("取消", null).setPositiveButton("连接", (d, which) ->
-                openRemote(address.getText().toString().trim(), user.getText().toString(), take(secret),
-                    take(master), remember.isChecked())).create();
+        if(!restore) fields.addView(remember);
+        EditText confirm=input("确认目标主密码","",true);
+        if(restore) addField(fields,confirm,"确认目标主密码");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(restore?"恢复到空 WebDAV 目录":"连接 WebDAV").setView(scroll(fields))
+            .setNegativeButton("取消",null).setPositiveButton(restore?"恢复":"连接",(d,w)->{
+                String target=address.getText().toString().trim(), username=user.getText().toString();
+                if(!restore) { openRemote(target,username,take(secret),take(master),remember.isChecked()); return; }
+                if(master.length()==0 || !android.text.TextUtils.equals(master.getText(),confirm.getText())) {
+                    setStatus("目标主密码与确认不一致。"); return;
+                }
+                char[] login=take(secret), key=take(master); confirm.getText().clear();
+                SpaceSession source=session;
+                mutate(()->{
+                    try { RemoteVault.restore(new DavStorage(target,username,login),key,source.storage()); }
+                    finally { Arrays.fill(login,(char)0); Arrays.fill(key,(char)0); }
+                });
+            }).create();
         protect(dialog);
     }
 
@@ -795,6 +853,8 @@ public final class MainActivity extends Activity {
                 actions.add("打开文件夹");
                 operations.add(() -> changeFolder(row.id()));
             }
+            actions.add("附件");
+            operations.add(()->fileActions.attachments(session,row.id(),bookmarks));
             actions.add(row.editable() ? "查看与编辑" : "查看条目");
             operations.add(() -> edit(row, row.kind()));
             if (bookmarks) {
@@ -815,11 +875,12 @@ public final class MainActivity extends Activity {
     private void edit(Entry selected, String kind) {
         if (busy) return;
         SpaceSession current = session;
-        if (selected != null) work(() -> current.draft(selected.id()), draft -> showEditor(draft, kind), false);
-        else showEditor(null, kind);
+        boolean needFolders=bookmarks;
+        work(()->new EditorData(selected==null?null:current.draft(selected.id()),needFolders?current.storage().folders():List.of()),
+            data->showEditor(data.draft(),kind,data.folders()),false);
     }
-
-    private void showEditor(SpaceSession.Draft draft, String kind) {
+    private record EditorData(SpaceSession.Draft draft,List<Entry> folders) {}
+    private void showEditor(SpaceSession.Draft draft, String kind,List<Entry> directoryOptions) {
         Entry row = draft == null ? null : draft.entry();
         try {
             LinearLayout fields = fields();
@@ -850,7 +911,7 @@ public final class MainActivity extends Activity {
                 names.add("根目录");
                 int current = 0;
                 String selectedParent = row == null ? folder : row.parent();
-                for (Entry entry : allRows) {
+                for (Entry entry : directoryOptions) {
                     if (!entry.kind().equals("folder") || (row != null && row.id().equals(entry.id()))) continue;
                     folders.add(entry);
                     names.add(entry.title());
@@ -914,7 +975,7 @@ public final class MainActivity extends Activity {
         } catch (Exception error) { setStatus(message(error)); }
     }
 
-    private void mutate(Mutation action) {
+    void mutate(Mutation action) {
         work(() -> { action.run(); return null; }, ignored -> {
             setStatus("已保存");
             show();
@@ -925,7 +986,7 @@ public final class MainActivity extends Activity {
         work(action, done, true);
     }
 
-    private <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress) {
+    <T> void work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress) {
         work(action, done, showProgress, error -> setStatus(message(error)));
     }
 
@@ -952,7 +1013,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void protect(AlertDialog dialog) {
+    void protect(AlertDialog dialog) {
         protectedDialog = dialog;
         dialog.setOnDismissListener(d -> {
             if (protectedDialog == dialog) protectedDialog = null;
@@ -966,13 +1027,13 @@ public final class MainActivity extends Activity {
         return "操作未完成，请检查文件、网络和解锁材料。";
     }
 
-    private LinearLayout fields() {
+    LinearLayout fields() {
         LinearLayout layout = ui.column();
         layout.setPadding(dp(20), dp(3), dp(20), dp(12));
         return layout;
     }
 
-    private void addField(LinearLayout layout, EditText field, String label) {
+    void addField(LinearLayout layout, EditText field, String label) {
         TextView title = ui.text(label, 13, MUTED, true);
         title.setPadding(0, dp(8), 0, 0);
         field.setId(View.generateViewId());
@@ -981,7 +1042,7 @@ public final class MainActivity extends Activity {
         layout.addView(field, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    private EditText input(String hint, String value, boolean secret) {
+    EditText input(String hint, String value, boolean secret) {
         EditText text = new EditText(this);
         text.setHint(hint);
         text.setTextColor(INK);
@@ -1001,6 +1062,6 @@ public final class MainActivity extends Activity {
 
     private int dp(int value) { return ui.dp(value); }
 
-    private interface Task<T> { T run() throws Exception; }
-    private interface Mutation { void run() throws Exception; }
+    interface Task<T> { T run() throws Exception; }
+    interface Mutation { void run() throws Exception; }
 }

@@ -22,6 +22,7 @@ import PBsyncCore
     }
 
     func requestSync(_ id: UUID, immediately: Bool = false, after delay: UInt64 = 350_000_000) {
+        if unifiedStores[id] != nil { return }
         guard states[id] != nil, !syncSuspended.contains(id) else { return }
         if syncInFlight.contains(id) { syncAgain.insert(id); return }
         if immediately { syncTimers.removeValue(forKey: id)?.cancel() }

@@ -1,0 +1,48 @@
+#pragma once
+// 密码学随机数、派生及文件发布依赖系统实现，数据库事务和远端协议在两个平台共用。
+#include "vault_store.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+namespace pb {
+inline std::string pathUTF8(const Path& path) {
+    auto value=path.u8string();
+    return std::string(value.begin(),value.end());
+}
+#ifdef _WIN32
+inline void secureClear(void* data,size_t length) { if(length) SecureZeroMemory(data,length); }
+inline void reserveNew(const Path& path) {
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE) throw Fault("无法在所选目录新建保险库。");
+    CloseHandle(file);
+}
+inline bool publishFile(const Path& source,const Path& target,bool replace) {
+    return MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0))!=0;
+}
+inline Bytes randomBytes(size_t length) {
+    Bytes out(length);
+    if(BCryptGenRandom(nullptr,out.data(),static_cast<ULONG>(out.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0) throw Fault("系统随机数不可用。");
+    return out;
+}
+inline Bytes passwordKey(std::string_view password, const Bytes& salt) {
+    if(password.empty() || password.size()>65536) throw Fault("请输入有效的保险库主密码。");
+    BCRYPT_ALG_HANDLE provider{};
+    if(BCryptOpenAlgorithmProvider(&provider,BCRYPT_SHA512_ALGORITHM,nullptr,BCRYPT_ALG_HANDLE_HMAC_FLAG)<0) throw Fault("系统密钥派生不可用。");
+    Bytes out(32);
+    auto status = BCryptDeriveKeyPBKDF2(provider, reinterpret_cast<PUCHAR>(const_cast<char*>(password.data())),
+        static_cast<ULONG>(password.size()), const_cast<PUCHAR>(salt.data()), static_cast<ULONG>(salt.size()),
+        256000, out.data(), static_cast<ULONG>(out.size()), 0);
+    BCryptCloseAlgorithmProvider(provider, 0);
+    if(status<0) throw Fault("无法派生保险库密钥。");
+    return out;
+}
+#else
+void secureClear(void*,size_t);
+Bytes randomBytes(size_t length);
+Bytes passwordKey(std::string_view password,const Bytes& salt);
+void reserveNew(const Path& path);
+bool publishFile(const Path& source,const Path& target,bool replace);
+const char* appleSchema();
+#endif
+}

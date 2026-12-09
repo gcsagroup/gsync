@@ -25,14 +25,15 @@ def include(name, data):
 def include_file(file):
     if file.is_symlink() or not file.is_file():
         raise ValueError('无法归档输入：'+str(file))
-    include(str(file.relative_to(ROOT)),file.read_bytes())
+    include(file.relative_to(ROOT).as_posix(),file.read_bytes())
 
 
 for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolved','apps/Apple/project.yml'):
     include_file(ROOT/name)
 patterns = {
     'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
-    'Sources/SQLCipher':['*.xz','*.txt','README.md'],
+    'Sources/SQLCipher':['sqlite3.c','include/sqlite3.h','*.txt','README.md'],
+    'Sources/UnifiedVault':['*.cpp','*.hpp','*.mm','include/*.h','*.txt'],
     'Sources/VaultFormat':['*.sql'],
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
     'scripts':['*.py'], 'services/local':['*.py'],

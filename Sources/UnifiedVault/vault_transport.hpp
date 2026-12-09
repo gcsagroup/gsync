@@ -1,6 +1,6 @@
 #pragma once
 // 直连协议的传输边界。只接受清单和内容哈希对象，缓存由解锁会话持有。
-#include "vault.hpp"
+#include "vault_store.hpp"
 
 namespace pb {
 struct ObjectResponse { unsigned long code{}; Bytes data; std::string etag; };

@@ -1,0 +1,202 @@
+// Swift 只持有不透明句柄。此处复用原生事务、索引、附件和备份实现，异常不会穿过 C ABI。
+#include "include/UnifiedVault.h"
+#include "vault_platform.hpp"
+#include "sql_vault.hpp"
+#include "remote_vault.hpp"
+#include "attachment_blocks.hpp"
+#include "bookmark_roots.hpp"
+#include <chrono>
+#include <cstdlib>
+namespace pb {
+std::string appleUUID();
+std::shared_ptr<VaultTransport> appleDAV(const char*,const char*,const char*);
+}
+using namespace pb;
+struct PendingWrite {
+    UnconfirmedCommit receipt;
+    bool books;
+    Bytes request;
+    Json revisions;
+};
+struct PBVault {
+    std::shared_ptr<RevisionStore> store;
+    std::string device;
+    std::optional<PendingWrite> pending;
+};
+namespace {
+Path fromUTF8(std::string_view text) {
+    return Path(std::u8string(text.begin(),text.end()));
+}
+PBBuffer copy(std::string_view s) {
+    auto* p=static_cast<unsigned char*>(std::malloc(s.size()+1));
+    if(!p) throw std::bad_alloc();
+    std::memcpy(p,s.data(),s.size()); p[s.size()]=0; return {p,s.size()};
+}
+template<class F> PBVault* openStore(PBBuffer* error,F open) {
+    try { return new PBVault{open(),appleUUID(),std::nullopt}; }
+    catch(const std::exception& e) { *error=copy(e.what()); return nullptr; }
+}
+Json summaries(const std::vector<Entry>& entries) {
+    Json rows=Json::array();
+    for(const auto& e:entries) rows.push_back({{"id",e.id},{"title",e.title},{"kind",e.kind},{"parent",e.parent},
+        {"order",e.order},{"username",e.username},{"url",e.url}});
+    return rows;
+}
+// 新修订只基于编辑器实际打开的版本。其他会话改变同一条目时拒绝陈旧的表单。
+Bytes requestDigest(std::string_view op,const Json& request) {
+    auto serialized=request.dump(); Bytes bytes(op.begin(),op.end());
+    bytes.insert(bytes.end(),serialized.begin(),serialized.end());
+    auto digest=sha256(bytes); secureClear(bytes.data(),bytes.size()); secureClear(serialized.data(),serialized.size());
+    return digest;
+}
+void publish(PBVault& session,bool books,int64_t base,const Json& revisions,std::string_view op,const Json& request) {
+    try { session.store->commit(books,base,revisions.get_ref<const Json::array_t&>()); }
+    catch(const UnconfirmedCommit& error) {
+        session.pending=PendingWrite{error,books,requestDigest(op,request),revisions}; throw;
+    }
+}
+Json revise(PBVault& session,const Json& request,std::string_view op) {
+    auto& store=*session.store;
+    bool books=request.at("books");
+    auto gen=store.generation();
+    auto id=request.value("id",std::string{});
+    Json prior=nullptr,item;
+    if(!id.empty()) {
+        prior=store.revision(books,id);
+        if(prior.at("id")!=request.at("expected") || prior.at("deleted")!=(op=="recover") || bookmarkRoot(id))
+            throw Fault("条目已变化或不能修改。");
+        item=prior.at("item");
+    } else {
+        id=appleUUID();
+        auto order=store.maxOrder(books); if(order==INT64_MAX) throw Fault("条目顺序超限。");
+        item={{"id",id},{"order",order+1},{"kind",request.at("kind")},{"notes",""},{"fields",Json::object()},
+              {"urls",Json::array()},{"tags",Json::array()},{"attachments",Json::array()},{"sourceData",Json::object()}};
+        if(books) {
+            auto parent=request.value("parent",std::string(bookmarkToolbar));
+            if(parent.empty()) parent=bookmarkToolbar;
+            auto folder=store.revision(true,parent);
+            if(folder.at("deleted")==true || folder.at("item").at("kind")!="folder") throw Fault("请选择有效目录。");
+            item["parentID"]=parent;
+        }
+    }
+    if(op=="save") {
+        const auto kind=item.at("kind").get<std::string>();
+        if((books && kind!="bookmark" && kind!="folder") || (!books && kind!="login")) throw Fault("此条目只支持查看。");
+        auto title=request.at("title").get<std::string>();
+        if(title.find_first_not_of(" \t\r\n")==std::string::npos || title.size()>8192) throw Fault("请输入有效标题。");
+        item["title"]=title; item["notes"]=request.value("notes",std::string{});
+        if(kind!="folder") item["urls"][0]=request.value("url",std::string{});
+        if(kind=="login") { item["fields"]["username"]=request.at("username"); item["fields"]["password"]=request.at("password"); }
+    } else if(op=="attach") {
+        auto& parts=item.at("attachments");
+        const auto target=request.value("attachment",std::string{});
+        auto it=std::find_if(parts.begin(),parts.end(),[&](const auto& p){return p.at("id")==target;});
+        if(target.empty()?parts.size()>=100:it==parts.end()) throw Fault("附件不存在或数量已达上限。");
+        auto part=attachmentBlocks::create(store,target.empty()?appleUUID():target,request.at("name"),
+            decode64(request.at("data").get<std::string>()),it==parts.end()?Json{}:*it);
+        if(it==parts.end()) parts.push_back(std::move(part)); else *it=std::move(part);
+    } else if(op=="delete" && item.at("kind")=="folder" && !store.directory(id,{},1).empty()) throw Fault("请先移出或删除目录中的条目。");
+    auto clock=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    int64_t time=clock; uint64_t counter=0;
+    if(!prior.is_null() && time<=prior.at("time").at("milliseconds").get<int64_t>()) {
+        time=prior.at("time").at("milliseconds"); counter=prior.at("time").at("counter").get<uint64_t>();
+        if(counter==UINT64_MAX) throw Fault("修订时钟超限。");
+        ++counter;
+    }
+    Json revision={{"id",appleUUID()},{"deviceID",session.device},{"item",item},{"deleted",op=="delete"},
+        {"parents",prior.is_null()?Json::array():Json::array({prior.at("id")})},{"time",{{"milliseconds",time},{"counter",counter}}}};
+    publish(session,books,gen,Json::array({revision}),op,request); return revision;
+}
+Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
+    auto& store=*handle.store;
+    const bool books=req.value("books",false);
+    if(op=="deviceKey") {
+        if(!dynamic_cast<const SqlVault*>(&store)) throw Fault("设备解锁只适用于本地文件。");
+        auto key=store.recoveryKey(); auto encoded=base64(key); secureClear(key.data(),key.size()); return encoded;
+    }
+    if(op=="identity") return store.identity();
+    if(op=="snapshot") {
+        const auto generation=store.generation();
+        Json rows=Json::array();
+        if(req.contains("origin")) {
+            auto origin=req.at("origin").get<std::string>();
+            for(const auto& row:store.site(origin)) rows.push_back(store.revision(false,row.id));
+        } else rows=store.current(books);
+        if(generation!=store.generation()) throw Fault("读取期间保险库已变化，请重试。");
+        return {{"name",store.name()},{"kind",books?"bookmarks":"vault"},{"generation",generation},{"retired",false},{"revisions",rows}};
+    }
+    const bool writing=op=="commit" || op=="save" || op=="delete" || op=="recover" || op=="attach";
+    if(writing && handle.pending) {
+        const auto& previous=*handle.pending;
+        const bool same=previous.request==requestDigest(op,req);
+        const bool saved=store.confirmed(previous.receipt);
+        if(!same) {
+            if(saved) handle.pending.reset();
+            throw Fault(saved?"上次修改已保存，请刷新后再试。":"上次保存待确认，请先重试原操作。");
+        }
+        auto rows=previous.revisions;
+        if(!saved) publish(handle,previous.books,previous.receipt.base,rows,op,req);
+        handle.pending.reset();
+        return op=="commit"?Json(true):rows.at(0);
+    }
+    if(op=="commit") {
+        auto rows=req.at("revisions");
+        for(auto& revision:rows) {
+            // Foundation 的 UUID 编码为大写；只规范化协议身份，标题、URL 和附加字段保持原样。
+            auto normalize=[](Json& value){
+                auto& s=value.get_ref<std::string&>();
+                for(auto& c:s) if(c>='A' && c<='F') c+=32;
+            };
+            normalize(revision.at("id")); normalize(revision.at("deviceID"));
+            for(auto& parent:revision.at("parents")) normalize(parent);
+            auto& item=revision.at("item"); normalize(item.at("id"));
+            if(item.contains("parentID")) normalize(item.at("parentID"));
+            for(auto& part:item.at("attachments")) normalize(part.at("id"));
+        }
+        publish(handle,books,req.at("generation"),rows,op,req); return true;
+    }
+    if(op=="directory") {
+        const auto generation=store.generation();
+        const bool continuing=req.value("generation",int64_t{-1})==generation && req.contains("after");
+        PageAfter cursor;
+        if(continuing) cursor={req.at("order"),req.at("after")};
+        auto rows=summaries(store.directory(req.at("parent").get<std::string>(),cursor,65));
+        if(generation!=store.generation()) throw Fault("读取期间保险库已变化，请刷新目录。");
+        return {{"rows",rows},{"generation",generation},{"continuing",continuing}};
+    }
+    if(op=="list") return summaries(store.summaries(books,req.value("trash",false)));
+    if(op=="site") return summaries(store.site(req.at("origin").get<std::string>()));
+    if(op=="detail") return store.revision(books,req.at("id").get<std::string>());
+    if(op=="save" || op=="attach" || op=="delete" || op=="recover") return revise(handle,req,op);
+    if(op=="attachment") {
+        auto record=store.revision(books,req.at("id").get<std::string>());
+        if(record.at("deleted")==true || (req.contains("expected") && record.at("id")!=req.at("expected")))
+            throw Fault("条目已变化，请重新打开附件。");
+        for(const auto& part:record.at("item").at("attachments")) if(part.at("id")==req.at("attachment"))
+            return base64(attachmentBlocks::read(store,part));
+        throw Fault("附件不存在。");
+    }
+    if(op=="restoreRemote") {
+        auto local=dynamic_cast<const SqlVault*>(&store);
+        if(!local) throw Fault("请先打开本地加密备份。");
+        auto get=[&](const char* field){return req.at(field).get_ref<const std::string&>().c_str();};
+        restoreRemoteVault(appleDAV(get("address"),get("user"),get("access")),get("password"),*local); return true;
+    }
+    if(op=="backup") {
+        SqlVault::backup(store,fromUTF8(req.at("path").get<std::string>()),req.at("password").get<std::string>(),req.at("replace")); return true;
+    }
+    throw Fault("未知保险库操作。");
+}
+}
+extern "C" PBVault* pb_local(const char* path,const char* pass,int create,PBBuffer* error) {
+    return openStore(error,[&]{return create==1?SqlVault::create(fromUTF8(path),pass):SqlVault::open(fromUTF8(path),pass,create==2);});
+}
+extern "C" PBVault* pb_remote(const char* url,const char* user,const char* access,const char* pass,int create,PBBuffer* error) {
+    return openStore(error,[&]{return openRemoteVault(appleDAV(url,user,access),pass,create);});
+}
+extern "C" int pb_call(PBVault* handle,const char* op,const char* json,PBBuffer* result,PBBuffer* error) {
+    try { *result=copy(dispatch(*handle,op,Json::parse(json)).dump()); return 1; }
+    catch(const std::exception& e){ *error=copy(e.what()); return 0; }
+}
+extern "C" void pb_release(PBBuffer buffer){ secureClear(buffer.data,buffer.size); std::free(buffer.data); }
+extern "C" void pb_close(PBVault* vault){ delete vault; }

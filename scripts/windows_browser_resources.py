@@ -14,7 +14,7 @@ def write_browser_resources(output: Path) -> list[Path]:
     identities = json.loads((WINDOWS / 'identities.json').read_text(encoding='utf-8'))
     files = {name: (WINDOWS / name).read_text(encoding='utf-8') for name in
              ('background.mjs', 'connection.mjs', 'credentials.mjs', 'popup.html', 'popup.mjs')}
-    for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css','remote-vault.mjs','remote-bookmarks.mjs','vault-wire.mjs'):
+    for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css','remote-vault.mjs','remote-lookup.mjs','remote-bookmarks.mjs','vault-wire.mjs'):
         files[name] = (SHARED / name).read_text(encoding='utf-8')
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
     result = []

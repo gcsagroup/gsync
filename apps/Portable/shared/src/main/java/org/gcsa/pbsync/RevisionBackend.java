@@ -7,12 +7,22 @@ import java.util.List;
 
 public interface RevisionBackend extends AutoCloseable {
     String name();
+    String identity();
+    /** 不可变块按内容验证。备份遍历时同时返回当前版本与所有冲突、历史版本。 */
+    String putChunk(String digest,byte[] data) throws Exception;
+    byte[] getChunk(String digest,String ref) throws Exception;
+    interface Visitor { void row(boolean books,boolean current,JSONObject revision) throws Exception; }
+    void visitHistory(Visitor visitor) throws Exception;
     byte[] deviceKey();
     long generation() throws Exception;
     long maxOrder(boolean books) throws Exception;
     JSONObject revision(boolean books,String id) throws Exception;
     JSONArray current(boolean books) throws Exception;
     List<SpaceSession.Entry> entries(boolean books, boolean deleted) throws Exception;
+    /** 读取指定目录在排序游标之后的一页，不展开条目正文。 */
+    List<SpaceSession.Entry> directory(String parent,long order,String after,int limit) throws Exception;
+    List<SpaceSession.Entry> folders() throws Exception;
+    List<SpaceSession.Entry> site(String origin) throws Exception;
     void commit(boolean books,long generation,JSONArray revisions,int start) throws Exception;
     @Override void close();
 }

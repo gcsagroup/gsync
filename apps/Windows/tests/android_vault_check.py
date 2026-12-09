@@ -67,7 +67,16 @@ def verify(options):
             finally:
                 call([*adb, "reverse", "--remove", binding])
             call([options.remote, address, profile, "--verify-android"])
-    print("Windows / Android SQLCipher and direct WebDAV round trips passed")
+        restored=folder / "android-restored"
+        restored.mkdir()
+        with serve(options.service,str(restored),port):
+            call([*adb,"reverse","--no-rebind",binding,binding])
+            try:
+                instrument("remote-restore-passed","-e","restoreServer",address)
+            finally:
+                call([*adb,"reverse","--remove",binding])
+            call([options.remote,address,profile,"--verify-android"])
+    print("Windows / Android SQLCipher, direct WebDAV and remote restore round trips passed")
 
 
 if __name__ == "__main__":

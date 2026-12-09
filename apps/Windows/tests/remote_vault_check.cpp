@@ -1,5 +1,6 @@
 // 使用实际 WinHTTP 客户端与 WebDAV 服务验证直连，只有合成凭据。故障注入仅丢弃已发送请求的回执。
 #include "remote_vault.hpp"
+#include "vault_features.hpp"
 #include "vault_wire.hpp"
 #include <iostream>
 
@@ -9,7 +10,11 @@ void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(mes
 class Link final : public VaultTransport {
 public:
     explicit Link(std::shared_ptr<VaultTransport> inner) : inner_(std::move(inner)) {}
-    ObjectResponse fetch(std::string_view name,std::string_view tag) override { return inner_->fetch(name,tag); }
+    std::string missing;
+    ObjectResponse fetch(std::string_view name,std::string_view tag) override {
+        if(name==missing) return {404,{},{}};
+        return inner_->fetch(name,tag);
+    }
     ObjectResponse publish(std::string_view name,const Bytes& bytes,std::string_view tag) override {
         auto response = inner_->publish(name,bytes,tag);
         if (drop && name == "manifest.pbv") { drop = false; throw Fault("合成回执丢失"); }
@@ -24,10 +29,41 @@ int wmain(int argc, wchar_t** argv) {
     if (argc != 3 && argc != 4) return 2;
     try {
         auto link = std::make_shared<Link>(vaultWebDAV(argv[1],L"fixture",L"fixture-only"));
+        if(argc==4 && std::wstring_view(argv[3])==L"--restore-backup") {
+            auto src=SqlVault::open(argv[2],"backup-test");
+            link->drop=true;
+            restoreRemoteVault(link,"restored-master",*src);
+            auto remote=openRemoteVault(link,"restored-master",false);
+            check(remote->identity()==src->identity(),"恢复后保险库标识变化");
+            // 先取得历史快照，再逐件验证。远端遍历与正文读取分别拥有传输锁。
+            std::map<std::string,Json> expected;
+            std::vector<Json> attachments;
+            src->visitHistory([&](bool,bool winner,const Json& row){expected.emplace(row.at("id"),Json::array({winner,row.at("parents")}));});
+            remote->visitHistory([&](bool,bool winner,const Json& row){
+                auto it=expected.find(row.at("id"));
+                check(it!=expected.end() && it->second==Json::array({winner,row.at("parents")}),"恢复后修订或获胜版本变化");
+                expected.erase(it);
+                for(const auto& part:row.at("item").at("attachments")) attachments.push_back(part);
+            });
+            check(expected.empty() && !attachments.empty(),"恢复遗漏历史");
+            for(const auto& part:attachments) (void)attachmentBlocks::read(*remote,part);
+            auto folders=remote->folders();
+            auto folder=std::find_if(folders.begin(),folders.end(),[](const Entry& e){return e.title=="Paged folder";});
+            check(folder!=folders.end() && remote->directory(folder->id,{},256).size()==103 &&
+                remote->site("https://moved.example.test:8443").size()==1,"重建目录或站点索引失败");
+            bool refused=false;
+            try {restoreRemoteVault(link,"other",*src);} catch(const Fault&){refused=true;}
+            check(refused,"覆盖了已有远端保险库");
+            return 0;
+        }
         if (argc == 4) {
             auto s=openRemoteVault(link,"fixture-master",false);
             auto passwords=Vault::view(s,argv[2],false);
             if (std::wstring_view(argv[3]) == L"--verify-android") {
+                const auto sample=passwords->site("https://moved.example.test:8443").at(0);
+                const auto part=passwords->attachments(sample.id).back();
+                check(part.at("name")=="Android.bin" && passwords->attachment(sample.id,part.at("id").get<std::string>()).at(4)==7,
+                      "Android 远端附件不能用 Windows 解密");
                 for (const auto& row : passwords->entries())
                     if (row.title == "Android remote" && passwords->detail(row.id).password == "device-test") return 0;
                 throw std::runtime_error("无法读回 Android 提交的远端密码");
@@ -67,6 +103,18 @@ int wmain(int argc, wchar_t** argv) {
         bool refused{};
         try { openRemoteVault(link,"wrong-password",false); } catch(const Fault&) { refused=true; }
         check(refused,"错误主密码获准访问");
+        // 备份仅写入用户明确指定的独立目录，直连客户端配置目录仍应只有设备标识。
+        auto backup=std::filesystem::temp_directory_path()/("pbsync-check-"+store->identity()+".pbsync");
+        struct Cleanup { Path path; ~Cleanup(){std::error_code ec; std::filesystem::remove(path,ec);} } cleanup{backup};
+        featureTest::verify(store,argv[2],backup);
+        // 已发布内容在备份期间丢块：整件摘要无法验证，旧备份与已打开的保险库都应保持可用。
+        auto previous=readFile(backup);
+        auto sample=passwords->site("https://moved.example.test:8443").at(0);
+        link->missing=passwords->attachments(sample.id).at(0).at("chunks").at(0).at("ref");
+        bool rejected=false;
+        try { SqlVault::backup(*store,backup,"replacement",true); } catch(const Fault&) { rejected=true; }
+        check(rejected && readFile(backup)==previous,"缺块的备份替换了原文件");
+        link->missing.clear();
         // 测试前传入独立的空客户端目录。允许设备身份，禁止在其中生成保险库、密文缓存或队列。
         for (auto& p : std::filesystem::directory_iterator(argv[2]))
             check(p.path().filename()=="device-id" || p.path().filename()=="device-id.lock","出现本地保险库内容");

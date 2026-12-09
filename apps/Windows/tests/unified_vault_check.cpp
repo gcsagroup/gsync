@@ -1,5 +1,6 @@
 // 使用临时目录内的合成条目验证真实 SQLCipher 文件、跨视图事务、过期提交和局部写入。
 #include "sql_vault.hpp"
+#include "vault_features.hpp"
 #include <algorithm>
 #include <iostream>
 #include "vault_write_measure.hpp"
@@ -26,6 +27,10 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 3 && std::wstring_view(argv[2]) == L"--verify-android") {
             const Path file(argv[1]);
             auto view = Vault::view(SqlVault::open(file,"测试口令"), file.parent_path() / "profile", false);
+            const auto sample=view->site("https://moved.example.test:8443").at(0);
+            const auto descriptor=view->attachments(sample.id).back();
+            check(descriptor.at("name")=="Android.bin" && view->attachment(sample.id,descriptor.at("id").get<std::string>()).at(4)==7,
+                  "Android 分块附件无法用 Windows 解密");
             for (const auto& login : view->entries())
                 if (login.title == "Android local" && view->detail(login.id).password == "device-test") return 0;
             throw std::runtime_error("Android 保存的密码无法用 Windows 解密");
@@ -74,6 +79,7 @@ int wmain(int argc, wchar_t** argv) {
         auto reopened = Vault::view(recovered, folder / "profile", false);
         check(reopened->detail(account).password == login.password, "统一文件重新打开后密码不符");
         check(books->detail(book).title == edit.title, "恢复后标题不符");
+        featureTest::verify(storage,folder/"profile",folder/"backup.pbsync");
         std::cout << "SQLCipher vault checks passed, unchanged 4 KiB pages: " << identical << "\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

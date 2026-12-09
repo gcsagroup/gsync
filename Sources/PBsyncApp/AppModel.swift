@@ -37,6 +37,11 @@ struct ExportDocument: FileDocument {
     @Published var autoSavePages = ""
     @Published var autoFillOrigins = ""
     var stores: [UUID: VaultStore] = [:]
+    var unifiedStores: [UUID: UnifiedFeatureStore] = [:]
+    func websiteStore(_ id: UUID) -> (any WebsiteStore)? {
+        if let unified=unifiedStores[id] { return unified }
+        return stores[id]
+    }
     @Published var bridgeToken = ""
     @Published var bridgeBookmarkID: UUID?
     @Published var bridgeVaultID: UUID?
@@ -113,11 +118,17 @@ struct ExportDocument: FileDocument {
             return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
-    init(root profile: URL? = nil, startBrowserBridge: Bool = true) {
+    init(root profile: URL? = nil, startBrowserBridge: Bool = true, unifiedOnly: Bool = false) {
         usesSeparateProfile = profile != nil || ProcessInfo.processInfo.arguments.contains("--profile")
         root = FileManager.default.temporaryDirectory.appendingPathComponent("PBsync-unavailable")
         do {
             root = try profile ?? AppPaths.root(); deviceID = try AppPaths.deviceID(at: root)
+            if unifiedOnly {
+                #if os(macOS)
+                if startBrowserBridge { startBridge() }
+                #endif
+                return
+            }
             entries = try Catalog.read(at: root)
             for entry in entries { stores[entry.id] = try VaultStore(fileURL: root.appendingPathComponent(entry.filename), deviceID: deviceID) }
             selectedID = entries.first?.id
@@ -166,7 +177,7 @@ struct ExportDocument: FileDocument {
         if let entry = selected { section = entry.kind == .bookmarks ? "收藏夹" : "保险库" }
     }
     func refresh(_ id: UUID, userActivity: Bool = true) async throws {
-        guard let store = stores[id], !lockingSpaces.contains(id) else { throw PBError.locked }
+        guard let store = websiteStore(id), !lockingSpaces.contains(id) else { throw PBError.locked }
         let generation = lockGeneration[id, default: 0]
         let snapshot = try await store.snapshot()
         guard generation == lockGeneration[id, default: 0], !lockingSpaces.contains(id) else { throw PBError.locked }
@@ -322,6 +333,10 @@ struct ExportDocument: FileDocument {
         await lockAll()
     }
     func checkIdle(at now: Date = Date()) async { if now.timeIntervalSince(lastActivity) > 300 { await lockForInactivity() } }
+    // 锁定统一保险库时同步使配对桥上已分发的请求身份失效，然后由所有者释放原生句柄。
+    func advanceUnifiedSessions() {
+        for id in unifiedStores.keys { lockGeneration[id,default:0] += 1 }
+    }
     func spaceSession(_ id: UUID) -> String {
         "\(processSession.uuidString)/\(id.uuidString)/\(lockGeneration[id, default: 0])"
     }

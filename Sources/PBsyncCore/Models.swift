@@ -6,14 +6,14 @@ public enum PBError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalid(let message): return message
-        case .locked: return "请先解锁当前数据空间。"
+        case .locked: return "请先解锁保险库。"
         case .wrongSecret: return "解锁材料不正确，或密钥文件已损坏。"
-        case .damaged: return "内容校验失败，已保留本地有效数据。"
+        case .damaged: return "保险库内容校验失败。"
         case .unsupported: return "此格式或能力尚未支持，未执行写入。"
         case .conflict: return "来源已变化，请重新读取后再提交。"
         case .unauthorized: return "存储或来源需要重新授权。"
         case .quota: return "存储空间不足。"
-        case .unavailable: return "暂时无法连接，修改仍保存在本机。"
+        case .unavailable: return "暂时无法连接。"
         }
     }
 }
@@ -41,6 +41,9 @@ public struct Attachment: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var mediaType: String
     public var data: Data
+    // 统一保险库修订只保存内容摘要及块引用。浏览器编辑书签时须原样保留附件清单。
+    public struct Chunk: Codable, Equatable, Sendable { public var digest, ref: String; public var size: Int }
+    public var chunks: [Chunk]?
     public var remoteSize: Int?
     public var digest: String
     public init(name: String, mediaType: String = "application/octet-stream", data: Data) throws {

@@ -1,7 +1,9 @@
 """F03：验证最终产物身份和版本，不以命令参数代替回读。"""
-import importlib.util,plistlib,tempfile,unittest
+import importlib.util,plistlib,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+# 与直接运行构建入口一样解析同目录中的工具链选择模块。
+sys.path.insert(0,str(ROOT/'scripts'))
 spec=importlib.util.spec_from_file_location('build_script',ROOT/'scripts/build.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class BuildReceiptTests(unittest.TestCase):
     def setUp(self):
@@ -27,7 +29,7 @@ class BuildReceiptTests(unittest.TestCase):
         target=self.fixture();import shutil;shutil.rmtree(target/'Contents/PlugIns')
         with self.assertRaisesRegex(ValueError,'身份或数量'):m.verify_product(target,'mac','1.0',7)
     def test_generator_keeps_all_four_version_variables(self):
-        text=(ROOT/'apps/Apple/project.yml').read_text()
+        text=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8')
         self.assertEqual(text.count('CFBundleVersion: $(CURRENT_PROJECT_VERSION)'),4)
         self.assertEqual(text.count('CFBundleShortVersionString: $(MARKETING_VERSION)'),4)
 if __name__=='__main__':unittest.main()

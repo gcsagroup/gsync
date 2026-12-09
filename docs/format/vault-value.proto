@@ -1,5 +1,6 @@
 // 远端清单、索引和修订共用有类型的 Protobuf 值，整数精度与二进制字段在各平台一致。
 syntax = "proto3";
+// v3 保险库沿用此 Value 线格式；文件及清单的格式版本由各自的头部声明。
 package pbsync.v2;
 message Value {
   oneof value {

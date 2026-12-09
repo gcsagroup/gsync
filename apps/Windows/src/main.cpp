@@ -68,7 +68,7 @@ enum Control {
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton,
     fileButton = 122, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton, createButton, masterBox,
+    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
@@ -505,7 +505,7 @@ public:
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
             {fileButton, L"打开保险库"}, {createButton, L"新建保险库"}, {detailButton, L"查看"},
-            {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
+            {backupButton,L"备份与恢复"}, {attachmentButton,L"附件"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
             {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
 
@@ -606,6 +606,7 @@ public:
             placeAction(searchBox, library.edit);
             placeAction(primaryButton, library.add);
             placeAction(lockButton, library.lock);
+            pos(backupButton,px(16),frame.bottom-px(135),side()-px(32),px(34));
             if (!recent.empty() && !isRemoteLocation()) pos(helloButton, px(16), frame.bottom - px(90), side() - px(32), px(34));
 
             if (page == Page::bookmarks) {
@@ -630,11 +631,12 @@ public:
                         x += px(width + 4);
                     };
                     if (folderSelected && !folderActionsDue) action(openFolderButton, 88);
-                    action(editButton, 62);
+                    action(editButton, 62); action(attachmentButton,58);
                     action(upButton, 58);
                     action(downButton, 58);
                     pos(deleteButton, library.panel.right - px(124), frame.bottom - px(66), px(108), px(34));
                 } else {
+                    pos(attachmentButton,edge-px(222),header()+px(38),px(58),px(32));
                     pos(selectedEditable() ? editButton : detailButton, edge - px(157), header() + px(38), px(58), px(32));
                     pos(deleteButton, edge - px(93), header() + px(38), px(93), px(32));
                     if (selectedKind() == "login") pos(revealButton, edge - px(92), header() + px(194), px(92), px(31));
@@ -1118,6 +1120,8 @@ public:
                 else openLocal(index, Path(recent), master, false, false);
             }
             break;
+        case backupButton: backup(index); break;
+        case attachmentButton: manageAttachments(index); break;
         case fileButton: chooseFile(index); break;
         case createButton: chooseFile(index, true); break;
         case helloButton: useHello(index); break;
@@ -1159,6 +1163,7 @@ public:
                 itemList.select(control(itemsBox), space.selected.empty() ? std::nullopt : std::optional(space.selected));
                 return;
             }
+            if (*chosen=="next-page") { readDirectory(true); filterItems(false); layout(); return; }
             auto row = std::ranges::find(rows, *chosen, &Entry::id);
             if (row == rows.end()) return;
             space.selected = *chosen;
@@ -1428,6 +1433,8 @@ private:
     RECT frame{};
     // 仅缓存当前空间的列表摘要，搜索期间不重复遍历修订或重建目录，锁定时一并清空。
     std::vector<Entry> listedEntries;
+    bool moreDirectory{}, globalEntries{};
+    int64_t directoryGeneration{-1};
     std::vector<Entry> rows;
     bool clearingSearch{}, searching{};
     LibraryList folderList, itemList;
@@ -1510,11 +1517,11 @@ private:
             KillTimer(window, listTimer);
             return;
         }
-        listedEntries = space.vault->entries(space.trash);
+        moreDirectory = false;
+        globalEntries = false;
         std::vector<LibraryRow> directories;
         if (index == 0) {
-            const auto live = space.trash ? space.vault->entries() : std::vector<Entry>{};
-            space.directories.rebuild(space.trash ? live : listedEntries);
+            space.directories.rebuild(space.vault->folders());
             if (const auto* current = space.directories.find(space.folder)) space.directories.reveal(*current);
             else space.folder = bookmarkToolbar;
             directories = space.directories.visibleRows();
@@ -1527,6 +1534,24 @@ private:
         if ((folderList.active() || itemList.active()) && !SetTimer(window, listTimer, 16, nullptr)) advanceLists(true);
     }
 
+    // 多取一行判定是否还有下一页。继续读取时沿用末条排序键，搜索才切换为全库摘要。
+    void readDirectory(bool append) {
+        auto& space=spaces[0];
+        auto store=space.vault->storage();
+        auto generation=store->generation();
+        // 外部设备可能重新排序当前目录，旧游标只能续读创建它的快照。
+        const bool continuing=append && generation==directoryGeneration;
+        PageAfter after;
+        if (continuing && !listedEntries.empty()) { after.order=listedEntries.back().order; after.id=listedEntries.back().id; }
+        auto pageRows=space.vault->directory(space.folder,after,65);
+        if(store->generation()!=generation) throw Fault("读取期间保险库已变化，请刷新目录。");
+        if(!continuing) listedEntries.clear();
+        directoryGeneration=generation;
+        moreDirectory=pageRows.size()>64;
+        if (moreDirectory) pageRows.pop_back();
+        listedEntries.insert(listedEntries.end(),pageRows.begin(),pageRows.end());
+    }
+
     void filterItems(bool animate) {
         const int index = dataIndex();
         auto& space = spaces[index];
@@ -1536,6 +1561,13 @@ private:
         query = first == query.npos ? L"" : query.substr(first, query.find_last_not_of(L" \t\r\n") - first + 1);
         searching = !query.empty();
         if (!query.empty()) CharLowerBuffW(query.data(), static_cast<DWORD>(query.size()));
+        if (index==0 && !space.trash && !searching) {
+            if (globalEntries || listedEntries.empty()) readDirectory(false);
+            globalEntries=false;
+        } else if (!globalEntries) {
+            listedEntries=space.vault->entries(space.trash);
+            globalEntries=true; moreDirectory=false;
+        }
         for (const auto& row : listedEntries) {
             // 内置目录由侧栏导航，搜索结果只列出可管理的用户条目。
             if (index == 0 && bookmarkRoot(row.id)) continue;
@@ -1557,6 +1589,7 @@ private:
         std::vector<LibraryRow> items;
         for (const auto& row : rows) items.push_back({row.id, row.kind, wide(row.title),
             wide(page == Page::passwords && !row.username.empty() ? row.username : row.url)});
+        if (moreDirectory) items.push_back({"next-page","",L"显示更多收藏",{}});
         itemList.update(control(itemsBox), std::move(items), current == rows.end() ? std::nullopt : std::optional(current->id), animate);
         if (page == Page::passwords && (!selected || selected->id != space.selected)) {
             clearDetail();
@@ -1633,6 +1666,78 @@ private:
                     outcome.issueGroups.push_back({wide(pages[i].title + " · " + pages[i].url), std::move(results[i].issues)});
             }
             return outcome;
+        });
+    }
+
+    // 原生选择器返回后再次核对锁屏代次，目标路径只能由用户本次选择确定。
+    Path outputPath(bool save,bool vault,bool overwrite) {
+        wchar_t path[32768]{};
+        OPENFILENAMEW dialog{}; dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=window;
+        dialog.lpstrFile=path; dialog.nMaxFile=static_cast<DWORD>(std::size(path));
+        dialog.lpstrFilter=vault?L"PBsync 保险库 (*.pbsync)\0*.pbsync\0":L"所有文件\0*.*\0";
+        dialog.lpstrDefExt=vault?L"pbsync":nullptr;
+        dialog.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|(save?(overwrite?OFN_OVERWRITEPROMPT:0):OFN_FILEMUSTEXIST);
+        const auto epoch=lockGeneration;
+        modal=true;
+        bool ok;
+        { ModalBackdrop backdrop(window); ok=(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))!=FALSE; }
+        modal=false;
+        return ok && epoch==lockGeneration?Path(path):Path{};
+    }
+    void backup(int index) {
+        auto view=spaces[index].vault;
+        if(!view) return;
+        std::vector<Field> fields{{L"操作",{}},{L"目标保险库主密码",{},true},{L"再次输入主密码",{},true}};
+        fields[0].choices={L"导出当前保险库的完整备份",L"把当前打开的备份恢复到新文件"};
+        auto local=std::dynamic_pointer_cast<SqlVault>(view->storage());
+        if(local) fields[0].choices.push_back(L"把当前打开的备份恢复到空 WebDAV 目录");
+        if(!form(L"备份与恢复",L"选择目标",fields)) return;
+        if(fields[1].value.empty() || fields[1].value!=fields[2].value) throw Fault("两次输入的主密码须相同且非空。");
+        const bool replace=fields[0].index==0;
+        auto secret=std::make_shared<Secret>(fields[1].value);
+        if(fields[0].index==2) {
+            std::vector<Field> server{{L"目标 WebDAV 地址",{}},{L"用户名",{}},{L"WebDAV 访问密码",{},true}};
+            if(!form(L"恢复到空 WebDAV 目录",L"恢复",server)) return;
+            auto address=server[0].value;
+            auto access=std::make_shared<DavCredentials>();
+            access->user=server[1].value; access->password=std::move(server[2].value);
+            begin(index,[local,address,access,secret]{
+                restoreRemoteVault(vaultWebDAV(address,access->user,access->password),secret->value,*local);
+                Result result{}; result.status=L"已恢复到 WebDAV"; return result;
+            });
+            return;
+        }
+        auto target=outputPath(true,true,replace);
+        if(target.empty()) return;
+        begin(index,[this,view,target,secret,replace]{
+            SqlVault::backup(*view->storage(),target,secret->value,replace);
+            if(!replace) return openedStore(SqlVault::open(target,secret->value),target.wstring());
+            Result result{}; result.status=L"完整备份已校验并保存"; return result;
+        });
+    }
+    void manageAttachments(int index) {
+        auto view=spaces[index].vault;
+        auto item=spaces[index].selected;
+        if(!view || item.empty()) return;
+        auto parts=view->attachments(item);
+        std::vector<Field> fields{{L"操作",{}},{L"附件",{}}};
+        fields[0].choices={L"添加附件"};
+        if(!parts.empty()) {
+            fields[0].choices.push_back(L"替换所选附件"); fields[0].choices.push_back(L"导出所选附件");
+            for(const auto& part:parts) fields[1].choices.push_back(wide(part.at("name").get<std::string>()));
+        } else fields.pop_back();
+        if(!form(L"条目附件",L"选择文件",fields)) return;
+        int action=fields[0].index;
+        std::string id=action?parts.at(fields[1].index).at("id").get<std::string>():"";
+        auto path=outputPath(action==2,false,true);
+        if(path.empty()) return;
+        begin(index,[view,item,id,action,path]{
+            if(action==2) writeAtomic(path,view->attachment(item,id));
+            else {
+                if(std::filesystem::file_size(path)>10*1024*1024) throw Fault("单个附件不能超过 10 MiB。");
+                view->attach(item,id,utf8(path.filename().wstring()),readFile(path));
+            }
+            Result result{}; result.status=L"附件已保存"; return result;
         });
     }
 

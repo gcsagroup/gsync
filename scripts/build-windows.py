@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import urllib.request
 
 from build import ROOT, BUILD, bump, run
 from windows_browser_resources import write_browser_resources
@@ -17,8 +15,7 @@ from windows_sqlcipher import build_sqlcipher
 
 TARGET = BUILD / 'windows'
 SOURCE = ROOT / 'apps' / 'Windows'
-JSON_URL = 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp'
-JSON_SHA256 = 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63'
+UNIFIED = ROOT / 'Sources' / 'UnifiedVault'
 
 def select_mingw(prefix: str) -> str:
     """在本机候选目录中选取版本最高且包含 x64 C/C++ 和二进制工具的 MinGW；不改系统 PATH。"""
@@ -43,20 +40,6 @@ def select_mingw(prefix: str) -> str:
         directory = max(available, key=lambda entry: entry[0])[1]
         os.environ['PATH'] = str(directory) + os.pathsep + os.environ.get('PATH','')
     return subprocess.check_output([prefix + 'g++','--version'],text=True).splitlines()[0]
-
-
-def get_json() -> Path:
-    header = TARGET / 'deps' / 'json.hpp'
-    header.parent.mkdir(parents=True, exist_ok=True)
-    if not header.is_file():
-        with urllib.request.urlopen(JSON_URL, timeout=30) as response:
-            contents = response.read(2_000_000)
-        if hashlib.sha256(contents).hexdigest() != JSON_SHA256:
-            raise ValueError('JSON 编译头文件校验失败')
-        header.write_bytes(contents)
-    elif hashlib.sha256(header.read_bytes()).hexdigest() != JSON_SHA256:
-        raise ValueError('本地 JSON 编译头文件校验失败')
-    return header
 
 
 def rc_path(path: Path) -> str:
@@ -156,7 +139,6 @@ def main() -> None:
     objdump = shutil.which(prefix + 'objdump') or (os.name == 'nt' and shutil.which('objdump'))
     if not all((shutil.which(prefix + 'gcc'), shutil.which(prefix + 'g++'), windres, objdump)):
         raise SystemExit('缺少 Windows x64 MinGW-w64 编译器或二进制工具')
-    header = get_json()
     version, number = bump('windows-x64')
     parts = version.split('.')
     if len(parts) != 2 or any(not part.isdigit() for part in parts) or not 1 <= number <= 65535:
@@ -168,7 +150,7 @@ def main() -> None:
     run([windres, '--input', str(resource), '--output', str(target / 'resource.o')], logs / f'resource-{number}.log')
     flags = ['-std=c++20', '-municode', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-D_WIN32_WINNT=0x0A00',
              '-O2', '-Wall', '-Wextra', '-Werror', '-finput-charset=UTF-8',
-             '-I' + str(header.parent), '-I' + str(SOURCE / 'src')]
+             '-I' + str(UNIFIED), '-I' + str(SOURCE / 'src')]
     libraries = ['-static', '-static-libgcc', '-static-libstdc++', '-s', '-lbcrypt', '-lcrypt32',
                  '-lole32', '-lruntimeobject', '-lwinhttp', '-lws2_32', '-lshlwapi', '-lxmllite', '-lcomctl32', '-lcomdlg32', '-luxtheme', '-ldwmapi', '-lgdiplus', '-lgdi32', '-lshell32', '-lwtsapi32']
     reader = ROOT / 'Sources/BookmarkReader'
@@ -188,7 +170,8 @@ def main() -> None:
     for name in ('vault', 'dav', 'browser_setup', 'browser_bridge', 'windows_hello', 'bookmark_web', 'sql_vault',
                  'vault_wire', 'remote_vault', 'browser_credentials', 'main'):
         output = target / (name + '.o')
-        run([prefix + 'g++', *flags, '-c', str(SOURCE / 'src' / (name + '.cpp')), '-o', str(output)],
+        source = (UNIFIED if name in ('sql_vault', 'remote_vault', 'vault_wire') else SOURCE / 'src') / (name + '.cpp')
+        run([prefix + 'g++', *flags, '-c', str(source), '-o', str(output)],
             logs / f'{name}-{number}.log')
         objects.append(str(output))
     libraries = reader_objects + sql_libraries + libraries
@@ -213,8 +196,12 @@ def main() -> None:
          '-lshell32', '-lcomctl32', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
     dav_imports = verify_imports(objdump, dav_staged, {'httpapi.dll', 'iphlpapi.dll', 'imm32.dll'})
     if options.tests:
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests/apple_abi_check.cpp'), str(UNIFIED / 'apple_bridge.cpp'),
+             *objects[:2], str(target/'remote_vault.o'), str(target/'sql_vault.o'), str(target/'vault_wire.o'),
+             str(target/'browser_credentials.o'), *libraries, '-o', str(target/'AppleAbiCheck.exe')],
+            logs / f'apple-abi-tests-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'remote_vault_check.cpp'), *objects[:2],
-             str(target / 'remote_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
+             str(target / 'remote_vault.o'), str(target / 'sql_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
              *libraries, '-o', str(target / 'RemoteVaultCheck.exe')],
             logs / f'remote-vault-tests-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'unified_vault_check.cpp'),

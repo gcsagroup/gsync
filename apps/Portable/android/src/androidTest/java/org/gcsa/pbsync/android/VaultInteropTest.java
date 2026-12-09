@@ -73,6 +73,51 @@ public final class VaultInteropTest extends Instrumentation {
             Files.deleteIfExists(file);
         }
     }
+    /** 验证 Windows 生成的分页索引和附件块，替换一个块后导出，再从加密备份读回。 */
+    private void checkFeatures(Context context,SpaceSession session,Path run,boolean windows) throws Exception {
+        session.select(true);
+        var store=session.storage();
+        if(windows) {
+            var folder=store.folders().stream().filter(e->e.title().equals("Paged folder")).findFirst().orElseThrow();
+            var first=session.directory(folder.id(),null,64);
+            var next=session.directory(folder.id(),first.get(63),64);
+            check(first.size()==64 && next.size()==39,"Android 读取 Windows 目录分页失败");
+            java.util.HashSet<String> seen=new java.util.HashSet<>();
+            for(var row:first) seen.add(row.id());
+            for(var row:next) check(seen.add(row.id()),"跨页重复");
+        }
+        session.select(false);
+        if(!windows) session.save(null,"login","attachment sample","https://moved.example.test:8443/","user","pass","",null);
+        var matches=store.site("https://moved.example.test:8443");
+        check(matches.size()==1 && store.site("https://moved.example.test").isEmpty(),"站点索引范围错误");
+        var id=matches.get(0).id();
+        if(windows) {
+            var p=session.attachments(id).getJSONObject(0);
+            var old=session.attachment(id,p.getString("id"));
+            check(old.length==524301 && old[262149]==(0x64^7),"Windows 附件未能解密");
+        }
+        byte[] bytes=new byte[262161]; java.util.Arrays.fill(bytes,(byte)73);
+        session.attach(id,null,"Android.bin",bytes);
+        var parts=session.attachments(id);
+        var part=parts.getJSONObject(parts.length()-1);
+        String aid=part.getString("id");
+        bytes[4]=7; session.attach(id,aid,"Android.bin",bytes);
+        var after=session.attachments(id).getJSONObject(parts.length()-1);
+        check(part.getJSONArray("chunks").getJSONObject(1).getString("ref").equals(
+            after.getJSONArray("chunks").getJSONObject(1).getString("ref")),"Android 重写了未变化的块");
+        Path backup=run.resolve("export.pbsync");
+        try {
+            SqlVault.backup(context,store,backup,"android-backup".toCharArray(),false);
+            try(var restored=new SpaceSession(SqlVault.open(backup,"android-backup".toCharArray(),null),run,false)) {
+                check(java.util.Arrays.equals(bytes,restored.attachment(id,aid)),"Android 备份缺少附件");
+                long[] counts={0,0};
+                store.visitHistory((b,c,r)->counts[0]++);
+                restored.storage().visitHistory((b,c,r)->counts[1]++);
+                check(counts[0]==counts[1],"Android 备份遗漏历史");
+            }
+        } finally { Files.deleteIfExists(backup); }
+    }
+
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
@@ -86,12 +131,31 @@ public final class VaultInteropTest extends Instrumentation {
             Path root = app.getCacheDir().toPath();
             Path run = Files.createTempDirectory(root, "interop-");
             boolean remote = options.containsKey("server");
+            if(options.containsKey("restoreServer")) {
+                String address=options.getString("restoreServer");
+                // 由 Android 产生完整历史并发布到空服务目录，再交给独立 Windows 客户端解密。
+                Path local=run.resolve("source.pbsync");
+                try(var source=new SpaceSession(SqlVault.create(app,local,"restore-fixture".toCharArray()),run,false)) {
+                    checkFeatures(app,source,run,false);
+                    source.save(null,"login","Android remote","https://android.example.test/","android","device-test","",null);
+                    RemoteVault.restore(new DavStorage(address,"fixture","fixture-only".toCharArray()),"fixture-master".toCharArray(),source.storage());
+                    try(var reopened=new RemoteVault(new DavStorage(address,"fixture","fixture-only".toCharArray()),"fixture-master".toCharArray())) {
+                        long[] counts={0,0};
+                        source.storage().visitHistory((b,c,r)->counts[0]++);
+                        reopened.visitHistory((b,c,r)->counts[1]++);
+                        check(counts[0]==counts[1] && reopened.identity().equals(source.storage().identity()),"恢复遗漏身份或历史");
+                    }
+                } finally { Files.deleteIfExists(local); }
+                report.putString("verification","remote-restore-passed");
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             if (remote) {
                 String url = options.getString("server");
                 DavStorage transport = new DavStorage(url, "fixture", "fixture-only".toCharArray());
                 try (SpaceSession session = new SpaceSession(new RemoteVault(transport, "fixture-master".toCharArray()), run, true)) {
                     check(session.entries(false).stream().anyMatch(row -> row.title().equals("concurrent")), "远端收藏不匹配");
-                    session.select(false);
+                    checkFeatures(app,session,run,true);
                     session.save(null, "login", "Android remote", "https://android.example.test/", "android", "device-test", "", null);
                     check(session.entries(false).stream().anyMatch(row -> row.title().equals("Android remote")), "远端保存失败");
                 }
@@ -114,6 +178,7 @@ public final class VaultInteropTest extends Instrumentation {
                     check(session.entries(false).size() >= 2, "系统文件夹缺失");
                     if (windows) check(session.entries(false).stream().anyMatch(row -> row.title().equals("changed bookmark")), "Windows 收藏不匹配");
                     session.select(false);
+                    checkFeatures(app,session,run,windows);
                     if (windows) {
                         var row = session.entries(false).stream().filter(e -> e.title().equals("synthetic credential")).findFirst().get();
                         check(session.detail(row.id()).password().equals("synthetic-local-secret-80519"), "Windows 密码不匹配");

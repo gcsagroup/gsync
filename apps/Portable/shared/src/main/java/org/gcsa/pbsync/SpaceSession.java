@@ -86,6 +86,9 @@ public final class SpaceSession implements AutoCloseable {
         return checked().entries(books,deleted);
     }
 
+    public synchronized List<Entry> directory(String parent,Entry after,int limit) throws Exception {
+        return checked().directory(parent==null?"":parent,after==null?Long.MIN_VALUE:after.order(),after==null?"":after.id(),limit);
+    }
     public synchronized List<BookmarkURL> bookmarkURLs() throws Exception {
         List<BookmarkURL> result = new ArrayList<>();
         JSONObject snapshot = new JSONObject().put("revisions", checked().current(true));
@@ -161,6 +164,30 @@ public final class SpaceSession implements AutoCloseable {
         persist(next);
     }
 
+    /** 指定条目附件的独立修订，正文不进入条目版本。 */
+    public synchronized void attach(String itemID,String attachment,String name,byte[] data) throws Exception {
+        JSONObject next=editState(itemID,null,false);
+        Map<String,JSONObject> history=revisions(next);
+        JSONObject prior=latest(history).get(id(itemID));
+        if(prior==null || prior.getBoolean("deleted")) throw changed();
+        JSONObject item=copy(prior.getJSONObject("item"));
+        JSONArray parts=item.getJSONArray("attachments");
+        int pos=0;
+        while(pos<parts.length() && !parts.getJSONObject(pos).getString("id").equals(attachment)) pos++;
+        if(attachment!=null && pos==parts.length() || pos==100) throw new IOException("附件不存在或数量已达上限。");
+        parts.put(pos,AttachmentBlocks.create(backend,attachment==null?newID():attachment,name,data,parts.optJSONObject(pos)));
+        append(next,history,prior,item,false); persist(next);
+    }
+    public synchronized JSONArray attachments(String itemID) throws Exception {
+        return checked().revision(books,itemID).getJSONObject("item").getJSONArray("attachments");
+    }
+    public synchronized byte[] attachment(String itemID,String id) throws Exception {
+        JSONArray parts=attachments(itemID);
+        for(int i=0;i<parts.length();i++) if(parts.getJSONObject(i).getString("id").equals(id))
+            return AttachmentBlocks.read(backend,parts.getJSONObject(i));
+        throw new IOException("附件不存在。");
+    }
+    public synchronized RevisionBackend storage() throws Exception { return checked(); }
     public synchronized void delete(String itemID) throws Exception {
         if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能删除。");
         boolean tree=detail(itemID).kind().equals("folder");

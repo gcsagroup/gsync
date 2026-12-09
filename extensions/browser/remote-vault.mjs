@@ -1,5 +1,6 @@
 // 插件 WebDAV 直连。访问凭据、主密钥、目录页和未提交对象都属于当前后台实例。
 import {decodeValue, encodeValue} from './vault-wire.mjs';
+import {RemoteLookup} from './remote-lookup.mjs';
 import {originOf, normalizeUUID} from './policy.mjs';
 
 const utf8 = new TextEncoder();
@@ -53,11 +54,11 @@ export class RemoteVault {
     expect(credential.length<=8192,'WebDAV 访问凭据过长');
     vault.auth='Basic '+btoa(String.fromCharCode(...credential));
     credential.fill(0);
-    vault.cache=new Map();
+    vault.cache=new Map(); vault.indexBytes=new Map(); vault.indexSize=0;
     const result=await vault.request('GET','manifest.pbv');
     expect(result.status===200,'无法打开远端保险库');
     const header=decodeValue(result.data);
-    expect(header.format===2 && header.epoch===1 && normalizeUUID(header.id)===header.id &&
+    expect(header.format===3 && header.epoch===1 && normalizeUUID(header.id)===header.id &&
       header.salt instanceof Uint8Array && header.salt.length===32,'远端保险库格式无效');
     vault.id=header.id; vault.salt=header.salt;
     const raw=utf8.encode(master);
@@ -78,8 +79,8 @@ export class RemoteVault {
       data:method==='GET' && response.status===200?await limitedBody(response):new Uint8Array()};
   }
   // 中断当前网络传输并释放密钥；已经到达远端的条件提交仍以服务器清单为准。
-  close() { this.controller.abort(); this.key=null; this.auth=''; this.cache.clear(); this.root=null; }
-  params(kind,iv) { return {name:'AES-GCM',iv,additionalData:utf8.encode('PBsync|2|'+this.id+'|1|'+kind)}; }
+  close() { this.controller.abort(); this.key=null; this.auth=''; this.cache.clear(); this.indexBytes.clear(); this.indexSize=0; this.root=null; }
+  params(kind,iv) { return {name:'AES-GCM',iv,additionalData:utf8.encode('PBsync|3|'+this.id+'|1|'+kind)}; }
   async seal(value,kind) {
     const iv=crypto.getRandomValues(new Uint8Array(12)), clear=encodeValue(value);
     try {
@@ -95,10 +96,11 @@ export class RemoteVault {
     try { return decodeValue(clear); } finally { clear.fill(0); }
   }
   async install(envelope,tag) {
-    expect(envelope.format===2 && envelope.epoch===1 && envelope.id===this.id && same(envelope.salt,this.salt),
+    expect(envelope.format===3 && envelope.epoch===1 && envelope.id===this.id && same(envelope.salt,this.salt),
       '远端保险库身份已变化');
     const root=await this.openBlock(envelope.sealed,'manifest');
     expect(Number.isSafeInteger(root.generation) && root.generation>=0 && Object.keys(root.pages).length<=512,'远端清单无效');
+    expect(root.lookup && Object.keys(root.lookup).length<=256,'远端保险库缺少新版查询索引');
     this.root=root; this.tag=tag;
   }
   async refresh() {
@@ -108,9 +110,16 @@ export class RemoteVault {
     await this.install(decodeValue(result.data),result.tag);
   }
   async block(hash,kind) {
+    const index=/^(lookup|group|rows)\//.test(kind);
+    if(index && this.indexBytes.has(hash)) return this.openBlock(this.indexBytes.get(hash),kind);
     const result=await this.request('GET',hash);
     expect(result.status===200 && await digest(result.data)===hash,'远端块缺失或摘要错误');
-    return this.openBlock(result.data,kind);
+    const value=await this.openBlock(result.data,kind);
+    if(index) {
+      if(this.indexSize+result.data.length>8*1024*1024 || this.indexBytes.size>=128) { this.indexSize=0; this.indexBytes.clear(); }
+      this.indexSize+=result.data.length; this.indexBytes.set(hash,result.data);
+    }
+    return value;
   }
   async put(value,kind) {
     const data=await this.seal(value,kind), hash=await digest(data);
@@ -158,6 +167,7 @@ export class RemoteVault {
       await this.refresh();
       expect(this.tag,'服务缺少强 ETag，此保险库只读');
       const base=this.root.generation, next=structuredClone(this.root), changed=new Map();
+      const index=new RemoteLookup(this,next.lookup);
       for(const rev of revisions) {
         const it=rev.item,key=slot(books,it.id);
         if(!changed.has(key)) changed.set(key,structuredClone(await this.page(key)));
@@ -174,8 +184,10 @@ export class RemoteVault {
         }
         page[it.id]={id:it.id,revision:rev.id,hash,branches,time:rev.time,deviceID:rev.deviceID,kind:it.kind,parent:it.parentID??'',
           title:it.title,order:it.order,url:it.urls[0]??'',username:it.fields.username??'',deleted:rev.deleted};
+        await index.replace(books,old,page[it.id]);
         next.max[books?0:1]=Math.max(next.max[books?0:1],it.order);
       }
+      await index.flush();
       for(const [key,page] of changed) next.pages[key]=await this.put(page,'index/'+key);
       if(await this.publishManifest(next,op,base)) return;
     }
@@ -184,7 +196,7 @@ export class RemoteVault {
   // 条目事务和浏览器身份索引使用相同的条件提交与回执核对，不覆盖同时提交的其他目录。
   async publishManifest(next,op,base) {
     next.generation++; next.operation=op; next.previous=await this.put(this.root,'manifest-history');
-    const envelope=encodeValue({format:2,epoch:1,id:this.id,salt:this.salt,sealed:await this.seal(next,'manifest')});
+    const envelope=encodeValue({format:3,epoch:1,id:this.id,salt:this.salt,sealed:await this.seal(next,'manifest')});
     let result;
     try { result=await this.request('PUT','manifest.pbv',envelope,{'If-Match':this.tag}); }
     catch {
@@ -207,11 +219,12 @@ export class RemoteVault {
   async requestCredential(command,request) {
     const origin=originOf(request.url);
     expect(origin,'只支持当前 HTTPS 网站');
-    if(command==='credential.list') return (await this.list(false))
+    await this.refresh();
+    if(command==='credential.list') return (await new RemoteLookup(this,this.root.lookup).query('s/'+origin,null,Infinity))
       .filter(r=>!r.deleted && r.kind==='login' && originOf(r.url)===origin)
       .map(({id,title,username})=>({id,title,username}));
-    await this.refresh();
     const prior=request.itemID?await this.record(false,request.itemID):null;
+    if(request.expected!==undefined) expect(request.expected===(prior?.id??'new'),'条目已变化，请重新核对');
     if(prior) expect(!prior.deleted && prior.item.kind==='login' && originOf(prior.item.urls[0])===origin,'凭据与网站不匹配');
     if(command==='credential.fill') {
       expect(prior,'请选择网站账号');

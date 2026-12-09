@@ -1,9 +1,9 @@
 // SQLCipher 本地文件实现。SQLite 负责崩溃恢复和页面级写入，密钥和口令不会进入 SQL 文本或日志。
 #include "sql_vault.hpp"
+#include "attachment_blocks.hpp"
 #include "vault_wire.hpp"
-#include "browser_credentials.hpp"
-#include <windows.h>
-#include <bcrypt.h>
+#include "bookmark_roots.hpp"
+#include "vault_platform.hpp"
 #include "sqlite3.h"
 #include <array>
 #include <fstream>
@@ -19,7 +19,7 @@ void requireSql(bool condition, const char* message) {
 }
 template<class T> struct Clean {
     T& data;
-    ~Clean() { if (!data.empty()) SecureZeroMemory(data.data(), data.size()); }
+    ~Clean() { if (!data.empty()) secureClear(data.data(), data.size()); }
 };
 
 void execute(sqlite3* db, const char* sql) {
@@ -54,6 +54,12 @@ public:
         return p ? std::string(reinterpret_cast<const char*>(p), sqlite3_column_bytes(s_, n)) : std::string{};
     }
     int64_t number(int n) const { return sqlite3_column_int64(s_, n); }
+    Bytes blob(int n) const {
+        const auto* p=static_cast<const unsigned char*>(sqlite3_column_blob(s_,n));
+        const int size=sqlite3_column_bytes(s_,n);
+        requireSql(p && size>0 && size<=262144,"附件块长度异常。");
+        return Bytes(p,p+size);
+    }
     Json data(int n) const {
         auto p = static_cast<const unsigned char*>(sqlite3_column_blob(s_, n));
         auto len = sqlite3_column_bytes(s_, n);
@@ -62,12 +68,39 @@ public:
     }
 };
 
-Bytes randomBytes(size_t length) {
-    Bytes out(length);
-    requireSql(BCryptGenRandom(nullptr, out.data(), static_cast<ULONG>(out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0,
-               "系统随机数不可用。");
-    return out;
+constexpr auto writeItemSQL=R"sql(INSERT INTO items(id,revision,bookmarks,kind,parent,position,deleted,title,url,username,origin)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,origin=excluded.origin,
+            parent=excluded.parent,position=excluded.position,deleted=excluded.deleted,title=excluded.title,
+            url=excluded.url,username=excluded.username)sql";
+void writeItem(Statement& current,bool bookmarks,const Json& revision) {
+    const auto& item=revision.at("item");
+    const auto id=item.at("id").get<std::string>(), version=revision.at("id").get<std::string>();
+    current.bind(1, id); current.bind(2, version); current.bind(3, bookmarks);
+    current.bind(4, item.at("kind").get_ref<const std::string&>());
+    auto parent = item.find("parentID");
+    current.bind(5, parent != item.end() && parent->is_string() ? parent->get<std::string>() : std::string{});
+    current.bind(6, item.at("order").get<int64_t>());
+    current.bind(7, revision.at("deleted").get<bool>());
+    current.bind(8, item.at("title").get_ref<const std::string&>());
+    const auto& urls = item.at("urls");
+    auto url = urls.empty() ? std::string{} : urls[0].get<std::string>();
+    current.bind(9, url);
+    current.bind(10, item.at("fields").value("username", std::string{}));
+    current.bind(11, bookmarks ? std::string{} : credentialOrigin(url));
+    current.row(); current.reset();
 }
+
+std::vector<Entry> indexRows(Statement& q, bool deleted = false) {
+    std::vector<Entry> rows;
+    while (q.row()) {
+        Entry row;
+        row.id = q.text(0); row.kind = q.text(1); row.parent = q.text(2); row.order = q.number(3);
+        row.title = q.text(4); row.url = q.text(5); row.username = q.text(6); row.deleted = deleted;
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 std::string hexBytes(const Bytes& bytes) {
     static constexpr char hex[] = "0123456789abcdef";
     std::string out(bytes.size() * 2, '0');
@@ -78,29 +111,17 @@ std::string hexBytes(const Bytes& bytes) {
     return out;
 }
 // 使用 SQLCipher 4 标准参数。随机盐保存在文件头，恢复材料是单个保险库的派生密钥。
-Bytes passwordKey(std::string_view password, const Bytes& salt) {
-    requireSql(!password.empty() && password.size() <= 65536, "请输入有效的保险库主密码。");
-    BCRYPT_ALG_HANDLE provider{};
-    requireSql(BCryptOpenAlgorithmProvider(&provider, BCRYPT_SHA512_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) >= 0,
-               "系统密钥派生不可用。");
-    Bytes out(keySize);
-    auto status = BCryptDeriveKeyPBKDF2(provider, reinterpret_cast<PUCHAR>(const_cast<char*>(password.data())),
-        static_cast<ULONG>(password.size()), const_cast<PUCHAR>(salt.data()), static_cast<ULONG>(salt.size()),
-        256000, out.data(), static_cast<ULONG>(out.size()), 0);
-    BCryptCloseAlgorithmProvider(provider, 0);
-    requireSql(status >= 0, "无法派生保险库密钥。");
-    return out;
-}
+
 }
 
 SqlVault::~SqlVault() {
     if (db_) sqlite3_close_v2(db_);
-    if (!key_.empty()) SecureZeroMemory(key_.data(), key_.size());
+    if (!key_.empty()) secureClear(key_.data(), key_.size());
 }
 
 void SqlVault::connect(const Path& file, const Bytes& key, const Bytes& salt, bool create) {
     requireSql(key.size() == keySize && salt.size() == saltSize, "保险库密钥无效。");
-    auto path = utf8(std::filesystem::absolute(file).wstring());
+    auto path = pathUTF8(std::filesystem::absolute(file));
     auto flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX;
     requireSql(sqlite3_open_v2(path.c_str(), &db_, flags, nullptr) == SQLITE_OK, "无法打开所选保险库文件。");
     auto raw = hexBytes(key);
@@ -115,10 +136,11 @@ void SqlVault::connect(const Path& file, const Bytes& key, const Bytes& salt, bo
     if (!create) {
         Statement format(db_, "PRAGMA application_id");
         Statement version(db_, "PRAGMA user_version");
-        requireSql(format.row() && format.number(0) == applicationId && version.row() && version.number(0) == 2,
+        requireSql(format.row() && format.number(0) == applicationId && version.row() && version.number(0) == 3,
                    "主密码错误、保险库已损坏或版本不受支持。");
     }
     key_ = key;
+    file_ = file;
 }
 
 std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view password, bool recovery) {
@@ -141,10 +163,8 @@ std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view pa
     auto salt = randomBytes(saltSize);
     auto key = passwordKey(password, salt);
     Clean wipe{key};
-    auto scratch = file.parent_path() / wide(".pbsync-" + hexBytes(randomBytes(16)) + ".tmp");
-    HANDLE reserved = CreateFileW(scratch.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    requireSql(reserved != INVALID_HANDLE_VALUE, "无法在所选目录创建保险库。");
-    CloseHandle(reserved);
+    auto scratch = file.parent_path() / (".pbsync-" + hexBytes(randomBytes(16)) + ".tmp");
+    reserveNew(scratch);
     try {
         // 在同目录初始化完整文件并关闭 SQLite，然后以不覆盖方式原子发布；已有库永不被截断。
         {
@@ -152,7 +172,11 @@ std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view pa
             staged.connect(scratch, key, salt, true);
             execute(staged.db_, "BEGIN IMMEDIATE");
             execute(staged.db_,
+#ifdef __APPLE__
+                appleSchema()
+#else
 #include "sql_vault_schema.hpp"
+#endif
             );
             Statement meta(staged.db_, "INSERT INTO vault_info(singleton,identity,name) VALUES(1,?,?)");
             auto uuid = randomBytes(16);
@@ -162,16 +186,16 @@ std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view pa
             auto identity = hex.substr(0,8) + "-" + hex.substr(8,4) + "-" + hex.substr(12,4) + "-" +
                             hex.substr(16,4) + "-" + hex.substr(20);
             meta.bind(1, identity);
-            meta.bind(2, utf8(file.stem().wstring()));
+            meta.bind(2, pathUTF8(file.stem()));
             meta.row();
             execute(staged.db_, "COMMIT");
-            const auto roots = Vault::initialBookmarks(identity);
+            const auto roots = initialBookmarks(identity);
             staged.commit(true, 0, roots.get_ref<const Json::array_t&>());
         }
-        requireSql(MoveFileExW(scratch.c_str(), file.c_str(), MOVEFILE_WRITE_THROUGH) != 0,
+        requireSql(publishFile(scratch,file,false),
                    "创建保险库失败，目标可能已存在。");
     } catch (...) {
-        DeleteFileW(scratch.c_str());
+        std::error_code ignored; std::filesystem::remove(scratch,ignored);
         throw;
     }
     auto material = base64(key);
@@ -217,14 +241,22 @@ std::vector<Entry> SqlVault::summaries(bool bookmarks, bool deleted) const {
     Statement q(db_, "SELECT id,kind,parent,position,title,url,username FROM items WHERE bookmarks=? AND deleted=? ORDER BY position,id");
     q.bind(1, bookmarks);
     q.bind(2, deleted);
-    std::vector<Entry> rows;
-    while (q.row()) {
-        Entry row;
-        row.id = q.text(0); row.kind = q.text(1); row.parent = q.text(2); row.order = q.number(3);
-        row.title = q.text(4); row.url = q.text(5); row.username = q.text(6); row.deleted = deleted;
-        rows.push_back(std::move(row));
-    }
-    return rows;
+    return indexRows(q, deleted);
+}
+
+// SQL 的复合范围直接命中 children，翻到后页不必跳过前面已经显示的行。
+std::vector<Entry> SqlVault::directory(std::string_view parent, const PageAfter& after, size_t limit) const {
+    requireSql(limit > 0 && limit <= 256, "目录页大小无效。");
+    std::lock_guard guard(mutex_);
+    Statement q(db_, "SELECT id,kind,parent,position,title,url,username FROM items WHERE bookmarks=1 AND deleted=0 AND parent=? AND (position,id)>(?,?) ORDER BY position,id LIMIT ?");
+    q.bind(1,parent); q.bind(2,after.order); q.bind(3,after.id); q.bind(4,static_cast<int64_t>(limit));
+    return indexRows(q);
+}
+
+std::vector<Entry> SqlVault::folders() const {
+    std::lock_guard guard(mutex_);
+    Statement q(db_, "SELECT id,kind,parent,position,title,url,username FROM items WHERE bookmarks=1 AND deleted=0 AND kind='folder' ORDER BY position,id");
+    return indexRows(q);
 }
 
 std::vector<Entry> SqlVault::site(std::string_view origin) const {
@@ -240,6 +272,101 @@ std::vector<Entry> SqlVault::site(std::string_view origin) const {
     return rows;
 }
 
+std::string SqlVault::putChunk(const std::string& digest,const Bytes& data) {
+    requireSql(!data.empty() && data.size()<=262144 && hexBytes(sha256(data))==digest,"附件块摘要错误。");
+    std::lock_guard guard(mutex_);
+    Statement put(db_,"INSERT INTO chunks(digest,data) VALUES(?,?) ON CONFLICT(digest) DO NOTHING");
+    put.bind(1,digest); put.bind(2,data); put.row();
+    return digest;
+}
+Bytes SqlVault::getChunk(const std::string& digest,const std::string&) const {
+    std::lock_guard guard(mutex_);
+    Statement get(db_,"SELECT data FROM chunks WHERE digest=?");
+    get.bind(1,digest);
+    requireSql(get.row(),"附件块缺失。");
+    auto data=get.blob(0);
+    requireSql(hexBytes(sha256(data))==digest,"附件块摘要错误。");
+    return data;
+}
+void SqlVault::visitHistory(const Visit& visit) const {
+    std::lock_guard guard(mutex_);
+    // 同次快照按条目输出、当前修订最后输出，恢复可流式重建各条目的版本链。
+    execute(db_,"BEGIN");
+    try {
+        Statement orphan(db_,"SELECT 1 FROM versions v LEFT JOIN items i ON v.item=i.id WHERE i.id IS NULL LIMIT 1");
+        Statement invalid(db_,"PRAGMA foreign_key_check");
+        requireSql(!orphan.row() && !invalid.row(),"源保险库的当前修订索引不完整。");
+        Statement q(db_,"SELECT bookmarks,versions.revision=items.revision,body,versions.item,versions.revision FROM versions "
+            "JOIN items ON versions.item=items.id ORDER BY versions.item,2,versions.revision");
+        while(q.row()) {
+            auto value=q.data(2);
+            requireSql(value.at("id")==q.text(4) && value.at("item").at("id")==q.text(3),"修订与索引标识不一致。");
+            visit(q.number(0)!=0,q.number(1)!=0,value);
+        }
+        execute(db_,"COMMIT");
+    } catch(...) { sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr); throw; }
+}
+
+void SqlVault::backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace) {
+    if(auto local=dynamic_cast<const SqlVault*>(&source); local && std::filesystem::exists(file) &&
+       std::filesystem::equivalent(local->file_,file)) throw Fault("备份目标与已打开的保险库相同。");
+    const auto temp=file.parent_path()/(".pbsync-backup-"+hexBytes(randomBytes(16))+".tmp");
+    // create 使用独占创建。所有中间结果均已加密，目标路径直到完整回读验证后才可改变。
+    auto stage=create(temp,password);
+    try {
+        execute(stage->db_,"BEGIN IMMEDIATE; PRAGMA defer_foreign_keys=ON; DELETE FROM items; DELETE FROM versions;");
+        std::map<std::string,std::string> needed;
+        {
+            Statement history(stage->db_,"INSERT INTO versions(revision,item,body) VALUES(?,?,?)");
+            Statement current(stage->db_,writeItemSQL);
+            Statement identity(stage->db_,"UPDATE vault_info SET identity=?,name=?,generation=1 WHERE singleton=1");
+            identity.bind(1,source.identity()); identity.bind(2,source.name()); identity.row();
+            source.visitHistory([&](bool books,bool winner,const Json& row){
+                const auto& item=row.at("item");
+                auto body=wire::encode(row); Clean wipe{body};
+                history.bind(1,row.at("id").get_ref<const std::string&>()); history.bind(2,item.at("id").get_ref<const std::string&>());
+                history.bind(3,body); history.row(); history.reset();
+                if(winner) writeItem(current,books,row);
+                for(const auto& part:item.at("attachments"))
+                    for(const auto& block:part.at("chunks")) needed.emplace(block.at("digest"),block.at("ref"));
+            });
+        }
+        for(const auto& [digest,ref]:needed) stage->putChunk(digest,source.getChunk(digest,ref));
+        execute(stage->db_,"COMMIT");
+        stage.reset();
+        {
+            auto verified=open(temp,password);
+            Statement integrity(verified->db_,"PRAGMA integrity_check");
+            requireSql(integrity.row() && integrity.text(0)=="ok" && !integrity.row(),"备份数据库完整性检查失败。");
+            Statement dangling(verified->db_,"SELECT 1 FROM versions v LEFT JOIN items i ON i.id=v.item WHERE i.id IS NULL LIMIT 1");
+            requireSql(!dangling.row(),"备份缺少当前修订。");
+            // 验证每个保留的父版本和附件整件摘要。直接在同一连接读块，无需再保存附件副本。
+            Statement revisions(verified->db_,"SELECT item,body FROM versions");
+            Statement parent(verified->db_,"SELECT item FROM versions WHERE revision=?");
+            std::set<std::string> checkedAttachments;
+            while(revisions.row()) {
+                auto row=revisions.data(1);
+                for(const auto& id:row.at("parents")) {
+                    parent.bind(1,id.get_ref<const std::string&>());
+                    requireSql(parent.row() && parent.text(0)==revisions.text(0),"备份的父修订缺失。");
+                    parent.reset();
+                }
+                for(const auto& part:row.at("item").at("attachments")) {
+                    // 摘要相同的附件如具有不同的块清单，仍要独立核对该清单。
+                    auto fingerprint=attachmentBlocks::hash(wire::encode(part));
+                    if(checkedAttachments.insert(fingerprint).second) (void)attachmentBlocks::read(*verified,part);
+                }
+            }
+        }
+        requireSql(publishFile(temp,file,replace),
+                   "无法发布已验证的备份，请检查目标路径。");
+    } catch(...) {
+        stage.reset();
+        std::error_code ignored; std::filesystem::remove(temp,ignored);
+        throw;
+    }
+}
+
 void SqlVault::commit(bool bookmarks, int64_t generation, std::span<const Json> revisions) {
     if (revisions.empty()) return;
     std::lock_guard guard(mutex_);
@@ -251,10 +378,7 @@ void SqlVault::commit(bool bookmarks, int64_t generation, std::span<const Json> 
         requireSql(sqlite3_changes(db_) == 1, "保险库已被修改，请刷新后重试。");
         Statement previous(db_, "SELECT revision,bookmarks FROM items WHERE id=?");
         Statement history(db_, "INSERT INTO versions(revision,item,body) VALUES(?,?,?)");
-        Statement current(db_, R"sql(INSERT INTO items(id,revision,bookmarks,kind,parent,position,deleted,title,url,username,origin)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,origin=excluded.origin,
-            parent=excluded.parent,position=excluded.position,deleted=excluded.deleted,title=excluded.title,
-            url=excluded.url,username=excluded.username)sql");
+        Statement current(db_,writeItemSQL);
         for (const auto& revision : revisions) {
             const auto& item = revision.at("item");
             auto id = item.at("id").get<std::string>();
@@ -268,19 +392,7 @@ void SqlVault::commit(bool bookmarks, int64_t generation, std::span<const Json> 
             auto encoded = wire::encode(revision);
             Clean wipe{encoded};
             history.bind(1, version); history.bind(2, id); history.bind(3, encoded); history.row(); history.reset();
-            current.bind(1, id); current.bind(2, version); current.bind(3, bookmarks);
-            current.bind(4, item.at("kind").get_ref<const std::string&>());
-            auto parent = item.find("parentID");
-            current.bind(5, parent != item.end() && parent->is_string() ? parent->get<std::string>() : std::string{});
-            current.bind(6, item.at("order").get<int64_t>());
-            current.bind(7, revision.at("deleted").get<bool>());
-            current.bind(8, item.at("title").get_ref<const std::string&>());
-            const auto& urls = item.at("urls");
-            auto url = urls.empty() ? std::string{} : urls[0].get<std::string>();
-            current.bind(9, url);
-            current.bind(10, item.at("fields").value("username", std::string{}));
-            current.bind(11, bookmarks ? std::string{} : credentialOrigin(url));
-            current.row(); current.reset();
+            writeItem(current, bookmarks, revision);
         }
         execute(db_, "COMMIT");
     } catch (...) {

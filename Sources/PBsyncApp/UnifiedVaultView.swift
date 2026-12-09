@@ -1,0 +1,323 @@
+// 统一保险库的 macOS 与 iOS 入口。文件选择发生在用户操作中，WebDAV 连接期间没有文档导出或本地缓存。
+import SwiftUI
+import UniformTypeIdentifiers
+import PBsyncCore
+
+private enum FileAction { case open, authorizeFolder, create, backup, restore, attach, exportAttachment }
+private struct VaultEditor: Identifiable {
+    var id = UUID()
+    var item = "", version = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
+    var attachments: [[String:Any]] = []
+}
+struct UnifiedVaultView: View {
+    @ObservedObject var model: UnifiedVaultModel
+    @State private var master=""
+    @State private var confirm=""
+    @State private var filename="我的保险库.pbsync"
+    @State private var address=""
+    @State private var user=""
+    @State private var access=""
+    @State private var remember=false
+    @State private var restoringRemote=false
+    @State private var createRemote=false
+    @State private var showRemote=false
+    @State private var showOutput=false
+    @State private var picking=false
+    @State private var action=FileAction.open
+    @State private var editor: VaultEditor?
+    @State private var attachmentID=""
+    @State private var pendingPicker=false
+    @State private var showPairing=false
+    @State private var chosen: VaultLocation?
+    @FocusState private var passwordFocus: Bool
+    var body: some View {
+        NavigationStack {
+            Group {
+                if model.session == nil { landing } else { library }
+            }
+            .disabled(model.busy)
+            .navigationTitle(model.session == nil ? "打开保险库" : (model.trash ? "回收站":(model.books ? "收藏夹":"密码库")))
+            .toolbar {
+                if model.busy { ProgressView() }
+                if model.session != nil { Button("锁定") { model.lock() } }
+            }
+            if !model.message.isEmpty { Text(model.message).font(.callout).accessibilityLabel(model.message).padding(8) }
+        }
+        .simultaneousGesture(TapGesture().onEnded { model.touch() })
+        .task { while !Task.isCancelled { try? await Task.sleep(nanoseconds:30_000_000_000); model.checkIdle() } }
+        #if os(macOS)
+        .sheet(isPresented:$showPairing) { UnifiedPairing(bridge:model.bridge) }
+        .background(UnifiedApproval(bridge:model.bridge))
+        #endif
+        .sheet(isPresented:$showRemote) { connection }
+        .sheet(isPresented:$showOutput,onDismiss:presentPendingPicker) { output }
+        .sheet(item:$editor,onDismiss:presentPendingPicker) { draft in editorForm(draft) }
+        .fileImporter(isPresented:$picking,allowedContentTypes: action == .open || action == .attach ? [.data]:[.folder]) { result in
+            do { try selected(result.get()) }
+            catch { master=""; confirm=""; fileDraft=nil; if (error as NSError).code != NSUserCancelledError { model.message=error.localizedDescription } }
+        }
+        .confirmationDialog("替换现有备份？",isPresented:$confirmReplace) {
+            Button("替换",role:.destructive) { if let (url,name,key)=pendingBackup { exportBackup(url,name,key,true) }; pendingBackup=nil }
+            Button("取消",role:.cancel) { pendingBackup=nil }
+        }
+        .onChange(of:model.epoch) { _,_ in
+            showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; picking=false; chosen=nil
+        }
+    }
+    /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
+    private func presentPendingPicker() {
+        if pendingPicker { pendingPicker=false; picking=true }
+    }
+    private var landing: some View {
+        Form {
+            if let location=chosen ?? model.recent {
+                Text(location.display).textSelection(.enabled)
+                SecureField("主密码",text:$master).focused($passwordFocus).onSubmit { unlock(location) }
+                Button("解锁") { unlock(location) }.disabled(master.isEmpty)
+                if !location.remote && location.child == nil {
+                    Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
+                }
+                if let name=BiometricUnlock.name, let binding=try? model.deviceBinding(location), BiometricUnlock.configured(binding) {
+                    Button("使用 "+name+" 解锁") { master=""; model.run { try await model.useBiometrics(location,enabling:false) } }
+                }
+            }
+            Button("打开保险库") { action = .open; picking=true }
+            Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
+            Button("连接 WebDAV") {
+                address=model.recent?.remote==true ? model.recent!.display:""
+                access=""; master=""; restoringRemote=false; showRemote=true
+            }
+        }.formStyle(.grouped).onAppear { passwordFocus=true }
+    }
+    private func unlock(_ location: VaultLocation) {
+        let key=master; master=""
+        model.run { try await model.open(location,password:key,create:false) }
+    }
+    private var connection: some View {
+        Form {
+            TextField("WebDAV 地址",text:$address)
+            TextField("WebDAV 用户名",text:$user)
+            SecureField("WebDAV 访问密码",text:$access)
+            if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
+            SecureField("保险库主密码",text:$master)
+            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote) }
+            if createRemote || restoringRemote { SecureField("确认主密码",text:$confirm) }
+            Button(restoringRemote ? "恢复到空 WebDAV 目录":"连接") {
+                guard !master.isEmpty, !(createRemote || restoringRemote) || master==confirm else { return }
+                let location=VaultLocation(display:address,permission:nil), key=master, login=access
+                master=""; access=""; confirm=""; showRemote=false
+                model.run {
+                    if restoringRemote {
+                        _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
+                        model.message="已恢复到 WebDAV"
+                    } else { try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
+                }
+            }.disabled(address.isEmpty || master.isEmpty || ((createRemote || restoringRemote) && master != confirm))
+            Button("取消") { master=""; access=""; confirm=""; showRemote=false }
+        }.formStyle(.grouped).padding()
+    }
+    private var output: some View {
+        Form {
+            TextField("文件名",text:$filename)
+            SecureField("目标保险库主密码",text:$master)
+            SecureField("确认主密码",text:$confirm)
+            Button("选择保存目录") { pendingPicker=true; showOutput=false }
+                .disabled(master.isEmpty || master != confirm || filename.isEmpty || filename.hasPrefix(".") || filename.contains("/"))
+            Button("取消") { master=""; confirm=""; showOutput=false }
+        }.formStyle(.grouped).padding()
+    }
+    private var library: some View {
+        VStack {
+            Picker("内容",selection:Binding(get:{model.books},set:{ books in
+                model.run { model.books=books; model.trail=[]; try await model.load() }
+            })) { Text("收藏夹").tag(true); Text("密码库").tag(false) }.pickerStyle(.segmented)
+            HStack {
+                if let folder=model.trail.last {
+                    Button("返回 · "+folder.title) { model.run { model.trail.removeLast(); try await model.load() } }
+                }
+                Spacer()
+                Menu("保险库操作") {
+                    Button(model.books ? "新增收藏":"新增账号") { editor=VaultEditor(kind:model.books ? "bookmark":"login") }
+                    if model.books { Button("新建文件夹") { editor=VaultEditor(kind:"folder") } }
+                    #if os(macOS)
+                    Button("浏览器配对") { showPairing=true }
+                    #endif
+                    Button(model.trash ? "返回条目":"回收站") {
+                        model.run { model.trash.toggle(); model.trail=[]; try await model.load() }
+                    }
+                    if let location=model.recent, let name=BiometricUnlock.name, let file=try? model.deviceBinding(location) {
+                        if BiometricUnlock.configured(file) {
+                            Button("关闭 "+name+" 解锁") { model.run { try BiometricUnlock.remove(file) } }
+                        } else {
+                            Button("启用 "+name+" 解锁") { model.run { try await model.useBiometrics(location,enabling:true) } }
+                        }
+                    }
+                    Button("导出完整备份") { prepare(.backup) }
+                    Button("恢复到新保险库") { prepare(.restore) }
+                    if model.recent?.remote==false {
+                        Button("恢复到空 WebDAV 目录") {
+                            address=""; user=""; access=""; master=""; confirm=""; restoringRemote=true; showRemote=true
+                        }
+                    }
+                }
+            }
+            List {
+                ForEach(model.rows) { row in
+                    Button {
+                        model.run {
+                            if model.trash { try await recover(row) }
+                            else if row.kind=="folder" { model.trail.append(row); try await model.load() }
+                            else { try await edit(row) }
+                        }
+                    } label: { Label(row.title,systemImage:row.kind=="folder" ? "folder":(model.books ? "bookmark":"key")) }
+                    .contextMenu {
+                        if model.trash { Button("恢复条目") { model.run { try await recover(row) } } }
+                        else { Button("查看与编辑") { model.run { try await edit(row) } } }
+                    }
+                }
+                if model.more { Button("显示更多收藏") { model.run { try await model.load(append:true) } } }
+            }
+        }.padding()
+    }
+    private func recover(_ row:UnifiedRow) async throws {
+        let record=try await model.call("detail",["books":model.books,"id":row.id])
+        guard let value=try JSONSerialization.jsonObject(with:record) as? [String:Any], value["deleted"] as? Bool==true,
+              let version=value["id"] as? String else { throw PBError.conflict }
+        _=try await model.call("recover",["books":model.books,"id":row.id,"expected":version])
+        try await model.load()
+    }
+    private func prepare(_ next: FileAction) {
+        action=next; filename=next == .backup ? "保险库备份.pbsync":"恢复的保险库.pbsync"
+        master=""; confirm=""; showOutput=true
+    }
+    private func edit(_ row:UnifiedRow) async throws {
+        let data=try await model.call("detail",["books":model.books,"id":row.id])
+        guard let rev=try JSONSerialization.jsonObject(with:data) as? [String:Any], let version=rev["id"] as? String,
+              let item=rev["item"] as? [String:Any] else { throw PBError.damaged }
+        let fields=item["fields"] as? [String:String] ?? [:]
+        editor=VaultEditor(item:row.id,version:version,kind:row.kind,title:row.title,url:row.url,username:row.username,
+                           password:fields["password"] ?? "",notes:item["notes"] as? String ?? "",attachments:item["attachments"] as? [[String:Any]] ?? [])
+    }
+    @State private var fileDraft: VaultEditor?
+    private func editorForm(_ draft:VaultEditor) -> some View {
+        VaultEntryForm(initial:draft,onSave:{ value in
+            model.run {
+                _=try await model.call("save",["id":value.item,"expected":value.version,"books":model.books,"kind":value.kind,
+                    "parent":model.trail.last?.id ?? "","title":value.title,"url":value.url,"username":value.username,
+                    "password":value.password,"notes":value.notes])
+                editor=nil
+                try await model.load()
+            }
+        },onDelete:{
+            model.run {
+                _=try await model.call("delete",["books":model.books,"id":draft.item,"expected":draft.version]); editor=nil; try await model.load()
+            }
+        },onFile:{ exporting,id in
+            // 只跨选择器保留条目标识和修订，立即释放编辑器中的密码及备注。
+            fileDraft=VaultEditor(item:draft.item,version:draft.version)
+            attachmentID=id; action=exporting ? .exportAttachment:.attach
+            pendingPicker=true; editor=nil
+        }).disabled(model.busy).overlay(alignment:.bottom) {
+            if !model.message.isEmpty { Text(model.message).font(.callout).padding(6) }
+        }
+    }
+    private func selected(_ url:URL) throws {
+        if action == .open { chosen=try VaultLocation.file(url); passwordFocus=true; return }
+        if action == .authorizeFolder {
+            // 部分文档提供方只授权单文件。选择父目录后，SQLite 才能在同一授权范围创建事务日志。
+            guard let previous=chosen else { throw PBError.unauthorized }
+            let name=URL(fileURLWithPath:previous.display).lastPathComponent
+            let location=try VaultLocation.file(url,child:name)
+            guard url.appendingPathComponent(name).standardizedFileURL.path==URL(fileURLWithPath:previous.display).standardizedFileURL.path
+            else { throw PBError.invalid("请选择所示保险库的父目录。") }
+            chosen=location; passwordFocus=true; return
+        }
+        if action == .attach || action == .exportAttachment {
+            guard let ref=fileDraft, model.session != nil else { throw PBError.locked }
+            fileDraft=nil
+            let export=action == .exportAttachment, id=attachmentID
+            model.run {
+                let granted=url.startAccessingSecurityScopedResource()
+                defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                var args:[String:Any]=["id":ref.item,"expected":ref.version,"books":model.books,"attachment":id]
+                if export {
+                    let bytes=try await model.call("attachment",args)
+                    let encoded=try JSONDecoder().decode(String.self,from:bytes)
+                    guard let data=Data(base64Encoded:encoded) else { throw PBError.damaged }
+                    // 不使用远端附件名构造路径。系统目录选择配合不可覆盖的新文件防止路径穿越。
+                    try data.write(to:url.appendingPathComponent("附件-"+id),options:[.withoutOverwriting])
+                } else {
+                    let handle=try FileHandle(forReadingFrom:url); defer { try? handle.close() }
+                    let limit=10*1024*1024
+                    // 文档提供方可能短读；必须读到 EOF 才能发布整件附件。
+                    var bytes=Data()
+                    while let chunk=try handle.read(upToCount:min(262144,limit-bytes.count+1)), !chunk.isEmpty {
+                        bytes.append(chunk)
+                        guard bytes.count<=limit else { throw PBError.invalid("单个附件不能超过 10 MiB。") }
+                    }
+                    args["name"]=url.lastPathComponent; args["data"]=bytes.base64EncodedString()
+                    _=try await model.call("attach",args)
+                }
+                try await model.load()
+            }
+            return
+        }
+        let key=master, mode=action
+        master=""; confirm=""
+        let name=filename.hasSuffix(".pbsync") ? filename:filename+".pbsync"
+        if mode == .create {
+            let location=try VaultLocation.file(url,child:name)
+            model.run { try await model.open(location,password:key,create:true) }
+        } else {
+            let file=url.appendingPathComponent(name)
+            let granted=url.startAccessingSecurityScopedResource()
+            // 导出和恢复默认独占创建；替换旧备份需要系统界面明确确认。
+            if mode == .backup && FileManager.default.fileExists(atPath:file.path) {
+                if granted { url.stopAccessingSecurityScopedResource() }
+                pendingBackup=(url,name,key); confirmReplace=true
+            } else {
+                if granted { url.stopAccessingSecurityScopedResource() }
+                exportBackup(url,name,key,false)
+            }
+        }
+    }
+    @State private var pendingBackup:(URL,String,String)?
+    @State private var confirmReplace=false
+    private func exportBackup(_ url:URL,_ name:String,_ pass:String,_ replace:Bool) {
+        model.run {
+            let granted=url.startAccessingSecurityScopedResource()
+            defer { if granted { url.stopAccessingSecurityScopedResource() } }
+            _=try await model.call("backup",["path":url.appendingPathComponent(name).path,"password":pass,"replace":replace])
+            model.message="已校验并保存 "+name
+        }
+    }
+}
+
+private struct VaultEntryForm: View {
+    @Environment(\.dismiss) var dismiss
+    @State var value: VaultEditor
+    var onSave:(VaultEditor)->Void, onDelete:()->Void, onFile:(Bool,String)->Void
+    init(initial:VaultEditor,onSave:@escaping(VaultEditor)->Void,onDelete:@escaping()->Void,onFile:@escaping(Bool,String)->Void) {
+        _value=State(initialValue:initial); self.onSave=onSave; self.onDelete=onDelete; self.onFile=onFile
+    }
+    @State private var deleting=false
+    var body: some View {
+        Form {
+            TextField("标题",text:$value.title)
+            if value.kind != "folder" { TextField("网址",text:$value.url) }
+            if value.kind=="login" { TextField("用户名",text:$value.username); SecureField("密码",text:$value.password) }
+            TextField("备注",text:$value.notes,axis:.vertical)
+            if !value.item.isEmpty {
+                ForEach(value.attachments.indices,id:\.self) { index in
+                    if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
+                        Menu(name) { Button("导出附件") { onFile(true,id) }; Button("替换附件") { onFile(false,id) } }
+                    }
+                }
+                Button("添加附件") { onFile(false,"") }
+                Button("删除条目",role:.destructive) { deleting=true }
+            }
+            HStack { Button("取消") { dismiss() }; Button("保存") { onSave(value) }.disabled(value.title.isEmpty) }
+        }.formStyle(.grouped).padding()
+        .confirmationDialog("删除此条目？",isPresented:$deleting) { Button("删除",role:.destructive,action:onDelete) }
+    }
+}

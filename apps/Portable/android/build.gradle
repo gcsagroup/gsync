@@ -4,6 +4,7 @@ plugins { id 'com.android.application' }
 def licenseAssets = layout.buildDirectory.dir('generated/pbsync-license')
 def copyLicense = tasks.register('copyProjectLicense', Sync) {
     from('../../../LICENSE')
+    from('../../../Sources/VaultFormat/schema.sql')
     into(licenseAssets)
 }
 
@@ -16,7 +17,6 @@ android {
     ndkVersion '30.0.16248370'
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '4.4.2' } }
     sourceSets.main.assets.srcDir('../../../distribution/licenses')
-    sourceSets.main.assets.srcDir('../../../Sources/VaultFormat')
     sourceSets.main.assets.srcDir(licenseAssets.get().asFile)
     defaultConfig {
         // 使用系统 Instrumentation 直接运行跨端文件及真实 WebDAV 验收。

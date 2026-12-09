@@ -1,0 +1,113 @@
+// 首屏最近位置与解锁会话分开管理。默认配置只保留路径或脱敏地址，主密码不进入偏好设置。
+import Foundation
+import SwiftUI
+import LocalAuthentication
+import PBsyncCore
+
+struct UnifiedRow: Codable, Identifiable {
+    let id, title, kind, parent, username, url: String
+    let order: Int64
+}
+@MainActor final class UnifiedVaultModel: ObservableObject {
+    @Published var recent: VaultLocation?
+    @Published var session: UnifiedVaultSession?
+    @Published var rows: [UnifiedRow] = []
+    @Published var books = true
+    @Published var more = false
+    @Published var busy = false
+    @Published var trash = false
+    @Published var trail: [UnifiedRow] = []
+    @Published var message = ""
+    @Published private(set) var epoch = UUID()
+    #if os(macOS)
+    let bridge=AppModel(unifiedOnly:true)
+    #endif
+    private var lastActivity=Date()
+    func touch() { lastActivity=Date() }
+    func checkIdle() { if session != nil && Date().timeIntervalSince(lastActivity)>300 { lock() } }
+    init() { recent=VaultLocation.recent }
+    func lock() {
+        epoch=UUID()
+        #if os(macOS)
+        if let pending=bridge.pendingCredential { bridge.finishCredentialApproval(pending.id,accepted:false) }
+        bridge.advanceUnifiedSessions(); bridge.fillPermit=nil; bridge.unifiedStores=[:]; bridge.states=[:]; bridge.entries=[]
+        bridge.clearClipboard()
+        #endif
+        let previous=session
+        session=nil; rows=[]; trail=[]; more=false; busy=false; message=""
+        Task { await previous?.lock() }
+    }
+    func run(_ action: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        touch(); busy=true; message=""
+        let token=epoch
+        Task {
+            defer { if epoch==token { busy=false } }
+            do { try await action() } catch { if epoch==token { message=error.localizedDescription } }
+        }
+    }
+    func open(_ location: VaultLocation, password: String, create: Bool, deviceKey: Bool=false, user: String="", access: String="", remember: Bool?=nil) async throws {
+        guard !password.isEmpty else { throw PBError.invalid("请输入主密码。") }
+        let token=epoch
+        let opened=try await location.open(password:password,create:create,deviceKey:deviceKey,user:user,access:access,remember:remember)
+        guard token==epoch else { await opened.lock(); throw PBError.locked }
+        try location.remember(); recent=location
+        #if os(macOS)
+        let passwords=UnifiedFeatureStore(session:opened,bookmarks:false), identity=try await passwords.identity()
+        guard token==epoch else { await opened.lock(); throw PBError.locked }
+        let bookmarkID=Coding.stableID("unified-bookmarks-"+identity.uuidString.lowercased())
+        bridge.unifiedStores=[bookmarkID:UnifiedFeatureStore(session:opened,bookmarks:true),identity:passwords]
+        bridge.entries=[CatalogEntry(id:bookmarkID,filename:"",kind:.bookmarks),CatalogEntry(id:identity,filename:"",kind:.vault)]
+        bridge.states=[bookmarkID:SpaceState(name:"收藏夹",kind:.bookmarks),identity:SpaceState(name:"密码库",kind:.vault)]
+        #endif
+        touch(); session=opened; books=true; trash=false; trail=[]
+        try await load()
+    }
+    func call(_ op:String,_ fields:[String:Any]) async throws -> Data {
+        guard let session else { throw PBError.locked }
+        let token=epoch, request=try JSONSerialization.data(withJSONObject:fields)
+        let data=try await session.perform(op,request:request)
+        guard token==epoch else { throw PBError.locked }
+        return data
+    }
+    /// 设备解锁材料由系统保护，按所选路径隔离，授权文件只保存在应用私有目录。
+    func deviceBinding(_ location:VaultLocation) throws -> URL {
+        guard !location.remote else { throw PBError.unauthorized }
+        return try AppPaths.root().appendingPathComponent("vault-"+Crypto.digest(Data(location.display.utf8)))
+    }
+    func useBiometrics(_ location:VaultLocation, enabling:Bool) async throws {
+        let token=epoch, file=try deviceBinding(location), context=LAContext()
+        defer { context.invalidate() }
+        try BiometricUnlock.checkAvailability()
+        try await BiometricUnlock.authenticate(context:context,reason:enabling ? "为保险库启用生物识别":"解锁保险库")
+        guard epoch==token else { throw PBError.locked }
+        if enabling {
+            let result=try await call("deviceKey",[:])
+            var key=try JSONDecoder().decode(Data.self,from:result)
+            defer { key.resetBytes(in:0..<key.count) }
+            try BiometricUnlock.save(key,file:file,context:context)
+        } else if var key=try BiometricUnlock.read(file,context:context) {
+            defer { key.resetBytes(in:0..<key.count) }
+            try await open(location,password:key.base64EncodedString(),create:false,deviceKey:true)
+        }
+    }
+    private struct DirectoryPage:Decodable { let rows:[UnifiedRow]; let generation:Int64; let continuing:Bool }
+    private var directoryGeneration:Int64 = -1
+    func load(append:Bool=false) async throws {
+        var fields:[String:Any]=["books":books,"trash":trash,"parent":trail.last?.id ?? ""]
+        if books && !trash {
+            if append, let last=rows.last {
+                fields["generation"]=directoryGeneration; fields["order"]=last.order; fields["after"]=last.id
+            }
+            let data=try await call("directory",fields)
+            let page=try JSONDecoder().decode(DirectoryPage.self,from:data)
+            directoryGeneration=page.generation
+            more=page.rows.count>64
+            let visible=Array(page.rows.prefix(64))
+            rows=page.continuing ? rows+visible:visible
+        } else {
+            rows=try JSONDecoder().decode([UnifiedRow].self,from:try await call("list",fields))
+            more=false; directoryGeneration = -1
+        }
+    }
+}

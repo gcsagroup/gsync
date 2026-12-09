@@ -1,6 +1,6 @@
 #pragma once
 // 新版 .pbsync 本地存储。一个连接承载两个视图，历史版本和当前索引随同一事务提交。
-#include "vault.hpp"
+#include "vault_store.hpp"
 #include <span>
 
 struct sqlite3;
@@ -23,6 +23,13 @@ public:
     Json current(bool bookmarks) const override;
     std::vector<Entry> summaries(bool bookmarks, bool deleted) const override;
     std::vector<Entry> site(std::string_view origin) const override;
+    std::vector<Entry> directory(std::string_view parent, const PageAfter& after, size_t limit) const override;
+    std::vector<Entry> folders() const override;
+    std::string putChunk(const std::string& digest,const Bytes& data) override;
+    Bytes getChunk(const std::string& digest,const std::string& ref) const override;
+    void visitHistory(const Visit& visit) const override;
+    // 同一快照中的历史、获胜指针和附件写入新的加密库，核验后才发布到用户指定的备份路径。
+    static void backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace);
     Json revision(bool bookmarks, std::string_view item) const override;
     // 每个新版本携带它所替代的父版本。过期写入回滚整批，避免覆盖另一进程刚保存的条目。
     void commit(bool bookmarks, int64_t generation, std::span<const Json> revisions) override;
@@ -30,8 +37,10 @@ private:
     SqlVault() = default;
     void connect(const Path& file, const Bytes& key, const Bytes& salt, bool create);
     sqlite3* db_{};
+    Path file_;
     Bytes key_;
     std::string identity_, name_;
-    mutable std::mutex mutex_;
+    // 恢复访问者只在本线程的一致读快照中按摘要读取不可变块。
+    mutable std::recursive_mutex mutex_;
 };
 }

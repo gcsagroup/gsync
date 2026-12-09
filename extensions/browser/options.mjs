@@ -1,7 +1,10 @@
 import {originOf} from './policy.mjs';
+import {endpoint} from './remote-vault.mjs';
 const api = globalThis.browser ?? chrome;
 const el = id => document.getElementById(id);
-const config = await api.storage.local.get(['pairingToken','autoOrigins','savePages']);
+const config = await api.storage.local.get(['pairingToken','autoOrigins','savePages','remoteAddress','connectionMode']);
+el('address').value=config.remoteAddress??'';
+el('mode').textContent=config.connectionMode==='webdav'?'WebDAV':'本地配对';
 el('token').value = config.pairingToken ?? '';
 el('origins').value = (config.autoOrigins ?? []).join('\n');
 let offered;
@@ -46,11 +49,26 @@ async function reset() {
   el('origins').value = '';
   display({});
 }
+async function connect(action,access) {
+  const result=await api.runtime.sendMessage({action,access});
+  if(!result.ok) throw new Error(result.error);
+  el('mode').textContent=action==='useLocal'?'本地配对':'WebDAV';
+}
+action('remote',async()=>{
+  const url=endpoint(el('address').value);
+  if(!await api.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']})) throw new Error('尚未授权此 WebDAV 主机');
+  const access={address:url.href,user:el('user').value,password:el('access').value,master:el('master').value};
+  el('access').value=''; el('master').value='';
+  await connect('unlockRemote',access); el('status').textContent='已解锁远端保险库';
+});
+action('lockRemote',async()=>{await connect('lockRemote'); el('status').textContent='已锁定远端保险库';});
+action('local',async()=>{await connect('useLocal'); el('status').textContent='已切换到本地配对';});
 action('pair',async () => {
   const token = el('token').value.trim();
   if (Uint8Array.from(atob(token)).length !== 32) throw new Error('配对密钥格式不正确');
   const old = await api.storage.local.get('pairingToken');
   if (old.pairingToken !== token) await reset();
+  await connect('useLocal');
   await api.storage.local.set({pairingToken:token});
   el('status').textContent = '配对已保存';
 });

@@ -104,6 +104,14 @@ def verify_client(executable, client, node=None):
             if node:
                 subprocess.run([node, Path(__file__).with_name("browser_remote_check.mjs"), address], check=True, timeout=60)
                 subprocess.run([client, address, profile, "--verify-browser"], check=True, timeout=60)
+        # 使用新目录恢复完整备份，验证缺块拒绝、回执丢失以及禁止覆盖已有清单。
+        with tempfile.TemporaryDirectory() as restored, tempfile.TemporaryDirectory() as source:
+            subprocess.run([client.with_name("UnifiedVaultCheck.exe"), source],check=True,timeout=60)
+            with serve(executable, restored, port):
+                subprocess.run([client,address,Path(source)/"backup.pbsync","--restore-backup"],check=True,timeout=90)
+        with tempfile.TemporaryDirectory() as apple, tempfile.TemporaryDirectory() as remote:
+            with serve(executable,remote,port):
+                subprocess.run([client.with_name("AppleAbiCheck.exe"),apple,address],check=True,timeout=60)
         for obj in Path(server).glob("*.p*"):
             assert b"remote-only-password" not in obj.read_bytes()
 

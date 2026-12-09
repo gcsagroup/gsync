@@ -1,5 +1,6 @@
 // Windows 保险库负责验证修订、持久化本机状态，并在同步时合并两个设备的编辑。
 #include "vault.hpp"
+#include "attachment_blocks.hpp"
 #include "bookmark_roots.hpp"
 #include <windows.h>
 #include <bcrypt.h>
@@ -547,10 +548,13 @@ std::shared_ptr<Vault> Vault::view(std::shared_ptr<RevisionStore> store, const P
     return std::shared_ptr<Vault>(new Vault(std::move(store), profile, bookmarks));
 }
 
-Json Vault::initialBookmarks(const std::string& identity) {
-    Json state{{"kind","bookmarks"}, {"revisions",Json::array()}};
-    normalizeBookmarkTree(state, identity);
-    return std::move(state.at("revisions"));
+std::vector<Entry> Vault::directory(std::string_view parent, const PageAfter& after, size_t limit) const {
+    if (!store_) throw Fault("请选择统一保险库。");
+    return store_->directory(parent, after, limit);
+}
+std::vector<Entry> Vault::folders() const {
+    if (!store_) throw Fault("请选择统一保险库。");
+    return store_->folders();
 }
 
 Json Vault::snapshot() const {
@@ -688,7 +692,7 @@ bool Vault::confirmed(const UnconfirmedCommit& pending) const {
 void Vault::writable() const { require(state_["retired"] == false, "此同步位置已冻结。"); }
 
 std::string Vault::append(Json& target, const Json& item, const Json* parent, bool deleted) {
-    std::pair<int64_t, uint64_t> last{};
+    std::pair<int64_t, uint64_t> last=parent?timestamp(*parent):std::pair<int64_t,uint64_t>{};
     for (const auto& row : target["revisions"]) last = std::max(last, timestamp(row));
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (now > last.first) last = {now, 0};
@@ -746,6 +750,33 @@ std::string Vault::save(const Entry& draft) {
     append(next, item, previous, false);
     commitChanges(std::move(next), base.at("revisions").size(), generation);
     return id(str(item, "id"));
+}
+
+Json Vault::attachments(std::string_view id) const {
+    std::lock_guard guard(stateMutex_);
+    if(!store_) throw Fault("请选择统一保险库。");
+    return store_->revision(state_.at("kind")=="bookmarks",id).at("item").at("attachments");
+}
+Bytes Vault::attachment(std::string_view id,std::string_view attachment) const {
+    for(const auto& part:attachments(id)) if(part.at("id")==attachment) return attachmentBlocks::read(*store_,part);
+    throw Fault("附件不存在。");
+}
+void Vault::attach(std::string_view id,std::string_view attachment,std::string name,const Bytes& data) {
+    std::lock_guard guard(stateMutex_);
+    if(!store_) throw Fault("请选择统一保险库。");
+    const bool books=state_.at("kind")=="bookmarks";
+    const auto base=store_->generation();
+    auto prior=store_->revision(books,id);
+    require(!prior.at("deleted").get<bool>(),"请先恢复已删除条目。");
+    auto item=prior.at("item");
+    auto& parts=item.at("attachments");
+    auto it=std::find_if(parts.begin(),parts.end(),[&](const auto& v){return v.at("id")==attachment;});
+    require(attachment.empty()?parts.size()<100:it!=parts.end(),"附件不存在或数量已达上限。");
+    auto next=attachmentBlocks::create(*store_,attachment.empty()?newID():std::string(attachment),name,data,it==parts.end()?Json{}:*it);
+    if(it==parts.end()) parts.push_back(std::move(next)); else *it=std::move(next);
+    auto state=state_; append(state,item,&prior,false);
+    const auto& rev=state.at("revisions").back();
+    store_->commit(books,base,std::span(&rev,1));
 }
 
 void Vault::remove(std::string_view itemID) {

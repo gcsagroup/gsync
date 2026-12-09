@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import lzma
 import os
 from pathlib import Path
 import shutil
@@ -22,7 +21,7 @@ def build_sqlcipher(target: Path, compiler: str, log: Path) -> tuple[Path, list[
         ("sqlite3.c", "db565bf8e296879ea1056b77e2ea57a36c3272c0c17f93bbc893614628984c7b"),
         ("sqlite3.h", "e36eb6ed4de77e56a633866a8f84ed339785662d0cf79cf099f420b638bf28ec"),
     ):
-        data = lzma.decompress((vendor / (name + ".xz")).read_bytes())
+        data = (vendor / ("include" if name.endswith(".h") else "") / name).read_bytes()
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"SQLCipher 源文件校验失败：{name}")
         output = include / name

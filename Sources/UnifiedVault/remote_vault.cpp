@@ -1,9 +1,11 @@
 // WebDAV 直接读写加密对象。清单是唯一提交点，条目历史与索引页不可变，网络失败时不落盘。
 #include "remote_vault.hpp"
 #include "vault_wire.hpp"
-#include "browser_credentials.hpp"
-#include <windows.h>
-#include <bcrypt.h>
+#include "remote_lookup.hpp"
+#include "sql_vault.hpp"
+#include "attachment_blocks.hpp"
+#include "bookmark_roots.hpp"
+#include "vault_platform.hpp"
 
 namespace pb {
 namespace {
@@ -22,22 +24,58 @@ std::string bucket(bool books, std::string_view id) {
     return std::string(books ? "b/" : "p/") + std::string(id.substr(0,2));
 }
 std::string text(const Json& object, const char* name) { return object.at(name).get<std::string>(); }
-std::string aad(const std::string& id, std::string_view kind) { return "PBsync|2|" + id + "|1|" + std::string(kind); }
+std::string aad(const std::string& id, std::string_view kind) { return "PBsync|3|" + id + "|1|" + std::string(kind); }
+
+// 只投影界面所需字段。更改密码正文时，目录和站点叶页无需重写。
+Json projection(const Json& row) {
+    Json out=Json::object();
+    for (auto name : {"id","kind","title","url","username","parent","order"}) out[name]=row.at(name);
+    return out;
+}
+Entry summary(const Json& row) {
+    Entry e;
+    e.id=text(row,"id"); e.kind=text(row,"kind"); e.parent=text(row,"parent"); e.title=text(row,"title");
+    e.url=text(row,"url"); e.username=text(row,"username"); e.order=row.at("order");
+    return e;
+}
+std::string groupId(const std::string& scope) { return hex(sha256(Bytes(scope.begin(),scope.end()))); }
+Json indexRow(const Json& revision,const std::string& hash,const Json& branches) {
+    const auto& item=revision.at("item"); const auto& urls=item.at("urls");
+    return {{"id",item.at("id")},{"revision",revision.at("id")},{"hash",hash},{"branches",branches},
+        {"time",revision.at("time")},{"deviceID",revision.at("deviceID")},{"kind",item.at("kind")},
+        {"parent",item.value("parentID",std::string{})},{"title",item.at("title")},{"order",item.at("order")},
+        {"url",urls.empty()?std::string{}:urls[0].get<std::string>()},{"username",item.at("fields").value("username",std::string{})},
+        {"deleted",revision.at("deleted")}};
+}
+std::vector<std::string> scopes(bool books,const Json& row) {
+    if (row.is_null() || row.at("deleted")==true) return {};
+    if (books) {
+        std::vector<std::string> result{"d/"+text(row,"parent")};
+        if (row.at("kind")=="folder") result.emplace_back("folders");
+        return result;
+    }
+    auto origin=credentialOrigin(text(row,"url"));
+    if (row.at("kind")=="login" && !origin.empty()) return {"s/"+origin};
+    return {};
+}
 
 class Remote final : public RevisionStore {
 public:
-    Remote(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create) : dav_(std::move(transport)) {
+    Remote(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create,const SqlVault* source=nullptr) : dav_(std::move(transport)) {
         auto response = dav_->fetch(manifest);
         if (create) {
             check(response.code == 404, "远端目录已有保险库或无法访问。");
-            salt_.resize(32);
-            check(BCryptGenRandom(nullptr, salt_.data(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "系统随机数不可用。");
+            salt_=randomBytes(32);
             auto unique = hex(sha256(salt_));
             id_ = unique.substr(0,8)+"-"+unique.substr(8,4)+"-"+unique.substr(12,4)+"-"+unique.substr(16,4)+"-"+unique.substr(20,12);
             key_ = remotePasswordKey(password, salt_);
-            root_ = {{"generation",0}, {"name","WebDAV 保险库"}, {"pages",Json::object()}, {"max", {0,0}}};
-            const auto roots = Vault::initialBookmarks(id_);
-            save(true, 0, roots.get_ref<const Json::array_t&>(), true);
+            root_ = {{"generation",0}, {"name","WebDAV 保险库"}, {"pages",Json::object()}, {"lookup",Json::object()}, {"max", {0,0}}};
+            if(source) {
+                id_=source->identity(); root_["name"]=source->name(); restore(*source);
+            } else {
+                const auto roots=initialBookmarks(id_);
+                save(true,0,roots.get_ref<const Json::array_t&>(),true);
+            }
         } else {
             check(response.code == 200, "无法打开远端保险库，请检查地址和访问凭据。");
             auto envelope = wire::decode(response.data);
@@ -49,7 +87,7 @@ public:
         }
         name_ = text(root_, "name");
     }
-    ~Remote() override { if (!key_.empty()) SecureZeroMemory(key_.data(), key_.size()); }
+    ~Remote() override { if (!key_.empty()) secureClear(key_.data(), key_.size()); }
     const std::string& identity() const override { return id_; }
     const std::string& name() const override { return name_; }
     Bytes recoveryKey() const override { return key_; }
@@ -89,6 +127,37 @@ public:
         std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return std::tie(a.order,a.id) < std::tie(b.order,b.id); });
         return rows;
     }
+    std::string putChunk(const std::string& digest,const Bytes& data) override {
+        check(!data.empty() && data.size()<=262144 && hex(sha256(data))==digest,"附件块摘要错误。");
+        std::lock_guard guard(mutex_);
+        verifyConditions();
+        return store({{"data",Json::binary(data)}},"chunk/"+digest);
+    }
+    Bytes getChunk(const std::string& digest,const std::string& ref) const override {
+        std::lock_guard guard(mutex_);
+        auto value=block(ref,"chunk/"+digest);
+        Bytes data=value.at("data").get_binary();
+        check(!data.empty() && data.size()<=262144 && hex(sha256(data))==digest,"附件块内容不完整。");
+        return data;
+    }
+    void visitHistory(const Visit& visit) const override {
+        std::lock_guard guard(mutex_);
+        refresh();
+        for(bool books:{true,false}) forEach(books,[&](const Json& row){
+            std::set<std::string> seen;
+            std::vector<std::string> pending=row.at("branches").get<std::vector<std::string>>();
+            const auto head=text(row,"hash"), id=text(row,"id");
+            pending.push_back(head);
+            while(!pending.empty()) {
+                auto ref=std::move(pending.back()); pending.pop_back();
+                if(!seen.insert(ref).second) continue;
+                auto value=block(ref,"entry/"+id);
+                check(value.at("revision").at("item").at("id")==id,"历史条目标识无效。");
+                visit(books,ref==head,value.at("revision"));
+                for(const auto& parent:value.at("previous")) pending.push_back(parent.get<std::string>());
+            }
+        });
+    }
     void commit(bool books, int64_t generation, std::span<const Json> rows) override {
         std::lock_guard lock(mutex_);
         save(books, generation, rows, false);
@@ -98,11 +167,27 @@ public:
         return findReceipt(pending);
     }
     std::vector<Entry> site(std::string_view origin) const override {
-        auto rows=summaries(false,false);
-        std::erase_if(rows,[&](const auto& row){ return row.kind!="login" || credentialOrigin(row.url)!=origin; });
-        return rows;
+        if (origin.empty() || credentialOrigin(origin)!=origin) return {};
+        return query("s/"+std::string(origin),{},SIZE_MAX);
     }
+    std::vector<Entry> directory(std::string_view parent,const PageAfter& after,size_t limit) const override {
+        check(limit>0 && limit<=256,"目录页大小无效。");
+        return query("d/"+std::string(parent),after,limit);
+    }
+    std::vector<Entry> folders() const override { return query("folders",{},SIZE_MAX); }
 private:
+    RemoteLookup lookup(Json& roots) const {
+        return {roots, [this](const auto& ref,const auto& kind){return block(ref,kind);},
+                       [this](const auto& data,const auto& kind){return store(data,kind);}};
+    }
+    std::vector<Entry> query(const std::string& scope,const PageAfter& after,size_t limit) const {
+        std::lock_guard lock(mutex_);
+        refresh();
+        auto index=lookup(root_.at("lookup"));
+        std::vector<Entry> result;
+        for (const auto& row:index.query(groupId(scope),after,limit)) result.push_back(summary(row));
+        return result;
+    }
     // 成功只由已认证的清单历史证明。历史超出核对窗口时保持待确认，重试不会二次发布。
     bool findReceipt(const UnconfirmedCommit& pending) const {
         refresh();
@@ -117,19 +202,20 @@ private:
     // 网络返回的内容地址、认证附加数据和清单身份分别校验，禁止将另一保险库或类型的块移入当前会话。
     Json unpack(const Bytes& bytes, std::string_view kind) const {
         auto clear = decryptAuthenticated(key_, bytes, aad(id_, kind));
-        struct Wipe { Bytes& b; ~Wipe() { SecureZeroMemory(b.data(),b.size()); } } wipe{clear};
+        struct Wipe { Bytes& b; ~Wipe() { secureClear(b.data(),b.size()); } } wipe{clear};
         return wire::decode(clear);
     }
     Bytes pack(const Json& value, std::string_view kind) const {
         return encryptAuthenticated(key_, wire::encode(value), aad(id_, kind));
     }
     void install(const ObjectResponse& response, const Json& envelope) const {
-        check(response.code == 200 && envelope.at("format") == 2 && envelope.at("epoch") == 1 &&
+        check(response.code == 200 && envelope.at("format") == 3 && envelope.at("epoch") == 1 &&
               text(envelope,"id") == id_ && std::ranges::equal(envelope.at("salt").get_binary(),salt_), "远端保险库身份或密钥代次已变化。");
         auto next = unpack(envelope.at("sealed").get_binary(), "manifest");
         check(next.at("pages").is_object() && next.at("pages").size() <= 512 &&
               next.at("max").is_array() && next.at("max").size() == 2 && next.at("generation").is_number_integer(),
               "远端清单结构无效。");
+        check(next.contains("lookup") && next.at("lookup").is_object() && next.at("lookup").size()<=256,"远端保险库缺少新版查询索引。");
         root_ = std::move(next);
         tag_ = response.etag;
     }
@@ -140,9 +226,17 @@ private:
         install(response, wire::decode(response.data));
     }
     Json block(const std::string& ref, std::string_view kind) const {
+        const bool index=kind.starts_with("lookup/") || kind.starts_with("group/") || kind.starts_with("rows/");
+        // 按密文哈希缓存，AAD 在每次解密时重新核验。上限避免浏览大库时让会话常驻所有叶页。
+        if(index) if(auto found=indexBytes_.find(ref);found!=indexBytes_.end()) return unpack(found->second,kind);
         auto response = dav_->fetch(ref);
         check(response.code == 200 && objectId(response.data) == ref, "远端对象缺失或摘要错误。");
-        return unpack(response.data, kind);
+        auto value=unpack(response.data,kind);
+        if(index) {
+            if(indexSize_+response.data.size()>8*1024*1024 || indexBytes_.size()>=128) { indexBytes_.clear(); indexSize_=0; }
+            indexSize_+=response.data.size(); indexBytes_.emplace(ref,std::move(response.data));
+        }
+        return value;
     }
     std::string store(const Json& value, std::string_view kind) const {
         auto data = pack(value, kind);
@@ -185,16 +279,72 @@ private:
         check(status == 412 || status == 428, "此 WebDAV 未拒绝过期写入，无法安全写入。");
         conditions_ = true;
     }
+    void restore(const SqlVault& source);
     void save(bool books, int64_t base, std::span<const Json> rows, bool creating);
     std::shared_ptr<VaultTransport> dav_;
     std::string id_, name_;
     Bytes salt_, key_;
     bool conditions_{};
+    mutable size_t indexSize_{};
+    mutable std::map<std::string,Bytes> indexBytes_;
     mutable std::string tag_;
     mutable Json root_;
     mutable std::map<std::string,std::pair<std::string,Json>> pages_;
     mutable std::mutex mutex_;
 };
+
+// SQL 快照将同一条目的获胜修订放在最后。previous 串联不可变历史块，真正的因果父列表保存在 revision.parents。
+void Remote::restore(const SqlVault& source) {
+    verifyConditions();
+    std::map<std::string,std::string> chunkRefs,versions;
+    std::set<std::string> parents;
+    std::map<std::string,Json> pages;
+    Json next=root_;
+    auto index=lookup(next.at("lookup"));
+    std::string itemID,tail;
+    source.visitHistory([&](bool books,bool winner,const Json& original){
+        Json revision=original; auto& item=revision.at("item");
+        const auto id=text(item,"id"), rev=text(revision,"id");
+        check(itemID.empty() || itemID==id,"备份缺少条目的当前修订。"); itemID=id;
+        for(auto& part:item.at("attachments")) {
+            auto clear=attachmentBlocks::read(source,part); size_t offset=0;
+            for(auto& block:part.at("chunks")) {
+                auto digest=text(block,"digest"); size_t size=block.at("size");
+                if(!chunkRefs.contains(digest)) {
+                    Bytes bytes(clear.begin()+offset,clear.begin()+offset+size);
+                    chunkRefs[digest]=putChunk(digest,bytes);
+                }
+                block["ref"]=chunkRefs.at(digest); offset+=size;
+            }
+        }
+        for(const auto& parent:revision.at("parents")) parents.insert(parent.get<std::string>());
+        tail=store({{"revision",revision},{"previous",tail.empty()?Json::array():Json::array({tail})}},"entry/"+id);
+        versions.emplace(rev,tail);
+        if(!winner) return;
+        for(const auto& p:parents) check(versions.contains(p),"备份缺少父修订。");
+        Json branches=Json::array();
+        for(const auto& [version,ref]:versions) if(version!=rev && !parents.contains(version)) branches.push_back(ref);
+        auto row=indexRow(revision,tail,branches);
+        auto slot=bucket(books,id);
+        pages[slot][id]=row;
+        for(const auto& scope:scopes(books,row)) index.change(groupId(scope),projection(row),false);
+        auto& max=next.at("max").at(books?0:1); max=std::max(max.get<int64_t>(),item.at("order").get<int64_t>());
+        itemID.clear(); versions.clear(); parents.clear(); tail.clear();
+    });
+    check(itemID.empty() && !pages.empty(),"备份缺少当前条目。");
+    for(const auto& [slot,page]:pages) next.at("pages")[slot]=store(page,"index/"+slot);
+    index.flush(); next["generation"]=1; next["operation"]=hex(randomBytes(16));
+    auto data=wire::encode({{"format",3},{"epoch",1},{"id",id_},{"salt",Json::binary(salt_)},{"sealed",Json::binary(pack(next,"manifest"))}});
+    ObjectResponse response;
+    try { response=dav_->publish(manifest,data); }
+    catch(const Fault&) {
+        auto checkBack=dav_->fetch(manifest);
+        if(checkBack.code!=200 || checkBack.data!=data) throw Fault("恢复清单回执未确认，请重新连接目标核对。");
+        response.code=201;
+    }
+    check(response.code==201 || response.code==204,"目标目录已有保险库或恢复未发布。");
+    root_=std::move(next);
+}
 
 void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool creating) {
     if (rows.empty()) return;
@@ -206,6 +356,7 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
             check(!tag_.empty(), "服务未提供强 ETag，此保险库只读。");
         }
         auto next = root_;
+        auto index=lookup(next.at("lookup"));
         std::map<std::string,Json> changed;
         for (const auto& revision : rows) {
             const auto& item = revision.at("item");
@@ -235,21 +386,24 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
             }
             Json branches = old == page.end() ? Json::array() : old->at("branches");
             if (concurrent) branches.push_back(old->at("hash"));
-            const auto& urls = item.at("urls");
-            page[id] = {{"id",id},{"revision",rev},{"hash",hash},{"branches",branches},{"time",revision.at("time")},{"deviceID",revision.at("deviceID")},
-                {"kind",item.at("kind")},{"parent",item.value("parentID",std::string{})},{"title",item.at("title")},
-                {"order",item.at("order")},{"url",urls.empty() ? std::string{} : urls[0].get<std::string>()},
-                {"username",item.at("fields").value("username",std::string{})},{"deleted",revision.at("deleted")}};
+            Json prior = old==page.end() ? Json(nullptr) : *old;
+            page[id]=indexRow(revision,hash,branches);
+            const auto& replacement=page.at(id);
+            if (prior.is_null() || prior.at("deleted")!=replacement.at("deleted") || projection(prior)!=projection(replacement)) {
+                for (const auto& scope:scopes(books,prior)) index.change(groupId(scope),projection(prior),true);
+                for (const auto& scope:scopes(books,replacement)) index.change(groupId(scope),projection(replacement),false);
+            }
             auto& maximum = next.at("max").at(books ? 0 : 1);
             maximum = std::max(maximum.get<int64_t>(),item.at("order").get<int64_t>());
         }
         for (const auto& [slot,page] : changed) next.at("pages")[slot] = store(page, "index/"+slot);
+        index.flush();
         const auto seq = root_.at("generation").get<int64_t>();
         check(seq >= base && seq < INT64_MAX, "远端版本已回退或超限。");
         next["generation"] = seq+1;
         next["operation"] = rows.back().at("id");
         if (!creating) next["previous"] = store(root_,"manifest-history");
-        auto data = wire::encode({{"format",2},{"epoch",1},{"id",id_},{"salt",Json::binary(salt_)},
+        auto data = wire::encode({{"format",3},{"epoch",1},{"id",id_},{"salt",Json::binary(salt_)},
                                   {"sealed",Json::binary(pack(next,"manifest"))}});
         ObjectResponse result;
         try { result = dav_->publish(manifest,data,tag_); }
@@ -272,4 +426,8 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
 std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create) {
     return std::make_shared<Remote>(std::move(transport), password, create);
 }
+void restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source) {
+    Remote restored(std::move(target),password,true,&source);
+}
+
 }
