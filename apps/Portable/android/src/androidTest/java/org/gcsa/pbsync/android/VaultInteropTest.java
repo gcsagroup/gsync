@@ -145,6 +145,56 @@ public final class VaultInteropTest extends Instrumentation {
         return view!=null && view.performClick();
     }
 
+    /** 真实账号编辑器的眼睛与密码同行，切换后保留原文和选区，重新打开编辑器时默认遮盖。 */
+    private void checkPasswordEditor(Context app) throws Exception {
+        VaultLocations locations = new VaultLocations(app);
+        String previous = locations.recent();
+        Path file = java.nio.file.Paths.get(locations.newLocation(null, "detail-" + java.util.UUID.randomUUID()));
+        Activity screen = null;
+        try {
+            try (var fixture = SqlVault.create(app, file, "editor-fixture".toCharArray())) { locations.remember(file.toString()); }
+            screen = startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            untilUi("打开临时保险库", () -> {
+                EditText field = (EditText)visible(EditText.class,null);
+                if (field == null) return false;
+                field.setText("editor-fixture");
+                return clickButton("解锁");
+            });
+            untilUi("切换密码库", 90000, () -> {
+                View nav = visible(TextView.class,"密码库");
+                while (nav != null && !nav.isClickable()) nav = nav.getParent() instanceof View p ? p : null;
+                return nav != null && nav.performClick() && visible(Button.class,"新增账号") != null;
+            });
+            for (int attempt = 0; attempt < 2; attempt++) {
+                untilUi("打开账号编辑器", () -> {
+                    if (visible(Button.class,"保存") != null) return true;
+                    clickButton("新增账号");
+                    return false;
+                });
+                untilUi("密码行显隐", () -> {
+                    View save = visible(Button.class, "保存");
+                    View root = save.getRootView();
+                    var label = (TextView)find(root,TextView.class,"密码");
+                    EditText password = root.findViewById(label.getLabelFor());
+                    View eye = ((ViewGroup)password.getParent()).getChildAt(1);
+                    check(password.getTransformationMethod() != null && "显示密码".contentEquals(eye.getContentDescription()), "初始密码未遮盖");
+                    password.setText("fixture-only"); password.setSelection(2,4);
+                    eye.performClick();
+                    check(password.getTransformationMethod() == null && "隐藏密码".contentEquals(eye.getContentDescription()), "未展开密码");
+                    check(password.getSelectionStart() == 2 && password.getSelectionEnd() == 4, "密码选区丢失");
+                    eye.performClick();
+                    check(password.getTransformationMethod() != null && "fixture-only".contentEquals(password.getText()), "隐藏更改了密码");
+                    return clickButton("关闭");
+                });
+                untilUi("关闭编辑器", () -> visible(Button.class,"保存") == null);
+            }
+        } finally {
+            if (screen != null) runOnMainSync(screen::finish);
+            locations.remember(previous);
+            Files.deleteIfExists(file);
+        }
+    }
+
     private void checkCreationKey(Context app) throws Exception {
         VaultLocations locations=new VaultLocations(app);
         String previous=locations.recent(), name="creation-"+java.util.UUID.randomUUID();
@@ -334,6 +384,12 @@ public final class VaultInteropTest extends Instrumentation {
         Bundle report = new Bundle();
         try {
             Context app = getTargetContext();
+            if (options.containsKey("detail")) {
+                checkPasswordEditor(app);
+                report.putString("verification","detail-passed");
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             if(options.containsKey("recovery")) {
                 checkCreationKey(app);
                 report.putString("verification","recovery-passed");

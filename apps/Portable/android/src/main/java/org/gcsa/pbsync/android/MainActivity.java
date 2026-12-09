@@ -1039,12 +1039,7 @@ public final class MainActivity extends Activity {
             if (!kind.equals("folder")) addField(fields, url, "网址");
             if (kind.equals("login")) {
                 addField(fields, username, "用户名");
-                addField(fields, password, "密码");
-                CheckBox reveal = new CheckBox(this);
-                reveal.setText("显示密码");
-                reveal.setOnCheckedChangeListener((view, checked) -> password.setTransformationMethod(
-                    checked ? null : PasswordTransformationMethod.getInstance()));
-                fields.addView(reveal);
+                addPasswordField(fields, password);
             }
             notes.setSingleLine(false);
             notes.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -1071,7 +1066,7 @@ public final class MainActivity extends Activity {
             AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(row == null ? "新建条目" : row.title())
                 .setView(scroll(fields)).setNegativeButton("关闭", null);
             if (row != null && !row.editable()) {
-                for (int i = 0; i < fields.getChildCount(); i++) fields.getChildAt(i).setEnabled(false);
+                disableEditor(fields);
                 protect(builder.create());
                 return;
             }
@@ -1106,7 +1101,7 @@ public final class MainActivity extends Activity {
                         if (error instanceof RemoteVault.Pending unconfirmed) {
                             pending = unconfirmed;
                             submit.setText("核对提交");
-                            for (int i = 0; i < fields.getChildCount(); i++) fields.getChildAt(i).setEnabled(false);
+                            disableEditor(fields);
                         }
                         dialog.setTitle(message(error));
                         Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
@@ -1200,13 +1195,52 @@ public final class MainActivity extends Activity {
         return layout;
     }
 
+    // 待核对提交和只读条目需禁用整行，包含密码输入框旁的显隐按钮。
+    private static void disableEditor(View view) {
+        view.setEnabled(false);
+        if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) disableEditor(group.getChildAt(i));
+        }
+    }
+
+    /** 显隐只改变这个编辑框的显示方式，保留选区，不改变密码输入类型或写入系统剪贴板。 */
+    private void addPasswordField(LinearLayout fields, EditText password) {
+        TextView eye = ui.icon(Icon.EYE, 22, ACCENT);
+        eye.setContentDescription("显示密码");
+        eye.setTooltipText("显示密码");
+        eye.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        eye.setFocusable(true);
+        eye.setBackground(ui.ripple(TINT, 12, 0));
+        eye.setOnClickListener(v -> {
+            boolean show = password.getTransformationMethod() != null;
+            int start = password.getSelectionStart(), end = password.getSelectionEnd();
+            password.setTransformationMethod(show ? null : PasswordTransformationMethod.getInstance());
+            if (start >= 0 && end >= 0) password.setSelection(start, end);
+            eye.setText(new String(Character.toChars((show ? Icon.EYE_OFF : Icon.EYE).code)));
+            String action = show ? "隐藏密码" : "显示密码";
+            eye.setContentDescription(action);
+            eye.setTooltipText(action);
+        });
+        addFieldLabel(fields, password, "密码");
+        LinearLayout row = ui.row();
+        row.addView(password, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams trailing = new LinearLayout.LayoutParams(dp(48), dp(48));
+        trailing.leftMargin = dp(6);
+        row.addView(eye, trailing);
+        fields.addView(row);
+    }
+
     void addField(LinearLayout layout, EditText field, String label) {
+        addFieldLabel(layout, field, label);
+        layout.addView(field, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addFieldLabel(LinearLayout layout, EditText field, String label) {
         TextView title = ui.text(label, 13, MUTED, true);
         title.setPadding(0, dp(8), 0, 0);
         field.setId(View.generateViewId());
         title.setLabelFor(field.getId());
         layout.addView(title);
-        layout.addView(field, new LinearLayout.LayoutParams(-1, -2));
     }
 
     EditText input(String hint, String value, boolean secret) {

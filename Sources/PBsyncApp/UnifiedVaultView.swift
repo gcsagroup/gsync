@@ -369,23 +369,57 @@ private struct VaultEntryForm: View {
         _value=State(initialValue:initial); self.onSave=onSave; self.onDelete=onDelete; self.onFile=onFile
     }
     @State private var deleting=false
+    // 显隐属于这次编辑。锁定或切换条目时，父视图销毁表单，新表单默认隐藏。
+    @State private var passwordVisible=false
     var body: some View {
         Form {
             TextField("标题",text:$value.title)
             if value.kind != "folder" { TextField("网址",text:$value.url) }
-            if value.kind=="login" { TextField("用户名",text:$value.username); SecureField("密码",text:$value.password) }
-            TextField("备注",text:$value.notes,axis:.vertical)
-            if !value.item.isEmpty {
-                ForEach(value.attachments.indices,id:\.self) { index in
-                    if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
-                        Menu(name) { Button("导出附件") { onFile(true,id) }; Button("替换附件") { onFile(false,id) } }
+            if value.kind=="login" {
+                TextField("用户名",text:$value.username)
+                LabeledContent("密码") {
+                    HStack(spacing:8) {
+                        Group {
+                            if passwordVisible { TextField("密码",text:$value.password) }
+                            else { SecureField("密码",text:$value.password) }
+                        }
+                        .labelsHidden().privacySensitive().textContentType(.password)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        Button { passwordVisible.toggle() } label: {
+                            Label(passwordVisible ? "隐藏密码":"显示密码",systemImage:passwordVisible ? "eye.slash":"eye")
+                                .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+                        }
+                        .buttonStyle(.borderless).help(passwordVisible ? "隐藏密码":"显示密码")
                     }
                 }
-                Button("添加附件") { onFile(false,"") }
-                Button("删除条目",role:.destructive) { deleting=true }
+            }
+            TextField("备注",text:$value.notes,axis:.vertical)
+            if !value.item.isEmpty {
+                if value.kind == "login" {
+                    Menu {
+                        attachmentActions
+                        Divider()
+                        Button("移到回收站",role:.destructive) { deleting=true }
+                    } label: { Label("更多操作",systemImage:"ellipsis.circle") }
+                } else {
+                    attachmentActions
+                    Button("移到回收站",role:.destructive) { deleting=true }
+                }
             }
             HStack { Button("取消") { dismiss() }; Button("保存") { onSave(value) }.disabled(value.title.isEmpty) }
         }.formStyle(.grouped).padding()
-        .confirmationDialog("删除此条目？",isPresented:$deleting) { Button("删除",role:.destructive,action:onDelete) }
+        .confirmationDialog("将此条目移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
+    }
+
+    @ViewBuilder private var attachmentActions: some View {
+        ForEach(value.attachments.indices,id:\.self) { index in
+            if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
+                Menu(name) { Button("导出附件") { onFile(true,id) }; Button("替换附件") { onFile(false,id) } }
+            }
+        }
+        Button("添加附件") { onFile(false,"") }
     }
 }

@@ -6,6 +6,7 @@
 #include "bookmark_web.hpp"
 #include "bookmark_folder_tree.hpp"
 #include "library_view.hpp"
+#include "password_detail_view.hpp"
 #include "sidebar_navigation.hpp"
 #include "single_instance.hpp"
 #include "form_controls.hpp"
@@ -69,7 +70,7 @@ enum Control {
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton,
     fileButton = 122, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, landingProgress, recoveryModeButton, saveRecoveryButton,
+    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, landingProgress, recoveryModeButton, saveRecoveryButton, moreEntryButton,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
@@ -532,9 +533,19 @@ public:
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
             {saveRecoveryButton, L"保存恢复密钥"}, {recoveryModeButton, L"使用恢复密钥"}, {fileButton, L"打开保险库"}, {createButton, L"新建保险库"}, {detailButton, L"查看"},
-            {backupButton,L"备份与恢复"}, {attachmentButton,L"附件"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
+            {backupButton,L"备份与恢复"}, {attachmentButton,L"附件"}, {moreEntryButton,L"更多操作"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
             {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
+        // 图标按钮的原生标题同时用于读屏和悬停提示，显隐切换后按当前标题读取。
+        HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window, nullptr, GetModuleHandleW(nullptr), nullptr);
+        for (int id : {moreEntryButton, revealButton}) {
+            TOOLINFOW tool{};
+            tool.cbSize = sizeof(tool); tool.hwnd = window;
+            tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+            tool.uId = reinterpret_cast<UINT_PTR>(control(id)); tool.lpszText = LPSTR_TEXTCALLBACKW;
+            send(tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        }
 
         controls.emplace(landingProgress, child(window, L"STATIC", nullptr, WS_CHILD | SS_OWNERDRAW, landingProgress, fonts.bodyBold));
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
@@ -578,6 +589,8 @@ public:
     }
     SyncView syncView;
     LibraryView library;
+    PasswordDetailView passwordDetail;
+    bool entryMenuOpen{};
 
     void layout(bool redrawChildren = false) {
         if (controls.empty()) return;
@@ -654,8 +667,10 @@ public:
             placeAction(searchBox, library.edit);
             placeAction(primaryButton, library.add);
             placeAction(lockButton, library.lock);
-            pos(backupButton,px(16),frame.bottom-px(135),side()-px(32),px(34));
-            if (!recent.empty() && !isRemoteLocation()) pos(helloButton, px(16), frame.bottom - px(90), side() - px(32), px(34));
+            const bool hasHello = !recent.empty() && !isRemoteLocation();
+            const int lastTool = frame.bottom - px(58);
+            pos(backupButton, px(13), lastTool - (hasHello ? px(42) : 0), side() - px(26), px(38));
+            if (hasHello) pos(helloButton, px(13), lastTool, side() - px(26), px(38));
 
             if (page == Page::bookmarks) {
                 placeAction(trashButton, library.trash);
@@ -664,6 +679,7 @@ public:
                 if (!space.trash) placeAction(folderButton, library.newFolder);
                 if (!rows.empty() || itemList.active()) placeAction(itemsBox, library.items);
             } else {
+                passwordDetail.arrange(center, frame.right, header(), frame.bottom, fonts, space.trash);
                 pos(trashButton, center - px(105), header() + px(6), px(91), px(30));
                 if (!rows.empty() || itemList.active())
                     pos(itemsBox, side() + px(13), header() + px(43), middle() - px(25), frame.bottom - header() - px(50));
@@ -684,10 +700,9 @@ public:
                     action(downButton, 58);
                     pos(deleteButton, library.panel.right - px(124), frame.bottom - px(66), px(108), px(34));
                 } else {
-                    pos(attachmentButton,edge-px(222),header()+px(38),px(58),px(32));
-                    pos(selectedEditable() ? editButton : detailButton, edge - px(157), header() + px(38), px(58), px(32));
-                    pos(deleteButton, edge - px(93), header() + px(38), px(93), px(32));
-                    if (selectedKind() == "login") pos(revealButton, edge - px(92), header() + px(194), px(92), px(31));
+                    placeAction(selectedEditable() ? editButton : detailButton, passwordDetail.edit);
+                    placeAction(moreEntryButton, passwordDetail.more);
+                    if (selectedKind() == "login") placeAction(revealButton, passwordDetail.eye);
                 }
             }
         }
@@ -765,12 +780,6 @@ public:
         const std::wstring title = page == Page::bookmarks ? L"收藏夹" : page == Page::passwords ? L"密码库" : L"同步与连接";
         int left = side() + px(26), right = frame.right - px(26);
         draw(dc, title, {left, px(frameContentTop), right, px(frameContentTop + 40)}, fonts.title, ink);
-        if (page != Page::sync && space.vault && !locking) {
-            RECT dot{px(26), frame.bottom - px(37), px(33), frame.bottom - px(30)};
-            roundBox(dc, dot, px(7), green, green);
-            draw(dc, isRemoteLocation() ? L"WebDAV 已连接" : L"本机保险库已解锁",
-                {px(42), frame.bottom - px(48), side() - px(8), frame.bottom - px(20)}, fonts.caption, secondary);
-        }
 
         if (page == Page::sync) {
             draw(dc, L"当前保险库", syncView.heading, fonts.bodyBold, ink);
@@ -809,23 +818,7 @@ public:
                 draw(dc, L"选择条目查看详情", {split + px(25), header() + px(31), right, header() + px(75)}, fonts.body, secondary);
                 return;
             }
-            const int head = header() + px(22), x = split + px(22);
-            roundBox(dc, {x, head, x + px(44), head + px(44)}, px(13), tint, tint);
-            draw(dc, L"\uE72E", {x, head, x + px(44), head + px(44)}, fonts.icons, green, DT_CENTER);
-            draw(dc, wide(selected->title), {x + px(57), head, right - px(170), head + px(44)}, fonts.brand, ink);
-            std::array<std::pair<LPCWSTR, std::wstring>, 3> fields{{
-                {L"网站", wide(selected->url)}, {L"用户名", wide(selected->username)},
-                {L"密码", selected->kind == "login" ? (reveal ? wide(selected->password) : L"● ● ● ● ● ● ● ●") : L"—"}
-            }};
-            for (size_t index = 0; index < fields.size(); ++index) {
-                int y = header() + px(82 + static_cast<int>(index)*53);
-                fill(dc, {x, y, right, y+1}, border);
-                draw(dc, fields[index].first, {x, y, x + px(79), y + px(53)}, fonts.bodyBold, ink);
-                draw(dc, fields[index].second.empty() ? L"—" : fields[index].second,
-                    {x + px(88), y, right - (index == 2 ? px(102) : 0), y + px(53)}, fonts.body, secondary);
-            }
-            if (!selected->notes.empty()) draw(dc, wide(selected->notes),
-                {x, header() + px(252), right, header() + px(300)}, fonts.body, secondary);
+            passwordDetail.paint(dc, fonts, *selected, reveal);
         }
     }
 
@@ -883,7 +876,8 @@ public:
         const bool bookmarks = page == Page::bookmarks, main = id == primaryButton;
         const bool disabled = item.itemState & ODS_DISABLED, pressed = item.itemState & ODS_SELECTED;
         const bool onPanel = bookmarks && id != primaryButton && id != lockButton && id != folderButton;
-        const auto surface = id == helloButton ? libraryRail : onPanel ? white : bookmarks ? libraryGround : paper;
+        const bool rail = id == helloButton || id == backupButton;
+        const auto surface = rail ? libraryRail : onPanel ? white : bookmarks ? libraryGround : paper;
         const auto dc = item.hDC;
         const auto r = item.rcItem;
         fill(dc, r, surface);
@@ -891,12 +885,24 @@ public:
         const bool subtle = id == lockButton || id == folderButton;
         const auto face = disabled ? soft : main ? (pressed ? greenDark : green) : pressed ? tint : subtle ? white : surface;
         if (face != surface) roundBox(dc, r, px(16), face, face);
-        if (id == helloButton) {
-            // 原生按钮仍提供完整动作名称；分开排版产品名与动作，窄侧栏也能完整显示。
-            RECT badge{r.right - px(47), r.top + px(5), r.right - px(5), r.bottom - px(5)};
-            roundBox(dc, badge, px(12), white, white);
-            draw(dc, L"Windows Hello", {r.left + px(9), r.top, badge.left - px(3), r.bottom}, fonts.small, tone);
-            draw(dc, sessionKeys[dataIndex()] ? L"关闭" : L"启用", badge, fonts.caption, disabled ? secondary : greenDark, DT_CENTER);
+        if (rail) {
+            const bool hello = id == helloButton;
+            // 整行只保留名称和尾部操作，给完整的 Windows Hello 名称留出与字体缩放相适配的宽度。
+            draw(dc, hello ? L"Windows Hello" : L"备份与恢复", {px(13), r.top, r.right - px(hello ? 42 : 33), r.bottom}, fonts.small, tone);
+            if (hello) drawToggle(dc, r, fonts, L"", static_cast<bool>(sessionKeys[dataIndex()]), disabled);
+            else draw(dc, L"\uE76C", {r.right - px(32), r.top, r.right - px(6), r.bottom}, fonts.icons, secondary, DT_CENTER);
+            return;
+        }
+        if (!bookmarks && (id == editButton || id == detailButton || id == moreEntryButton || id == revealButton)) {
+            const bool eye = id == revealButton;
+            fill(dc, r, eye ? white : paper);
+            roundBox(dc, r, px(13), pressed || (eye && reveal) ? tint : eye ? libraryGround : white, eye ? (reveal ? green : libraryGround) : border);
+            if (eye) drawPasswordEye(dc, r, fonts, reveal, disabled ? secondary : greenDark);
+            else if (id == moreEntryButton) draw(dc, L"\uE712", r, fonts.icons, tone, DT_CENTER);
+            else {
+                draw(dc, id == editButton ? L"\uE70F" : L"\uE890", {px(10), r.top, px(28), r.bottom}, fonts.icons, greenDark, DT_CENTER);
+                draw(dc, textOf(item.hwndItem), {px(32), r.top, r.right - px(6), r.bottom}, fonts.small, tone, DT_CENTER);
+            }
             return;
         }
         std::wstring_view glyph;
@@ -1173,6 +1179,7 @@ public:
             break;
         case backupButton: backup(index); break;
         case attachmentButton: manageAttachments(index); break;
+        case moreEntryButton: showEntryMenu(); break;
         case saveRecoveryButton: verifyRecoveryPassword(index); break;
         case recoveryModeButton:
             if (landingLocation().empty() || !onLanding()) break;
@@ -1269,7 +1276,7 @@ public:
             if (space.vault && !space.selected.empty()) { space.vault->recover(space.selected); saved(index); }
             break;
         case revealButton:
-            if (selected && selected->kind == "login") {
+            if (page == Page::passwords && space.vault && !space.trash && selected && selected->kind == "login") {
                 if (!reveal) selected->password = space.vault->detail(space.selected).password;
                 else clearPassword();
                 reveal = !reveal;
@@ -1438,6 +1445,7 @@ public:
     }
 
     void lockAll() {
+        if (entryMenuOpen) EndMenu();
         clearChosenFile();
         finishLandingProgress();
         ++lockGeneration;
@@ -1571,6 +1579,27 @@ private:
 
     bool isRemoteLocation() const { return recent.starts_with(L"https://") || recent.starts_with(L"http://"); }
 
+    // 菜单运行自己的消息循环；返回后核对锁定代次、页签和条目，再走原有的附件或删除确认流程。
+    void showEntryMenu() {
+        if (entryMenuOpen || page != Page::passwords || !selected || spaces[1].trash) return;
+        const auto generation = lockGeneration;
+        const auto target = selected->id;
+        HMENU menu = CreatePopupMenu();
+        if (!menu) throw Fault("无法打开条目菜单。");
+        AppendMenuW(menu, MF_STRING, attachmentButton, L"附件…");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, deleteButton, L"移到回收站…");
+        RECT anchor{};
+        GetWindowRect(control(moreEntryButton), &anchor);
+        entryMenuOpen = true;
+        const int action = TrackPopupMenuEx(menu, TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+            anchor.right, anchor.bottom, window, nullptr);
+        entryMenuOpen = false;
+        DestroyMenu(menu);
+        if (page == Page::passwords && generation == lockGeneration && selected && selected->id == target &&
+            !spaces[1].trash && (action == attachmentButton || action == deleteButton)) onCommand(action, BN_CLICKED);
+    }
+
     void clearPassword() {
         if (selected) {
             SecureZeroMemory(selected->password.data(), selected->password.size());
@@ -1578,7 +1607,10 @@ private:
         }
     }
     void clearDetail() {
-        if (reveal) SetWindowDisplayAffinity(window, WDA_NONE);
+        if (reveal) {
+            SetWindowDisplayAffinity(window, WDA_NONE);
+            SetWindowTextW(control(revealButton), L"显示密码");
+        }
         clearPassword();
         selected.reset();
         reveal = false;
@@ -2191,6 +2223,15 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_PRINTCLIENT: app->background(reinterpret_cast<HDC>(w)); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_COMMAND: app->onCommand(LOWORD(w), HIWORD(w)); return 0;
+        case WM_NOTIFY: {
+            auto* note = reinterpret_cast<NMHDR*>(l);
+            if (note->code != TTN_GETDISPINFOW) break;
+            auto* tip = reinterpret_cast<NMTTDISPINFOW*>(note);
+            HWND source = reinterpret_cast<HWND>(note->idFrom);
+            if (source == app->control(revealButton) || source == app->control(moreEntryButton))
+                GetWindowTextW(source, tip->szText, static_cast<int>(std::size(tip->szText)));
+            return 0;
+        }
         case folderTreeInput: return app->onFolderTreeInput(static_cast<UINT>(w), l);
         case WM_DRAWITEM: return app->ownerDraw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         // 按钮缓冲区会覆盖整个客户区，原生 BUTTON 的预擦除不应先显示一帧底色。
