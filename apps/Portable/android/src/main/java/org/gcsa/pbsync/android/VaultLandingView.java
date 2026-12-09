@@ -60,10 +60,10 @@ final class VaultLandingView extends ScrollView {
         banner.setPadding(ui.dp(24),ui.dp(22),ui.dp(24),ui.dp(20));
         LinearLayout brand=ui.row();
         brand.addView(ui.badge(Icon.LOCK,19,SURFACE,ACCENT),new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32)));
-        TextView name=ui.text("PBsync",16,0xffe0f1e6,true);
+        TextView name=ui.text("PBsync",14,0xffe0f1e6,true);
         name.setPadding(ui.dp(10),0,0,0); brand.addView(name);
         banner.addView(brand);
-        TextView title=ui.text(recent?"解锁保险库":"我的保险库",30,SURFACE,true);
+        TextView title=ui.text(recent?"解锁保险库":"我的保险库",LibraryUi.TITLE_SP,SURFACE,true);
         title.setPadding(0,ui.dp(14),0,0); title.setAccessibilityHeading(true);
         banner.addView(title);
         panel.addView(banner);

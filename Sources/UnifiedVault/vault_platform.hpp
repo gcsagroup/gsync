@@ -45,6 +45,13 @@ void reserveNew(const Path& path);
 bool publishFile(const Path& source,const Path& target,bool replace);
 const char* appleSchema();
 #endif
+// 恢复密钥固定为 32 字节的规范 Base64。外形只能决定尝试次序，不能决定凭据是否有效。
+inline bool recoveryCandidate(std::string_view value) {
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    return value.size() == 44 && value.back() == '=' &&
+           value.substr(0, 43).find_first_not_of(alphabet) == std::string_view::npos &&
+           alphabet.find(value[42]) % 4 == 0;
+}
 // 两端均派生 32 字节。完整比较候选材料后立即擦除，不暴露错误位置。
 inline void verifyDerivedKey(Bytes candidate,const Bytes& expected) {
     unsigned difference=0;

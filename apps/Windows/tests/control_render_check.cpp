@@ -1,5 +1,6 @@
 // 在内存位图上走实际控件绘制路径，验证不同 DPI 的边缘覆盖率、文本色彩与列表行坐标。
-#include "form_controls.hpp"
+#include "edit_hint.hpp"
+#include "vault_landing.hpp"
 #include "library_view.hpp"
 #include "sidebar_navigation.hpp"
 #include <cstdio>
@@ -130,7 +131,7 @@ void checkControls(HDC dc, int dpi) {
 }
 
 // 对照解锁框实际字号、行高与背景。原来的 GDI 路径在小字号下最多只有 16 个灰阶。
-// 只使用合成字段和隐藏的原生复选框，不读取或截取保险库窗口。
+// 只使用合成字段和隐藏的原生编辑框，不读取或截取保险库窗口。
 void checkFormText(HDC dc, int dpi) {
     Fonts f;
     f.set(dpi);
@@ -143,20 +144,25 @@ void checkFormText(HDC dc, int dpi) {
     for (auto c : shades)
         require(GetRValue(c) == GetGValue(c) && GetGValue(c) == GetBValue(c), "field label grayscale");
 
-    const auto check = CreateWindowW(L"BUTTON", L"使用恢复密钥", WS_POPUP | BS_AUTOCHECKBOX,
-        0, 0, row.right, px(25), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-    require(check != nullptr, "create native recovery option");
-    NMCUSTOMDRAW item{};
-    item.hdr.hwndFrom = check;
-    item.hdc = dc;
-    item.rc = {0, 0, row.right, px(25)};
-    for (auto state : {BST_UNCHECKED, BST_CHECKED}) {
-        send(check, BM_SETCHECK, state);
-        paintFormCheck(item, f, L"使用恢复密钥");
-        require(send(check, BM_GETCHECK) == state, "preserve native recovery selection");
-        require(colorsIn(dc, {px(22), 0, row.right, px(25)}).size() > 16, "recovery option label strokes");
+    // 展示省略不改变原路径；文件名优先且 UTF-16 辅助平面字符不得截成半个。
+    for (std::wstring original : {L"C:\\documents\\很长的资料目录\\备份文件.pbsync",
+                                  L"https://vault.example/long-folder/备份文件.pbsync"}) {
+        const auto shortPath=pb::compactLocation(dc,original,px(160),f.small);
+        require(shortPath.starts_with(original.substr(0,3)) && shortPath.ends_with(L"备份文件.pbsync")
+                && shortPath.find(L'…')!=shortPath.npos, "middle ellipsis preserves location");
+        require(measureText(dc,shortPath,0,f.small).cx<=px(160), "shortened path fits");
+        require(pb::compactLocation(dc,original,measureText(dc,original,0,f.small).cx,f.small)==original,
+                "exact fit preserves full path");
     }
-    DestroyWindow(check);
+    const std::wstring emojiPath=L"C:\\📁📁📁📁📁📁📁📁📁📁📁📁.pbsync";
+    for (int width : {1, 28, 60, 98, 128}) {
+        auto value=pb::compactLocation(dc,emojiPath,px(width),f.small);
+        for (size_t i=0;i<value.size();++i) {
+            if (IS_HIGH_SURROGATE(value[i])) {
+                require(++i<value.size() && IS_LOW_SURROGATE(value[i]),"split high surrogate");
+            } else require(!IS_LOW_SURROGATE(value[i]),"split low surrogate");
+        }
+    }
 
     // 从真实编辑框取回字体，用原生 GDI 检查灰阶和行高；同时核对选区仍按原字符索引工作。
     const auto parent = CreateWindowW(L"STATIC", nullptr, WS_POPUP, 0, 0, row.right, f.inputLineHeight,
@@ -182,6 +188,13 @@ void checkFormText(HDC dc, int dpi) {
     require(inputColors.size() > 4 && f.inputLineHeight >= px(16), "native edit antialiasing and line height");
     for (auto c : inputColors)
         require(GetRValue(c) == GetGValue(c) && GetGValue(c) == GetBValue(c), "native edit grayscale");
+    // 使用实际 EDIT 的打印消息覆盖空字段提示，确保高对比灰阶渲染也用于密码框。
+    SetWindowTextW(edit,L"");
+    send(edit,EM_SETPASSWORDCHAR,L'●');
+    setEditHint(edit,L"主密码或恢复密钥",true);
+    fill(dc,field,white);
+    send(edit,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    require(colorsIn(dc,field).size()>16,"native field cue coverage");
     DestroyWindow(parent);
 
     // 带省略号的列表行在非零原点内定位，局部刷新不能污染邻行或重绘被裁去的文字。

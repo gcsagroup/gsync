@@ -14,8 +14,6 @@ struct UnifiedVaultView: View {
     // 恢复密钥只在发起操作的窗口展示，锁定或确认后立即释放。
     @State private var recoveryToSave:String?
     @State private var askRecoveryPassword=false
-    @State private var recoveryMode=false
-    @State private var remoteRecovery=false
     @State private var master=""
     @State private var confirm=""
     @State private var filename="我的保险库.pbsync"
@@ -55,6 +53,9 @@ struct UnifiedVaultView: View {
                         if !model.message.isEmpty { Text(model.message).font(.callout).padding(8) }
                     }
                     .disabled(model.busy)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
                     .navigationTitle(model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
                     .toolbar {
                         if model.busy { ProgressView() }
@@ -90,8 +91,10 @@ struct UnifiedVaultView: View {
             Button("替换",role:.destructive) { if let (url,name,key)=pendingBackup { exportBackup(url,name,key,true) }; pendingBackup=nil }
             Button("取消",role:.cancel) { pendingBackup=nil }
         }
+        // 使用系统语义字号，表单和列表随用户的动态字体设置缩放。
+        .font(.callout)
         .onChange(of:model.epoch) { _,_ in
-            recoveryToSave=nil; askRecoveryPassword=false; recoveryMode=false; remoteRecovery=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; picking=false; chosen=nil
+            recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; picking=false; chosen=nil
         }
     }
     /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
@@ -106,9 +109,6 @@ struct UnifiedVaultView: View {
                     HStack {
                         Text(chosen == nil ? "最近打开":"所选位置").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Spacer()
-                        Button(recoveryMode ? "使用主密码":"使用恢复密钥") {
-                            recoveryMode.toggle(); master=""; passwordFocus=true
-                        }.buttonStyle(.plain).font(.caption).foregroundStyle(pbsyncAccent)
                         if !location.remote && location.child == nil {
                             Menu {
                                 Button("授权保险库所在目录") { chosen=location; action = .authorizeFolder; picking=true }
@@ -116,9 +116,9 @@ struct UnifiedVaultView: View {
                             .accessibilityLabel("位置选项").fixedSize()
                         }
                     }
-                    Text(location.display).font(.callout).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                    Text(location.display).font(.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
-                SecureField(recoveryMode ? "保险库恢复密钥":"保险库主密码",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
+                SecureField("主密码或恢复密钥",text:$master).textFieldStyle(.plain).padding(.horizontal,12)
                     .frame(minHeight:44).overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.45)))
                     .focused($passwordFocus).onSubmit { unlock(location) }
                 Button("解锁") { unlock(location) }.buttonStyle(VaultLandingButton(primary:true)).disabled(master.isEmpty)
@@ -150,12 +150,12 @@ struct UnifiedVaultView: View {
         Button("新建保险库") { action = .create; master=""; confirm=""; showOutput=true }
         Button("连接 WebDAV") {
             address=model.recent?.remote==true ? model.recent?.display ?? "":""
-            remoteRecovery=false; createRemote=false; access=""; master=""; restoringRemote=false; showRemote=true
+            createRemote=false; access=""; master=""; restoringRemote=false; showRemote=true
         }
     }
     private func unlock(_ location: VaultLocation) {
-        let key=master, recovery=recoveryMode; master=""
-        model.run(landingActivity:location.remote ? "正在连接 WebDAV":"正在解锁保险库") { _ = try await model.open(location,password:key,create:false,recovery:recovery) }
+        let key=master; master=""
+        model.run(landingActivity:location.remote ? "正在连接 WebDAV":"正在解锁保险库") { _ = try await model.open(location,password:key,create:false) }
     }
     private var connection: some View {
         Form {
@@ -163,11 +163,8 @@ struct UnifiedVaultView: View {
             TextField("WebDAV 用户名",text:$user)
             SecureField("WebDAV 访问密码",text:$access)
             if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
-            if !restoringRemote && !createRemote {
-                Toggle("使用恢复密钥",isOn:$remoteRecovery).onChange(of:remoteRecovery) { _,_ in master="" }
-            }
-            SecureField(remoteRecovery && !restoringRemote && !createRemote ? "保险库恢复密钥":"保险库主密码",text:$master)
-            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in remoteRecovery=false; master=""; confirm="" } }
+            SecureField(createRemote || restoringRemote ? "保险库主密码":"主密码或恢复密钥",text:$master)
+            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in master=""; confirm="" } }
             if createRemote || restoringRemote { SecureField("确认主密码",text:$confirm) }
             Button(restoringRemote ? "恢复到空 WebDAV 目录":"连接") {
                 guard !master.isEmpty, !(createRemote || restoringRemote) || master==confirm else { return }
@@ -177,7 +174,7 @@ struct UnifiedVaultView: View {
                     if restoringRemote {
                         _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
                         model.message="已恢复到 WebDAV"
-                    } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,recovery:!createRemote && remoteRecovery,user:user,access:login,remember:remember) }
+                    } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
                 }
             }.disabled(address.isEmpty || master.isEmpty || ((createRemote || restoringRemote) && master != confirm))
             Button("取消") { master=""; access=""; confirm=""; showRemote=false }
@@ -290,7 +287,7 @@ struct UnifiedVaultView: View {
         }
     }
     private func selected(_ url:URL) throws {
-        if action == .open { chosen=try VaultLocation.file(url); recoveryMode=false; master=""; passwordFocus=true; return }
+        if action == .open { chosen=try VaultLocation.file(url); master=""; passwordFocus=true; return }
         if action == .authorizeFolder {
             // 部分文档提供方只授权单文件。选择父目录后，SQLite 才能在同一授权范围创建事务日志。
             guard let previous=chosen else { throw PBError.unauthorized }

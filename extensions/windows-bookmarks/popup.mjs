@@ -49,7 +49,7 @@ $('mode').onchange=async()=>{
     await command('chooseRemote');
     const state=await api.storage.local.get('remoteAddress');
     $('address').value=state.remoteAddress??'';
-    status.textContent='请输入 WebDAV 访问凭据和保险库主密码';
+    status.textContent='请输入 WebDAV 访问凭据，以及保险库主密码或恢复密钥';
   }
 };
 bind('unlock',async()=>{

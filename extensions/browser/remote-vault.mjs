@@ -61,6 +61,17 @@ export class RemoteVault {
     expect(header.format===3 && header.epoch===1 && normalizeUUID(header.id)===header.id &&
       header.salt instanceof Uint8Array && header.salt.length===32,'远端保险库格式无效');
     vault.id=header.id; vault.salt=header.salt;
+    // 恢复密钥只在当前会话导入。主密码同形且标签不符时，在原清单上按主密码重试。
+    if (master.length===44 && /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(master)) {
+      const bytes=Uint8Array.from(atob(master),char=>char.charCodeAt(0));
+      try {
+        vault.key=await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);
+        await vault.install(header,result.tag);
+        return vault;
+      } catch(error) {
+        if(error.name!=='OperationError') throw error;
+      } finally { bytes.fill(0); }
+    }
     const raw=utf8.encode(master);
     try {
       const kdf=await crypto.subtle.importKey('raw',raw,'PBKDF2',false,['deriveKey']);

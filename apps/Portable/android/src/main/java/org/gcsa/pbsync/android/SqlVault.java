@@ -6,7 +6,9 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
 import android.system.OsConstants;
 import net.zetetic.database.sqlcipher.SQLiteDatabase;
+import net.zetetic.database.sqlcipher.SQLiteNotADatabaseException;
 import org.gcsa.pbsync.RevisionBackend;
+import org.gcsa.pbsync.RecoveryKey;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.VaultWire;
 import org.json.JSONArray;
@@ -56,6 +58,18 @@ final class SqlVault implements RevisionBackend {
                 SQLiteDatabase.NO_LOCALIZED_COLLATORS,(broken,error)->{throw error;},null);
         } catch(SQLiteException e) { throw new IOException("主密码错误或保险库文件损坏。",e); }
         finally { Arrays.fill(raw,(byte)0); }
+    }
+    /** 仅用户输入的解锁流程尝试两种解释；创建、口令复验及生物识别各自使用明确的密钥类型。 */
+    static SqlVault unlock(Path file,char[] credential) throws Exception {
+        byte[] candidate=RecoveryKey.candidate(credential);
+        if (candidate!=null) {
+            try { return open(file,null,candidate); }
+            catch (IOException rejected) {
+                if (!(rejected.getCause() instanceof SQLiteNotADatabaseException))
+                    throw rejected;
+            } finally { Arrays.fill(candidate,(byte)0); }
+        }
+        return open(file,credential,null);
     }
     /** 在能提供真实文件锁和持久事务日志的目录原地打开。只借用传入的恢复密钥。 */
     static SqlVault open(Path file,char[] password,byte[] recovery) throws Exception {

@@ -10,8 +10,7 @@ typedef struct { unsigned char *data; size_t size; } PBBuffer;
 // Swift CryptoKit 提供认证加解密。失败返回零，输出长度由调用端预先按 GCM 开销限定。
 typedef int (*PBCrypt)(int,const unsigned char*,const unsigned char*,size_t,const char*,unsigned char*,size_t);
 void pb_configure(const char *schema,PBCrypt crypt);
-// 模式 0 为主密码打开，1 为创建，2 只接收设备授权解封的本地密钥。
-// 打开模式：0 主密码、1 独占新建、2 恢复密钥。两种打开方式都只能验证已有库。
+// 模式 0 自动验证主密码或恢复密钥，1 独占新建，2 仅用已知的原始密钥打开。
 PBVault* pb_local(const char *path,const char *password,int create,PBBuffer *error);
 PBVault* pb_remote(const char *url,const char *user,const char *access,const char *password,int create,PBBuffer *error);
 // 仅在 ABI 边界传递内存 JSON，持久化和网络对象统一使用 SQLCipher 和二进制 Value。

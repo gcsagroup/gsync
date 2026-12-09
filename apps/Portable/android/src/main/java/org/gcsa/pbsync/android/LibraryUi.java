@@ -12,6 +12,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class LibraryUi {
+    // 标题遵循系统字号缩放，触控区域独立按 dp 排版。
+    static final int TITLE_SP = 23;
     static final int CANVAS = 0xfff5f8f7;
     static final int SURFACE = 0xffffffff;
     static final int INK = 0xff172826;
@@ -19,7 +21,6 @@ final class LibraryUi {
     static final int ACCENT = 0xff006b59;
     static final int TINT = 0xffe0f1ec;
     static final int BORDER = 0xffdbe6e2;
-    static final int QUIET = 0xff6d837d;
 
     enum Icon {
         BOOKMARK(0xe867), VAULT(0xe899), SYNC(0xe627), SEARCH(0xe8b6), CLOSE(0xe5cd),

@@ -4,6 +4,30 @@
 #include <array>
 
 namespace pb {
+// 只压缩展示文本。优先保留文件名，文件名自身过长时保留结尾和扩展名。
+inline std::wstring compactLocation(HDC dc, std::wstring_view path, int width, HFONT font) {
+    auto fits = [&](std::wstring_view text) { return ui::measureText(dc,text,0,font).cx <= width; };
+    if (path.empty() || width <= 0) return {};
+    if (fits(path)) return std::wstring(path);
+    if (!fits(L"…")) return {};
+    const auto slash = path.find_last_of(L"/\\");
+    const size_t tail = slash == path.npos ? 0 : path.size()-slash;
+    auto display = [&](size_t keep) {
+        const size_t prefix = std::min<size_t>(3, keep/2);
+        const size_t end = std::min(keep-prefix, std::max(tail, (keep+1)/2));
+        size_t left = keep-end, right = path.size()-end;
+        if (left && IS_HIGH_SURROGATE(path[left-1])) --left;
+        if (right < path.size() && IS_LOW_SURROGATE(path[right])) ++right;
+        return std::wstring(path.substr(0,left)) + L"…" + std::wstring(path.substr(right));
+    };
+    size_t lo=0, hi=path.size()-1;
+    while (lo<hi) {
+        const auto mid=lo+(hi-lo+1)/2;
+        if (fits(display(mid))) lo=mid; else hi=mid-1;
+    }
+    return display(lo);
+}
+
 struct VaultLanding {
     RECT panel{}, banner{}, brand{}, heading{}, location{}, password{}, primary{}, hello{}, feedback{};
     RECT progress{};
@@ -17,22 +41,22 @@ struct VaultLanding {
         const int width=std::min<int>(px(464),frame.right-px(40));
         const int left=(frame.right-width)/2, right=left+width;
         const int inset=px(28), inner=left+inset, end=right-inset;
-        int height=136+24+48+14+44+24;
-        if(known) height+=18+42+42+12;
+        int height=112+20+44+14+44+24;
+        if(known) height+=48+42+12;
         if(biometric) height+=42;
         if(message) height+=42;
         const int top=std::max<int>(px(34),(frame.bottom-px(height))/2);
         panel={left,top,right,top+px(height)};
-        banner={left,top,right,top+px(136)};
+        banner={left,top,right,top+px(112)};
         progress={inner,banner.bottom+px(10),end,panel.bottom-px(10)};
-        brand={inner,top+px(22),end,top+px(54)};
-        heading={inner,top+px(68),end,top+px(114)};
-        int y=banner.bottom+px(24);
-        location={inner,y,end,y+px(60)};
+        brand={inner,top+px(16),end,top+px(48)};
+        heading={inner,top+px(54),end,top+px(96)};
+        int y=banner.bottom+px(20);
+        location={inner,y,end,y+px(48)};
         if(known) y=location.bottom;
         password={inner,y,end,y+px(42)};
         if(known) y=password.bottom+px(12);
-        primary={inner,y,end,y+px(48)}; y=primary.bottom;
+        primary={inner,y,end,y+px(44)}; y=primary.bottom;
         hello={inner,y+px(4),end,y+px(42)};
         if(biometric) y=hello.bottom;
         feedback={inner,y+px(4),end,y+px(42)};
@@ -71,7 +95,8 @@ struct VaultLanding {
             RECT label=location; label.bottom=label.top+px(18);
             draw(dc,chosen?L"所选位置":L"最近打开",label,fonts.caption,RGB(78,105,94));
             RECT value=location; value.top=label.bottom+px(2);
-            drawTextBlock(dc,path,value,fonts.small,RGB(32,53,45),DT_WORDBREAK|DT_END_ELLIPSIS);
+            const auto display = compactLocation(dc, path, value.right-value.left, fonts.small);
+            drawTextBlock(dc,display,value,fonts.small,RGB(32,53,45),DT_SINGLELINE);
             if(!locking) roundBox(dc,password,px(16),RGB(255,255,255),RGB(156,180,167));
         }
         drawTextBlock(dc,status,feedback,fonts.caption,RGB(139,59,43),DT_WORDBREAK|DT_END_ELLIPSIS);

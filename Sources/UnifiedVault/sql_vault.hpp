@@ -9,6 +9,8 @@ class SqlVault final : public RevisionStore {
 public:
     // 仅在新路径发布已完整初始化的保险库。打开已有文件时先验证密钥、应用标识和格式版本。
     static std::shared_ptr<SqlVault> create(const Path& file, std::string_view password);
+    // 用户解锁接受主密码或恢复密钥；后台复验仍使用指定凭据类型。
+    static std::shared_ptr<SqlVault> unlock(const Path& file, std::string_view credential);
     static std::shared_ptr<SqlVault> open(const Path& file, std::string_view password, bool recovery = false);
     ~SqlVault();
     SqlVault(const SqlVault&) = delete;

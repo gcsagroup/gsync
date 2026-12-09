@@ -32,8 +32,10 @@ int wmain(int argc, wchar_t** argv) {
         if(argc==4 && std::wstring_view(argv[3])==L"--restore-backup") {
             auto src=SqlVault::open(argv[2],"backup-test");
             link->drop=true;
-            restoreRemoteVault(link,"restored-master",*src);
-            auto remote=openRemoteVault(link,"restored-master",false);
+            // 主密码也允许是规范 Base64。原始材料认证失败后应使用同一清单按口令解锁。
+            const auto password=base64(Bytes(32, 1));
+            restoreRemoteVault(link,password,*src);
+            auto remote=openRemoteVault(link,password,false);
             check(remote->identity()==src->identity(),"恢复后保险库标识变化");
             // 先取得历史快照，再逐件验证。远端遍历与正文读取分别拥有传输锁。
             std::map<std::string,Json> expected;
@@ -82,11 +84,11 @@ int wmain(int argc, wchar_t** argv) {
         store->verifyMasterPassword("fixture-master");
         auto raw=store->recoveryKey();
         auto encoded=base64(raw);
-        auto recovered=openRemoteVault(link,encoded,false,true);
+        auto recovered=openRemoteVault(link,encoded,false);
         check(recovered->identity()==store->identity(),"远端恢复密钥打开了其他库");
         raw.front()^=1;
         bool invalid=false;
-        try { openRemoteVault(link,base64(raw),false,true); } catch(const Fault&) { invalid=true; }
+        try { openRemoteVault(link,base64(raw),false); } catch(const Fault&) { invalid=true; }
         check(invalid,"错误恢复密钥被接受");
         auto a = Vault::view(store,argv[2],true), passwords = Vault::view(store,argv[2],false);
         auto other = openRemoteVault(link,"fixture-master",false);

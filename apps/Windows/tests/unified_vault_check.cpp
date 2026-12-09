@@ -75,7 +75,15 @@ int wmain(int argc, wchar_t** argv) {
         check(books->entries(true).size() == 1, "并发提交覆盖了回收站");
         books->recover(book);
         check(logins->entries()[0].password.empty(), "列表泄露密码");
-        auto recovered = SqlVault::open(file, base64(storage->recoveryKey()), true);
+        // 外形只选择验证顺序：需同时支持原始密钥和恰好有相同 Base64 外形的主密码。
+        auto encoded = base64(storage->recoveryKey());
+        auto recovered = SqlVault::unlock(file, encoded);
+        rejected([&] { storage->verifyMasterPassword(encoded); });
+        auto ambiguous = folder / "same-shape.pbsync";
+        auto otherVault = SqlVault::create(ambiguous, base64(Bytes(32, 7)));
+        check(SqlVault::unlock(ambiguous,base64(Bytes(32, 7)))->identity()==otherVault->identity(),
+              "同形主密码无法解锁");
+        rejected([&] { SqlVault::unlock(ambiguous,encoded); });
         auto reopened = Vault::view(recovered, folder / "profile", false);
         check(reopened->detail(account).password == login.password, "统一文件重新打开后密码不符");
         check(books->detail(book).title == edit.title, "恢复后标题不符");

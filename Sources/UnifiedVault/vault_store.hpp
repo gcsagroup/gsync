@@ -21,6 +21,8 @@ using Bytes = std::vector<unsigned char>;
 using Path = std::filesystem::path;
 
 struct Fault : std::runtime_error { using std::runtime_error::runtime_error; };
+// 仅表示密钥未通过文件页或认证标签校验，调用方可尝试另一种凭据解释。
+struct KeyRejected : Fault { using Fault::Fault; };
 // 条件请求已经发送但尚未找到提交回执。保留操作身份供会话重连后只读核对。
 struct UnconfirmedCommit : Fault {
     std::string operation;

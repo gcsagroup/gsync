@@ -227,7 +227,7 @@ public final class MainActivity extends Activity {
         header.addView(brand, new LinearLayout.LayoutParams(-1, dp(46)));
 
         String heading = syncPage ? "保险库位置" : trash ? "回收站" : libraryTitle(bookmarks);
-        TextView title = ui.text(heading, 33, INK, true);
+        TextView title = ui.text(heading, LibraryUi.TITLE_SP, INK, true);
         title.setAccessibilityHeading(true);
         LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
         titleSize.topMargin = dp(7);
@@ -292,29 +292,21 @@ public final class MainActivity extends Activity {
         Button create = ui.button("新建保险库", false, this::chooseDirectory);
         Button remote = ui.button("连接 WebDAV", false, () -> connect(VaultLocations.remote(target) ? target : "", null));
         if (known) {
-            LinearLayout sourceRow = ui.row();
-            sourceRow.addView(ui.text(chosenFile == null ? "最近打开" : "所选位置", 13, MUTED, true),
-                new LinearLayout.LayoutParams(0, -2, 1));
-            CheckBox recovery = new CheckBox(this);
-            recovery.setText("使用恢复密钥");
-            sourceRow.addView(recovery);
-            panel.addView(sourceRow);
-            TextView location = ui.text(target, 15, INK, false);
+            panel.addView(ui.text(chosenFile == null ? "最近打开" : "所选位置", 13, MUTED, true));
+            TextView location = ui.text(target, 14, INK, false);
+            location.setSingleLine(true);
+            location.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             location.setPadding(0, dp(3), 0, dp(12));
             panel.addView(location);
-            EditText master = input("保险库主密码", "", true);
-            recovery.setOnCheckedChangeListener((box, checked) -> {
-                master.getText().clear();
-                master.setHint(checked ? "保险库恢复密钥" : "保险库主密码");
-            });
+            EditText master = input("主密码或恢复密钥", "", true);
             panel.addView(master, new LinearLayout.LayoutParams(-1, -2));
             Runnable unlock = () -> {
                 if (busy || master.length() == 0) return;
                 char[] password = take(master);
                 if (VaultLocations.remote(target)) {
-                    if (locations.hasLogin(target)) openRemote(target, null, null, password, false, recovery.isChecked());
-                    else connect(target, password, false, recovery.isChecked());
-                } else openLocal(target, password, false, recovery.isChecked());
+                    if (locations.hasLogin(target)) openRemote(target, null, null, password, false);
+                    else connect(target, password, false);
+                } else openLocal(target, password, false);
             };
             master.setImeOptions(EditorInfo.IME_ACTION_DONE);
             master.setOnEditorActionListener((field, action, event) -> {
@@ -602,7 +594,7 @@ public final class MainActivity extends Activity {
         final LinearLayout shell = ui.column();
         final LinearLayout open = ui.row();
         final LinearLayout labels = ui.column();
-        final TextView title = ui.text("", 16, INK, true);
+        final TextView title = ui.text("", 15, INK, true);
         final TextView detail = ui.text("", 13, MUTED, false);
         final TextView icon = ui.badge(Icon.BOOKMARK, 21, ACCENT, TINT);
         Entry item;
@@ -742,7 +734,7 @@ public final class MainActivity extends Activity {
             catch (Exception error) { name.setError(message(error)); return; }
             char[] password = take(master); confirm.getText().clear();
             dialog.dismiss();
-            openLocal(target, password, true, false);
+            openLocal(target, password, true);
         });
     }
 
@@ -762,33 +754,13 @@ public final class MainActivity extends Activity {
         show();
     }
 
-    // 恢复材料使用四端相同的 32 字节 Base64 表示，只在本次工作线程中解码。
-    private static byte[] decodeRecovery(char[] material) throws java.io.IOException {
-        byte[] ascii = new byte[material.length];
-        try {
-            for (int i=0; i<material.length; i++) {
-                if (material[i]>127) throw new java.io.IOException("恢复密钥格式错误。");
-                ascii[i]=(byte)material[i];
-            }
-            byte[] key=java.util.Base64.getDecoder().decode(ascii);
-            if (key.length==32) return key;
-            Arrays.fill(key,(byte)0);
-        } catch (IllegalArgumentException invalid) {
-            throw new java.io.IOException("恢复密钥格式错误。");
-        } finally { Arrays.fill(ascii,(byte)0); }
-        throw new java.io.IOException("恢复密钥长度无效。");
-    }
-
-    private void openLocal(String target, char[] password, boolean create, boolean recovery) {
+    private void openLocal(String target, char[] password, boolean create) {
         openSession(create ? "正在创建保险库" : "正在解锁保险库", () -> {
-            byte[] key = null;
             try {
                 Path path = locations.resolve(target);
-                if (recovery) key=decodeRecovery(password);
-                return bind(create ? SqlVault.create(this, path, password) : SqlVault.open(path, password, key));
+                return bind(create ? SqlVault.create(this, path, password) : SqlVault.unlock(path, password));
             } finally {
                 Arrays.fill(password, '\0');
-                if (key!=null) Arrays.fill(key,(byte)0);
             }
         }, opened -> {
             enter(target, opened);
@@ -818,7 +790,7 @@ public final class MainActivity extends Activity {
         if (opened != session) return;
         try {
             byte[] key=opened.deviceKey();
-            TextView value=ui.text("",17,INK,false);
+            TextView value=ui.text("",15,INK,false);
             try { value.setText(java.util.Base64.getEncoder().encodeToString(key)); }
             finally { Arrays.fill(key,(byte)0); }
             value.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -915,9 +887,8 @@ public final class MainActivity extends Activity {
         else openSession("正在解锁保险库", verify, finish);
     }
 
-    private void connect(String initial,char[] supplied) { connect(initial,supplied,false,false); }
-    private void connect(String initial,char[] supplied,boolean restore) { connect(initial,supplied,restore,false); }
-    private void connect(String initial, char[] supplied,boolean restore,boolean useRecovery) {
+    private void connect(String initial,char[] supplied) { connect(initial,supplied,false); }
+    private void connect(String initial, char[] supplied,boolean restore) {
         if (busy) return;
         LinearLayout fields = fields();
         EditText address = input("HTTPS WebDAV 目录", initial, false);
@@ -928,15 +899,7 @@ public final class MainActivity extends Activity {
         addField(fields, address, "WebDAV 目录");
         addField(fields, user, "用户名");
         addField(fields, secret, "WebDAV 密码");
-        CheckBox recovery = new CheckBox(this);
-        recovery.setText("使用恢复密钥");
-        recovery.setChecked(useRecovery);
-        if (!restore) fields.addView(recovery);
-        master.setHint(useRecovery ? "保险库恢复密钥" : "保险库主密码");
-        recovery.setOnCheckedChangeListener((box, checked) -> {
-            master.getText().clear();
-            master.setHint(checked ? "保险库恢复密钥" : "保险库主密码");
-        });
+        master.setHint(restore ? "保险库主密码" : "主密码或恢复密钥");
         addField(fields, master, restore ? "保险库主密码" : "解锁凭据");
         CheckBox remember = new CheckBox(this);
         remember.setText("在本机记住 WebDAV 登录信息");
@@ -946,7 +909,7 @@ public final class MainActivity extends Activity {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(restore?"恢复到空 WebDAV 目录":"连接 WebDAV").setView(scroll(fields))
             .setNegativeButton("取消",null).setPositiveButton(restore?"恢复":"连接",(d,w)->{
                 String target=address.getText().toString().trim(), username=user.getText().toString();
-                if(!restore) { openRemote(target,username,take(secret),take(master),remember.isChecked(),recovery.isChecked()); return; }
+                if(!restore) { openRemote(target,username,take(secret),take(master),remember.isChecked()); return; }
                 if(master.length()==0 || !android.text.TextUtils.equals(master.getText(),confirm.getText())) {
                     setStatus("目标主密码与确认不一致。"); return;
                 }
@@ -961,10 +924,9 @@ public final class MainActivity extends Activity {
     }
 
     /** 远端后端只接收 HTTP 传输，只有服务器确认解锁后才能记住地址和访问凭据。 */
-    private void openRemote(String url, String user, char[] secret, char[] master, boolean remember, boolean recovery) {
+    private void openRemote(String url, String user, char[] secret, char[] master, boolean remember) {
         openSession("正在连接 WebDAV", () -> {
             char[] access = secret;
-            byte[] recoveryKey = null;
             try {
                 String username = user;
                 if (access == null) {
@@ -973,8 +935,7 @@ public final class MainActivity extends Activity {
                     access = pair[1].toCharArray();
                 }
                 DavStorage transport = new DavStorage(url, username, access);
-                if (recovery) recoveryKey = decodeRecovery(master);
-                SpaceSession opened = bind(new RemoteVault(transport, master, recoveryKey));
+                SpaceSession opened = bind(new RemoteVault(transport, master));
                 try {
                     if (user != null) locations.storeLogin(url, username, access, remember);
                     return opened;
@@ -982,7 +943,6 @@ public final class MainActivity extends Activity {
             } finally {
                 if (access != null) Arrays.fill(access, '\0');
                 Arrays.fill(master, '\0');
-                if (recoveryKey != null) Arrays.fill(recoveryKey,(byte)0);
             }
         }, opened -> enter(url, opened));
     }
@@ -1247,12 +1207,14 @@ public final class MainActivity extends Activity {
         EditText text = new EditText(this);
         text.setHint(hint);
         text.setTextColor(INK);
-        text.setHintTextColor(QUIET);
-        text.setTextSize(16);
+        text.setHintTextColor(MUTED);
+        text.setTextSize(15);
         text.setMinimumHeight(dp(48));
         text.setSingleLine(true);
         text.setInputType(InputType.TYPE_CLASS_TEXT |
             (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        // 切换密码输入类型后恢复系统 UI 字体，避免提示文字跟随默认等宽字体。
+        text.setTypeface(android.graphics.Typeface.DEFAULT);
         if (secret) {
             text.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             text.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);

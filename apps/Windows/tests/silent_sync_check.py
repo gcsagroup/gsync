@@ -648,9 +648,7 @@ def verify_trash(pid, hwnd, count, obs, recovery_key):
     wait('锁定自动关闭确认框', lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(hwnd))
     verify_landing(hwnd, True)
     unlock = open_password_prompt(hwnd, pid, 106, '解锁保险库')
-    # 一个空间使用主密码，另一个通过复选框使用该合成库的恢复密钥，验证两条解锁路径。
-    if recovery_key:
-        send(control(unlock, 600), 0x00f5, 0, 0)  # BM_CLICK
+    # 同一个凭据框分别接收主密码和合成库的恢复密钥。
     set_text(control(unlock, 500), base64.b64encode(recovery_key).decode() if recovery_key else password)
     command(unlock, 1)
     wait('恢复已解锁列表', lambda: count() > 0 and not obs(3))

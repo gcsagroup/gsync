@@ -2,7 +2,7 @@
 <div class="brand"><div class="mark">P</div><div><h1>连接你的 PBsync</h1><div class="muted">每个浏览器配置文件独立配对</div></div></div>
 <section><h2>连接方式</h2><p id="mode"></p><button id="local">使用本地配对</button>
 <label>WebDAV 地址<input id="address" type="url" autocomplete="off"></label><label>用户名<input id="user" autocomplete="off"></label>
-<label>WebDAV 访问密码<input id="access" type="password" autocomplete="off"></label><label>保险库主密码<input id="master" type="password" autocomplete="off"></label>
+<label>WebDAV 访问密码<input id="access" type="password" autocomplete="off"></label><label>主密码或恢复密钥<input id="master" type="password" autocomplete="off"></label>
 <button id="remote">解锁 WebDAV</button><button id="lockRemote">锁定 WebDAV</button></section>
 <section><h2>配对本机 App</h2><p>在保险库操作中打开“浏览器配对”，选择授权内容并生成密钥。先按项目安装说明注册本机通信组件，再将密钥粘贴到这里。</p><label>配对密钥<input id="token" type="password" autocomplete="off" spellcheck="false"></label><button id="pair" class="primary">保存配对</button><button id="revoke">移除配对</button><p class="muted">消息在扩展与 App 之间加密。网站不能直接调用原生通信通道。</p></section>
 <section><h2>本地配对的自动填入</h2><p class="muted">仅对明确允许的网站启用。存在多个账号、隐藏字段、跨域表单或锁定状态时不会猜测。App 端也需允许相同网站。</p><label>HTTPS 网站来源（每行一个，例如 https://example.com）<textarea id="origins" spellcheck="false"></textarea></label><button id="saveOrigins">授权并保存网站</button></section>

@@ -1,5 +1,6 @@
 // PBsync WebDAV 的 Win32 窗体。只有显式退出或系统结束会话才释放服务，关闭和最小化均收起到托盘。
 #include "server.hpp"
+#include "edit_hint.hpp"
 #include "tray.hpp"
 #include "service_view.hpp"
 #include "service_controls.hpp"
@@ -71,9 +72,9 @@ public:
                 if (id == userBox) usernameInput.attach(field);
                 send(field, EM_LIMITTEXT, id == portBox ? 5 : 32767);
                 if (id == userBox || id == passwordBox)
-                    send(field, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(id == userBox ? L"输入英文用户名" : L"输入密码"));
+                    setEditHint(field, id == userBox ? L"输入英文用户名" : L"输入密码", false);
                 if (id == vaultBox) {
-                    send(field, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"—"));
+                    setEditHint(field, L"—", false);
                     child(hwnd, L"BUTTON", L"复制保险库地址",
                           tab | BS_OWNERDRAW, copyVault, fonts.body);
                 }

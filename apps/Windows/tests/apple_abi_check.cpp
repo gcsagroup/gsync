@@ -65,7 +65,7 @@ int wmain(int argc,wchar_t** argv) {
         pb_release(material);
         ensure(!pb_take_recovery_key(v).data,"重复领取创建密钥");
         PBBuffer openError{};
-        Session recovered(pb_local(pathUTF8(file).c_str(),encoded.c_str(),2,&openError),pb_close);
+        Session recovered(pb_local(pathUTF8(file).c_str(),encoded.c_str(),0,&openError),pb_close);
         secureClear(encoded.data(),encoded.size());
         ensure(recovered && call(recovered.get(),"identity",Json::object())==call(v,"identity",Json::object()),"恢复密钥未打开原保险库");
         ensure(!pb_take_recovery_key(recovered.get()).data,"普通会话被误作新建");

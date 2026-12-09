@@ -35,6 +35,10 @@ def verify_landing(window, recent, screenshots=None):
     visible = lambda i: bool(user.IsWindowVisible(control(window, i)))
     wait("保险库入口就绪", lambda: visible(122) and visible(117) and visible(130))
     assert visible(131) == recent and visible(106) == recent
+    if recent:
+        # 两个原生输入框共享当前 DPI 的编辑字体，隐藏或重新显示后也须一致。
+        edit_font = send(control(window, 131), 0x0031, 0, 0)  # WM_GETFONT
+        assert edit_font and edit_font == send(control(window, 103), 0x0031, 0, 0)
     assert not any(visible(i) for i in (100, 101, 102, 103, 104, 105, 107, 126))
     left, top, right, bottom = rect(control(window, 106 if recent else 122))
     win_left, _, win_right, _ = rect(window)
@@ -120,9 +124,8 @@ def verify_creation(window, root):
         command(window, 107)
         wait("回到解锁页", lambda: user.IsWindowVisible(control(window, 131)))
         choose_path(window, 122, target)
-        wait("所选保险库使用内联凭据", lambda: user.IsWindowVisible(control(window, 135)) and user.IsWindowEnabled(window))
-        command(window, 135)
-        wait("恢复模式", lambda: window_text(control(window, 135)) == "使用主密码")
+        wait("所选保险库使用内联凭据", lambda: user.IsWindowVisible(control(window, 131)) and user.IsWindowEnabled(window))
+        assert not control(window, 135), "主密码和恢复密钥应共用输入框"
         assert send(control(window, 131), 0x000c, 0, ctypes.addressof(key))
         command(window, 106)
         wait("展示的恢复密钥能解锁", lambda: user.IsWindowVisible(control(window, 107)) and user.IsWindowEnabled(window))
@@ -219,7 +222,7 @@ def submit_and_check_progress(window, vault, screenshots):
             busy = control(window, 134)
             wait("解锁进度可见", lambda: user.IsWindowVisible(busy))
             assert window_text(busy) == "正在解锁保险库"
-            assert not any(user.IsWindowVisible(control(window,i)) for i in (100,101,102,106,117,122,130,131,135))
+            assert not any(user.IsWindowVisible(control(window,i)) for i in (100,101,102,106,117,122,130,131))
             assert rect(busy)[::2] == primary[::2]
             if screenshots:
                 from PIL import ImageGrab
@@ -244,7 +247,10 @@ def check(exe, seed, screenshots):
             verify_landing(window, False)
             verify_creation(window, root)
         subprocess.run([seed, root], check=True, timeout=30)
-        vault = root / "中文保险库.pbsync"
+        # 用实际长路径打开同一合成库，验证展示省略后仍能读写原文件。
+        nested = root / "个人资料" / "项目归档" / "用于验证中间省略的长目录名称" / "收藏夹与密码"
+        nested.mkdir(parents=True)
+        vault = (root / "中文保险库.pbsync").rename(nested / "中文保险库.pbsync")
         (profile / "last-location").write_text(str(vault), encoding="utf-8")
         with client(exe, root) as window:
             visible = lambda i: user.IsWindowVisible(control(window, i))
@@ -273,6 +279,21 @@ def check(exe, seed, screenshots):
             command(window,101)
             wait("切换到同一保险库的账号",lambda:visible(107) and visible(115))
             assert all(visible(i) for i in (100, 101, 102)) and not visible(131)
+            if screenshots:
+                from PIL import ImageGrab
+                # 展示普通账号；第一个条目的超长备注专用于检查数据库局部写入。
+                sample = ctypes.create_unicode_buffer("attachment sample")
+                index = send(items, 0x01a2, -1, ctypes.addressof(sample))
+                assert index >= 0
+                select(items, 105, index)
+                def settled_workspace():
+                    user.RedrawWindow(window, None, None, 0x0181)
+                    frame = ImageGrab.grab(window=window)
+                    left, top, _, _ = rect(window)
+                    x, y, right, bottom = rect(control(window, 101))
+                    pixel = frame.getpixel(((x+3*right)//4-left, (y+4*bottom)//5-top))
+                    return frame if pixel[:3] == (218, 235, 225) else None
+                wait("密码库侧栏选中背景就位", settled_workspace).save(screenshots / "vault-workspace.png")
             command(window,107)
             wait("手动锁定后可再次用最近位置解锁",lambda:visible(131) and not visible(115))
             assert (profile/"last-location").read_text(encoding="utf-8")==str(vault)

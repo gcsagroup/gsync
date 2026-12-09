@@ -9,7 +9,7 @@
 #include "password_detail_view.hpp"
 #include "sidebar_navigation.hpp"
 #include "single_instance.hpp"
-#include "form_controls.hpp"
+#include "edit_hint.hpp"
 #include "window_icon.hpp"
 #include "vault_landing.hpp"
 #include "recovery_key_actions.hpp"
@@ -70,7 +70,7 @@ enum Control {
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton,
     fileButton = 122, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, landingProgress, recoveryModeButton, saveRecoveryButton, moreEntryButton,
+    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, landingProgress, saveRecoveryButton = 136, moreEntryButton,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
@@ -112,8 +112,8 @@ struct Field {
     int rowHeight() const { return expanded() ? 211 : 66; }
 };
 
-// 口令验证表单保持宿主原有亮度。只有解锁表单支持恢复密钥，启用 Hello 必须验证主密码。
-enum class FormKind { standard, unlock, verifyMaster, acknowledge };
+// 口令验证表单保持宿主原有亮度。凭据类型由具体操作验证。
+enum class FormKind { standard, credential, acknowledge };
 
 // 应用内模态表单只绘制自己的标题区，输入、默认按钮和键盘导航继续交给原生控件。
 struct Form {
@@ -126,7 +126,7 @@ struct Form {
     std::span<Field> fields;
     FormKind kind;
     std::wstring notice{};
-    bool recovery{}, done{}, accepted{};
+    bool done{}, accepted{};
     std::vector<HWND> inputs{};
     Fonts fonts{};
     SizedIcon headingIcon{101};
@@ -161,7 +161,7 @@ struct Form {
     // 首次以宿主为中心；跨 DPI 拖动采用系统建议的起点，并在目标工作区内一次确定尺寸与位置。
     RECT boundsFor(RECT anchor, HMONITOR display, bool centerOnOwner) const {
         LONG width = fonts.px(474);
-        LONG height = fonts.px(headerHeight + 15 + rowsHeight() + (kind == FormKind::unlock ? 29 : 0) + 12 + footerHeight);
+        LONG height = fonts.px(headerHeight + 15 + rowsHeight() + 12 + footerHeight);
         MONITORINFO monitor{sizeof(MONITORINFO), {}, {}, 0};
         const bool hasWorkArea = GetMonitorInfoW(display, &monitor);
         const auto& work = monitor.rcWork;
@@ -195,7 +195,7 @@ struct Form {
         const int right = width - 24, inputWidth = right - 24;
         const int start = headerHeight + 15, footer = height - footerHeight;
         const int naturalRows = rowsHeight();
-        const int available = std::clamp(footer - 12 - (kind == FormKind::unlock ? 29 : 0) - start, 0, naturalRows);
+        const int available = std::clamp(footer - 12 - start, 0, naturalRows);
         position(SC_CLOSE, fonts.body, width - 47, 1, 46, captionHeight - 1);
         int consumed = 0;
         if (!notice.empty()) {
@@ -218,7 +218,6 @@ struct Form {
             if (!field.expanded() && !combo)
                 send(inputs[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(fonts.px(7), fonts.px(7)));
         }
-        if (kind == FormKind::unlock) position(600, fonts.body, 24, footer - 37, 220, 25);
         if (hasRecoveryKey()) {
             position(copyKey, fonts.body, 24, footer + 15, 74, 34);
             position(saveKey, fonts.body, 106, footer + 15, 112, 34);
@@ -298,9 +297,7 @@ struct Form {
             auto item = reinterpret_cast<NMCUSTOMDRAW*>(l);
             const auto id = item->hdr.idFrom;
             if (item->hdr.code != NM_CUSTOMDRAW || item->dwDrawStage != CDDS_PREPAINT) break;
-            if (id == 600) {
-                paintFormCheck(*item, form->fonts, textOf(item->hdr.hwndFrom));
-            } else if (id == IDOK || id == IDCANCEL || id == 650 || id == copyKey || id == saveKey) {
+            if (id == IDOK || id == IDCANCEL || id == 650 || id == copyKey || id == saveKey) {
                 const bool primary = id == IDOK, pressed = item->uItemState & CDIS_SELECTED;
                 const COLORREF face = primary ? (pressed ? greenDark : green) : pressed ? tint : white;
                 fill(item->hdc, item->rc, id == 650 ? paper : soft);
@@ -361,7 +358,6 @@ struct Form {
                 }
                 if (field.secret || field.recoveryOutput) SetWindowTextW(form->inputs[i], L"");
             }
-            form->recovery = form->kind == FormKind::unlock && send(GetDlgItem(window, 600), BM_GETCHECK) == BST_CHECKED;
             form->accepted = ok;
             form->done = true;
             return 0;
@@ -434,7 +430,6 @@ struct Form {
             }
             inputs.push_back(input);
         }
-        if (kind == FormKind::unlock) child(window, L"BUTTON", L"使用恢复密钥", children | BS_AUTOCHECKBOX, 600, fonts.body);
         if (hasRecoveryKey()) {
             child(window, L"BUTTON", L"复制", children | BS_PUSHBUTTON, copyKey, fonts.body);
             child(window, L"BUTTON", L"保存到文件", children | BS_PUSHBUTTON, saveKey, fonts.body);
@@ -532,7 +527,7 @@ public:
             {folderButton, L"新建目录"}, {editButton, L"编辑"}, {deleteButton, L"移到回收站"},
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
-            {saveRecoveryButton, L"保存恢复密钥"}, {recoveryModeButton, L"使用恢复密钥"}, {fileButton, L"打开保险库"}, {createButton, L"新建保险库"}, {detailButton, L"查看"},
+            {saveRecoveryButton, L"保存恢复密钥"}, {fileButton, L"打开保险库"}, {createButton, L"新建保险库"}, {detailButton, L"查看"},
             {backupButton,L"备份与恢复"}, {attachmentButton,L"附件"}, {moreEntryButton,L"更多操作"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
             {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
@@ -550,7 +545,7 @@ public:
         controls.emplace(landingProgress, child(window, L"STATIC", nullptr, WS_CHILD | SS_OWNERDRAW, landingProgress, fonts.bodyBold));
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
         controls.emplace(masterBox, child(window, L"EDIT", nullptr, children | ES_PASSWORD | ES_AUTOHSCROLL, masterBox, fonts.input));
-        send(control(masterBox), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"保险库主密码"));
+        setEditHint(control(masterBox), L"主密码或恢复密钥", true);
         send(control(masterBox), EM_LIMITTEXT, 16384);
         send(control(searchBox), EM_LIMITTEXT, 500);
         for (int id : {foldersBox, itemsBox}) {
@@ -639,10 +634,6 @@ public:
             if (waitingOnLanding) placeAction(landingProgress, landing.progress);
             else if (!locking) {
                 if (known) {
-                    {
-                        const auto& row = landing.location;
-                        pos(recoveryModeButton, row.right-px(104), row.top-px(3), px(104), px(24));
-                    }
                     RECT edit=landing.password;
                     InflateRect(&edit,-px(12),0);
                     edit.top+=(edit.bottom-edit.top-fonts.inputLineHeight)/2;
@@ -976,9 +967,6 @@ public:
                     {title.left, r.top + px(31), title.right, r.bottom - px(6)}, fonts.small, secondary);
                 draw(dc, row->title, title, fonts.bodyBold, ink);
             }
-        } else if (id == recoveryModeButton) {
-            fill(dc, r, white);
-            draw(dc, textOf(item.hwndItem), r, fonts.small, green, DT_RIGHT);
         } else if (!usesBackdrop()) {
             drawLibraryAction(item);
             if (id == primaryButton) focusTone = white;
@@ -1130,6 +1118,14 @@ public:
     }
 
     void onCommand(int id, int notification) {
+        if (id == masterBox && notification == EN_CHANGE) {
+            // 任一种凭据输入后都保护窗口；清空最近位置的输入即可恢复普通首屏。
+            const bool protect = !chosenFile.empty() || GetWindowTextLengthW(control(masterBox)) > 0;
+            const DWORD target = protect ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
+            DWORD current{};
+            if (!GetWindowDisplayAffinity(window,&current) || current != target) SetWindowDisplayAffinity(window,target);
+            return;
+        }
         if (isCaptionButton(id) && notification == BN_CLICKED) {
             PostMessageW(window, WM_SYSCOMMAND, id == SC_MAXIMIZE && IsZoomed(window) ? SC_RESTORE : id, 0);
             return;
@@ -1173,24 +1169,14 @@ public:
                 SetWindowTextW(control(masterBox), L"");
                 if (password.empty()) { SetFocus(control(masterBox)); break; }
                 auto master = std::make_shared<Secret>(password);
-                if (chosenFile.empty() && isRemoteLocation()) connect(index, master, recoveryMode);
-                else openLocal(index, Path(landingLocation()), master, false, recoveryMode);
+                if (chosenFile.empty() && isRemoteLocation()) connect(index, master);
+                else openLocal(index, Path(landingLocation()), master, false);
             }
             break;
         case backupButton: backup(index); break;
         case attachmentButton: manageAttachments(index); break;
         case moreEntryButton: showEntryMenu(); break;
         case saveRecoveryButton: verifyRecoveryPassword(index); break;
-        case recoveryModeButton:
-            if (landingLocation().empty() || !onLanding()) break;
-            recoveryMode = !recoveryMode;
-            if (chosenFile.empty()) SetWindowDisplayAffinity(window, recoveryMode ? 0x11 : WDA_NONE);
-            SetWindowTextW(control(masterBox), L"");
-            send(control(masterBox), EM_SETCUEBANNER, TRUE,
-                reinterpret_cast<LPARAM>(recoveryMode ? L"保险库恢复密钥" : L"保险库主密码"));
-            SetWindowTextW(control(recoveryModeButton), recoveryMode ? L"使用主密码" : L"使用恢复密钥");
-            SetFocus(control(masterBox));
-            break;
         case fileButton: chooseFile(index); break;
         case createButton: chooseFile(index, true); break;
         case helloButton: useHello(index); break;
@@ -1519,20 +1505,16 @@ private:
     std::unordered_map<int, HWND> controls;
     Path root;
     std::wstring recent, chosenFile;
-    bool recoveryMode{}, checkingRecovery{};
+    bool checkingRecovery{};
 
     // 选择文件只是本次输入的目标。验证成功前不覆盖最近位置，也不向其他会话提供密钥。
     const std::wstring& landingLocation() const { return chosenFile.empty() ? recent : chosenFile; }
 
     void resetUnlockInput() {
         SetWindowTextW(control(masterBox), L"");
-        recoveryMode = false;
-        send(control(masterBox), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"保险库主密码"));
-        SetWindowTextW(control(recoveryModeButton), L"使用恢复密钥");
     }
 
     void clearChosenFile() {
-        if (chosenFile.empty() && !recoveryMode) return;
         resetUnlockInput();
         chosenFile.clear();
         SetWindowDisplayAffinity(window, WDA_NONE);
@@ -1642,8 +1624,7 @@ private:
         auto& space = spaces[index];
         auto foldersList = control(foldersBox), itemsList = control(itemsBox);
         sizeLists();
-        SendMessageW(control(searchBox), EM_SETCUEBANNER, TRUE,
-            reinterpret_cast<LPARAM>(index == 0 ? L"搜索收藏夹" : L"搜索密码库"));
+        setEditHint(control(searchBox), index == 0 ? L"搜索收藏夹" : L"搜索密码库", true);
         rows.clear(); listedEntries.clear(); clearDetail();
         if (page == Page::sync || !space.vault || locking) {
             folderList.update(foldersList, {}, {}, false);
@@ -1734,7 +1715,7 @@ private:
 
     // 编辑与确认共用模态会话，锁屏会取消正在显示的窗口并使本次返回值失效。
     bool form(std::wstring title, std::wstring button, std::span<Field> fields,
-              FormKind kind = FormKind::standard, std::wstring notice = {}, bool* recovery = nullptr) {
+              FormKind kind = FormKind::standard, std::wstring notice = {}) {
         const bool previouslyModal = modal;
         auto* previousForm = activeForm;
         modal = true;
@@ -1745,7 +1726,6 @@ private:
         try {
             auto accepted = form.show();
             activeForm = previousForm;
-            if (recovery) *recovery = form.recovery;
             modal = previouslyModal;
             return accepted && generation == lockGeneration;
         } catch (...) { activeForm = previousForm; modal = previouslyModal; throw; }
@@ -1905,12 +1885,11 @@ private:
         }
         std::vector<Field> fields{{create ? L"设置主密码" : L"主密码或恢复密钥", {}, true}};
         if (create) fields.emplace_back(L"再次输入主密码", L"", true);
-        bool recovery{};
         if (!form(create ? L"新建保险库" : L"打开保险库", create ? L"创建" : L"打开", fields,
-                  create ? FormKind::standard : FormKind::unlock, {}, &recovery)) return;
+                  create ? FormKind::standard : FormKind::credential)) return;
         auto secret = std::make_shared<Secret>(fields[0].value);
         if (create && secret->value != Secret(fields[1].value).value) throw Fault("两次输入的主密码不同。");
-        openLocal(index, Path(selectedFile), secret, create, recovery);
+        openLocal(index, Path(selectedFile), secret, create);
     }
 
     // 两个页面在同一后台操作成功后一起切换。错误口令不会覆盖最近位置。
@@ -1928,7 +1907,7 @@ private:
         auto view=spaces[index].vault;
         if (!view) return;
         std::array<Field,1> fields{Field{L"保险库主密码",L"",true}};
-        if (!form(L"保存恢复密钥",L"验证",fields,FormKind::verifyMaster)) return;
+        if (!form(L"保存恢复密钥",L"验证",fields,FormKind::credential)) return;
         auto secret=std::make_shared<Secret>(fields[0].value);
         checkingRecovery=true;
         begin(index,[view,secret]{
@@ -1952,9 +1931,9 @@ private:
              L"此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。");
     }
 
-    void openLocal(int index, Path file, std::shared_ptr<Secret> secret, bool create, bool recovery) {
-        begin(index, [this, file = std::move(file), secret, create, recovery] {
-            auto store = create ? SqlVault::create(file, secret->value) : SqlVault::open(file, secret->value, recovery);
+    void openLocal(int index, Path file, std::shared_ptr<Secret> secret, bool create) {
+        begin(index, [this, file = std::move(file), secret, create] {
+            auto store = create ? SqlVault::create(file, secret->value) : SqlVault::unlock(file, secret->value);
             return openedStore(store, file.wstring(), create);
         }, create ? L"正在创建保险库" : L"正在解锁保险库");
     }
@@ -1983,7 +1962,7 @@ private:
             return;
         }
         std::vector<Field> fields{{L"主密码 · 仅在本次运行期间启用", {}, true}};
-        if (!form(L"启用 Windows Hello", L"验证并启用", fields, FormKind::verifyMaster)) return;
+        if (!form(L"启用 Windows Hello", L"验证并启用", fields, FormKind::credential)) return;
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, secret] {
             auto vault = SqlVault::open(file, secret->value);
@@ -1995,7 +1974,7 @@ private:
         });
     }
 
-    void connect(int index, std::shared_ptr<Secret> master = {}, bool recovery = false) {
+    void connect(int index, std::shared_ptr<Secret> master = {}) {
         auto address = isRemoteLocation() ? recent : std::wstring{};
         auto access = master ? rememberedAccess(address) : nullptr;
         bool remember = bool(access), create{};
@@ -2004,10 +1983,8 @@ private:
                                       {L"访问凭据"}, {L"远端保险库"}};
             fields[3].choices = {L"仅本次使用",L"保存在 Windows 凭据管理器"};
             fields[4].choices = {L"打开已有保险库",L"在空目录中创建"};
-            if (!master) {
-                fields[4].choices.emplace_back(L"使用恢复密钥打开");
-                fields.emplace_back(L"主密码或恢复密钥",L"",true);
-            } else if (recovery) fields[4].choices = {L"使用恢复密钥打开"};
+            if (!master) fields.emplace_back(L"主密码或恢复密钥",L"",true);
+            else fields[4].choices = {L"打开已有保险库"};
             if (!form(L"连接 WebDAV",L"连接",fields)) return;
             address = fields[0].value;
             if (!address.starts_with(L"https://") && !address.starts_with(L"http://")) throw Fault("请输入完整的 WebDAV 地址。");
@@ -2016,12 +1993,11 @@ private:
             access->password.swap(fields[2].value);
             remember = fields[3].index == 1;
             create = fields[4].index == 1;
-            if (!master) recovery = fields[4].index == 2;
             if (!master) master = std::make_shared<Secret>(fields[5].value);
         }
-        begin(index, [this,address,access,master,remember,create,recovery] {
+        begin(index, [this,address,access,master,remember,create] {
             auto transport = vaultWebDAV(address,access->user,access->password);
-            auto store = openRemoteVault(std::move(transport),master->value,create,recovery);
+            auto store = openRemoteVault(std::move(transport),master->value,create);
             auto outcome = openedStore(store,address,create);
             if (!saveAccess(address,*access,remember)) outcome.status += L" · 访问凭据设置未保存";
             return outcome;
@@ -2208,7 +2184,10 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             app->setDisplayDpi(LOWORD(w));
             EnumChildWindows(window, [](HWND child, LPARAM l) -> BOOL {
                 const auto& fonts = *reinterpret_cast<const Fonts*>(l);
-                send(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetDlgCtrlID(child) == searchBox ? fonts.input : fonts.body), FALSE);
+                const int id = GetDlgCtrlID(child);
+                const auto font = (id == searchBox || id == masterBox) ? fonts.input :
+                                  id == landingProgress ? fonts.bodyBold : fonts.body;
+                send(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
                 return TRUE;
             }, reinterpret_cast<LPARAM>(&app->fonts));
             const auto* bounds = reinterpret_cast<RECT*>(l);

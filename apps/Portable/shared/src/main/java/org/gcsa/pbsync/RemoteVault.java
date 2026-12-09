@@ -60,8 +60,19 @@ public final class RemoteVault implements RevisionBackend {
         id=header.getString("id"); salt=(byte[])header.get("salt");
         check(salt.length==32 && UUID.fromString(id).toString().equals(id),"保险库标识无效。");
         check(recovery==null || recovery.length==32,"恢复密钥长度无效。");
-        key=recovery==null ? derive(password,salt) : recovery.clone();
-        try { install(reply,header); } catch(Exception e) { Arrays.fill(key,(byte)0); throw e; }
+        byte[] candidate=recovery==null ? RecoveryKey.candidate(password) : null;
+        key=recovery!=null ? recovery.clone() : candidate!=null ? candidate : derive(password,salt);
+        try {
+            try { install(reply,header); }
+            catch (javax.crypto.AEADBadTagException mismatch) {
+                if (candidate==null) throw mismatch;
+                // 合法主密码也可能与恢复密钥同形。在同一份在线清单上验证，不重复下载。
+                byte[] derived=derive(password,salt);
+                try { System.arraycopy(derived,0,key,0,key.length); }
+                finally { Arrays.fill(derived,(byte)0); }
+                install(reply,header);
+            }
+        } catch(Exception e) { Arrays.fill(key,(byte)0); throw e; }
     }
     private static byte[] derive(char[] password,byte[] salt) throws Exception {
         check(password.length>0,"请输入主密码。");

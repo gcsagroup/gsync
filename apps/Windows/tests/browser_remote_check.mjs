@@ -10,6 +10,17 @@ assert.deepEqual(decodeValue(encodeValue(scalar)),scalar);
 assert.throws(()=>decodeValue(Uint8Array.of(24,...Array(10).fill(255))));
 assert.throws(()=>decodeValue(Uint8Array.of(50,255)));
 const vault=await RemoteVault.open({address:process.argv[2],user:'fixture',password:'fixture-only',master:'fixture-master'});
+// 从合成库口令派生同一恢复密钥，验证浏览器用一个 GET 即可进入，也拒绝其他库的密钥。
+const credentials={address:process.argv[2],user:'fixture',password:'fixture-only'};
+const kdf=await crypto.subtle.importKey('raw',new TextEncoder().encode('fixture-master'),'PBKDF2',false,['deriveBits']);
+const bytes=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:vault.salt,iterations:600000},kdf,256));
+let reads=0;
+const countedFetch=(url,options)=>{ assert.equal(options.method,'GET'); reads++; return fetch(url,options); };
+const recovered=await RemoteVault.open({...credentials,master:btoa(String.fromCharCode(...bytes))},countedFetch);
+assert.equal(recovered.id,vault.id); assert.equal(reads,1); recovered.close();
+bytes[0]^=1;
+await assert.rejects(RemoteVault.open({...credentials,master:btoa(String.fromCharCode(...bytes))},countedFetch));
+assert.equal(reads,2); bytes.fill(0);
 // 读取一个站点不应触及任何按 UUID 分片的主索引或条目正文。
 const blocks=[], realBlock=vault.block.bind(vault);
 vault.block=async(hash,kind)=>{ blocks.push(kind); return realBlock(hash,kind); };

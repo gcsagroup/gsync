@@ -84,10 +84,18 @@ public:
             bucket(true, id_);
             salt_ = envelope.at("salt").get_binary();
             check(salt_.size()==32,"保险库盐长度无效。");
-            key_ = recovery ? decode64(password) : remotePasswordKey(password, salt_);
+            const bool candidate = !recovery && recoveryCandidate(password);
+            key_ = (candidate || recovery) ? decode64(password) : remotePasswordKey(password, salt_);
             try {
                 check(key_.size()==32,"恢复密钥长度无效。");
-                install(response, envelope);
+                try { install(response, envelope); }
+                catch (const KeyRejected&) {
+                    if (!candidate) throw;
+                    // 复用已读取的清单；失败不会重新请求或写入 WebDAV。
+                    secureClear(key_.data(),key_.size());
+                    key_ = remotePasswordKey(password, salt_);
+                    install(response, envelope);
+                }
             } catch (...) {
                 secureClear(key_.data(),key_.size());
                 throw;

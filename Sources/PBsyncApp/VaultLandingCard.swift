@@ -23,9 +23,9 @@ struct VaultLandingCard<Content:View>: View {
                             Image(systemName:"lock.fill").foregroundStyle(.white)
                                 .frame(width:32,height:32).background(pbsyncAccent,in:RoundedRectangle(cornerRadius:9))
                                 .accessibilityHidden(true)
-                            Text("PBsync").font(.headline).foregroundStyle(.white.opacity(0.9))
+                            Text("PBsync").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
                         }
-                        Text(title).font(.largeTitle.bold()).foregroundStyle(.white)
+                        Text(title).font(.title2.weight(.semibold)).foregroundStyle(.white)
                             .accessibilityAddTraits(.isHeader)
                     }
                     .padding(.horizontal,26).padding(.vertical,22).frame(maxWidth:.infinity,alignment:.leading)
@@ -78,7 +78,7 @@ struct VaultLandingButton:ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration:Configuration)->some View {
         configuration.label.fixedSize(horizontal:true,vertical:false)
-            .font(primary ? .headline:.subheadline).padding(.horizontal,8)
+            .font(primary ? .subheadline.weight(.semibold):.subheadline).padding(.horizontal,8)
             .frame(maxWidth:.infinity,minHeight:primary ? 48:44)
             .foregroundStyle(primary ? Color.white:Color.primary)
             .background(primary ? Color(red:0,green:0.42,blue:0.35):Color.clear,in:RoundedRectangle(cornerRadius:8))

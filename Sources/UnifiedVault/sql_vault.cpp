@@ -29,7 +29,9 @@ class Statement {
     sqlite3_stmt* s_{};
 public:
     Statement(sqlite3* db, const char* sql) {
-        requireSql(sqlite3_prepare_v2(db, sql, -1, &s_, nullptr) == SQLITE_OK, "无法读取保险库结构。");
+        const int rc = sqlite3_prepare_v2(db, sql, -1, &s_, nullptr);
+        if (rc == SQLITE_NOTADB) throw KeyRejected("解锁凭据错误或保险库已损坏。");
+        requireSql(rc == SQLITE_OK, "无法读取保险库结构。");
     }
     Statement(const Statement&) = delete;
     ~Statement() { sqlite3_finalize(s_); }
@@ -45,6 +47,7 @@ public:
     }
     bool row() {
         int rc = sqlite3_step(s_);
+        if (rc == SQLITE_NOTADB) throw KeyRejected("解锁凭据错误或保险库已损坏。");
         requireSql(rc == SQLITE_ROW || rc == SQLITE_DONE, "保险库读写失败，当前修改尚未提交。");
         return rc == SQLITE_ROW;
     }
@@ -146,6 +149,14 @@ void SqlVault::connect(const Path& file, const Bytes& key, const Bytes& salt, bo
 
 void SqlVault::verifyMasterPassword(std::string_view password) const {
     verifyDerivedKey(passwordKey(password,salt_),key_);
+}
+
+std::shared_ptr<SqlVault> SqlVault::unlock(const Path& file, std::string_view credential) {
+    if (recoveryCandidate(credential)) {
+        try { return open(file, credential, true); }
+        catch (const KeyRejected&) { /* 同形主密码仍按原文派生。 */ }
+    }
+    return open(file, credential);
 }
 
 std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view password, bool recovery) {

@@ -80,23 +80,14 @@ public final class VaultInteropTest extends Instrumentation {
                 } catch(Throwable t) { problem.set(t); }
             });
             if(problem.get()!=null) throw new AssertionError(problem.get());
-            long deadline=android.os.SystemClock.elapsedRealtime()+12000;
-            boolean[] locked={false};
-            while(!locked[0] && android.os.SystemClock.elapsedRealtime()<deadline) {
-                runOnMainSync(()->{
-                    View root=screen.getWindow().getDecorView();
-                    View lock=find(root,Button.class,"锁定");
-                    if(lock!=null) lock.performClick();
-                    locked[0]=find(root,Button.class,"解锁")!=null && find(root,TextView.class,file.toString())!=null && lock!=null;
-                });
-                if(!locked[0]) android.os.SystemClock.sleep(150);
-            }
-            runOnMainSync(() -> {
-                try { verifyLockedHome(screen.getWindow().getDecorView(), true); }
-                catch (Throwable failure) { problem.set(failure); }
+            // 软件模拟器上的口令派生可能跨越多帧；分别等待解锁完成和锁定返回。
+            untilUi("最近保险库完成解锁",90000,()->visible(Button.class,"锁定")!=null);
+            untilUi("锁定后回到原位置",()->{
+                clickButton("锁定");
+                if (visible(Button.class,"解锁")==null || visible(TextView.class,file.toString())==null) return false;
+                verifyLockedHome(screen.getWindow().getDecorView(), true);
+                return true;
             });
-            if (problem.get() != null) throw new AssertionError(problem.get());
-            check(locked[0],"最近保险库未能经首屏解锁并重新锁定");
         } finally {
             runOnMainSync(screen::finish);
             locations.remember(previous);
@@ -230,14 +221,13 @@ public final class VaultInteropTest extends Instrumentation {
                 check(material.get()!=null,"没有可保存的 32 字节恢复密钥");
                 return true;
             });
-            verifyKeyActions(app, material.get());
+            verifyKeyActions(screen, material.get());
             untilUi("确认已保存", () -> clickButton("我已保存"));
             untilUi("锁定创建的保险库",()->clickButton("锁定"));
             untilUi("恢复密钥解锁",()->{
-                View mode=visible(android.widget.CheckBox.class,"使用恢复密钥");
-                if(mode==null) return false;
-                mode.performClick();
                 EditText input=(EditText)visible(EditText.class,null);
+                if(input==null || visible(Button.class,"解锁")==null) return false;
+                check(visible(android.widget.CheckBox.class,"使用恢复密钥")==null,"解锁仍需选择模式");
                 input.setText(material.get());
                 return clickButton("解锁");
             });
@@ -269,7 +259,7 @@ public final class VaultInteropTest extends Instrumentation {
     }
 
     /** 用专用模拟器的剪贴板和临时文档验证两个按钮；取消或文档不可写时仍可重试。 */
-    private void verifyKeyActions(Context app, String key) throws Exception {
+    private void verifyKeyActions(Activity app, String key) throws Exception {
         var clipboard = app.getSystemService(android.content.ClipboardManager.class);
         untilUi("显式复制完整密钥", () -> {
             if (!clickButton("复制")) return false;
@@ -286,7 +276,7 @@ public final class VaultInteropTest extends Instrumentation {
         var file = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
         check(file != null, "测试文档创建失败");
         try {
-            cancelInSystemPicker(key);
+            cancelInSystemPicker(app,key);
             pickExport(Activity.RESULT_OK, android.net.Uri.parse("content://invalid.pbsync.test/absent"));
             untilUi("失败可重试", () -> visible(TextView.class,"保存失败，请检查目标位置后重试") != null);
             pickExport(Activity.RESULT_OK, file);
@@ -299,7 +289,7 @@ public final class VaultInteropTest extends Instrumentation {
     }
 
     /** 真实文件选择器会让应用转入后台，取消后须先解锁同一保险库才能再次看到密钥。 */
-    private void cancelInSystemPicker(String key) {
+    private void cancelInSystemPicker(Activity app,String key) {
         untilUi("打开系统文件选择器", () -> clickButton("保存到文件"));
         var automation = getUiAutomation();
         long deadline = android.os.SystemClock.elapsedRealtime() + 20000;
@@ -310,12 +300,12 @@ public final class VaultInteropTest extends Instrumentation {
             android.os.SystemClock.sleep(100);
         }
         check(opened, "未进入系统文件选择器");
+        // DocumentsUI 已可交互时，宿主可能仍在退场动画中。等待 onStop 真正清空会话再返回。
+        untilUi("文件选择器覆盖后宿主已锁定",()->find(app.getWindow().getDecorView(),Button.class,"解锁")!=null);
         check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
         untilUi("返回后须解锁", () -> {
-            View mode = visible(android.widget.CheckBox.class,"使用恢复密钥");
-            if (mode == null) return false;
+            if (visible(EditText.class,null)==null || visible(Button.class,"解锁")==null) return false;
             check(visible(Button.class,"我已保存") == null, "在锁定界面展示了密钥");
-            mode.performClick();
             ((EditText)visible(EditText.class,null)).setText(key);
             return clickButton("解锁");
         });
@@ -433,12 +423,12 @@ public final class VaultInteropTest extends Instrumentation {
                     session.storage().verifyMasterPassword("fixture-master".toCharArray());
                     byte[] recovery=session.deviceKey();
                     try {
-                        try(var same=new RemoteVault(transport,null,recovery)) {
+                        try(var same=new RemoteVault(transport,java.util.Base64.getEncoder().encodeToString(recovery).toCharArray())) {
                             check(same.identity().equals(session.storage().identity()),"恢复密钥打开了错误的远端库");
                         }
                         recovery[0]^=1;
                         boolean rejected=false;
-                        try(var invalid=new RemoteVault(transport,null,recovery)) { }
+                        try(var invalid=new RemoteVault(transport,java.util.Base64.getEncoder().encodeToString(recovery).toCharArray())) { }
                         catch(Exception expected) { rejected=true; }
                         check(rejected,"错误的远端恢复密钥获准访问");
                     } finally { java.util.Arrays.fill(recovery,(byte)0); }
@@ -453,7 +443,7 @@ public final class VaultInteropTest extends Instrumentation {
                 Path original = root.resolve("windows-fixture.pbsync");
                 boolean windows = Files.exists(original);
                 Path file = windows ? original : run.resolve("test.pbsync");
-                char[] password = (windows ? "测试口令" : "fixture-master").toCharArray();
+                char[] password = (windows ? "测试口令" : java.util.Base64.getEncoder().encodeToString(new byte[32])).toCharArray();
                 if (!windows) {
                     try (var created = SqlVault.create(app, file, password)) { check(created != null, "未能创建文件"); }
                     boolean duplicate=false;
@@ -461,7 +451,7 @@ public final class VaultInteropTest extends Instrumentation {
                     catch (java.io.IOException expected) { duplicate=true; }
                     check(duplicate,"重复创建覆盖了已有保险库");
                 }
-                try (SpaceSession session = new SpaceSession(SqlVault.open(file, password, null), run, true)) {
+                try (SpaceSession session = new SpaceSession(SqlVault.unlock(file, password), run, true)) {
                     check(session.entries(false).size() >= 2, "系统文件夹缺失");
                     if (windows) check(session.entries(false).stream().anyMatch(row -> row.title().equals("changed bookmark")), "Windows 收藏不匹配");
                     session.select(false);
@@ -476,7 +466,7 @@ public final class VaultInteropTest extends Instrumentation {
                 try (var invalid = SqlVault.open(file, "wrong".toCharArray(), null)) { }
                 catch (Exception expected) { refused = true; }
                 check(refused && Files.exists(file), "错误口令处理异常");
-                try (SpaceSession session = new SpaceSession(SqlVault.open(file, password, null), run, false)) {
+                try (SpaceSession session = new SpaceSession(SqlVault.unlock(file, password), run, false)) {
                     var row = session.entries(false).stream().filter(e -> e.title().equals("Android local")).findFirst().get();
                     check(session.detail(row.id()).password().equals("device-test"), "重开后密码不匹配");
                 }

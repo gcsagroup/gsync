@@ -173,9 +173,12 @@ Bytes crypt(bool seal, const Bytes& key, Bytes input, std::string_view context) 
     ULONG written{}, size = static_cast<ULONG>(seal ? input.size() : input.size() - 28);
     Bytes output(seal ? size + 28 : size);
     auto method = seal ? BCryptEncrypt : BCryptDecrypt;
-    if (method(secret.value, input.data() + (seal ? 0 : 12), size, &info, nullptr, 0,
-        output.data() + (seal ? 12 : 0), size, &written, 0) < 0 || written != size) {
+    const auto status = method(secret.value, input.data() + (seal ? 0 : 12), size, &info, nullptr, 0,
+        output.data() + (seal ? 12 : 0), size, &written, 0);
+    if (status < 0 || written != size) {
         wipe(output);
+        if (!seal && static_cast<ULONG>(status) == 0xc000a002UL) // STATUS_AUTH_TAG_MISMATCH
+            throw KeyRejected("解锁材料错误，或保险库密文已损坏。");
         throw Fault("解锁材料错误，或保险库密文已损坏。");
     }
     if (seal) {

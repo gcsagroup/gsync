@@ -193,7 +193,12 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
 }
 }
 extern "C" PBVault* pb_local(const char* path,const char* pass,int create,PBBuffer* error) {
-    return openStore(error,create,[&]{return create==1?SqlVault::create(fromUTF8(path),pass):SqlVault::open(fromUTF8(path),pass,create==2);});
+    return openStore(error,create,[&] {
+        auto file=fromUTF8(path);
+        if (create==1) return SqlVault::create(file,pass);
+        if (create==2) return SqlVault::open(file,pass,true);
+        return SqlVault::unlock(file,pass);
+    });
 }
 extern "C" PBVault* pb_remote(const char* url,const char* user,const char* access,const char* pass,int create,PBBuffer* error) {
     return openStore(error,create,[&]{return openRemoteVault(appleDAV(url,user,access),pass,create==1,create==2);});

@@ -25,8 +25,11 @@ Bytes crypt(bool seal,const Bytes& key,Bytes input,std::string_view aad) {
     struct Clear { Bytes& bytes; ~Clear(){secureClear(bytes.data(),bytes.size());} } wipe{input};
     if(!cipher || key.size()!=32 || (!seal && input.size()<28)) throw Fault("无效的认证密文。");
     Bytes out(seal?input.size()+28:input.size()-28);
-    if(!cipher(seal,key.data(),input.data(),input.size(),std::string(aad).c_str(),out.data(),out.size()))
-        throw Fault("主密码错误或远端块认证失败。");
+    if(!cipher(seal,key.data(),input.data(),input.size(),std::string(aad).c_str(),out.data(),out.size())) {
+        secureClear(out.data(),out.size());
+        if (!seal) throw KeyRejected("主密码错误或远端块认证失败。");
+        throw Fault("远端块加密失败。");
+    }
     return out;
 }
 }

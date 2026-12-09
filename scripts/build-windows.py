@@ -210,7 +210,7 @@ def main() -> None:
             logs / f'unified-vault-tests-{number}.log')
         # 真彩位图验收直接复用两个窗口的控件绘制路径，不依赖显示器或用户的桌面缩放。
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'control_render_check.cpp'),
-             '-static', '-s', '-luxtheme', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
+             '-static', '-s', '-lcomctl32', '-luxtheme', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
             logs / f'control-render-tests-{number}.log')
         run([prefix + 'g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              str(SOURCE / 'tests' / 'webdav_address_check.cpp'), '-o', str(target / 'WebDavAddressCheck.exe')],

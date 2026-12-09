@@ -16,16 +16,16 @@ struct Fonts {
     void set(int value) {
         destroy();
         dpi = value;
-        body = make(16, FW_NORMAL);
-        bodyBold = make(16, FW_SEMIBOLD);
-        small = make(15, FW_NORMAL);
+        body = make(14, FW_NORMAL);
+        bodyBold = make(14, FW_SEMIBOLD);
+        small = make(14, FW_NORMAL);
         caption = make(13, FW_NORMAL);
-        section = make(20, FW_SEMIBOLD);
-        title = make(32, FW_SEMIBOLD);
-        brand = make(23, FW_SEMIBOLD);
+        section = make(17, FW_SEMIBOLD);
+        title = make(24, FW_SEMIBOLD);
+        brand = make(18, FW_SEMIBOLD);
         // 编辑、树和下拉列表由 Windows 排版。选用适合小字号灰阶的系统字体，并按实际行高预留光标和选区。
         HDC dc = GetDC(nullptr);
-        input = make(16, FW_NORMAL, inputFamily(dc));
+        input = make(15, FW_NORMAL, inputFamily(dc));
         auto previous = dc ? SelectObject(dc, input) : nullptr;
         TEXTMETRICW metrics{};
         inputLineHeight = dc && GetTextMetricsW(dc, &metrics) ? metrics.tmHeight : px(24);

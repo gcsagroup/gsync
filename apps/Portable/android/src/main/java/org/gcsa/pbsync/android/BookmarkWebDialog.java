@@ -100,7 +100,7 @@ final class BookmarkWebDialog {
             TextView text = new TextView(owner);
             float d = owner.getResources().getDisplayMetrics().density;
             text.setPadding(Math.round(inset*d), Math.round(10*d), Math.round(16*d), Math.round(10*d));
-            text.setTextSize(16);
+            text.setTextSize(15);
             return text;
         }
         @Override public View getGroupView(int g, boolean open, View old, ViewGroup parent) {
