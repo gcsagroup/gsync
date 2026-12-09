@@ -53,7 +53,7 @@ public struct WebExportResult: Sendable {
     }
 }
 
-private func webURL(_ url: URL?) -> Bool {
+func webURL(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
           url.host?.isEmpty == false, url.user == nil, url.password == nil else { return false }
     return true
@@ -201,7 +201,7 @@ public enum BookmarkWeb {
         return WebExportResult("已保存 · " + name, issues: issues, usageChecked: usageChecked)
     }
 
-    private static func decode(_ data: Data, charset: String?) throws -> String {
+    static func decode(_ data: Data, charset: String?) throws -> String {
         if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]), let text = String(data: data, encoding: .utf16) { return text }
         if let charset {
             let code = CFStringConvertIANACharSetNameToEncoding(charset as CFString)

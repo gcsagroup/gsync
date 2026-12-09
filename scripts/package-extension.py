@@ -18,6 +18,7 @@ for browser in ('chromium','firefox'):
         shutil.copytree(ROOT/'extensions/bookmarks-only' if bookmarks_only else source, target)
         shutil.copy2(ROOT/'LICENSE', target/'LICENSE.txt')
         if bookmarks_only:
+            shutil.copytree(source/'icons', target/'icons')
             for shared in ('bookmarks.mjs','native-writes.mjs','crypto.mjs','policy.mjs','style.css'):
                 shutil.copy2(source/shared, target/shared)
         path = target/'manifest.json'

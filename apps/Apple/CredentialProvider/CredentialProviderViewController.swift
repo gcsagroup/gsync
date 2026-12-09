@@ -138,7 +138,10 @@ struct ProviderView: View {
     @ObservedObject var model: ProviderModel
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label("PBsync · 安全填充", systemImage: "lock.shield").font(.title2.bold())
+            HStack {
+                GsyncMark(size: 32)
+                Text("Gsync · 安全填充").font(.title2.bold())
+            }
             if let registration = model.registration, let identity = registration.credentialIdentity as? ASPasskeyCredentialIdentity {
                 Text("为 \(identity.relyingPartyIdentifier) 创建通行密钥").font(.headline)
                 Text(identity.userName).foregroundStyle(.secondary)
@@ -147,7 +150,7 @@ struct ProviderView: View {
                 Picker("保险库", selection: $model.selectedID) { ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in Text("保险库 \(index + 1)").tag(Optional(entry.id)) } }
                 SecureField("主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }
                 Button("解锁并核对网站") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).disabled(model.password.isEmpty || model.busy)
-                if model.entries.isEmpty { Text("请先在 PBsync App 创建保险库并确认共享容器已获签名授权。").font(.caption) }
+                if model.entries.isEmpty { Text("请先在 Gsync 创建保险库并确认共享容器已获签名授权。").font(.caption) }
             } else if model.registration != nil { Button("确认创建通行密钥") { Task { await model.register() } }.buttonStyle(.borderedProminent) }
             else {
                 if model.items.isEmpty { Text("没有精确匹配此服务的凭据。未获得服务身份时不会猜测。").foregroundStyle(.secondary) }

@@ -365,15 +365,43 @@ std::string displayParent(const Json& item, const Current& current, const std::s
     return parent;
 }
 
+bool hasOriginalEvidence(const Json& analysis) {
+    auto hasText = [](const Json& value) {
+        return value.is_string() && value.get_ref<const std::string&>().find_first_not_of(" \t\r\n") != std::string::npos;
+    };
+    auto hasQuotes = [&](const Json& value) {
+        return value.is_array() && !value.empty() && std::ranges::all_of(value, hasText);
+    };
+    return analysis.contains("evidenceVersion") && analysis.at("evidenceVersion").is_number_integer() &&
+           analysis.at("evidenceVersion") == 2 && analysis.contains("summary") && hasText(analysis.at("summary")) &&
+           analysis.contains("summaryQuotes") && hasQuotes(analysis.at("summaryQuotes")) &&
+           analysis.contains("points") && analysis.at("points").is_array() &&
+           std::ranges::all_of(analysis.at("points"), hasText) && analysis.contains("pointQuotes") &&
+           analysis.at("pointQuotes").is_array() && analysis.at("points").size() == analysis.at("pointQuotes").size() &&
+           std::ranges::all_of(analysis.at("pointQuotes"), hasQuotes);
+}
+
 Entry entry(const Json& revision, const Current& current, bool secret) {
     const auto& item = revision.at("item");
     const auto& urls = item.at("urls");
     const auto& fields = item.at("fields");
     const auto identity = id(str(item, "id"));
-    return {identity, str(item, "kind"), str(item, "title"), displayParent(item, current, identity),
+    Entry result{identity, str(item, "kind"), str(item, "title"), displayParent(item, current, identity),
         urls.empty() ? "" : urls.front().get<std::string>(), fields.value("username", ""),
         secret ? str(item, "notes") : "", secret ? fields.value("password", "") : "",
         signedNumber(item.at("order")), revision.at("deleted").get<bool>()};
+    result.revision = id(str(revision, "id"));
+    result.urls = urls.get<std::vector<std::string>>();
+    if (secret && result.kind == "bookmark" && fields.contains("bookmarkAI")) {
+        auto parsed = Json::parse(fields.at("bookmarkAI").get<std::string>(), nullptr, false);
+        if (parsed.is_object() && parsed.contains("urls") && parsed.at("urls") == urls) {
+            if (parsed.value("status", "") == "complete" && !hasOriginalEvidence(parsed))
+                result.analysis = {{"status", "pending"}, {"urls", urls}, {"reason", "请重新阅读全文，生成带原文依据的归纳。"}};
+            else
+                result.analysis = std::move(parsed);
+        }
+    }
+    return result;
 }
 
 }
@@ -501,7 +529,7 @@ Vault::Vault(Path file, const Bytes& data, bool local, std::string_view secret, 
     auto recoverySlot = binary(header_, "recoverySlot");
     require(header_.at("format").is_number_integer() && header_["format"] == 1 && epoch > 0 &&
         epoch <= INT64_MAX && count >= 600000 && count <= 2000000 && salt.size() == 32 &&
-        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 PBsync 备份格式。");
+        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 Gsync 备份格式。");
     context_ = "PBsync|1|" + id(str(header_, "spaceID")) + "|" + std::to_string(epoch) + "|";
     if (localKey) {
         require(localKey->size() == 32, "本机解锁密钥无效。");
@@ -614,7 +642,7 @@ std::vector<BookmarkURL> Vault::bookmarkURLs() const {
         const auto& item = revision->at("item");
         if (revision->at("deleted") == true || item.at("kind") != "bookmark") continue;
         for (const auto& address : item.at("urls"))
-            result.push_back({str(item, "title"), address.get<std::string>()});
+            result.push_back({str(item, "title"), address.get<std::string>(), id(str(item, "id"))});
     }
     std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
         return std::tie(a.title, a.url) < std::tie(b.title, b.url);
@@ -681,6 +709,155 @@ std::string Vault::save(const Entry& draft) {
     append(next, item, previous, false);
     persist(std::move(next));
     return id(str(item, "id"));
+}
+
+// 一次提交本批摘要或已确认的移动，快照已更新时整批停止，便于重新预览。
+void Vault::applyAI(std::vector<AIChange>& changes) {
+    std::lock_guard guard(stateMutex_);
+    writable();
+    require(state_.at("kind") == "bookmarks");
+    if (changes.empty()) return;
+    auto next = state_;
+    const auto current = latest(state_);
+    std::map<std::string, std::string> toolbarFolders;
+    std::set<std::string> seen;
+    int64_t order = 0;
+    for (auto& [identity, revision] : current) {
+        if (revision->at("deleted") == true) continue;
+        const auto& item = revision->at("item");
+        order = std::max(order, signedNumber(item.at("order")));
+        if (item.at("kind") == "folder" && parentID(item) == bookmarkToolbar)
+            toolbarFolders.try_emplace(str(item, "title"), identity);
+    }
+    auto nextOrder = [&] {
+        require(order < INT64_MAX);
+        return ++order;
+    };
+    std::vector<std::string> revisions;
+    for (const auto& change : changes) {
+        const auto* previous = currentRevision(current, change.id);
+        auto item = previous->at("item");
+        require(seen.insert(change.id).second && previous->at("deleted") == false &&
+                    id(str(*previous, "id")) == change.revision && item.at("kind") == "bookmark",
+                "收藏已变化，请重新整理。");
+        require(change.analysis.is_object() && change.analysis.at("urls") == item.at("urls"), "收藏网址已变化。");
+        const auto status = str(change.analysis, "status");
+        require(status == "pending" || (status == "complete" && hasOriginalEvidence(change.analysis)),
+                "摘要缺少原文依据，请重新读取全文。");
+        item["fields"]["bookmarkAI"] = change.analysis.dump();
+        if (change.move) {
+            require(status == "complete", "待补读收藏不能分类。");
+            auto destination = change.folderID;
+            if (!change.newFolder.empty()) {
+                require(destination.empty() && change.newFolder.size() <= 512 &&
+                        change.newFolder.find_first_not_of(" \t\r\n") != std::string::npos);
+                auto [it, inserted] = toolbarFolders.try_emplace(change.newFolder);
+                if (inserted) {
+                    it->second = newID();
+                    Json folder{{"id", it->second},
+                                {"kind", "folder"},
+                                {"parentID", bookmarkToolbar},
+                                {"title", change.newFolder},
+                                {"order", nextOrder()},
+                                {"notes", ""},
+                                {"urls", Json::array()},
+                                {"fields", Json::object()},
+                                {"tags", Json::array()},
+                                {"attachments", Json::array()},
+                                {"sourceData", Json::object()}};
+                    append(next, folder, nullptr, false);
+                }
+                destination = it->second;
+            } else if (!destination.empty()) {
+                const auto* target = currentRevision(current, destination);
+                require(target->at("deleted") == false && target->at("item").at("kind") == "folder" &&
+                            id(str(*target, "id")) == change.folderRevision,
+                        "目标目录已变化，请重新预览。");
+            } else {
+                destination = bookmarkToolbar;
+            }
+            if (destination != parentID(item)) {
+                item["parentID"] = destination;
+                item["order"] = nextOrder();
+            }
+        }
+        revisions.push_back(item == previous->at("item") ? change.revision : id(append(next, item, previous, false)));
+    }
+    if (next != state_) persist(std::move(next));
+    for (size_t i = 0; i < changes.size(); ++i) changes[i].revision = revisions[i];
+}
+
+Bytes Vault::localPurposeKey(std::string_view label) const {
+    Algorithm hmac(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    auto context = context_ + std::string(label) + "|" + device_;
+    Bytes result(32);
+    require(BCryptHash(hmac.value, const_cast<PUCHAR>(key_.data()), static_cast<ULONG>(key_.size()),
+        reinterpret_cast<PUCHAR>(context.data()), static_cast<ULONG>(context.size()),
+        result.data(), static_cast<ULONG>(result.size())) >= 0);
+    return result;
+}
+
+Path Vault::aiSettingsFile() const {
+    return file_.parent_path() / (L"bookmark-ai-" + wide(id(str(header_, "spaceID"))) + L".dpapi");
+}
+
+Json Vault::aiProfiles() const {
+    auto file = aiSettingsFile();
+    if (!std::filesystem::exists(file)) return {{"selected", "openai"}, {"profiles", Json::object()}};
+    auto bytes = readFile(file);
+    DATA_BLOB in{static_cast<DWORD>(bytes.size()), bytes.data()}, clear{};
+    auto key = localPurposeKey("bookmark-ai-settings");
+    Wipe wipeKey{key};
+    DATA_BLOB entropy{static_cast<DWORD>(key.size()), key.data()};
+    require(CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &clear),
+            "无法读取此 Windows 用户的模型设置。");
+    auto config = Json::parse(clear.pbData, clear.pbData + clear.cbData, nullptr, false);
+    SecureZeroMemory(clear.pbData, clear.cbData);
+    LocalFree(clear.pbData);
+    require(config.is_object(), "模型设置损坏。");
+    // 旧版只有一个兼容接口配置，保留其完整地址和同一服务绑定的密钥。
+    if (!config.contains("profiles") && config.contains("endpoint"))
+        return {{"selected", "openai"}, {"profiles", {{"openai", std::move(config)}}}};
+    require(config.contains("selected") && config.at("profiles").is_object(), "模型设置损坏。");
+    auto& profiles = config["profiles"];
+    if (profiles.contains("custom") && (config["selected"] == "custom" || !profiles.contains("openai")))
+        profiles["openai"] = profiles.at("custom");
+    if (config["selected"] == "custom") config["selected"] = "openai";
+    return config;
+}
+
+AISettings Vault::loadAISettings(std::string provider) const {
+    const auto saved = aiProfiles();
+    if (provider.empty()) provider = str(saved, "selected");
+    if (provider == "custom") provider = "openai";
+    const auto& profiles = saved.at("profiles");
+    if (!profiles.contains(provider)) return {"", "", "", provider};
+    const auto& config = profiles.at(provider);
+    return {str(config, "endpoint"), str(config, "model"), str(config, "key"), provider};
+}
+
+void Vault::saveAISettings(const AISettings& value) const {
+    auto guard = lock(aiSettingsFile());
+    auto profiles = aiProfiles();
+    auto provider = value.provider == "custom" ? "openai" : value.provider;
+    profiles["selected"] = provider;
+    profiles["profiles"][provider] = {
+        {"endpoint", value.endpoint}, {"model", value.model}, {"key", value.key}};
+    auto bytes = profiles.dump();
+    Wipe wipeConfig{bytes};
+    DATA_BLOB in{static_cast<DWORD>(bytes.size()), reinterpret_cast<BYTE*>(bytes.data())}, sealed{};
+    auto key = localPurposeKey("bookmark-ai-settings");
+    Wipe wipeKey{key};
+    DATA_BLOB entropy{static_cast<DWORD>(key.size()), key.data()};
+    // 两种模式都必须提供只有已解锁收藏夹才能派生的 256 位秘密。无用户配置的系统会话使用本机保护。
+    if (!CryptProtectData(&in, L"PBsync AI", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &sealed)) {
+        require(CryptProtectData(&in, L"PBsync AI", &entropy, nullptr, nullptr,
+                                 CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE, &sealed),
+                "无法保护本机模型设置。");
+    }
+    Bytes data(sealed.pbData, sealed.pbData + sealed.cbData);
+    LocalFree(sealed.pbData);
+    writeAtomic(aiSettingsFile(), data);
 }
 
 void Vault::remove(std::string_view itemID) {
@@ -781,17 +958,8 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     require(state_["kind"] == "bookmarks", "浏览器仅能配对收藏夹空间。");
     require(channel.empty() || channel == "edge" || channel == "chrome" || channel == "firefox", "未知浏览器。");
     const std::string scope = channel.empty() ? "" : "-" + std::string(channel);
-    auto deriveLabel = [&](std::string_view label) {
-        Algorithm hmac(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
-        auto context = context_ + std::string(label) + scope + "|" + device_;
-        Bytes result(32);
-        require(BCryptHash(hmac.value, const_cast<PUCHAR>(key_.data()), static_cast<ULONG>(key_.size()),
-            reinterpret_cast<PUCHAR>(context.data()), static_cast<ULONG>(context.size()),
-            result.data(), static_cast<ULONG>(result.size())) >= 0);
-        return result;
-    };
     auto file = file_.parent_path() / ("bookmarks-pairing" + scope + ".grant");
-    auto grant = deriveLabel("browser-grant");
+    auto grant = localPurposeKey("browser-grant" + scope);
     Wipe clear{grant};
     if (authorize) {
         auto guard = lock(file);
@@ -799,10 +967,10 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 PBsync 的同步与连接页连接此浏览器。");
+            "请在 Gsync 的同步与连接页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
-    return deriveLabel("browser-pairing");
+    return localPurposeKey("browser-pairing" + scope);
 }
 
 Json Vault::browserSnapshot() const {

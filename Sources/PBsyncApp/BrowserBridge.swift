@@ -151,7 +151,11 @@ extension AppModel {
             let current = try await store.snapshot()
             guard authorization == bridgeAuthorizationEpoch, session == spaceSession(id), states[id] != nil else { throw PBError.locked }
             lastBookmarkBridgeExchange[id] = .now
-            let items = try JSONSerialization.jsonObject(with: Coding.encode(current.items))
+            let items = try JSONSerialization.jsonObject(with: Coding.encode(current.items.map { item in
+                var visible = item
+                visible.fields.removeValue(forKey: BookmarkAIRecord.field)
+                return visible
+            }))
             let deleted = current.current.values.filter(\.deleted).map { $0.item.id.uuidString.lowercased() }
             return ["items": items, "deleted": deleted, "name": current.name]
         }

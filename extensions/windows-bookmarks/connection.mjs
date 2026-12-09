@@ -13,7 +13,7 @@ export class BrowserConnection {
     const wire = await encrypt(payload, token);
     const response = await this.api.runtime.sendNativeMessage('com.gcsa.pbsync.' + this.channel,
       {...wire, channel: this.channel, enroll});
-    if (!response?.sealed) throw new Error(response?.error || '请先在 PBsync 中连接此浏览器。');
+    if (!response?.sealed) throw new Error(response?.error || '请先在 Gsync 中连接此浏览器。');
     const result = await decrypt(response, token, wire);
     if (!result.ok) throw new Error(result.error);
     return result.payload;
@@ -21,7 +21,7 @@ export class BrowserConnection {
 
   async request(payload) {
     const {pairingToken, installationId} = await this.api.storage.local.get(['pairingToken', 'installationId']);
-    if (!pairingToken) throw new Error('请在 PBsync 的「同步与连接」中选择此浏览器。');
+    if (!pairingToken) throw new Error('请在 Gsync 的「同步与连接」中选择此浏览器。');
     return this.exchange({...payload, installationId}, pairingToken);
   }
 
@@ -33,7 +33,7 @@ export class BrowserConnection {
     if (saved.pairingToken && !explicit && !installing) return;
     // 只有刚安装或用户点开弹窗的配置可以领取。其他配置的定时器不能抢领新邀请。
     if (!saved.pairingToken && !explicit && !installing)
-      throw new Error('请在 PBsync 点击连接，再在当前浏览器的扩展中点击立即同步。');
+      throw new Error('请在 Gsync 点击连接，再在当前浏览器的扩展中点击立即同步。');
     let invitation;
     try { ({invitation} = await this.readInvitation()); }
     catch (error) { if (saved.pairingToken && !requireInvitation) return; throw error; }

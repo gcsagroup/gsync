@@ -23,6 +23,9 @@ class WindowsBrowsers(unittest.TestCase):
                 with self.subTest(channel=channel):
                     package = json.loads(bundle.read_text(encoding='utf-8'))
                     manifest = json.loads(package['files']['manifest.json'])
+                    self.assertTrue(manifest['name'].startswith('Gsync 书签'))
+                    self.assertEqual(manifest['action']['default_icon'], manifest['icons'])
+                    self.assertEqual(set(manifest['icons']), {'16', '32', '48', '128'})
                     if channel == 'firefox':
                         identity = manifest['browser_specific_settings']['gecko']['id']
                         self.assertEqual(manifest['background']['scripts'], ['background.mjs'])
@@ -36,7 +39,13 @@ class WindowsBrowsers(unittest.TestCase):
                     directory = root / channel
                     directory.mkdir()
                     for name, content in package['files'].items():
-                        (directory / name).write_text(content, encoding='utf-8')
+                        if name in manifest['icons'].values():
+                            data = base64.b64decode(content, validate=True)
+                            self.assertEqual(data, (ROOT / 'extensions/browser/icons' / name).read_bytes())
+                            (directory / name).write_bytes(data)
+                        else:
+                            (directory / name).write_text(content, encoding='utf-8')
+                    self.assertTrue(all((directory / icon).is_file() for icon in manifest['icons'].values()))
                     subprocess.run(['node', str(ROOT / 'apps/Windows/tests/browser_connection_check.mjs'),
                                     str(directory), channel], check=True, timeout=20)
             self.assertEqual(len(identities), 3)

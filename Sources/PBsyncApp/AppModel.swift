@@ -29,6 +29,7 @@ struct ExportDocument: FileDocument {
     @Published var preview: ImportPreview?
     @Published var importTarget: UUID?
     @Published var settings = StorageConfiguration()
+    @Published var bookmarkAISettingsRevision = UUID()
     @Published var root: URL
     let usesSeparateProfile: Bool
     @Published var search = ""
@@ -81,6 +82,7 @@ struct ExportDocument: FileDocument {
     #else
     private var pasteboard: UIPasteboard { .general }
     #endif
+    var bookmarkAnalysisTasks: [UUID: [UUID: Task<Void, Never>]] = [:]
     var syncTimers: [UUID: Task<Void, Never>] = [:]
     var syncInFlight = Set<UUID>()
     var syncAgain = Set<UUID>()
@@ -253,7 +255,7 @@ struct ExportDocument: FileDocument {
         await unlockSession { store, id, generation, file in
             let context = beginBiometricUnlock(id)
             defer { finishBiometricUnlock(context) }
-            try await BiometricUnlock.authenticate(context: context, reason: "解锁 PBsync 当前空间")
+            try await BiometricUnlock.authenticate(context: context, reason: "解锁 Gsync 当前空间")
             guard var key = try await Task.detached(operation: {
                 try BiometricUnlock.read(file, context: context)
             }).value else { return false }
@@ -266,6 +268,7 @@ struct ExportDocument: FileDocument {
     private func invalidateSensitiveState(for ids: Set<UUID>, all: Bool) {
         if all || biometricSpaceID.map(ids.contains) == true { cancelBiometricUnlock() }
         for id in ids {
+            bookmarkAnalysisTasks.removeValue(forKey: id)?.values.forEach { $0.cancel() }
             lockGeneration[id, default: 0] += 1
             states[id] = nil
             cancelScheduledSync(id)
@@ -498,9 +501,9 @@ struct ExportDocument: FileDocument {
         guard let current else { throw PBError.locked }
         switch kind {
         case "safari-zip": return (try SafariBookmarks.export(current), "Safari-收藏夹.zip")
-        case "html": return (try BookmarkHTML.export(current), "PBsync-收藏夹.html")
-        case "csv": return (try PasswordCSV.export(current), "PBsync-登录账号-明文.csv")
-        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "PBsync-加密备份.pbsync")
+        case "html": return (try BookmarkHTML.export(current), "Gsync-收藏夹.html")
+        case "csv": return (try PasswordCSV.export(current), "Gsync-登录账号-明文.csv")
+        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "Gsync-加密备份.pbsync")
         }
     }
     func changePassword(_ password: String) async {

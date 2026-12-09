@@ -18,6 +18,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -53,6 +54,7 @@ public final class MainActivity extends Activity {
     private LibraryUi ui;
     private BiometricUnlock biometric;
     private BookmarkWebDialog webTools;
+    private BookmarkAIDialog bookmarkAI;
     private CancellationSignal biometricPrompt;
     private AlertDialog protectedDialog;
     private long sessionEpoch;
@@ -77,6 +79,7 @@ public final class MainActivity extends Activity {
         BookmarkWebPDF.prepare();
         ui = new LibraryUi(this);
         webTools = new BookmarkWebDialog(this, state);
+        bookmarkAI = new BookmarkAIDialog(this);
         biometric = new BiometricUnlock(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         getWindow().setStatusBarColor(CANVAS);
@@ -139,6 +142,7 @@ public final class MainActivity extends Activity {
 
     private void lock() {
         webTools.close();
+        bookmarkAI.close();
         sessionEpoch++;
         cancelBiometric();
         SpaceSession closing = session;
@@ -202,9 +206,11 @@ public final class MainActivity extends Activity {
         LinearLayout header = ui.column();
         header.setPadding(dp(22), dp(8), dp(22), dp(17));
         LinearLayout brand = ui.row();
-        brand.addView(ui.badge(Icon.SHIELD, 19, SURFACE, ACCENT),
-            new LinearLayout.LayoutParams(dp(33), dp(33)));
-        TextView wordmark = ui.text("PBsync", 17, INK, true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.gsync_mark);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        brand.addView(logo, new LinearLayout.LayoutParams(dp(37), dp(37)));
+        TextView wordmark = ui.text("Gsync", 17, INK, true);
         LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(0, -2, 1);
         name.leftMargin = dp(9);
         brand.addView(wordmark, name);
@@ -458,7 +464,7 @@ public final class MainActivity extends Activity {
     private void showSpaceActions() {
         if (busy) return;
         List<String> actions = new ArrayList<>();
-        if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); }
+        if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); actions.add("AI 分类与总结"); actions.add("AI 服务设置"); }
         actions.add(trash ? "返回条目" : "回收站");
         actions.add("同步与连接");
         new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
@@ -469,6 +475,8 @@ public final class MainActivity extends Activity {
                     SpaceSession current = session;
                     if (current != null) work(current::bookmarkURLs, webTools::choose, false);
                 }
+                else if (action.equals("AI 分类与总结")) analyzeBookmarks(null, folder);
+                else if (action.equals("AI 服务设置")) bookmarkAI.configure(null);
                 else if (action.equals("同步与连接")) openSync();
                 else {
                     trash = !trash;
@@ -477,6 +485,25 @@ public final class MainActivity extends Activity {
                     show();
                 }
             }).show();
+    }
+
+    void analyzeBookmarks(java.util.Set<String> selected, String scope) {
+        SpaceSession opened = session;
+        if (opened != null && bookmarks && !trash)
+            work(() -> opened.aiInput(selected, scope), input -> bookmarkAI.start(opened, input), false);
+    }
+
+    void openAIItem(String uid) {
+        try { edit(session.detail(uid), "bookmark"); }
+        catch (Exception error) { setStatus(message(error)); }
+    }
+
+    boolean activeSpace(SpaceSession opened) { return active && bookmarks && opened == session; }
+
+    void aiSaved() {
+        if (session == null || !bookmarks) return;
+        show();
+        if (dav != null && !busy) synchronize(true);
     }
 
     private void changeFolder(String id) {
@@ -746,6 +773,9 @@ public final class MainActivity extends Activity {
                 SpaceSession current = session;
                 work(() -> {
                     try {
+                        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0
+                            && !"https".equalsIgnoreCase(android.net.Uri.parse(url).getScheme()))
+                            throw new java.io.IOException("请输入 HTTPS WebDAV 目录。");
                         DavStorage storage = new DavStorage(url, name, password);
                         if (existing) {
                             current.sync(storage);
@@ -804,6 +834,9 @@ public final class MainActivity extends Activity {
             actions.add(row.editable() ? "查看与编辑" : "查看条目");
             operations.add(() -> edit(row, row.kind()));
             if (bookmarks) {
+                actions.add(row.kind().equals("folder") ? "AI 整理此文件夹" : "AI 分类与总结");
+                operations.add(() -> analyzeBookmarks(row.kind().equals("folder") ? null : java.util.Collections.singleton(row.id()),
+                    row.kind().equals("folder") ? row.id() : null));
                 actions.add("上移");
                 operations.add(() -> mutate(() -> session.move(row.id(), -1)));
                 actions.add("下移");
@@ -843,6 +876,22 @@ public final class MainActivity extends Activity {
             notes.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             notes.setMaxLines(4);
             addField(fields, notes, "备注");
+            if (row != null && kind.equals("bookmark")) {
+                String analysis = session.bookmarkAI(row.id());
+                if (!analysis.isEmpty()) {
+                    TextView summary = ui.text(BookmarkAIDialog.summary(new org.json.JSONObject(analysis)), 15, INK, false);
+                    summary.setTextIsSelectable(true);
+                    fields.addView(summary);
+                    org.json.JSONArray sources = new org.json.JSONObject(analysis).optJSONArray("urls");
+                    if (sources != null) {
+                        for (int i = 0; i < sources.length(); i++) {
+                            TextView source = ui.text(sources.optString(i), 14, ACCENT, false);
+                            android.text.util.Linkify.addLinks(source, android.text.util.Linkify.WEB_URLS);
+                            fields.addView(source);
+                        }
+                    }
+                }
+            }
             List<Entry> folders = new ArrayList<>();
             android.widget.Spinner destination = new android.widget.Spinner(this);
             if (bookmarks) {

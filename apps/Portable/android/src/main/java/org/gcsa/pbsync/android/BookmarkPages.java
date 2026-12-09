@@ -34,11 +34,18 @@ final class BookmarkPages {
     private static native byte[][] issueFields(long page, int id);
     private static native void closeArchive(long page);
     private final Activity owner;
-    BookmarkPages(Activity owner) { this.owner = owner; }
+    BookmarkPages(Activity owner) {
+        this.owner = owner;
+        boolean debug = (owner.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        client = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(15, TimeUnit.SECONDS).addInterceptor(chain -> {
+                if (!debug && !chain.request().url().isHttps()) throw new IOException("系统限制明文 HTTP");
+                return chain.proceed(chain.request());
+            }).build();
+    }
     private static native String httpStatus(int code);
     private static final int LIMIT = 2 * 1024 * 1024;
-    final OkHttpClient client = new OkHttpClient.Builder().followRedirects(false)
-        .followSslRedirects(false).callTimeout(15, TimeUnit.SECONDS).build();
+    final OkHttpClient client;
 
     record MissingResource(String name, String url, String reason) {}
     record Result(String status, File file, File images, List<MissingResource> issues) {
@@ -117,7 +124,7 @@ final class BookmarkPages {
         throw new IOException("重定向过多");
     }
 
-    private static byte[] bounded(InputStream input, int limit) throws IOException {
+    static byte[] bounded(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buffer = new byte[16384]; int n;
         while ((n = input.read(buffer)) != -1) {

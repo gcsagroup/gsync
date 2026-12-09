@@ -1,4 +1,4 @@
-# PBsync Android
+# Gsync Android
 
 Android 客户端使用 Java 和 Android 原生控件，可打开既有 `.pbsync` 备份，或连接已经初始化的 WebDAV 空间。收藏夹与密码库各自使用一个同步目录。
 
@@ -25,4 +25,4 @@ gradle -p apps/Portable :android:assembleDebug
 
 界面图标使用 Google Material Icons 4.0.0，Apache 2.0 许可随 Android 安装包保留。[上游图标](https://github.com/google/material-design-icons/tree/4.0.0)
 
-Windows 构建说明见 [PBsync Windows](../Windows/README.md)。
+Windows 构建说明见 [Gsync Windows](../Windows/README.md)。

@@ -6,7 +6,7 @@ document.getElementById('title').textContent = api.runtime.getManifest().name;
 async function refresh() {
   const state = await api.storage.local.get(['lastSync', 'bookmarkLastError']);
   status.textContent = state.bookmarkLastError || (state.lastSync
-    ? '最近同步 ' + new Date(state.lastSync).toLocaleString() : '等待 PBsync 完成连接');
+    ? '最近同步 ' + new Date(state.lastSync).toLocaleString() : '等待 Gsync 完成连接');
 }
 async function synchronize(action) {
   button.disabled = true;

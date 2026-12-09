@@ -24,7 +24,7 @@ final class LibraryUi {
     enum Icon {
         BOOKMARK(0xe867), VAULT(0xe899), SYNC(0xe627), SEARCH(0xe8b6), CLOSE(0xe5cd),
         FOLDER(0xe2c7), WEBSITE(0xe894), ACCOUNT(0xe853), MORE(0xe5d4),
-        LEFT(0xe5cb), SHIELD(0xe8e8), FILE(0xe873), LOCK(0xe897);
+        LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897);
         final int code;
         Icon(int code) { this.code = code; }
     }

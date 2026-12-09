@@ -17,12 +17,16 @@ def write_browser_resources(output: Path) -> list[Path]:
     for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css'):
         files[name] = (SHARED / name).read_text(encoding='utf-8')
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
+    icons = {str(size): f'gsync-{size}.png' for size in (16, 32, 48, 128)}
+    # 扩展资源使用平铺文件名。PNG 以 Base64 随 JSON 打包，由原生安装向导还原。
+    for filename in icons.values():
+        files[filename] = base64.b64encode((SHARED / 'icons' / filename).read_bytes()).decode('ascii')
     result = []
     for browser, title in [('edge', 'Edge'), ('chrome', 'Chrome'), ('firefox', 'Firefox')]:
-        manifest = {'manifest_version': 3, 'version': '1.0.0', 'name': f'PBsync 书签 · {title}',
-                    'description': '连接本机 PBsync 收藏夹，保留首次合并快照。',
+        manifest = {'manifest_version': 3, 'version': '1.0.1', 'name': f'Gsync 书签 · {title}',
+                    'description': '连接本机 Gsync 收藏夹，保留首次合并快照。', 'icons': icons,
                     'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging'],
-                    'action': {'default_popup': 'popup.html'}}
+                    'action': {'default_popup': 'popup.html', 'default_title': 'Gsync 书签', 'default_icon': icons}}
         if browser == 'firefox':
             identity = 'pbsync-firefox-bookmarks@gcsa.local'
             manifest['browser_specific_settings'] = {'gecko': {'id': identity, 'strict_min_version': '142.0',

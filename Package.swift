@@ -13,7 +13,7 @@ let package = Package(
     targets: [
         .target(name: "BookmarkReader"),
         .target(name: "PBsyncCore", dependencies: ["BookmarkReader", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
-        .executableTarget(name: "PBsyncApp", dependencies: ["PBsyncCore"]),
+        .executableTarget(name: "PBsyncApp", dependencies: ["PBsyncCore"], resources: [.copy("Brand/GsyncMark.png")]),
         .executableTarget(name: "PBsyncCLI", dependencies: ["PBsyncCore"]),
         .testTarget(name: "PBsyncCoreTests", dependencies: ["PBsyncCore"]),
         .testTarget(name: "PBsyncAppTests", dependencies: ["PBsyncApp", "PBsyncCore"])

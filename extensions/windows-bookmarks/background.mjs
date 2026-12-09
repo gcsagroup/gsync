@@ -6,7 +6,7 @@ import {BookmarkSync} from './bookmarks.mjs';
 const api = globalThis.browser ?? chrome;
 const connection = new BrowserConnection(api, channel, async () => {
   const response = await fetch(api.runtime.getURL('invitation.json'), {cache: 'no-store'});
-  if (!response.ok) throw new Error('请在 PBsync 中重新点击此浏览器的连接按钮。');
+  if (!response.ok) throw new Error('请在 Gsync 中重新点击此浏览器的连接按钮。');
   return response.json();
 });
 const sync = new BookmarkSync(api, payload => connection.request(payload));

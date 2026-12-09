@@ -666,7 +666,7 @@ def check(exe, root, service, kind):
         hwnd = wait('主窗口', lambda: find(app.pid, 'PBsyncMainWindow'))
         title = c.create_unicode_buffer(128)
         user.GetWindowTextW(hwnd, title, len(title))
-        assert title.value == 'PBsync'
+        assert title.value == 'Gsync'
         app_icon = user.GetClassLongPtrW(hwnd, -14)
         assert app_icon and app_icon != user.LoadIconW(None, 32512), '系统窗口应使用应用锁图标'
         if kind == 'bookmarks':

@@ -40,12 +40,28 @@ public:
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password);
 
-struct BookmarkURL { std::string title, url; };
+struct BookmarkURL {
+    std::string title, url;
+    std::string itemID{};
+};
+struct AIChange {
+    std::string id, revision;
+    Json analysis;
+    std::string folderID{}, folderRevision{}, newFolder{};
+    bool move{};
+};
+struct AISettings {
+    std::string endpoint, model, key;
+    std::string provider = "openai";
+};
 
 struct Entry {
     std::string id, kind, title, parent, url, username, notes, password;
     int64_t order{};
     bool deleted{};
+    std::string revision{};
+    std::vector<std::string> urls{};
+    Json analysis{};
     bool editable() const { return kind == "bookmark" || kind == "folder" || kind == "login"; }
 };
 
@@ -66,6 +82,9 @@ public:
     std::vector<BookmarkURL> bookmarkURLs() const;
     Entry detail(std::string_view id) const;
     std::string save(const Entry& draft);
+    void applyAI(std::vector<AIChange>& changes);
+    AISettings loadAISettings(std::string provider = {}) const;
+    void saveAISettings(const AISettings& value) const;
     void remove(std::string_view id);
     void recover(std::string_view id);
     void move(std::string_view id, int offset);
@@ -89,6 +108,9 @@ private:
     Json operation(const Bytes& data, std::string_view name, bool bookmarks) const;
     void exchange(Storage& storage, bool upload, SyncResult& committed);
     void writable() const;
+    Bytes localPurposeKey(std::string_view label) const;
+    Path aiSettingsFile() const;
+    Json aiProfiles() const;
 
     Path file_;
     // 同一实例的状态和文件摘要一起提交；不同进程仍由 persist 中的文件锁和摘要检查协调。

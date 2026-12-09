@@ -57,7 +57,9 @@ Json unpack(const BrowserTarget& target, const Path& directory) {
     for (auto& [filename, contents] : package.at("files").items()) {
         const Path name = wide(filename);
         if (name.empty() || name != name.filename() || name == L"." || name == L"..") throw Fault("扩展包路径无效。");
-        writeText(directory / name, contents.get_ref<const std::string&>());
+        const auto& content = contents.get_ref<const std::string&>();
+        if (name.extension() == L".png") writeAtomic(directory / name, decode64(content));
+        else writeText(directory / name, content);
     }
     return package.at("identity");
 }
@@ -65,7 +67,7 @@ Json unpack(const BrowserTarget& target, const Path& directory) {
 void registerHost(HKEY userRegistry, const BrowserTarget& target, const Path& manifest, const Json& identity) {
     std::wstring exe(32768, L'\0');
     auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-    if (!length || length >= exe.size()) throw Fault("无法定位 PBsync 程序。");
+    if (!length || length >= exe.size()) throw Fault("无法定位 Gsync 程序。");
     exe.resize(length);
     const auto host = std::string("com.gcsa.pbsync.") + target.channel;
     Json config{{"name", host}, {"path", utf8(exe)}, {"description", "PBsync bookmarks"}, {"type", "stdio"}};
@@ -153,7 +155,7 @@ Path BrowserSetup::prepare(size_t index, HKEY userRegistry) {
 Bytes BrowserSetup::invitation(size_t index) {
     expire();
     const auto& key = slots_.at(index).key;
-    if (key.empty()) throw Fault("请在 PBsync 中重新连接此浏览器。");
+    if (key.empty()) throw Fault("请在 Gsync 中重新连接此浏览器。");
     return key;
 }
 

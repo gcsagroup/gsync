@@ -1,4 +1,4 @@
-// PBsync WebDAV 的 Win32 窗体。只有显式退出或系统结束会话才释放服务，关闭和最小化均收起到托盘。
+// Gsync WebDAV 的 Win32 窗体。只有显式退出或系统结束会话才释放服务，关闭和最小化均收起到托盘。
 #include "server.hpp"
 #include "tray.hpp"
 #include "service_view.hpp"
@@ -733,7 +733,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&cls)) return 1;
     // 在系统选定初始显示器后按其 DPI 调整客户区，首次显示时输入框和托盘操作均可见。
-    HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"PBsync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Gsync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 844, 575, nullptr, nullptr, instance, &app);
     if (!hwnd || !pb::prepareMainFrame(hwnd)) return 1;
     // 低完整性级别的再次启动也可请求显示窗口；不开放配置、剪贴板或服务控制消息。

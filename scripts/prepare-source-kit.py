@@ -31,10 +31,13 @@ def include_file(file):
 for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolved','apps/Apple/project.yml'):
     include_file(ROOT/name)
 patterns = {
-    'Sources':['*/*.swift','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
-    'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements'],
+    'Sources':['*/*.swift','PBsyncApp/Brand/*.swift','PBsyncApp/Brand/*.png','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
+    'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements',
+                  'Resources/Gsync.icns','Resources/iOSAssets.xcassets/**/*.json','Resources/iOSAssets.xcassets/**/*.png',
+                  'Resources/MacLocalization/*.lproj/InfoPlist.strings'],
     'scripts':['*.py'], 'services/local':['*.py'],
-    'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json'],
+    'extensions/browser':['*.mjs','*.js','*.html','*.css','manifest.json','icons/*.png'],
+    'extensions/bookmarks-only':['*.mjs','popup.html','manifest.json'],
     # 三个 Windows 扩展的资源构建和后台协议测试共用这组源码。
     'extensions/windows-bookmarks':['*.mjs','popup.html','identities.json'],
     'apps/Windows/tests':['browser_connection_check.mjs'],

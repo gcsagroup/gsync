@@ -42,5 +42,13 @@ let pbsyncAccent = Color(red: 0.05, green: 0.48, blue: 0.43)
             CommandGroup(replacing: .newItem) { Button("锁定全部空间") { Task { await model.lockAll() } }.keyboardShortcut("l", modifiers: [.command, .shift]) }
         }
         #endif
+
+        #if os(macOS)
+        Settings {
+            SettingsView().id(model.sensitivePresentationID).environmentObject(model)
+                .tint(pbsyncAccent)
+                .frame(minWidth: 520, idealWidth: 580, minHeight: 440)
+        }
+        #endif
     }
 }

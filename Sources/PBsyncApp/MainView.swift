@@ -9,10 +9,11 @@ struct MainView: View {
     @State private var showImport = false
     @State private var showBackupImport = false
     @State private var showWebTools = false
+    @State private var showAI = false
     @State private var editing: Item?
     @State private var selection: UUID?
     @State private var exportDocument = ExportDocument(data: Data())
-    @State private var exportName = "PBsync-加密备份.pbsync"
+    @State private var exportName = "Gsync-加密备份.pbsync"
     @State private var showExport = false
     @State private var confirmPlaintext = false
     @State private var deleteCandidate: Item?
@@ -24,8 +25,8 @@ struct MainView: View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
-                    Image(systemName: "square.stack.3d.up.fill").font(.title).foregroundStyle(.tint)
-                    Text("PBsync").font(.title2.bold())
+                    GsyncMark(size: 36)
+                    Text("Gsync").font(.title2.bold())
                 }.padding(.top, 22).padding(.horizontal, 18)
                 if model.usesSeparateProfile {
                     VStack(alignment: .leading, spacing: 4) {
@@ -93,7 +94,7 @@ struct MainView: View {
                 }
             }
             #if os(macOS)
-            .navigationTitle("PBsync")
+            .navigationTitle("Gsync")
             .frame(minWidth: 650, minHeight: 590)
             #else
             .navigationTitle("")
@@ -102,6 +103,14 @@ struct MainView: View {
         .sheet(isPresented: $showWebTools) {
             if let state = model.current, state.kind == .bookmarks {
                 BookmarkWebView(bookmarks: WebBookmark.list(state.items)).id(model.sensitivePresentationID)
+            }
+        }
+        .sheet(isPresented: $showAI) {
+            if let id = model.selectedID, let state = model.current, state.kind == .bookmarks {
+                let selected = selection.flatMap { state.current[$0]?.item }
+                BookmarkAIView(spaceID: id, item: selected?.kind == .bookmark ? selected?.id : nil,
+                               folder: selected?.kind == .folder ? selected?.id : model.selectedFolder)
+                    .id(model.sensitivePresentationID)
             }
         }
         .sheet(isPresented: $showCreate) { CreateSpaceView().environmentObject(model) }
@@ -360,6 +369,7 @@ struct MainView: View {
         }
         Button("导出加密备份…") { Task { await prepareExport("archive") } }
         if model.current?.kind == .bookmarks {
+            Button("AI 整理收藏夹…") { showAI = true }
             Button("网页工具…") { showWebTools = true }
             Button("导出 Safari 交换 ZIP…") { Task { await prepareExport("safari-zip") } }
             Button("导出 Safari 收藏夹 HTML…") { Task { await prepareExport("html") } }
@@ -377,7 +387,7 @@ struct MainView: View {
         model.fileVaultSelection = nil
         model.bookmarkFileSelection = nil; model.bookmarkExportSelection = nil
         #endif
-        showWebTools = false; editing = nil; selection = nil; deleteCandidate = nil
+        showWebTools = false; showAI = false; editing = nil; selection = nil; deleteCandidate = nil
         showExport = false; confirmPlaintext = false; exportDocument = ExportDocument(data: Data())
         showCreate = false; showImport = false; showBackupImport = false
     }

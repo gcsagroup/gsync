@@ -23,6 +23,7 @@
 #include <array>
 #include <functional>
 #include <ranges>
+#include <map>
 #include <span>
 #include <thread>
 #include <unordered_map>
@@ -64,7 +65,7 @@ enum Control {
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton, connectVaultButton, syncBooksButton,
     syncVaultButton, autoButton, fileButton, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton,
+    chromeButton, firefoxButton, aiSettingsButton,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array navigationPages{std::pair{navBooks, Page::bookmarks}, std::pair{navVault, Page::passwords},
@@ -133,7 +134,7 @@ struct Form {
     ~Form() { if (window) DestroyWindow(window); }
 
     int rowsHeight() const {
-        int total = notice.empty() ? 0 : noticeHeight;
+        int total = (notice.empty() ? 0 : noticeHeight) + (modelProfile ? 32 : 0);
         for (const auto& field : fields) total += field.rowHeight();
         return total;
     }
@@ -186,15 +187,23 @@ struct Form {
             const auto& field = fields[i];
             // 工作区高度不足时按各行的自然高度压缩间距和报告框，保留底部操作区。
             const int y = start + MulDiv(consumed, available, naturalRows);
-            consumed += field.rowHeight();
+            const bool modelChoice = modelProfile && i == 2;
+            consumed += field.rowHeight() + (modelChoice ? 32 : 0);
             const int row = start + MulDiv(consumed, available, naturalRows) - y;
             const int label = std::min(22, row / 2);
             const int inputTop = label + 3;
-            const bool combo = !field.multiple && !field.choices.empty();
+            const bool combo = modelChoice || (!field.multiple && !field.choices.empty());
             const int inputHeight = combo ? 164 : std::min(field.expanded() ? 170 : 31, row - inputTop - 2);
             position(700 + static_cast<int>(i), fonts.small, 24, y, field.multiple ? inputWidth - 141 : inputWidth, label);
             if (field.multiple) position(650, fonts.small, right - 137, y - 4, 137, 25);
-            position(500 + static_cast<int>(i), fonts.input, 24, y + inputTop, inputWidth, inputHeight);
+            position(500 + static_cast<int>(i), fonts.input, 24, y + inputTop,
+                     modelChoice ? inputWidth - 109 : inputWidth, inputHeight);
+            if (modelChoice) {
+                const int buttonHeight = std::min(31, row - inputTop - 2);
+                position(651, fonts.body, right - 102, y + inputTop, 102, buttonHeight);
+                const int statusTop = inputTop + buttonHeight + 3;
+                position(652, fonts.small, 24, y + statusTop, inputWidth, std::max(0, row - statusTop));
+            }
             if (!field.expanded() && !combo)
                 send(inputs[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(fonts.px(7), fonts.px(7)));
         }
@@ -221,6 +230,67 @@ struct Form {
         DrawIconEx(dc, fonts.px(24), titleTop, headingIcon.get(lock), icon, icon, 0, nullptr, DI_NORMAL);
         draw(dc, title, {fonts.px(61), titleTop, client.right - fonts.px(24), titleTop + icon}, fonts.brand, ink);
         EndPaint(window, &ps);
+    }
+
+    struct ModelQuery {
+        std::atomic_bool cancelled{}, done{};
+        std::vector<std::string> models;
+        std::wstring error;
+    };
+    const AISettings* modelProfile{};
+    std::shared_ptr<ModelQuery> query{};
+
+    void loadModels() {
+        if (!modelProfile || query) return;
+        auto config = *modelProfile;
+        config.endpoint = utf8(textOf(inputs.at(0)));
+        config.key = utf8(textOf(inputs.at(1)));
+        config.model.clear();
+        validateAIKeyChange(*modelProfile, config);
+        validateAISettings(config, false);
+        query = std::make_shared<ModelQuery>();
+        auto task = query;
+        std::thread([task, config = std::move(config)] {
+            try {
+                task->models = listAIModels(config, task->cancelled);
+            } catch (const Fault& err) {
+                task->error = wide(err.what());
+            } catch (...) {
+                task->error = L"模型列表不可用，可手动输入名称";
+            }
+            task->done = true;
+        }).detach();
+        // 编辑期间保持地址与密钥配对，关闭窗口后后台任务不会接触任何窗口或保险库对象。
+        for (int i : {0, 1}) EnableWindow(inputs[i], FALSE);
+        EnableWindow(GetDlgItem(window, 651), FALSE);
+        SetWindowTextW(GetDlgItem(window, 652), L"正在获取模型列表…");
+        SetTimer(window, 651, 100, nullptr);
+    }
+
+    void showModels() {
+        if (!query || !query->done) return;
+        KillTimer(window, 651);
+        for (int i : {0, 1}) EnableWindow(inputs[i], TRUE);
+        EnableWindow(GetDlgItem(window, 651), TRUE);
+        if (!query->error.empty())
+            SetWindowTextW(GetDlgItem(window, 652), query->error.c_str());
+        else {
+            auto box = inputs.at(2);
+            auto selected = textOf(box);
+            send(box, CB_RESETCONTENT);
+            for (const auto& model : query->models) {
+                auto label = wide(model);
+                send(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            if (selected.empty())
+                send(box, CB_SETCURSEL, 0);
+            else
+                SetWindowTextW(box, selected.c_str());
+            auto label = L"已获取 " + std::to_wstring(query->models.size()) + L" 个模型";
+            SetWindowTextW(GetDlgItem(window, 652), label.c_str());
+            send(box, CB_SHOWDROPDOWN, TRUE);
+        }
+        query.reset();
     }
 
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -310,6 +380,19 @@ struct Form {
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
             return 0;
         }
+        if (message == WM_COMMAND && LOWORD(w) == 651) {
+            try {
+                form->loadModels();
+            } catch (const std::exception& err) {
+                form->query.reset();
+                SetWindowTextW(GetDlgItem(window, 652), wide(err.what()).c_str());
+            }
+            return 0;
+        }
+        if (message == WM_TIMER && w == 651) {
+            form->showModels();
+            return 0;
+        }
         if (message == WM_COMMAND && LOWORD(w) == 650) {
             for (size_t i = 0; i < form->fields.size(); ++i) if (form->fields[i].multiple) {
                 HWND list = form->inputs[i];
@@ -323,6 +406,7 @@ struct Form {
                 auto& field = form->fields[i];
                 if (ok) {
                     if (field.multiple) {
+                        field.chosen.clear();
                         int count = static_cast<int>(send(form->inputs[i], LB_GETSELCOUNT));
                         if (count > 0) {
                             field.chosen.resize(count);
@@ -379,6 +463,7 @@ struct Form {
                 input = child(window, L"LISTBOX", nullptr, children | LBS_MULTIPLESEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL,
                     500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
                 for (const auto& choice : field.choices) send(input, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(choice.c_str()));
+                for (int row : field.chosen) send(input, LB_SETSEL, TRUE, row);
                 child(window, L"BUTTON", L"全选 / 取消全选", children, 650, fonts.small);
             } else if (!field.issueGroups.empty()) {
                 input = child(window, WC_TREEVIEWW, nullptr, children | TVS_HASBUTTONS | TVS_LINESATROOT |
@@ -394,6 +479,13 @@ struct Form {
             } else if (field.report) {
                 input = child(window, L"EDIT", field.value.c_str(), children | ES_MULTILINE | ES_READONLY | WS_VSCROLL,
                     500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
+            } else if (modelProfile && i == 2) {
+                input = child(window, L"COMBOBOX", nullptr,
+                              children | CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, 502, fonts.input);
+                send(input, CB_LIMITTEXT, 512);
+                SetWindowTextW(input, field.value.c_str());
+                child(window, L"BUTTON", L"获取模型", children, 651, fonts.body);
+                child(window, L"STATIC", L"", WS_CHILD | SS_LEFT, 652, fonts.small);
             } else if (field.choices.empty()) {
                 input = child(window, L"EDIT", field.value.c_str(),
                     children | ES_AUTOHSCROLL | (field.secret ? ES_PASSWORD : 0), 500 + static_cast<int>(i), fonts.input, WS_EX_CLIENTEDGE);
@@ -431,6 +523,7 @@ struct Form {
                 }
             }
         }
+        if (query) query->cancelled = true;
         // 先恢复宿主再销毁模态窗口，避免系统在两者之间短暂激活另一个应用。
         EnableWindow(owner, TRUE);
         DestroyWindow(window);
@@ -494,7 +587,7 @@ public:
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"}, {connectBooksButton, L"连接 WebDAV"},
             {connectVaultButton, L"连接 WebDAV"}, {syncBooksButton, L"立即同步"}, {syncVaultButton, L"立即同步"},
-            {fileButton, L"打开加密备份"}, {detailButton, L"查看"},
+            {aiSettingsButton, L"AI 模型与 API"}, {fileButton, L"打开加密备份"}, {detailButton, L"查看"},
             {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"}, {edgeButton, L"连接 Edge"},
             {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"}, {helloButton, L"启用 Windows Hello"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
@@ -569,7 +662,10 @@ public:
         }
 
         if (page == Page::sync) {
-            syncView.arrange({left, px(frameContentTop), edge, frame.bottom - px(12)}, fonts);
+            const bool wrapModel = edge - left < px(460);
+            syncView.arrange({left, px(frameContentTop + (wrapModel ? 42 : 0)), edge, frame.bottom - px(12)}, fonts);
+            const int modelX = wrapModel ? left : syncView.toggle.left - px(153);
+            pos(aiSettingsButton, modelX, px(frameContentTop + (wrapModel ? 45 : 3)), px(143), px(34));
             placeAction(autoButton, syncView.toggle);
             placeAction(connectBooksButton, syncView.cards[0].connect);
             placeAction(syncBooksButton, syncView.cards[0].sync);
@@ -630,6 +726,7 @@ public:
             if (id == syncVaultButton) enabled = enabled && spaces[1].remote != nullptr;
             if (std::ranges::find(browserButtons, id) != browserButtons.end())
                 enabled = enabled && browserSetup && spaces[0].vault && !locking;
+            if (id == aiSettingsButton) enabled = enabled && spaces[0].vault && !locking;
             EnableWindow(handle, enabled);
         }
         InvalidateRect(window, nullptr, FALSE);
@@ -694,7 +791,7 @@ public:
         }
         auto logical = [&](int x, int y, int w, int h) -> RECT { return {px(x), px(y), px(x+w), px(y+h)}; };
         DrawIconEx(dc, px(19), px(19), brandIcon.get(), px(38), px(38), 0, nullptr, DI_NORMAL);
-        draw(dc, L"PBsync", logical(65, 17, 120, 42), fonts.brand, ink);
+        draw(dc, L"Gsync", logical(65, 17, 120, 42), fonts.brand, ink);
 
         const auto& space = spaces[dataIndex()];
         const std::wstring title = page == Page::bookmarks ? L"收藏夹" : page == Page::passwords ? L"密码库" : L"同步与连接";
@@ -1172,6 +1269,7 @@ public:
             } else { updateDetail(); layout(); }
             break;
         }
+        case aiSettingsButton: aiSettings(); break;
         case webButton: if (page == Page::bookmarks && space.vault && !space.trash) webTools(); break;
         case folderButton: edit("folder", true); break;
         case editButton: case detailButton: if (!space.selected.empty()) edit(selectedKind(), false); break;
@@ -1214,8 +1312,8 @@ public:
         if (!browser) return;
         bool changed = false, applied = false;
         browser->receive([&](std::string_view channel, bool enroll) {
-            if (closing || !spaces[0].vault || (locking && dataIndex() == 0)) throw Fault("请先解锁 PBsync 收藏夹。");
-            if (busy || modal) throw Fault("PBsync 正在处理，请稍后再试。");
+            if (closing || !spaces[0].vault || (locking && dataIndex() == 0)) throw Fault("请先解锁 Gsync 收藏夹。");
+            if (busy || modal) throw Fault("Gsync 正在处理，请稍后再试。");
             if (enroll) return browserSetup->invitation(browserIndex(channel));
             return spaces[0].vault->browserPairingKey(false, channel);
         }, [&](std::string_view channel, bool enroll, const Json& request) {
@@ -1298,12 +1396,16 @@ public:
 #endif
         auto& space = spaces[pendingIndex];
         std::wstring webReport;
+        std::optional<AIBatch> ai;
+        std::vector<Entry> aiFolders;
         std::vector<PageIssues> issueGroups;
         if (!wasSync) webRunning = false;
         bool sameSession = pendingGeneration == lockGeneration && !locking;
         bool statusChanged = false;
         if (pendingGeneration == lockGeneration && (!locking || pendingIndex != dataIndex())) {
             webReport = std::move(result.report);
+            if (!operationCancelled) ai = std::move(result.ai);
+            aiFolders = std::move(result.aiFolders);
             issueGroups = std::move(result.issueGroups);
             if (result.vault) space.vault = std::move(result.vault);
             if (result.remote) space.remote = std::move(result.remote);
@@ -1331,7 +1433,8 @@ public:
             begin(nextActionIndex, std::move(action));
             return;
         }
-        if (!webReport.empty()) {
+        if (ai && sameSession && space.vault) showAI(std::move(*ai), aiFolders);
+        else if (!webReport.empty()) {
             std::vector<Field> fields{{L"逐项结果", std::move(webReport)}};
             fields[0].report = true;
             if (!issueGroups.empty()) {
@@ -1391,7 +1494,7 @@ public:
             form(L"操作提示", L"确定", std::span(&detail, 1), FormKind::acknowledge);
         } catch (const std::exception&) {
             // 自绘窗口资源无法建立时，仍允许用户读取错误并关闭系统提示。
-            MessageBoxW(window, spaces[dataIndex()].status.c_str(), L"PBsync", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, spaces[dataIndex()].status.c_str(), L"Gsync", MB_OK | MB_ICONERROR);
         }
     }
 
@@ -1405,6 +1508,8 @@ private:
         std::vector<PageIssues> issueGroups{};
         std::optional<SyncResult> sync{};
         bool syncFailed{};
+        std::optional<AIBatch> ai{};
+        std::vector<Entry> aiFolders{};
     };
     struct Secret {
         std::string value;
@@ -1578,13 +1683,15 @@ private:
 
     // 编辑与确认共用模态会话，锁屏会取消正在显示的窗口并使本次返回值失效。
     bool form(std::wstring title, std::wstring button, std::span<Field> fields,
-              FormKind kind = FormKind::standard, std::wstring notice = {}, bool* recovery = nullptr) {
+              FormKind kind = FormKind::standard, std::wstring notice = {}, bool* recovery = nullptr,
+              const AISettings* modelProfile = nullptr) {
         const bool previouslyModal = modal;
         auto* previousForm = activeForm;
         modal = true;
         auto generation = lockGeneration;
         Form form{previousForm ? previousForm->window : window, nullptr, theme, std::move(title), std::move(button),
             fields, kind, std::move(notice)};
+        form.modelProfile = modelProfile;
         activeForm = &form;
         try {
             auto accepted = form.show();
@@ -1597,15 +1704,24 @@ private:
 
     void webTools() {
         auto pages = spaces[0].vault->bookmarkURLs();
-        if (pages.empty()) { error(L"收藏夹中没有网址"); return; }
+
         std::vector<Field> fields{{L"操作", {}}, {L"点选一个或多个网址", {}}};
-        fields[0].choices = {L"检测有效性", L"保存为 Markdown", L"保存为 PDF", L"保存为 HTML"};
+        fields[0].choices = {L"检测有效性", L"保存为 Markdown", L"保存为 PDF", L"保存为 HTML", L"AI 整理", L"AI 模型与 API"};
         fields[1].multiple = true;
         for (auto& entry : pages) fields[1].choices.push_back(wide(entry.title + " · " + entry.url));
         if (!form(L"网页工具", L"开始", fields)) return;
-        if (fields[1].chosen.empty()) { error(L"请勾选网址"); return; }
+
+        if (fields[0].index==5) { aiSettings(); return; }
         std::vector<BookmarkURL> selectedPages;
         for (int index : fields[1].chosen) selectedPages.push_back(std::move(pages.at(index)));
+        if (fields[0].index == 4) {
+            startAI(selectedPages);
+            return;
+        }
+        if (selectedPages.empty()) {
+            error(L"请勾选网址");
+            return;
+        }
         const std::array<std::string,4> formats{"check", "md", "pdf", "html"};
         auto format = formats.at(fields[0].index);
         Path folder;
@@ -1647,12 +1763,298 @@ private:
         });
     }
 
+    static std::wstring analysisText(const Json& value) {
+        if (!value.is_object()) return {};
+        if (value.value("status", "") == "pending") return L"待补读 · " + wide(value.value("reason", ""));
+        if (value.value("status", "") != "complete" || !value.contains("summary") ||
+            !value.at("summary").is_string())
+            return {};
+        std::wstring text;
+        auto append = [&](const std::string& conclusion, const Json& quotes) {
+            text += wide(conclusion);
+            for (const auto& quote : quotes)
+                text += L"\r\n原文 · “" + wide(quote.get<std::string>()) + L"”";
+        };
+        append(value.at("summary").get<std::string>(), value.at("summaryQuotes"));
+        const auto& points = value.at("points");
+        for (size_t i = 0; i < points.size(); ++i) {
+            const auto& quotes = value.at("pointQuotes").at(i);
+            if (points.at(i) == value.at("summary") && quotes == value.at("summaryQuotes")) continue;
+            text += L"\r\n\r\n• ";
+            append(points.at(i).get<std::string>(), quotes);
+        }
+        return text;
+    }
+
+    static constexpr std::array<std::string_view, 4> providers{"openai", "claude", "gemini", "grok"};
+
+    static Field providerField(const std::string& current) {
+        Field field(L"API 兼容格式");
+        field.choices = {L"OpenAI", L"Claude", L"Gemini", L"Grok"};
+        auto selected = std::ranges::find(providers, current);
+        if (selected != providers.end()) field.index = static_cast<int>(selected - providers.begin());
+        return field;
+    }
+
+    std::optional<AISettings> configureAI(int index, bool reading) {
+        const auto provider = std::string(providers.at(index));
+        auto profile = spaces[0].vault->loadAISettings(provider);
+        if (profile.endpoint.empty()) profile.endpoint = defaultAIEndpoint(provider);
+        std::vector<Field> fields{{L"API 地址（整理时会向此服务发送所选网页的正文）", wide(profile.endpoint)},
+                                  {L"API 密钥（保存在本机，自建服务可留空）", wide(profile.key), true},
+                                  {L"模型名称（可输入或从列表选择）", wide(profile.model)}};
+        while (form(L"AI 模型与 API", reading ? L"读取全文" : L"保存", fields, FormKind::standard, {}, nullptr, &profile)) {
+            try {
+                AISettings config{utf8(fields[0].value), utf8(fields[2].value), utf8(fields[1].value), provider};
+                validateAIKeyChange(profile, config);
+                validateAISettings(config);
+                spaces[0].vault->saveAISettings(config);
+                return config;
+            } catch (const Fault& err) {
+                if (!spaces[0].vault) return std::nullopt;
+                error(wide(err.what()));
+                if (!spaces[0].vault) return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void aiSettings() {
+        if (!spaces[0].vault) return;
+        auto active = spaces[0].vault->loadAISettings();
+        std::vector<Field> fields{providerField(active.provider)};
+        if (form(L"AI 模型与 API", L"配置", fields)) configureAI(fields.front().index, false);
+    }
+
+    void startAI(const std::vector<BookmarkURL>& checked) {
+        const auto& space = spaces[0];
+        const auto entries = space.vault->entries();
+        std::map<std::string, const Entry*> byID;
+        for (const auto& entry : entries) byID.emplace(entry.id, &entry);
+        const std::string currentFolder = selectedKind() == "folder" ? space.selected : space.folder;
+        std::set<std::string> selectedIDs;
+        for (const auto& row : checked) selectedIDs.insert(row.itemID);
+        if (selectedIDs.empty() && selectedKind() == "bookmark") selectedIDs.insert(space.selected);
+        enum Scope { selection, folder, all };
+        std::vector<Scope> scopes;
+        Field scope(L"整理范围");
+        if (!selectedIDs.empty()) {
+            scopes.push_back(selection);
+            scope.choices.push_back(L"所选收藏");
+        }
+        if (!currentFolder.empty()) {
+            scopes.push_back(folder);
+            scope.choices.push_back(L"当前目录及子目录 · " + wide(byID.at(currentFolder)->title));
+        }
+        scopes.push_back(all);
+        scope.choices.push_back(L"整个收藏夹");
+        auto active = space.vault->loadAISettings();
+        std::vector<Field> fields{std::move(scope), providerField(active.provider)};
+        if (!form(L"AI 整理", L"继续", fields)) return;
+        auto chosen = scopes.at(fields[0].index);
+        auto settings = configureAI(fields[1].index, true);
+        if (!settings) return;
+        auto config = std::move(*settings);
+        std::vector<Entry> items;
+        Json folderList = Json::array();
+        auto ancestors = [&](const Entry& entry) {
+            std::vector<std::string> chain;
+            for (auto id = entry.parent; !id.empty() && byID.contains(id); id = byID.at(id)->parent) {
+                if (std::ranges::find(chain, id) != chain.end()) break;
+                chain.push_back(id);
+            }
+            return chain;
+        };
+        for (const auto& entry : entries) {
+            auto chain = ancestors(entry);
+            if (entry.kind == "folder") {
+                std::string name;
+                for (auto it = chain.rbegin(); it != chain.rend(); ++it) name += byID.at(*it)->title + " / ";
+                folderList.push_back({{"id", entry.id}, {"name", name + entry.title}});
+            } else if (entry.kind == "bookmark" &&
+                       (chosen == all || (chosen == selection && selectedIDs.contains(entry.id)) ||
+                        (chosen == folder && std::ranges::find(chain, currentFolder) != chain.end())))
+                items.push_back(entry);
+        }
+        if (items.empty()) throw Fault("所选范围没有收藏");
+        webRunning = true;
+        webDone = 0;
+        webTotal = items.size();
+        begin(0, [this, items = std::move(items), config = std::move(config), folderList = std::move(folderList),
+                  entries]() {
+            Result outcome{};
+            outcome.ai = analyzeBookmarks(items, folderList, config, operationCancelled,
+                                          [this] { PostMessageW(window, WM_APP + 3, 0, 0); });
+            outcome.aiFolders = entries;
+            outcome.status = L"全文检查完成";
+            return outcome;
+        });
+    }
+
+    void showAI(AIBatch batch, const std::vector<Entry>& original) {
+        auto& space = spaces[0];
+        // 同步与锁定可能在后台完成，先验证读到的版本，之后再开放移动按钮。
+        std::vector<AIChange> records;
+        std::vector<AIReview*> available;
+        for (auto& row : batch.reviews)
+            if (row.analysis.is_object()) {
+                records.push_back({row.item.id, row.item.revision, row.analysis});
+                available.push_back(&row);
+            }
+        space.vault->applyAI(records);
+        for (size_t i = 0; i < records.size(); ++i) available[i]->item.revision = records[i].revision;
+        auto generation = lockGeneration;
+        std::map<std::string, const Entry*> folderMap;
+        for (const auto& row : original)
+            if (row.kind == "folder") folderMap.emplace(row.id, &row);
+        auto folderName = [&](std::string id) {
+            std::wstring label;
+            std::set<std::string> seen;
+            while (folderMap.contains(id) && seen.insert(id).second) {
+                const auto* entry = folderMap.at(id);
+                label = wide(entry->title) + (label.empty() ? L"" : L" / ") + label;
+                id = entry->parent;
+            }
+            return label.empty() ? wide(bookmarkRoots[0].title) : label;
+        };
+        std::vector<AIReview*> ready;
+        unsigned pending = 0;
+        for (auto& row : batch.reviews) {
+            if (!row.error.empty()) continue;
+            if (row.analysis.at("status") == "complete")
+                ready.push_back(&row);
+            else
+                ++pending;
+        }
+        std::set<std::string> skip;
+        auto destination = [&](const AIReview& row) {
+            return row.newFolder.empty() ? folderName(row.folderID) : L"新建 · " + wide(row.newFolder);
+        };
+        while (generation == lockGeneration && space.vault) {
+            std::wstring report;
+            for (const auto& row : batch.reviews) {
+                report += wide(row.item.title) + L"\r\n";
+                if (!row.error.empty())
+                    report += L"模型分析失败 · " + wide(row.error);
+                else {
+                    report += analysisText(row.analysis);
+                    if (row.analysis.at("status") == "complete")
+                        report += L"\r\n" + folderName(row.item.parent) + L" → " + destination(row) +
+                                  L"\r\n依据 · " + wide(row.reason);
+                }
+                report += L"\r\n\r\n";
+            }
+            std::vector<Field> fields{{L"摘要与分类预览", report}, {L"操作"}};
+            fields[0].report = true;
+            fields[1].choices = {L"完成，仅保留摘要与待补读状态", L"勾选并应用分类建议", L"修改一条分类建议",
+                                 L"查看本次归纳和来源"};
+            if (!form(L"AI 整理", L"继续", fields) || fields[1].index == 0) break;
+            if (fields[1].index == 3) {
+                std::wstring digest = L"共 " + std::to_wstring(batch.reviews.size()) + L" 篇，已归纳 " +
+                                      std::to_wstring(ready.size()) + L" 篇，待补读 " + std::to_wstring(pending) +
+                                      L" 篇，分析失败 " +
+                                      std::to_wstring(batch.reviews.size() - ready.size() - pending) + L" 篇";
+                if (!batch.digestError.empty())
+                    digest += L"\r\n归纳失败 · " + wide(batch.digestError);
+                else if (batch.digest.is_object()) {
+                    if (batch.digest.at("themes").empty() &&
+                        batch.digest.at("differences").empty()) digest += L"\r\n未发现有原文依据的共同点或差异";
+                    for (std::string key : {"themes", "differences"}) {
+                        if (batch.digest.at(key).empty()) continue;
+                        digest += key == "themes" ? L"\r\n\r\n共同点" : L"\r\n\r\n结论差异";
+                        for (const auto& point : batch.digest.at(key)) {
+                            digest += L"\r\n• " + wide(point.at("text").get<std::string>());
+                            for (const auto& quote : point.at("quotes")) {
+                                auto match = std::ranges::find_if(ready, [&](auto row) {
+                                    return row->item.id == quote.at("id").get_ref<const std::string&>();
+                                });
+                                if (match != ready.end())
+                                    digest += L"\r\n材料" + std::to_wstring(match - ready.begin() + 1) + L" · " +
+                                              wide((*match)->item.title) + L"  “" + wide(quote.at("text").get<std::string>()) + L"”";
+                            }
+                        }
+                    }
+                } else if (ready.size() == 1)
+                    digest += L"\r\n" + analysisText(ready.front()->analysis) + L" [1]";
+                std::vector<Field> digestFields{{L"文件夹归纳", digest}, {L"来源收藏"}};
+                digestFields[0].report = true;
+                digestFields[1].choices.push_back(L"返回预览");
+                for (size_t i = 0; i < ready.size(); ++i)
+                    digestFields[1].choices.push_back(L"[" + std::to_wstring(i + 1) + L"] " +
+                                                      wide(ready[i]->item.title));
+                if (form(L"归纳与来源", L"查看", digestFields) && digestFields[1].index > 0) {
+                    auto item = space.vault->detail(ready.at(digestFields[1].index - 1)->item.id);
+                    space.folder = item.parent;
+                    clearSearch();
+                    space.selected = item.id;
+                    refresh();
+                    break;
+                }
+            } else if (ready.empty()) {
+                error(L"没有已读完且可分类的收藏");
+            } else if (fields[1].index == 2) {
+                std::vector<Field> pick{{L"选择要调整的收藏"}};
+                for (const auto* row : ready)
+                    pick[0].choices.push_back(wide(row->item.title) + L" → " + destination(*row));
+                if (!form(L"修改分类", L"选择目录", pick)) continue;
+                auto& row = *ready.at(pick[0].index);
+                std::vector<Field> change{{L"目标目录"}, {L"新目录名称（在收藏夹栏创建）", wide(row.newFolder)}};
+                change[0].choices = {L"跳过此条", L"移到收藏夹栏", L"新建目录"};
+                change[0].index = 1;
+                std::vector<std::string> ids;
+                for (const auto& [id, entry] : folderMap) {
+                    (void)entry;
+                    if (id == bookmarkToolbar) continue;
+                    ids.push_back(id);
+                    change[0].choices.push_back(folderName(id));
+                    if (id == row.folderID) change[0].index = static_cast<int>(ids.size() + 2);
+                }
+                if (!row.newFolder.empty()) change[0].index = 2;
+                if (skip.contains(row.item.id)) change[0].index = 0;
+                if (!form(L"修改分类", L"更新预览", change)) continue;
+                if (change[0].index == 0) {
+                    skip.insert(row.item.id);
+                    continue;
+                }
+                auto name = utf8(change[1].value);
+                if (change[0].index == 2 &&
+                    (name.find_first_not_of(" \t\r\n") == name.npos || name.size() > 512)) {
+                    error(L"请输入有效的新目录名称");
+                    continue;
+                }
+                skip.erase(row.item.id);
+                row.folderID = change[0].index == 1 ? bookmarkToolbar : change[0].index >= 3 ? ids.at(change[0].index - 3) : "";
+                row.newFolder = change[0].index == 2 ? name : "";
+            } else {
+                std::vector<Field> confirm{{L"勾选要移动的收藏（未勾选的保留原位置）"}};
+                confirm[0].multiple = true;
+                for (size_t i = 0; i < ready.size(); ++i) {
+                    const auto* row = ready[i];
+                    confirm[0].choices.push_back(wide(row->item.title) + L" · " + folderName(row->item.parent) +
+                                                 L" → " + destination(*row));
+                    if (!skip.contains(row->item.id)) confirm[0].chosen.push_back(static_cast<int>(i));
+                }
+                if (!form(L"确认分类移动", L"应用分类", confirm)) continue;
+                std::vector<AIChange> moves;
+                for (auto index : confirm[0].chosen) {
+                    const auto* row = ready.at(index);
+                    moves.push_back({row->item.id, row->item.revision, row->analysis, row->folderID,
+                                     row->folderID.empty() ? "" : folderMap.at(row->folderID)->revision,
+                                     row->newFolder, true});
+                }
+                space.vault->applyAI(moves);
+                break;
+            }
+        }
+        if (generation == lockGeneration && space.vault) saved(0);
+    }
+
     void chooseFile(int index) {
         wchar_t selectedFile[32768]{};
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = window;
-        dialog.lpstrFilter = L"PBsync 加密备份 (*.pbsync)\0*.pbsync\0";
+        dialog.lpstrFilter = L"Gsync 加密备份 (*.pbsync)\0*.pbsync\0";
         dialog.lpstrFile = selectedFile;
         dialog.nMaxFile = static_cast<DWORD>(std::size(selectedFile));
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -1701,7 +2103,7 @@ private:
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, index, secret] {
             auto vault = Vault::open(file, secret->value, false, index == 0);
-            if (!verifyWindowsHello(owner, L"为本次 PBsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
+            if (!verifyWindowsHello(owner, L"为本次 Gsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
                 throw Fault("Windows Hello 不可用或验证已取消。请检查 Windows 11 的登录选项。");
             }
             auto key = std::make_shared<SessionUnlockKey>(vault->deviceUnlockKey());
@@ -1846,6 +2248,10 @@ private:
                 if (folder.id == value.parent) parent.index = static_cast<int>(destinations.size()) - 1;
             }
             fields.push_back(std::move(parent));
+        }
+        if (kind == "bookmark" && value.analysis.is_object()) {
+            fields.emplace_back(L"AI 整理", analysisText(value.analysis));
+            fields.back().report = true;
         }
         if (!value.editable()) {
             // 标题和备注一起放入可滚动正文，超长标题仍可完整阅读和复制。
@@ -1999,7 +2405,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
     } catch (const Fault& error) {
         if (message == WM_CREATE) {
-            MessageBoxW(window, wide(error.what()).c_str(), L"PBsync", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, wide(error.what()).c_str(), L"Gsync", MB_OK | MB_ICONERROR);
             return -1;
         }
         app->error(wide(error.what()));
@@ -2041,7 +2447,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
 
     App app;
     auto window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT,
-        cls.lpszClassName, L"PBsync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        cls.lpszClassName, L"Gsync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1160, 742, nullptr, nullptr, instance, &app);
     if (!window || !prepareMainFrame(window)) return 1;
     // 允许不同完整性级别的重复启动显示窗口；此消息只处理前台激活。

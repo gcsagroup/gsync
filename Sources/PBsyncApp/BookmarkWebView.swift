@@ -4,6 +4,8 @@ import PBsyncCore
 
 struct BookmarkWebView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var model: AppModel
+    @State private var showAI = false
     let bookmarks: [WebBookmark]
     @State private var selection: Set<String> = []
     @State private var action = WebAction.check
@@ -18,6 +20,7 @@ struct BookmarkWebView: View {
             HStack {
                 Text("网页工具").font(.title2.bold())
                 Spacer()
+                Button("AI 整理") { showAI = true }.disabled(job != nil)
                 Button("完成") { dismiss() }
             }
             Picker("操作", selection: $action) {
@@ -95,6 +98,11 @@ struct BookmarkWebView: View {
             case .failure(let error): if (error as NSError).code != NSUserCancelledError { notice = error.localizedDescription }
             }
         }
+        .sheet(isPresented: $showAI) {
+            if let id = model.selectedID, model.current?.kind == .bookmarks {
+                BookmarkAIView(spaceID: id, item: nil, folder: model.selectedFolder).id(model.sensitivePresentationID)
+            }
+        }
         .onDisappear { job?.cancel() }
     }
 
@@ -107,7 +115,7 @@ struct BookmarkWebView: View {
             defer { if scoped { parent?.stopAccessingSecurityScopedResource() }; job = nil }
             var folder: URL?
             if let parent {
-                let target = parent.appendingPathComponent("PBsync-" + UUID().uuidString.prefix(8), isDirectory: true)
+                let target = parent.appendingPathComponent("Gsync-" + UUID().uuidString.prefix(8), isDirectory: true)
                 do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false); folder = target }
                 catch { notice = error.localizedDescription; return }
             }
