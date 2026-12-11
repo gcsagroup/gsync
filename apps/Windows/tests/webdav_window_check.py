@@ -429,6 +429,16 @@ def check_field_styles(hwnd, *, running=False, focused=False):
         return picture.getpixel((point.x, point.y))
     assert pixel(306, -4) == ((237,240,239) if running else (255,255,255))
     assert pixel(310, -4) == (243,247,245)
+    # 数据目录和连接路径在可编辑、只读及停服状态都应有清晰的深色字芯。
+    # 只取原生文字控件的客户区，避开外框，并兼容系统选择的灰阶或子像素平滑。
+    for field in (305, 310):
+        r = w.RECT()
+        assert user.GetWindowRect(control(hwnd, field), c.byref(r))
+        origin = w.POINT(r.left, r.top)
+        user.ScreenToClient(hwnd, c.byref(origin))
+        area = picture.crop((origin.x, origin.y, origin.x+r.right-r.left, origin.y+r.bottom-r.top))
+        colors = area.getcolors(area.width * area.height)
+        assert sum(count for count, rgb in colors if max(rgb) < 90) >= 4, f'路径文字过浅: {field}'
     if focused:
         assert pixel(306, -10) != (0,110,92)
 

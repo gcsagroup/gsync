@@ -42,7 +42,7 @@ constexpr COLORREF warningInk = RGB(158, 58, 40);
 class Window {
 public:
     HWND hwnd{};
-    Fonts fonts;
+    ServiceFonts fonts;
     UsernameInput usernameInput;
     AddressPopup addressPopup;
     DirectoryPanel directories;
@@ -69,14 +69,17 @@ public:
                 DWORD style = tab | ES_AUTOHSCROLL;
                 if (id == passwordBox) style |= ES_PASSWORD;
                 if (id == portBox) style |= ES_NUMBER;
-                auto field = child(hwnd, L"EDIT", nullptr, style, id, fonts.input);
+                auto field = child(hwnd, L"EDIT", nullptr, style, id, id==directoryBox ? fonts.path : fonts.input);
                 if (id == userBox) usernameInput.attach(field);
                 send(field, EM_LIMITTEXT, id == portBox ? 5 : 32767);
                 switch (id) {
                 case userBox: setEditHint(field,L"请输入用户名"); break;
                 case passwordBox: setEditHint(field,L"请输入密码"); break;
                 case portBox: setEditHint(field,L"请输入端口"); break;
-                case directoryBox: setEditHint(field,L"请选择数据目录"); break;
+                case directoryBox:
+                    setEditHint(field,L"请选择数据目录");
+                    attachPathEdit(field);
+                    break;
                 }
             }
             if (id == directoryBox) child(hwnd, L"BUTTON", L"浏览…", tab | BS_OWNERDRAW, browseButton, fonts.body);
@@ -165,8 +168,9 @@ public:
             if (inputs[i] == addressBox) {
                 r=arrangeServiceCombo(control(addressBox),addressPopup,r,fonts);
             } else {
-                const int y = (r.top + r.bottom - fonts.inputLineHeight) / 2;
-                r = {r.left + px(11), y, r.right - px(10), y + fonts.inputLineHeight};
+                const int height=inputs[i]==directoryBox ? fonts.pathLineHeight : fonts.inputLineHeight;
+                const int y = (r.top + r.bottom - height) / 2;
+                r = {r.left + px(11), y, r.right - px(10), y + height};
             }
             position(inputs[i], r);
         }
@@ -499,8 +503,9 @@ public:
         for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
             const int id = GetDlgCtrlID(child);
             HFONT font = fonts.body;
-            if (std::ranges::find(inputs, id) != inputs.end() || ConnectionList::isOutput(id) || id==DirectoryPanel::nameInput) font = fonts.input;
-            else if (id == noticeLabel || id==DirectoryPanel::feedback || (id >= firstLabel && id < firstLabel + int(labels.size()))) font = fonts.small;
+            if (id==directoryBox || ConnectionList::isOutput(id) || id==DirectoryPanel::feedback) font=fonts.path;
+            else if (std::ranges::find(inputs, id) != inputs.end() || id==DirectoryPanel::nameInput) font = fonts.input;
+            else if (id == noticeLabel || (id >= firstLabel && id < firstLabel + int(labels.size()))) font = fonts.small;
             else if (id == statusLabel || ConnectionList::isLabel(id)) font = fonts.bodyBold;
             send(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         }

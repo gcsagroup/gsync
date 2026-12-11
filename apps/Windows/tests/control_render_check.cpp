@@ -8,6 +8,7 @@
 #include "sidebar_navigation.hpp"
 #include "sync_view.hpp"
 #include "browser_guide_check.hpp"
+#include "../webdav/service_controls.hpp"
 #include <cstdio>
 #include <set>
 #include <stdexcept>
@@ -50,6 +51,35 @@ std::set<COLORREF> colorsIn(HDC dc, RECT area) {
     for (int y = area.top; y < area.bottom; ++y)
         for (int x = area.left; x < area.right; ++x) colors.insert(GetPixel(dc, x, y));
     return colors;
+}
+
+// 用真实禁用 EDIT 的打印路径检验停服地址在各档 DPI 的行高和字芯对比度。
+void checkServicePath(HDC dc,int dpi) {
+    pb::davhost::ServiceFonts fonts;
+    fonts.set(dpi);
+    const RECT area{0,0,fonts.px(135),fonts.pathLineHeight};
+    HWND host=CreateWindowW(L"STATIC",nullptr,WS_POPUP,0,0,area.right,area.bottom,nullptr,nullptr,nullptr,nullptr);
+    require(host!=nullptr,"create path host");
+    SetWindowSubclass(host,[](HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR)->LRESULT {
+        if (msg!=WM_CTLCOLORSTATIC) return DefSubclassProc(hwnd,msg,w,l);
+        HDC target=reinterpret_cast<HDC>(w);
+        SetTextColor(target,ink);
+        SetDCBrushColor(target,pb::davhost::fieldColors(reinterpret_cast<HWND>(l),true).surface);
+        return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+    },1,0);
+    HWND path=child(host,L"EDIT",L"/dav/work/",WS_CHILD|WS_DISABLED|ES_READONLY,1,fonts.path);
+    place(path,0,0,area.right,area.bottom);
+    pb::davhost::attachPathEdit(path);
+    auto previous=SelectObject(dc,fonts.path);
+    TEXTMETRICW metrics{};
+    require(GetTextMetricsW(dc,&metrics) && metrics.tmHeight==area.bottom,"path uses measured native line height");
+    SelectObject(dc,previous);
+    fill(dc,area,white);
+    send(path,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    const auto colors=colorsIn(dc,area);
+    require(std::ranges::any_of(colors,[](COLORREF c){return std::max({GetRValue(c),GetGValue(c),GetBValue(c)})<90;}),
+            "disabled address retains dark strokes");
+    DestroyWindow(host);
 }
 
 void checkControls(HDC dc, int dpi) {
@@ -546,6 +576,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         Surface surface;
         for (int dpi : {96, 120, 144, 192}) {
+            checkServicePath(surface.dc(),dpi);
             checkControls(surface.dc(), dpi);
             checkCaptionButtons(surface.dc(), dpi);
             checkSyncLayout(dpi);

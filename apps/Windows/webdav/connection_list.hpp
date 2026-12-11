@@ -30,12 +30,13 @@ class ConnectionList {
             throw Fault("无法初始化地址按钮提示。");
     }
 
-    void createRow(HWND host,const ui::Fonts& fonts) {
+    void createRow(HWND host,const ServiceFonts& fonts) {
         const int slot=static_cast<int>(rows_.size()), id=firstId+slot*stride;
         constexpr DWORD tab=WS_CHILD|WS_TABSTOP;
         Row row;
         row.label=ui::child(host,L"STATIC",L"",WS_CHILD|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX,id,fonts.bodyBold);
-        row.output=ui::child(host,L"EDIT",L"",tab|ES_READONLY|ES_AUTOHSCROLL,outputId(slot),fonts.input);
+        row.output=ui::child(host,L"EDIT",L"",tab|ES_READONLY|ES_AUTOHSCROLL,outputId(slot),fonts.path);
+        attachPathEdit(row.output);
         SetWindowTheme(row.output,L"",L"");
         ui::send(row.output,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,0);
         row.copy=ui::child(host,L"BUTTON",copyAddressLabel,tab|BS_OWNERDRAW,copyId(slot),fonts.body);
@@ -69,7 +70,7 @@ public:
         if (!tips_) throw Fault("无法创建地址按钮提示。");
         for (HWND button : buttons) registerTip(button);
     }
-    void arrange(HWND host,const ui::Fonts& fonts,const ServiceView& view,const DirectoryList& folders,
+    void arrange(HWND host,const ServiceFonts& fonts,const ServiceView& view,const DirectoryList& folders,
                  const std::wstring& base,bool editable,HWND addButton) {
         auto px=[&](int value){return fonts.px(value);};
         const int total=static_cast<int>(folders.size())+1;
@@ -104,8 +105,8 @@ public:
             const auto bounds=view.addressRow(slot,fonts);
             position(row.label,bounds.name);
             row.field=bounds.address;
-            const int lineTop=(row.field.top+row.field.bottom-fonts.inputLineHeight)/2;
-            position(row.output,{row.field.left+px(11),lineTop,row.field.right-px(10),lineTop+fonts.inputLineHeight});
+            const int lineTop=(row.field.top+row.field.bottom-fonts.pathLineHeight)/2;
+            position(row.output,{row.field.left+px(11),lineTop,row.field.right-px(10),lineTop+fonts.pathLineHeight});
             position(row.copy,bounds.copy);
             if (index) position(row.remove,bounds.action);
             else {

@@ -6,6 +6,54 @@
 namespace pb::davhost {
 inline constexpr COLORREF fieldSurface = RGB(248, 250, 249), fieldOutline = RGB(204, 218, 213);
 
+// 路径中的拉丁字母和斜杠使用 Windows 界面字体，平滑方式跟随系统，中文由 GDI 字体链接补全。
+struct ServiceFonts : ui::Fonts {
+    HFONT path{};
+    int pathLineHeight{};
+    void set(int value) {
+        ui::Fonts::set(value);
+        if (path) DeleteObject(path);
+        path=make(15,FW_MEDIUM,L"Segoe UI",DEFAULT_QUALITY);
+        HDC dc=GetDC(nullptr);
+        pathLineHeight=nativeLineHeight(dc,path);
+        if (dc) ReleaseDC(nullptr,dc);
+    }
+    ~ServiceFonts() { if (path) DeleteObject(path); }
+};
+
+// 禁用的 EDIT 会强制使用系统灰字。只接管锁定路径的显示，编辑、选区、复制和键盘焦点仍由原生控件处理。
+inline LRESULT CALLBACK pathEditProc(HWND edit,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR) {
+    if (message==WM_NCDESTROY) RemoveWindowSubclass(edit,pathEditProc,id);
+    if (!IsWindowEnabled(edit) && (message==WM_PAINT || message==WM_PRINTCLIENT || message==WM_ERASEBKGND)) {
+        if (message==WM_ERASEBKGND) return 1;
+        PAINTSTRUCT paint{};
+        HDC dc=message==WM_PAINT ? BeginPaint(edit,&paint) : reinterpret_cast<HDC>(w);
+        if (dc) {
+            RECT client{},content{};
+            GetClientRect(edit,&client);
+            ui::send(edit,EM_GETRECT,0,reinterpret_cast<LPARAM>(&content));
+            ui::ControlPaintBuffer buffer(dc,client);
+            const auto target=buffer.dc();
+            const int saved=SaveDC(target);
+            const auto brush=reinterpret_cast<HBRUSH>(ui::send(GetParent(edit),WM_CTLCOLORSTATIC,
+                reinterpret_cast<WPARAM>(target),reinterpret_cast<LPARAM>(edit)));
+            FillRect(target,&client,brush);
+            SelectObject(target,reinterpret_cast<HFONT>(ui::send(edit,WM_GETFONT)));
+            SetBkMode(target,TRANSPARENT);
+            const auto text=ui::textOf(edit);
+            DrawTextW(target,text.c_str(),static_cast<int>(text.size()),&content,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+            RestoreDC(target,saved);
+        }
+        if (message==WM_PAINT) EndPaint(edit,&paint);
+        return 0;
+    }
+    return DefSubclassProc(edit,message,w,l);
+}
+
+inline void attachPathEdit(HWND edit) {
+    if (!SetWindowSubclass(edit,pathEditProc,1,0)) throw Fault("无法初始化路径显示。");
+}
+
 // 目录操作共用圆头矢量笔画，随 DPI 缩放。
 enum class DirectoryGlyph { add, cross, check };
 inline void drawDirectoryAction(HDC dc,RECT bounds,const ui::Fonts& fonts,DirectoryGlyph glyph,COLORREF tone) {

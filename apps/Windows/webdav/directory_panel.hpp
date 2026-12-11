@@ -60,13 +60,13 @@ public:
     bool available() const { return available_; }
     bool invalid() const { return invalid_; }
     // 建立页内编辑器。控件创建失败由窗体统一处理。
-    void install(HWND host,const ui::Fonts& fonts) {
+    void install(HWND host,const ServiceFonts& fonts) {
         constexpr DWORD tab=WS_CHILD|WS_TABSTOP;
         ui::child(host,L"BUTTON",L"添加目录",tab|BS_OWNERDRAW,add,fonts.body);
         name_=ui::child(host,L"EDIT",nullptr,tab|ES_AUTOHSCROLL,nameInput,fonts.input);
         ui::setEditHint(name_,L"请输入目录名");
         ui::send(name_,EM_LIMITTEXT,255);
-        feedback_=ui::child(host,L"STATIC",nullptr,WS_CHILD|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX,feedback,fonts.small);
+        feedback_=ui::child(host,L"STATIC",nullptr,WS_CHILD|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX,feedback,fonts.path);
         ui::child(host,L"BUTTON",L"确认添加",tab|BS_OWNERDRAW,confirm,fonts.body);
         ui::child(host,L"BUTTON",L"取消添加",tab|BS_OWNERDRAW,cancel,fonts.body);
     }
