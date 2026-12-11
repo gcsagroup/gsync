@@ -54,8 +54,8 @@ def check_username_paste(hwnd):
 
 
 @contextmanager
-def private_desktop(exe):
-    """为指定 GUI 程序分配独立窗口站；复制测试不能读取或覆盖日常桌面剪贴板。"""
+def private_desktop(exe, *, shell_dialogs=False):
+    """默认窗口站隔离剪贴板；测试系统文件选择器时可在交互窗口站另建桌面，仅用于文件操作。"""
     name = 'PBsyncClipboard' + uuid.uuid4().hex
     user.CreateWindowStationW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p]
     user.CreateWindowStationW.restype = w.HANDLE
@@ -63,9 +63,13 @@ def private_desktop(exe):
     user.CreateDesktopW.argtypes = [w.LPCWSTR, w.LPCWSTR, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p]
     user.CreateDesktopW.restype = w.HANDLE
     user.SetThreadDesktop.argtypes = [w.HANDLE]
-    station = user.CreateWindowStationW(name, 0, 0x000f037f, None)
-    assert station and user.SetProcessWindowStation(station)
-    desktop = user.CreateDesktopW('Default', None, None, 0, 0x000f01ff, None)
+    if shell_dialogs:
+        station_name, desktop_name = 'WinSta0', name
+    else:
+        station_name, desktop_name = name, 'Default'
+        station = user.CreateWindowStationW(name, 0, 0x000f037f, None)
+        assert station and user.SetProcessWindowStation(station)
+    desktop = user.CreateDesktopW(desktop_name, None, None, 0, 0x000f01ff, None)
     assert desktop and user.SetThreadDesktop(desktop)
     class StartupInfo(c.Structure):
         _fields_ = [('cb', w.DWORD), ('reserved', w.LPWSTR), ('desktop', w.LPWSTR), ('title', w.LPWSTR),
@@ -76,7 +80,7 @@ def private_desktop(exe):
         _fields_ = [('process', w.HANDLE), ('thread', w.HANDLE), ('pid', w.DWORD), ('tid', w.DWORD)]
 
     startup = StartupInfo()
-    startup.cb, startup.desktop = c.sizeof(startup), name + '\\Default'
+    startup.cb, startup.desktop = c.sizeof(startup), station_name + '\\' + desktop_name
     kernel = c.windll.kernel32
     kernel.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, c.c_void_p, c.c_void_p, w.BOOL, w.DWORD,
                                       c.c_void_p, w.LPCWSTR, c.POINTER(StartupInfo), c.POINTER(ProcessInfo)]
@@ -152,9 +156,25 @@ def check(exe, root):
         # 窗口站本身不可见，通过 WS_VISIBLE 验证进程确实恢复了窗口。
         assert user.GetWindowLongW(hwnd, -16) & 0x10000000 and read(hwnd, 306) == 'clipboard-test'
         exited(launch('--fixture'), 183)
-        # 窗口和托盘使用同一个统一保险库地址，复制操作只触及当前测试窗口站。
+        # 地址可拖选一部分并按原生选区复制；粘贴和键入均不能改变服务器计算的地址。
+        address = f'http://127.0.0.1:{port}/dav/'
+        output = control(hwnd, 310)
+        assert user.IsWindowEnabled(output) and read(hwnd, 310) == address
+        first, last = 7, 12
+        start = send(output, 0x00d6, first, 0)
+        end = send(output, 0x00d6, last, 0)
+        send(output, 0x0201, 1, start)
+        send(output, 0x0200, 1, end)
+        send(output, 0x0202, 0, end)
+        assert send(output, 0x00b0, 0, 0) == first | (last << 16)
+        send(output, 0x0301, 0, 0)
+        assert clipboard_text() == address[first:last]
+        send(output, 0x0102, ord('X'), 0)
+        send(output, 0x0302, 0, 0)
+        assert read(hwnd, 310) == address
+        # 窗口和托盘共用 WebDAV 连接地址，复制操作只触及当前测试窗口站。
         click(hwnd, 404)
-        wait('复制保险库地址', lambda: clipboard_text() == f'http://127.0.0.1:{port}/dav/')
+        wait('复制连接地址', lambda: clipboard_text() == f'http://127.0.0.1:{port}/dav/')
         click(hwnd, 313)
         wait('同一按钮停服', lambda: read(hwnd, 313) == '启动服务' and read(hwnd, 309) == '已停止')
         assert not user.IsWindowEnabled(control(hwnd, 404))

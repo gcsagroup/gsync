@@ -139,11 +139,29 @@ public:
         return true;
     }
 
+    // 清单缺失时仍需用目录请求区分可登录的服务器与无效地址。探测全程只读。
+    bool hasVault(bool requireEmpty) {
+        const auto status=fetch("manifest.pbv",{}).code;
+        if (status==200) return true;
+        if (status!=404) {
+            check(status);
+            throw Fault("请检查 WebDAV 目录地址。");
+        }
+        readDirectory(requireEmpty);
+        return false;
+    }
     std::set<std::string> list() override {
+        return readDirectory(false);
+    }
+
+private:
+    // 旧格式的 list 只返回可读对象；建库前检查 DAV 返回的所有条目，不能过滤掉无关文件或子目录。
+    std::set<std::string> readDirectory(bool requireEmpty) {
         const std::string body = R"(<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>)";
         auto response = send(L"PROPFIND", "", L"Depth: 1\r\nContent-Type: application/xml; charset=utf-8\r\n",
             Bytes(body.begin(), body.end()), 8 * 1024 * 1024);
         check(response.code);
+        if (response.code!=207) throw Fault("请检查 WebDAV 目录地址。");
 
         Com<IStream> stream;
         stream.value = SHCreateMemStream(response.data.data(), static_cast<UINT>(response.data.size()));
@@ -156,13 +174,15 @@ public:
         std::set<std::string> names;
         XmlNodeType type{};
         HRESULT result;
-        bool href = false;
+        bool href = false, multistatus = false;
         std::wstring text;
         while ((result = reader->Read(&type)) == S_OK) {
             if (type == XmlNodeType_Element) {
                 const wchar_t *name{}, *ns{};
-                if (SUCCEEDED(reader->GetLocalName(&name, nullptr)) && SUCCEEDED(reader->GetNamespaceUri(&ns, nullptr)) &&
-                    std::wstring_view(name) == L"href" && std::wstring_view(ns) == L"DAV:" && !reader->IsEmptyElement()) {
+                if (FAILED(reader->GetLocalName(&name,nullptr)) || FAILED(reader->GetNamespaceUri(&ns,nullptr))) throw Fault("WebDAV 目录清单无效。");
+                if (std::wstring_view(ns)!=L"DAV:") continue;
+                if (std::wstring_view(name)==L"multistatus") multistatus=true;
+                if (std::wstring_view(name)==L"href" && !reader->IsEmptyElement()) {
                     href = true;
                     text.clear();
                 }
@@ -173,19 +193,23 @@ public:
             } else if (href && type == XmlNodeType_EndElement) {
                 href = false;
                 auto name = child(trim(text));
-                if (objectName(name)) names.insert(std::move(name));
+                if (requireEmpty && (!name || !name->empty()))
+                    throw Fault("此目录已有其他内容，请选择保险库目录或空目录。");
+                if (name && objectName(*name)) names.insert(std::move(*name));
             }
         }
-        if (result != S_FALSE) throw Fault("WebDAV 目录清单无效。");
+        if (result != S_FALSE || !multistatus) throw Fault("WebDAV 目录清单无效。");
         return names;
     }
 
-private:
     static void check(DWORD code) {
+        if (code==401) throw Fault("请核对用户名和密码。");
+        if (code==403) throw Fault("当前账号无权访问此目录。");
+        if (code==404) throw Fault("找不到目录，请检查地址。");
         if (code < 200 || code >= 300) throw Fault("WebDAV 请求失败（" + std::to_string(code) + "）。");
     }
 
-    std::string child(const std::wstring& href) const {
+    std::optional<std::string> child(const std::wstring& href) const {
         if (href.empty() || href.find_first_of(L"?#\\") != std::wstring::npos) return {};
         std::wstring path = href;
         if (href.find(L"://") != std::wstring::npos) {
@@ -198,6 +222,7 @@ private:
         } else if (href.starts_with(L"//")) return {};
         else if (!href.starts_with(L'/')) path = address_.path + href;
         auto decoded = decodePath(path);
+        if (decoded+L"/"==decodedRoot_) return std::string{};
         if (!decoded.starts_with(decodedRoot_)) return {};
         return utf8(std::wstring_view(decoded).substr(decodedRoot_.size()));
     }
@@ -245,6 +270,9 @@ private:
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
     return std::make_shared<Dav>(address, user, password);
+}
+bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password,bool requireEmpty) {
+    return Dav(address,user,password).hasVault(requireEmpty);
 }
 std::shared_ptr<VaultTransport> vaultWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
     return std::make_shared<Dav>(address, user, password);

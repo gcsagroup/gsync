@@ -1,5 +1,5 @@
 #pragma once
-// 未解锁首屏拥有独立于资料库侧栏的布局。首次进入优先打开文件；有最近位置时优先解锁。
+// 已选文件或有最近位置时的解锁表单。未选定保险库的三个入口由 VaultStartView 布局。
 #include "window_controls.hpp"
 #include <array>
 
@@ -30,78 +30,96 @@ inline std::wstring compactLocation(HDC dc, std::wstring_view path, int width, H
 
 struct VaultLanding {
     static constexpr COLORREF canvas = RGB(244,247,246);
-    static constexpr int brandSize = 48;
-    RECT panel{}, brand{}, heading{}, locationLabel{}, location{}, browse{}, password{}, eye{}, primary{}, hello{}, feedback{}, progress{};
+    static constexpr int maxWidth=800, pageMargin=24, titleSpace=50, cardPadding=24, inputHeight=44;
+    static int contentWidth(int width, const ui::Fonts& f, int gap) {
+        // 三个等宽入口需要整像素，跨页面沿用同一个取整后的左右边缘。
+        return (std::min(width-2*f.px(pageMargin),f.px(maxWidth))-2*gap)/3*3+2*gap;
+    }
+    RECT heading{}, panel{}, icon{}, name{}, location{}, divider{}, credentialLabel{};
+    RECT password{}, eye{}, primary{}, hello{}, openFile{};
     std::array<RECT,2> alternatives{};
-    bool recent{};
 
-    // 主卡承载当前任务；次级入口放在卡外。等待时保留提交前的卡片高度。
-    void arrange(RECT frame, const ui::Fonts& fonts, bool known, bool biometric, bool message) {
-        recent=known;
-        auto px=[&](int n){return fonts.px(n);};
-        int width=std::min<int>(px(464),frame.right-px(32));
-        int left=(frame.right-width)/2, right=left+width, inner=left+px(24), end=right-px(24);
-        int height=28+brandSize+8+28+20+(known ? 74 : 0)+44+24+(biometric ? 40 : 0)+(message ? 42 : 0);
-        int top=std::max<int>(px(34),(frame.bottom-px(height+46))/2);
-        panel={left,top,right,top+px(height)};
-        // 图标、品牌名沿卡片中轴上下排列，表单仍共用左右内边距。
-        int mid=(inner+end)/2;
-        int iconSize=px(brandSize), iconLeft=mid-iconSize/2, iconTop=top+px(28);
-        brand={iconLeft,iconTop,iconLeft+iconSize,iconTop+iconSize};
-        heading={inner,brand.bottom+px(8),end,brand.bottom+px(36)};
-        int y=heading.bottom+px(20);
-        progress={inner,y,end,panel.bottom-px(18)};
-        // 标签独占一行；路径文字与完整的文件选择按钮共享上下边界，各档缩放使用同一条中心线。
-        locationLabel={inner,y,end,y+px(18)};
-        browse={end-px(44),locationLabel.bottom,end,locationLabel.bottom+px(44)};
-        location={inner,browse.top,browse.left-px(8),browse.bottom};
-        if (known) y=browse.bottom+px(12);
-        primary={known ? end-px(82) : inner,y,end,y+px(44)};
-        password={inner,y,primary.left-px(8),primary.bottom};
-        eye={password.right-px(44),y+px(5),password.right-px(6),primary.bottom-px(5)};
-        y=primary.bottom;
-        hello={inner,y+px(4),end,y+px(40)};
-        if (biometric) y=hello.bottom;
-        feedback={inner,y+px(6),end,y+px(42)};
-        int footer=panel.bottom+px(6);
-        alternatives={RECT{mid-px(112),footer,mid-px(5),footer+px(40)},
-                      RECT{mid+px(5),footer,mid+px(112),footer+px(40)}};
-    }
-
-    void paint(HDC dc, const ui::Fonts& fonts, HICON icon, std::wstring_view path, std::wstring_view status,
-               bool locking, bool waiting, bool focused) const {
-        using namespace ui;
-        auto px=[&](int n){return fonts.px(n);};
-        RECT shadow=panel; OffsetRect(&shadow,0,px(2));
-        roundBox(dc,shadow,px(30),RGB(224,231,227),RGB(224,231,227));
-        roundBox(dc,panel,px(30),white,border);
-        DrawIconEx(dc,brand.left,brand.top,icon,brand.right-brand.left,brand.bottom-brand.top,0,nullptr,DI_NORMAL);
-        draw(dc,locking?L"正在锁定保险库":L"PB Sync",heading,fonts.brand,ink,DT_CENTER);
-        if(waiting) return;
-        if(recent) {
-            draw(dc,L"数据库路径",locationLabel,fonts.caption,secondary);
-            draw(dc,compactLocation(dc,path,location.right-location.left,fonts.small),location,fonts.small,ink);
-            fill(dc,{location.left,location.bottom,browse.right,location.bottom+px(1)},border);
-            if(!locking) {
-                roundBox(dc,password,px(18),white,focused ? green : RGB(164,183,176));
-                draw(dc,L"\uE72E",{password.left+px(4),password.top,password.left+px(35),password.bottom},fonts.icons,green,DT_CENTER);
-            }
+    // 按路径的显示宽度紧随其后放置「打开」；长路径先为按钮留出空间再省略显示。
+    void arrange(RECT frame, const ui::Fonts& f, bool showHello, int pathWidth) {
+        const auto px = [&](int n) { return f.px(n); };
+        const int frameWidth = frame.right-frame.left, frameHeight = frame.bottom-frame.top;
+        const bool compact = frameHeight < px(420);
+        const int gap = px(compact ? 8 : 14), pad = px(compact ? 14 : cardPadding);
+        const int width = contentWidth(frameWidth,f,gap), optionWidth = (width-gap)/2;
+        const int left = frame.left+(frameWidth-width)/2, right = left+width;
+        const int inner = left+pad, end = right-pad;
+        const int headingSpace = px(compact ? 38 : titleSpace), identityHeight = px(compact ? 42 : 48);
+        const int sectionGap = px(compact ? 8 : 16), labelHeight = px(36);
+        const int fieldHeight = px(compact ? 40 : inputHeight), optionHeight = px(compact ? 42 : 60);
+        // 输入框上方的标签行兼作错误提示，卡片底部只留内边距。
+        const int panelHeight = 2*pad+identityHeight+sectionGap+1+labelHeight+2*px(4)+fieldHeight;
+        const int groupHeight = headingSpace+panelHeight+gap+optionHeight;
+        const int top = frame.top+std::max(px(64), (frameHeight-groupHeight)/2);
+        heading = {left,top,right,top+px(34)};
+        panel = {left,top+headingSpace,right,top+headingSpace+panelHeight};
+        icon = {inner,panel.top+pad,inner+identityHeight,panel.top+pad+identityHeight};
+        name = {icon.right+px(14),icon.top,end,icon.top+identityHeight/2};
+        const int openWidth=px(50), textGap=px(8);
+        const int textEnd=std::min<LONG>(name.left+pathWidth,end-openWidth-textGap);
+        location = {name.left,name.bottom,textEnd,icon.bottom};
+        openFile = {textEnd+textGap,location.top,textEnd+textGap+openWidth,location.bottom};
+        divider = {inner,icon.bottom+sectionGap,end,icon.bottom+sectionGap+1};
+        hello = {end-px(158),divider.bottom+px(4),end,divider.bottom+px(4)+labelHeight};
+        credentialLabel = {inner,hello.top,showHello ? hello.left-px(8) : end,hello.bottom};
+        const int fieldTop = hello.bottom+px(4);
+        primary = {end-px(92),fieldTop,end,fieldTop+fieldHeight};
+        password = {inner,fieldTop,primary.left-px(10),primary.bottom};
+        eye = {password.right-px(44),fieldTop+px(4),password.right-px(5),password.bottom-px(4)};
+        for (size_t i=0; i<alternatives.size(); ++i) {
+            const int x = left+int(i)*(optionWidth+gap), y = panel.bottom+gap;
+            alternatives[i] = {x,y,i==0 ? x+optionWidth : right,y+optionHeight};
         }
-        drawTextBlock(dc,status,feedback,fonts.caption,RGB(139,59,43),DT_WORDBREAK|DT_END_ELLIPSIS);
     }
 
-    // 进度与文案同行，首次创建和最近解锁都能在原表单区域内完整显示。
-    static void paintProgress(HDC dc, RECT area, const ui::Fonts& fonts, std::wstring_view label, float angle) {
+    // 本地标题只截取文件名；远端地址作为完整位置单独展示，不将 URL 当作 Windows 路径解析。
+    static std::wstring_view vaultName(std::wstring_view path, bool remote) {
+        if (remote) return L"WebDAV 保险库";
+        const auto split = path.find_last_of(L"/\\");
+        const auto filename=split==path.npos ? path : path.substr(split+1);
+        const auto dot=filename.find_last_of(L'.');
+        return dot==0 ? filename : filename.substr(0,dot);
+    }
+
+    // 提交后保留库名、位置及凭据框，只有发起操作的按钮显示忙碌状态。
+    void paint(HDC dc, const ui::Fonts& fonts, std::wstring_view path, bool remote, std::wstring_view status,
+               bool locking) const {
         using namespace ui;
-        fill(dc,area,white);
-        int size=fonts.px(18), gap=fonts.px(10), width=measureText(dc,label,0,fonts.body).cx;
-        int x=(area.left+area.right-size-gap-width)/2, y=(area.top+area.bottom-size)/2;
+        auto px=[&](int n){return fonts.px(n);};
+        draw(dc,locking ? L"正在锁定保险库" : L"解锁保险库",heading,fonts.title,ink);
+        roundBox(dc,panel,px(22),white,border);
+        roundBox(dc,icon,px(14),tint,tint);
+        draw(dc,remote ? L"\uE774" : L"\uE8A5",icon,fonts.featureIcons,green,DT_CENTER);
+        draw(dc,vaultName(path,remote),name,fonts.section,ink);
+        draw(dc,compactLocation(dc,path,location.right-location.left,fonts.small),location,fonts.small,secondary);
+        fill(dc,divider,border);
+        if (locking) return;
+        if (status.empty()) draw(dc,L"解锁凭据",credentialLabel,fonts.bodyBold,ink);
+        else drawTextBlock(dc,status,credentialLabel,fonts.caption,RGB(139,59,43),DT_WORDBREAK|DT_VCENTER);
+        roundBox(dc,password,px(16),white,RGB(164,183,176));
+    }
+
+    // 没有可见文案时圆弧单独居中。系统关闭动画时在相同位置显示静态圆弧。
+    static void paintBusyButton(HDC dc, RECT area, const ui::Fonts& fonts, std::wstring_view visibleLabel, float angle,
+                                bool primary, COLORREF backdrop) {
+        using namespace ui;
+        fill(dc,area,backdrop);
+        roundBox(dc,area,fonts.px(primary ? 15 : 22),primary ? green : white,primary ? green : border);
+        const auto tone = primary ? white : green;
+        const int size=fonts.px(visibleLabel.empty() ? 18 : 14), gap=fonts.px(6);
+        const int labelSpace=visibleLabel.empty() ? 0 : gap+measureText(dc,visibleLabel,0,fonts.bodyBold).cx;
+        const int x=(area.left+area.right-size-labelSpace)/2, y=(area.top+area.bottom-size)/2;
         {
             Gdiplus::Graphics graphics(dc); shapes::configure(graphics);
-            Gdiplus::Pen pen(shapes::color(green),float(fonts.px(2)));
+            Gdiplus::Pen pen(shapes::color(tone),float(fonts.px(2)));
             graphics.DrawArc(&pen,x,y,size,size,angle,260.f);
         }
-        draw(dc,label,{x+size+gap,area.top,area.right,area.bottom},fonts.body,ink);
+        if (!visibleLabel.empty())
+            draw(dc,visibleLabel,{x+size+gap,area.top,area.right,area.bottom},fonts.bodyBold,tone);
     }
 
 };

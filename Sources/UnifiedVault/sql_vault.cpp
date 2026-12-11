@@ -13,6 +13,8 @@ namespace {
 constexpr int applicationId = 0x50425332;
 constexpr size_t saltSize = 16;
 constexpr size_t keySize = 32;
+// SQLCipher 在凭据无法验证时也会返回 NOTADB，单凭此返回值不能判断文件状态。
+constexpr char unlockRejected[] = "无法解锁，请核对主密码或恢复密钥。";
 
 void requireSql(bool condition, const char* message) {
     if (!condition) throw Fault(message);
@@ -30,7 +32,7 @@ class Statement {
 public:
     Statement(sqlite3* db, const char* sql) {
         const int rc = sqlite3_prepare_v2(db, sql, -1, &s_, nullptr);
-        if (rc == SQLITE_NOTADB) throw KeyRejected("解锁凭据错误或保险库已损坏。");
+        if (rc == SQLITE_NOTADB) throw KeyRejected(unlockRejected);
         requireSql(rc == SQLITE_OK, "无法读取保险库结构。");
     }
     Statement(const Statement&) = delete;
@@ -47,7 +49,7 @@ public:
     }
     bool row() {
         int rc = sqlite3_step(s_);
-        if (rc == SQLITE_NOTADB) throw KeyRejected("解锁凭据错误或保险库已损坏。");
+        if (rc == SQLITE_NOTADB) throw KeyRejected(unlockRejected);
         requireSql(rc == SQLITE_ROW || rc == SQLITE_DONE, "保险库读写失败，当前修改尚未提交。");
         return rc == SQLITE_ROW;
     }
@@ -140,7 +142,7 @@ void SqlVault::connect(const Path& file, const Bytes& key, const Bytes& salt, bo
         Statement format(db_, "PRAGMA application_id");
         Statement version(db_, "PRAGMA user_version");
         requireSql(format.row() && format.number(0) == applicationId && version.row() && version.number(0) == 3,
-                   "主密码错误、保险库已损坏或版本不受支持。");
+                   "此文件的保险库格式或版本暂不支持。");
     }
     key_ = key;
     salt_ = salt;
@@ -208,8 +210,13 @@ std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view pa
             const auto roots = initialBookmarks(identity);
             staged.commit(true, 0, roots.get_ref<const Json::array_t&>());
         }
-        requireSql(publishFile(scratch,file,false),
-                   "创建保险库失败，目标可能已存在。");
+        if (!publishFile(scratch,file,false)) {
+            // 不覆盖的原子发布决定是否创建成功。失败后才检查目录项，以便提示改名或改选位置。
+            std::error_code error;
+            if (std::filesystem::exists(std::filesystem::symlink_status(file,error)))
+                throw Fault("目标已存在，请更换文件名或保存位置。");
+            throw Fault("无法保存保险库，请检查目录权限和可用空间。");
+        }
     } catch (...) {
         std::error_code ignored; std::filesystem::remove(scratch,ignored);
         throw;

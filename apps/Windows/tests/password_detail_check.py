@@ -5,7 +5,23 @@ from pathlib import Path
 import tempfile
 import time
 
+from PIL import ImageGrab
+from silent_sync_check import open_stable_form
 from vault_home_check import choose_path, client, command, control, find, rect, send, set_text, user, wait, window_for, window_text
+
+
+def check_quiet_header(window):
+    """只读取临时库窗口，确认页标题已绘制，标题下的空闲状态区没有解锁、库名或保存提示。"""
+    dpi = user.GetDpiForWindow(window)
+    px = lambda n: (n * dpi + 48) // 96
+    user.RedrawWindow(window, None, None, 0x0181)
+    frame = ImageGrab.grab(window=window).convert("RGB")
+
+    def band(top, bottom):
+        return frame.crop((px(234), px(top), px(425), px(bottom)))
+
+    assert band(50, 88).getcolors(1) is None, "页标题应可见"
+    assert band(93, 116).getcolors(1) is not None, "空闲时不应在标题下重复提示"
 
 
 def select_action(window, action):
@@ -32,7 +48,9 @@ def select_action(window, action):
         wait("菜单高亮已变化", lambda: user.GetMenuState(menu, 133, 0) != previous or user.GetMenuState(menu, action, 0) & 0x80)
     assert user.GetMenuState(menu, action, 0) & 0x80
     assert user.PostMessageW(popup, 0x0100, 0x0d, 1)
-    return window_for(window, "PBsyncForm")
+    form = window_for(window, "PBsyncForm")
+    assert not user.IsWindowEnabled(window) and not control(window, 741), "附件和删除确认应保持宿主亮度"
+    return form
 
 
 def check(exe, preview):
@@ -40,18 +58,23 @@ def check(exe, preview):
         raise RuntimeError("此验收需要空闲的客户端会话。")
     with tempfile.TemporaryDirectory(prefix="pbsync-detail-") as tmp, client(exe, tmp) as window:
         visible = lambda i: bool(user.IsWindowVisible(control(window, i)))
-        choose_path(window, 130, Path(tmp) / "示例保险库.pbsync")
-        form = window_for(window, "PBsyncForm")
-        for i in (500, 501):
+        command(window,130)
+        wait("主窗口新建页",lambda: visible(720))
+        form = window
+        choose_path(form,500,Path(tmp) / "示例保险库.pbsync")
+        for i in (501, 502):
             set_text(control(form, i), "detail-test-only")
-        command(form, 1)
-        wait("结束创建", lambda: not user.IsWindow(form))
+        command(form, 720)
+        wait("结束创建", lambda: not visible(720))
         key_form = window_for(window, "PBsyncForm")
         assert window_text(key_form) == "保存恢复密钥"
+        assert not user.IsWindowEnabled(window) and not control(window, 741), "只读提示应保持宿主亮度"
         command(key_form, 1)
         wait("打开资料库", lambda: visible(107) and user.IsWindowEnabled(window))
+        check_quiet_header(window)
         command(window, 101)
         wait("空密码库", lambda: not visible(104) and not visible(137))
+        check_quiet_header(window)
         listing = control(window, 105)
         for count, (title, host, name, memo) in enumerate([
             ("项目文档", "docs.example.test", "editor", ""),
@@ -73,13 +96,26 @@ def check(exe, preview):
             assert edit[1::2] == more[1::2] and edit[2] + px(7) <= more[0]
             assert eye[1] > more[3] and eye[2] <= more[2] and eye[2] - eye[0] >= px(36)
         assert window_text(control(window, 115)) == "显示密码"
+        # 等待新增行的 190 ms 动画结束，只测打开及关闭编辑窗引起的变化。
+        time.sleep(0.3)
         if preview:
-            from PIL import ImageGrab
             preview.parent.mkdir(parents=True, exist_ok=True)
-            # 定格选中项的最终位置，避免把 190 ms 列表过渡的中间帧留在预览中。
-            time.sleep(0.3)
             user.RedrawWindow(window, None, None, 0x0181)
             ImageGrab.grab(window=window).save(preview)
+        pid = ctypes.c_ulong()
+        user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        form = open_stable_form(window, pid.value, 110, "编辑密码", require_pixels=True)
+        assert window_text(control(form, 500)) == "团队邮箱"
+        set_text(control(form, 500), "改名后的邮箱")
+        command(form, 1)
+        wait("编辑已保存", lambda: not user.IsWindow(form) and user.IsWindowEnabled(window))
+        check_quiet_header(window)
+        # 双击沿用当前选中项。取消后直接操作右侧眼睛，可发现详情被提前清空的回归。
+        assert user.PostMessageW(window, 0x0111, 105 | (2 << 16), listing)
+        form = window_for(window, "PBsyncForm")
+        assert window_text(control(form, 500)) == "改名后的邮箱"
+        command(form, 2)
+        wait("双击编辑取消后返回详情", lambda: not user.IsWindow(form) and user.IsWindowEnabled(window))
         # 明文只属于当前选中项，切换条目后图标和辅助功能动作必须一起复位。
         command(window, 115)
         wait("已展开", lambda: window_text(control(window, 115)) == "隐藏密码")

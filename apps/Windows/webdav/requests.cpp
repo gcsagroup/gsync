@@ -15,13 +15,13 @@ std::string_view header(const HTTP_REQUEST& request, HTTP_HEADER_ID id) {
     const auto& value = request.Headers.KnownHeaders[id];
     return value.pRawValue ? std::string_view(value.pRawValue, value.RawValueLength) : std::string_view{};
 }
-bool depthOne(const HTTP_REQUEST& request) {
+std::string_view depth(const HTTP_REQUEST& request) {
     for (USHORT i = 0; i < request.Headers.UnknownHeaderCount; ++i) {
         const auto& h = request.Headers.pUnknownHeaders[i];
         if (h.NameLength == 5 && _strnicmp(h.pName, "Depth", 5) == 0)
-            return std::string_view(h.pRawValue, h.RawValueLength) == "1";
+            return std::string_view(h.pRawValue, h.RawValueLength);
     }
-    return false;
+    return {};
 }
 
 void reply(HANDLE queue, HTTP_REQUEST_ID id, USHORT status, HTTP_DATA_CHUNK* body = nullptr, bool xml = false,
@@ -57,24 +57,50 @@ bool storedObject(std::string_view name) {
            name.substr(0, 64).find_first_not_of("0123456789abcdef") == name.npos);
 }
 
-void list(HANDLE queue, const HTTP_REQUEST& request, const Path& dir, std::string_view url) {
-    if (!depthOne(request)) {
-        reply(queue, request.RequestId, 400);
+// 地址段只用于查找本机已登记的名称。文件操作始终使用路由持有的路径和白名单对象名。
+std::optional<std::string> segmentName(std::string_view segment) {
+    std::string name;
+    for (size_t i=0;i<segment.size();++i) {
+        if (segment[i]!='%') { name.push_back(segment[i]); continue; }
+        if (i+2>=segment.size()) return {};
+        unsigned byte{};
+        auto end=segment.data()+i+3;
+        auto parsed=std::from_chars(segment.data()+i+1,end,byte,16);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end) return {};
+        name.push_back(static_cast<char>(byte));
+        i+=2;
+    }
+    return name;
+}
+
+// Depth 0 只报告目录本身。根目录同时保留旧库对象，并列出显式发布的子目录。
+void list(HANDLE queue,const HTTP_REQUEST& request,const Path& dir,const std::string& url,const DirectoryRoutes& routes) {
+    auto requested=depth(request);
+    if (requested!="0" && requested!="1") {
+        reply(queue,request.RequestId,400);
         return;
     }
-    std::vector<std::string> names;
-    for (const auto& item : std::filesystem::directory_iterator(dir)) {
-        auto name = utf8(item.path().filename().wstring());
-        DWORD flags = GetFileAttributesW(item.path().c_str());
-        if (storedObject(name) && flags != INVALID_FILE_ATTRIBUTES &&
-            !(flags & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
-            names.push_back(std::move(name));
+    std::string xml="<d:multistatus xmlns:d=\"DAV:\">";
+    auto append=[&](const std::string& href,bool collection) {
+        xml+="<d:response><d:href>"+href+"</d:href><d:propstat><d:prop><d:resourcetype>";
+        if (collection) xml+="<d:collection/>";
+        xml+="</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>";
+    };
+    append(url,true);
+    if (requested=="1") {
+        if (url=="/dav/") for (const auto& [name,folder] : routes)
+            if (!name.empty()) append(url+directorySegment(wide(name))+"/",true);
+        std::vector<std::string> names;
+        for (const auto& item : std::filesystem::directory_iterator(dir)) {
+            auto name=utf8(item.path().filename().wstring());
+            DWORD flags=GetFileAttributesW(item.path().c_str());
+            if (storedObject(name) && flags!=INVALID_FILE_ATTRIBUTES && !(flags & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+                names.push_back(std::move(name));
+        }
+        std::ranges::sort(names);
+        for (const auto& name : names) append(url+name,false);
     }
-    std::ranges::sort(names);
-    std::string xml = "<d:multistatus xmlns:d=\"DAV:\">";
-    for (const auto& name : names)
-        xml += "<d:response><d:href>" + std::string(url) + name + "</d:href></d:response>";
-    xml += "</d:multistatus>";
+    xml+="</d:multistatus>";
     HTTP_DATA_CHUNK chunk{};
     chunk.DataChunkType = HttpDataChunkFromMemory;
     chunk.FromMemory.pBuffer = xml.data();
@@ -226,7 +252,7 @@ void put(HANDLE queue, const HTTP_REQUEST& request, const Path& path) {
 }
 } // namespace
 
-void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const Path& root, std::string_view auth) {
+void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const DirectoryRoutes& routes, std::string_view auth) {
     const auto id = request.RequestId;
     try {
         auto value = header(request, HttpHeaderAuthorization);
@@ -248,6 +274,19 @@ void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const Path& root, s
             return;
         }
         auto name = url.substr(prefix.size());
+        auto route=routes.find("");
+        std::string collectionUrl(prefix);
+        const auto slash=name.find('/');
+        if (slash!=name.npos) {
+            auto key=segmentName(name.substr(0,slash));
+            if (!key || key->empty() || (route=routes.find(*key))==routes.end()) {
+                reply(queue,id,404);
+                return;
+            }
+            collectionUrl+=directorySegment(wide(route->first))+"/";
+            name.remove_prefix(slash+1);
+        }
+        const auto& root=route->second->path();
         if (!name.empty() && !storedObject(name)) {
             reply(queue, id, 404);
             return;
@@ -255,7 +294,7 @@ void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const Path& root, s
         switch (request.Verb) {
         case HttpVerbPROPFIND:
             if (name.empty())
-                list(queue, request, root, prefix);
+                list(queue, request, root, collectionUrl, routes);
             else
                 reply(queue, id, 400);
             break;

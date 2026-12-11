@@ -90,11 +90,12 @@ std::string authorization(const std::wstring& user, const std::wstring& password
     return encoded;
 }
 
-Server::Server(std::wstring prefix, Path root, std::string auth, std::function<void(ULONG)> finished)
-    : root_(std::move(root)), auth_(std::move(auth)) {
+Server::Server(std::wstring prefix, Path root, std::string auth, std::function<void(ULONG)> finished,
+               const DirectoryList& folders)
+    : auth_(std::move(auth)) {
     try {
-        if (root_.empty()) throw SettingError(Setting::directory, "请选择数据目录");
-        root_ = std::filesystem::absolute(root_);
+        if (root.empty()) throw SettingError(Setting::directory, "请选择数据目录");
+        root = std::filesystem::absolute(root);
         const HTTPAPI_VERSION version{2, 0};
         check(HttpInitialize(version, HTTP_INITIALIZE_SERVER, nullptr));
         initialized_ = true;
@@ -106,26 +107,13 @@ Server::Server(std::wstring prefix, Path root, std::string auth, std::function<v
         binding.RequestQueueHandle = queue_;
         check(HttpSetUrlGroupProperty(group_, HttpServerBindingProperty, &binding, sizeof(binding)));
         check(HttpAddUrlToUrlGroup(group_, prefix.c_str(), 0, 0));
-        directories_.reserve(2);
         std::error_code ec;
-        std::filesystem::create_directories(root_, ec);
+        std::filesystem::create_directories(root, ec);
         if (ec) throw SettingError(Setting::directory, "无法创建或打开目录，请检查路径和权限");
-        // 使用所选目录本身，并在服务运行期间阻止替换。禁止把联接点解析为另一个数据目录。
-        auto directory = CreateFileW(root_.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (directory == INVALID_HANDLE_VALUE) throw SettingError(Setting::directory, "无法打开目录，请检查访问权限");
-        directories_.push_back(directory);
-        BY_HANDLE_FILE_INFORMATION info{};
-        if (!GetFileInformationByHandle(directory, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-            throw SettingError(Setting::directory, "不能使用符号链接或目录联接");
-        // HTTP 工作线程串行提交清单。禁止另一个会话或端口同时服务同一目录，否则两次
-        // If-Match 检查可能同时成功。独占句柄随服务释放，崩溃后也不会留下逻辑死锁。
-        auto writer = CreateFileW((root_ / L".pbsync-writer.lock").c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-                                  nullptr, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (writer == INVALID_HANDLE_VALUE)
-            throw SettingError(Setting::directory, "数据目录已被占用或不可写");
-        directories_.push_back(writer);
+        auto initial=std::make_shared<DirectoryRoutes>();
+        initial->emplace("",std::make_shared<PublishedDirectory>(root));
+        routes_.store(initial);
+        updateDirectories(folders,{});
         worker_ = std::thread([this, finished = std::move(finished)] {
             ULONG error = ERROR_NOT_ENOUGH_MEMORY;
             try {
@@ -138,6 +126,31 @@ Server::Server(std::wstring prefix, Path root, std::string auth, std::function<v
         release();
         throw;
     }
+}
+
+void Server::updateDirectories(const DirectoryList& folders,const std::function<void()>& persist) {
+    // 只有 GUI 线程改路由。保留旧句柄直到请求结束，新目录验证或配置落盘失败均不发布。
+    auto previous=routes_.load();
+    auto next=std::make_shared<DirectoryRoutes>();
+    next->emplace("",previous->at(""));
+    for (const auto& folder : folders) {
+        auto key=utf8(folder.name);
+        auto old=previous->find(key);
+        // 目录不可就地重命名或改绑：仍登记的名称复用原句柄。新名称只在固定的根目录下建一级。
+        auto directory=old==previous->end() ? nullptr : old->second;
+        if (!directory) {
+            Path path=folder.legacyPath;
+            if (path.empty()) {
+                path=previous->at("")->path()/folder.name;
+                if (!CreateDirectoryW(path.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+                    throw Fault("无法在数据目录下创建子目录，请检查写入权限。");
+            }
+            directory=std::make_shared<PublishedDirectory>(path);
+        }
+        if (!next->emplace(key,std::move(directory)).second) throw Fault("共享目录名称重复。");
+    }
+    if (persist) persist();
+    routes_.store(std::move(next));
 }
 
 ULONG Server::receive() {
@@ -161,7 +174,7 @@ ULONG Server::receive() {
         if (rc == ERROR_CONNECTION_INVALID) continue;
         if (rc != NO_ERROR) return rc;
         active_ = request->RequestId;
-        if (!stopping_) serveRequest(queue_, *request, root_, auth_);
+        if (!stopping_) serveRequest(queue_, *request, *routes_.load(), auth_);
         active_ = 0;
     }
     return NO_ERROR;
@@ -179,8 +192,7 @@ void Server::release() {
     if (group_) HttpCloseUrlGroup(group_);
     if (session_) HttpCloseServerSession(session_);
     if (queue_) HttpCloseRequestQueue(queue_);
-    for (HANDLE handle : directories_)
-        CloseHandle(handle);
+    routes_.store(nullptr);
     if (initialized_) HttpTerminate(HTTP_INITIALIZE_SERVER, nullptr);
     SecureZeroMemory(auth_.data(), auth_.size());
 }

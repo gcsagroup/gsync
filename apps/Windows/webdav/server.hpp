@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <thread>
+#include "shared_directories.hpp"
 
 namespace pb::davhost {
 enum class Mode { local, https, privateHttp };
@@ -32,19 +33,21 @@ int runFixture();
 // 成功构造表示前缀已注册。requestStop 可由 UI 线程调用，销毁时等待后台释放所有请求。
 class Server {
 public:
-    Server(std::wstring prefix, Path root, std::string auth, std::function<void(ULONG)> finished);
+    Server(std::wstring prefix, Path root, std::string auth, std::function<void(ULONG)> finished,
+           const DirectoryList& folders = {});
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
     void requestStop();
+    // UI 线程先验证新的发布目录，再持久化配置并切换路由。失败时保持原有服务。
+    void updateDirectories(const DirectoryList& folders,const std::function<void()>& persist);
 
 private:
-    Path root_;
     std::string auth_;
     HTTP_SERVER_SESSION_ID session_{};
     HTTP_URL_GROUP_ID group_{};
     HANDLE queue_{};
-    std::vector<HANDLE> directories_;
+    std::atomic<std::shared_ptr<const DirectoryRoutes>> routes_;
     bool initialized_{};
     std::atomic_bool stopping_{};
     std::atomic<HTTP_REQUEST_ID> active_{};
@@ -53,6 +56,6 @@ private:
     void release();
 };
 
-// 请求头已由 HTTP.sys 解析。统一保险库和旧端点各自限制对象名称，响应不记录原始认证头。
-void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const Path& root, std::string_view auth);
+// 请求只持有开始时的目录快照；认证通过后按公开名称选择保险库。
+void serveRequest(HANDLE queue, const HTTP_REQUEST& request, const DirectoryRoutes& routes, std::string_view auth);
 } // namespace pb::davhost

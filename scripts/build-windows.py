@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 from build import ROOT, BUILD, bump, run
 from windows_browser_resources import write_browser_resources
@@ -111,16 +112,14 @@ def verify_imports(objdump: str, staged: Path, extra_dlls: set[str]) -> set[str]
     return imports
 
 
-def publish(staged: Path, name: str, version: str, number: int) -> Path:
-    """运行中的 EXE 在 Windows 可能被占用；保留该进程并交付已检查的同版本独立文件。"""
-    destination = TARGET / name
+def publish(staged: Path, destination: Path) -> Path:
+    """检查通过后原子替换固定入口；文件被占用时保留原版并明确报告失败。"""
     try:
         staged.replace(destination)
     except PermissionError as error:
         if os.name != 'nt' or error.winerror not in (5, 32) or not destination.is_file():
             raise
-        destination = TARGET / f'{Path(name).stem}-{version}.{number}.exe'
-        staged.replace(destination)
+        raise SystemExit(f'无法更新 {destination}，请关闭占用该文件的程序并确认目录可写，然后重新构建。') from error
     return destination
 
 
@@ -131,6 +130,13 @@ def main() -> None:
 
     target = TARGET
     target.mkdir(parents=True, exist_ok=True)
+    # 链接、依赖检查或发布失败时也清掉本次候选文件，输出目录只保留固定入口。
+    with tempfile.TemporaryDirectory(prefix='.link-', dir=target) as staging:
+        build(target, Path(staging), options.tests)
+
+
+def build(target: Path, staging: Path, with_tests: bool) -> None:
+    """在同卷临时目录链接客户端和服务；完成导入检查与可选测试工具编译后发布。"""
     exe_name = 'PBsync.exe'
     prefix = 'x86_64-w64-mingw32-'
     compiler_version = select_mingw(prefix)
@@ -175,7 +181,7 @@ def main() -> None:
             logs / f'{name}-{number}.log')
         objects.append(str(output))
     libraries = reader_objects + sql_libraries + libraries
-    staged = target / f'PBsync-{number}.tmp.exe'
+    staged = staging / exe_name
     run([prefix + 'g++', '-municode', '-mwindows', *objects, str(target / 'resource.o'),
          *libraries, '-o', str(staged)], logs / f'link-{number}.log')
 
@@ -185,17 +191,17 @@ def main() -> None:
     dav_res_obj = target / 'webdav-resource.o'
     run([windres, '--input', str(dav_resource), '--output', str(dav_res_obj)], logs / f'webdav-resource-{number}.log')
     dav_objects = []
-    for module in ('server', 'requests', 'tray', 'fixture', 'window'):
+    for module in ('server', 'shared_directories', 'requests', 'tray', 'fixture', 'window'):
         obj = target / f'webdav-{module}.o'
         run([prefix + 'g++', *flags, '-c', str(SOURCE / 'webdav' / (module + '.cpp')), '-o', str(obj)],
             logs / f'webdav-{module}-{number}.log')
         dav_objects.append(str(obj))
-    dav_staged = target / f'PBsync-WebDAV-{number}.tmp.exe'
+    dav_staged = staging / dav_name
     run([prefix + 'g++', '-municode', '-mwindows', *dav_objects, objects[0], str(dav_res_obj),
          '-static', '-s', '-lhttpapi', '-liphlpapi', '-lws2_32', '-lbcrypt', '-lcrypt32', '-ldwmapi',
-         '-lshell32', '-lcomctl32', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
+         '-lshell32', '-lcomctl32', '-luxtheme', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
     dav_imports = verify_imports(objdump, dav_staged, {'httpapi.dll', 'iphlpapi.dll', 'imm32.dll'})
-    if options.tests:
+    if with_tests:
         run([prefix + 'g++', *flags, str(SOURCE / 'tests/apple_abi_check.cpp'), str(UNIFIED / 'apple_bridge.cpp'),
              *objects[:2], str(target/'remote_vault.o'), str(target/'sql_vault.o'), str(target/'vault_wire.o'),
              str(target/'browser_credentials.o'), *libraries, '-o', str(target/'AppleAbiCheck.exe')],
@@ -208,9 +214,13 @@ def main() -> None:
              objects[0], str(target / 'sql_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
              *libraries, '-o', str(target / 'UnifiedVaultCheck.exe')],
             logs / f'unified-vault-tests-{number}.log')
-        # 真彩位图验收直接复用两个窗口的控件绘制路径，不依赖显示器或用户的桌面缩放。
+        # GUI 验收与产品使用同一 DPI 清单和 v6 公共控件，否则向导按钮不会走 NM_CUSTOMDRAW。
+        manifest_rc = target / 'control-render-manifest.rc'
+        manifest_rc.write_text(f'1 24 {rc_path(SOURCE / "app.manifest")}\n', encoding='utf-8')
+        manifest_obj = target / 'control-render-manifest.o'
+        run([windres, '--input', str(manifest_rc), '--output', str(manifest_obj)], logs / f'control-render-manifest-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'control_render_check.cpp'),
-             '-static', '-s', '-lcomctl32', '-luxtheme', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
+             str(manifest_obj), '-static', '-s', '-lcomctl32', '-luxtheme', '-ldwmapi', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
             logs / f'control-render-tests-{number}.log')
         run([prefix + 'g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              str(SOURCE / 'tests' / 'webdav_address_check.cpp'), '-o', str(target / 'WebDavAddressCheck.exe')],
@@ -226,8 +236,8 @@ def main() -> None:
              '-o', str(capture)], logs / f'capture-{number}.log')
         run([prefix + 'g++', '-municode', '-mwindows', *objects[:-1], str(capture), str(target / 'resource.o'),
              *libraries, '-o', str(target / 'WindowCheck.exe')], logs / f'capture-link-{number}.log')
-    destination = publish(staged, exe_name, version, number)
-    dav_destination = publish(dav_staged, dav_name, version, number)
+    destination = publish(staged, target / exe_name)
+    dav_destination = publish(dav_staged, target / dav_name)
     (target / 'imports.txt').write_text('\n'.join(sorted(imports)) + '\n', encoding='utf-8')
     print(f'Windows Ver {version} ({number}) {destination}')
     (target / 'webdav-imports.txt').write_text('\n'.join(sorted(dav_imports)) + '\n', encoding='utf-8')

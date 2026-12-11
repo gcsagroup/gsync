@@ -5,67 +5,21 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include "window_text.hpp"
 
 namespace pb {
 // 以 96 DPI 逻辑像素预留独立的窗口控制区，业务控件从它下方的留白之后开始。
 inline constexpr int captionHeight = 32, captionGap = 16, frameContentTop = captionHeight + captionGap;
+inline constexpr int captionButtonWidth = 46;
 
-// 每个模态会话只遮暗自己的宿主客户区，不读取底层像素，不占焦点，也不覆盖其他应用。
-class ModalBackdrop {
-    HWND owner_{}, shade_{};
-    // 分层窗口首次合成时底色为黑。让后续擦除也使用纯黑，避免系统 STATIC 再刷成主题深灰。
-    static ATOM shadeClass() {
-        static const ATOM atom = [] {
-            WNDCLASSW cls{};
-            cls.lpfnWndProc = DefWindowProcW;
-            cls.hInstance = GetModuleHandleW(nullptr);
-            cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
-            cls.lpszClassName = L"PBsyncModalBackdrop";
-            return RegisterClassW(&cls);
-        }();
-        return atom;
+// 两个主窗体从右边缘逐个放置按钮。先换算单个宽度，避免分数缩放时相邻按钮重叠一个像素。
+inline void layoutCaptionButtons(int right, const ui::Fonts& fonts, auto placeButton) {
+    const int width = fonts.px(captionButtonWidth), height = fonts.px(captionHeight);
+    for (int id : {SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE}) {
+        placeButton(id, RECT{right - width, 0, right, height});
+        right -= width;
     }
-
-    static LRESULT CALLBACK trackOwner(HWND owner, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
-        auto& backdrop = *reinterpret_cast<ModalBackdrop*>(data);
-        if (message == WM_SIZE && w != SIZE_MINIMIZED) backdrop.fit();
-        if (message == WM_NCDESTROY) {
-            RemoveWindowSubclass(owner, trackOwner, id);
-            backdrop.shade_ = nullptr;
-        }
-        return DefSubclassProc(owner, message, w, l);
-    }
-    void fit() const {
-        RECT area{};
-        GetClientRect(owner_, &area);
-        SetWindowPos(shade_, HWND_TOP, 0, 0, area.right, area.bottom, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-    }
-public:
-    explicit ModalBackdrop(HWND owner) : owner_(owner) {
-        const auto atom = shadeClass();
-        if (!atom) return;
-        shade_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, MAKEINTATOM(atom), L"",
-            WS_CHILD | WS_DISABLED, 0, 0, 0, 0, owner_, reinterpret_cast<HMENU>(741),
-            GetModuleHandleW(nullptr), nullptr);
-        if (!shade_) return;
-        // 纯黑以固定透明度一次合成，浅色宿主保持原有的轻度变暗。
-        if (SetLayeredWindowAttributes(shade_, 0, 24, LWA_ALPHA) &&
-            SetWindowSubclass(owner_, trackOwner, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this))) {
-            fit();
-        } else {
-            DestroyWindow(shade_);
-            shade_ = nullptr;
-        }
-    }
-    ModalBackdrop(const ModalBackdrop&) = delete;
-    ModalBackdrop& operator=(const ModalBackdrop&) = delete;
-    ~ModalBackdrop() {
-        if (shade_) {
-            RemoveWindowSubclass(owner_, trackOwner, reinterpret_cast<UINT_PTR>(this));
-            DestroyWindow(shade_);
-        }
-    }
-};
+}
 
 // 先由 Windows 选择初始显示器和位置，然后在首次显示前去掉系统标题栏。
 inline bool prepareMainFrame(HWND window) {
@@ -78,19 +32,53 @@ inline bool prepareMainFrame(HWND window) {
         SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
 }
 
-// 顶层窗口第一次显示就采用最终几何位置；支持独立边线属性的系统仍可绘制投影。
+// 无边框全屏也须采用直角。普通窗口的分屏、远程显示及合成质量由 Windows 管理。
+inline bool squareWindow(HWND window,const RECT& bounds) {
+    if (IsZoomed(window)) return true;
+    MONITORINFO monitor{sizeof(monitor),{},{},0};
+    return GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)
+        && bounds.left<=monitor.rcMonitor.left && bounds.top<=monitor.rcMonitor.top
+        && bounds.right>=monitor.rcMonitor.right && bounds.bottom>=monitor.rcMonitor.bottom;
+}
+
+// 将边缘交给桌面合成器与实际背景混合。像素区域及 GDI 描边会把圆弧量化成台阶。
+inline void updateWindowCorners(HWND window) {
+    RECT bounds{};
+    if (IsIconic(window) || !GetWindowRect(window,&bounds) || IsRectEmpty(&bounds)) return;
+    const auto desired = squareWindow(window,bounds) ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+    DWM_WINDOW_CORNER_PREFERENCE current{};
+    if (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_WINDOW_CORNER_PREFERENCE,&current,sizeof(current))) && current == desired) return;
+    // 旧系统不支持此属性时使用系统外框；不要退回到逐像素裁切。
+    DwmSetWindowAttribute(window,DWMWA_WINDOW_CORNER_PREFERENCE,&desired,sizeof(desired));
+}
+
+inline LRESULT CALLBACK windowCornersProc(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
+    const auto result=DefSubclassProc(window,message,w,l);
+    if (message==WM_DPICHANGED || message==WM_DISPLAYCHANGE || message==WM_DWMCOMPOSITIONCHANGED ||
+        (message==WM_WINDOWPOSCHANGED && (reinterpret_cast<WINDOWPOS*>(l)->flags & (SWP_NOMOVE|SWP_NOSIZE))!=(SWP_NOMOVE|SWP_NOSIZE)))
+        updateWindowCorners(window);
+    return result;
+}
+
+// 自绘无边框窗口和带系统标题栏的向导共用显示状态处理。
+inline void prepareWindowCorners(HWND window) {
+    SetWindowSubclass(window,windowCornersProc,1,0);
+    updateWindowCorners(window);
+}
+
+// 顶层窗口在首次显示前设置边框，并跟随尺寸、显示器和 DPI 变化更新轮廓。
 inline void prepareWindow(HWND window) {
     const BOOL disabled = TRUE;
     DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
-    const COLORREF noBorder = DWMWA_COLOR_NONE;
-    if (FAILED(DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &noBorder, sizeof(noBorder)))) {
-        const DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
-        DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-    }
+    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
+    DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    prepareWindowCorners(window);
 }
 
 // 激活切换只更新标题按钮。默认非客户区重绘会在客户区四周覆盖一圈系统缩放边框。
-inline LRESULT activateFrame(HWND window, WPARAM active) {
+inline LRESULT activateFrame(HWND window, WPARAM active, int& hotCaption) {
+    // 弹窗接管输入时可能收不到最后一次鼠标离开，不能把红色悬停留在宿主窗口。
+    if (!active) hotCaption = 0;
     for (int id : {SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE})
         if (auto button = GetDlgItem(window, id)) InvalidateRect(button, nullptr, FALSE);
     return DefWindowProcW(window, WM_NCACTIVATE, active, -1);
@@ -193,9 +181,34 @@ inline LRESULT mainFrameHitTest(HWND window, LPARAM location, int sidebarWidth, 
     return hit;
 }
 
-// 标题按钮使用 Windows 的窗口字形；传入 CLR_INVALID 表示调用方已绘制普通态背景。
-inline void paintCaptionButton(const DRAWITEMSTRUCT& item, bool hot, bool maximized, HFONT symbols, COLORREF paper, COLORREF ink, HBRUSH outline = nullptr) {
-    bool pressed = (item.itemState & ODS_SELECTED) != 0;
+// 标题栏共用中性前景。关闭图标按物理像素居中，两条对角线在交点取相同覆盖率。
+inline constexpr COLORREF captionInk=RGB(31,31,31);
+inline void drawCloseGlyph(HDC dc, RECT bounds, int dpi, COLORREF tone) {
+    const int size=std::max(1,MulDiv(10,dpi,96));
+    const int left=bounds.left+(bounds.right-bounds.left-size)/2;
+    const int top=bounds.top+(bounds.bottom-bounds.top-size)/2;
+    Gdiplus::Graphics graphics(dc);
+    Gdiplus::SolidBrush brush(ui::shapes::color(tone));
+    // 96 DPI 下对角线为实色，相邻像素覆盖四分之一；高 DPI 加宽线芯，边缘仍平滑过渡。
+    const float halfWidth=.75f*dpi/96.f;
+    for (int y=0;y<size;++y) {
+        for (int x=0;x<size;++x) {
+            const int distance=std::min(std::abs(x-y),std::abs(size-1-x-y));
+            const float coverage=std::clamp(halfWidth+.5f-distance,0.f,1.f);
+            if (coverage==0.f) continue;
+            brush.SetColor(Gdiplus::Color(static_cast<BYTE>(coverage*255+.5f),
+                                          GetRValue(tone),GetGValue(tone),GetBValue(tone)));
+            graphics.FillRectangle(&brush,left+x,top+y,1,1);
+        }
+    }
+}
+
+// 自绘标题按钮沿用宿主 DPI 和激活状态；传入 CLR_INVALID 表示调用方已绘制普通态背景。
+inline void paintCaptionButton(const DRAWITEMSTRUCT& item, bool hot, bool maximized, const ui::Fonts& fonts, COLORREF paper) {
+    const HWND owner = GetParent(item.hwndItem);
+    const bool interactive = (!owner || IsWindowEnabled(owner)) && !(item.itemState & ODS_DISABLED);
+    hot = hot && interactive;
+    const bool pressed = interactive && (item.itemState & ODS_SELECTED);
     bool close = item.CtlID == SC_CLOSE;
     COLORREF bg = pressed ? (close ? RGB(196, 43, 28) : RGB(210, 210, 210))
         : hot ? (close ? RGB(232, 17, 35) : RGB(229, 229, 229)) : paper;
@@ -205,21 +218,17 @@ inline void paintCaptionButton(const DRAWITEMSTRUCT& item, bool hot, bool maximi
         SetDCBrushColor(dc, bg);
         FillRect(dc, &item.rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     }
-    const wchar_t glyph = close ? L'\uE8BB' : item.CtlID == SC_MINIMIZE ? L'\uE921' : maximized ? L'\uE923' : L'\uE922';
-    const bool active = hot || pressed || GetActiveWindow() == GetParent(item.hwndItem);
-    SetTextColor(dc, close && (hot || pressed) ? RGB(255, 255, 255) : active ? ink : GetSysColor(COLOR_GRAYTEXT));
-    SelectObject(dc, symbols);
-    SetBkMode(dc, TRANSPARENT);
+    // 三个按钮普通态共用标题栏前景色；弹窗接管焦点时，父窗残留的热区不会单独改变关闭图标。
+    const auto tone = close && (hot || pressed) ? RGB(255, 255, 255) : captionInk;
     RECT bounds = item.rcItem;
-    DrawTextW(dc, &glyph, 1, &bounds, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
-    // 标题按钮覆盖父窗口最外缘，各自补齐普通窗的一像素轮廓，最大化时内容仍能贴边。
-    if (outline && !maximized) {
-        RECT top{bounds.left, bounds.top, bounds.right, bounds.top + 1};
-        FillRect(dc, &top, outline);
-        if (close) {
-            RECT right{bounds.right - 1, bounds.top, bounds.right, bounds.bottom};
-            FillRect(dc, &right, outline);
-        }
+    if (close) {
+        drawCloseGlyph(dc, bounds, fonts.dpi, tone);
+    } else {
+        const wchar_t glyph = item.CtlID == SC_MINIMIZE ? L'\uE921' : maximized ? L'\uE923' : L'\uE922';
+        SetTextColor(dc, tone);
+        SelectObject(dc, fonts.captionSymbols);
+        SetBkMode(dc, TRANSPARENT);
+        DrawTextW(dc, &glyph, 1, &bounds, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
     }
     RestoreDC(dc, saved);
 }

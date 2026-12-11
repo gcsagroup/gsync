@@ -178,8 +178,8 @@ Bytes crypt(bool seal, const Bytes& key, Bytes input, std::string_view context) 
     if (status < 0 || written != size) {
         wipe(output);
         if (!seal && static_cast<ULONG>(status) == 0xc000a002UL) // STATUS_AUTH_TAG_MISMATCH
-            throw KeyRejected("解锁材料错误，或保险库密文已损坏。");
-        throw Fault("解锁材料错误，或保险库密文已损坏。");
+            throw KeyRejected("无法解锁，请核对主密码或恢复密钥。");
+        throw Fault("无法验证保险库数据。");
     }
     if (seal) {
         std::copy(nonce.begin(), nonce.end(), output.begin());

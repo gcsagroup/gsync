@@ -40,7 +40,13 @@ int wmain(int argc, wchar_t** argv) {
         const Path file = folder / L"中文保险库.pbsync";
         auto storage = SqlVault::create(file, "测试口令");
         rejected([&] { SqlVault::create(file, "other"); });
-        rejected([&] { SqlVault::open(file, "invalid"); });
+        // 凭据验证失败只引导核对密码或密钥，文件状态不能由解密失败推断。
+        try {
+            SqlVault::open(file, "invalid");
+            throw std::runtime_error("错误凭据通过验证");
+        } catch (const KeyRejected& error) {
+            check(std::string_view(error.what())=="无法解锁，请核对主密码或恢复密钥。","解锁提示不符");
+        }
         auto books = Vault::view(storage, folder / "profile", true);
         auto logins = Vault::view(storage, folder / "profile", false);
         Entry bookmark{};

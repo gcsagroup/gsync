@@ -1,5 +1,5 @@
 """F03：验证最终产物身份和版本，不以命令参数代替回读。"""
-import importlib.util,plistlib,sys,tempfile,unittest
+import importlib.util,os,plistlib,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 # 与直接运行构建入口一样解析同目录中的工具链选择模块。
@@ -42,4 +42,30 @@ class BuildReceiptTests(unittest.TestCase):
                 info=plistlib.loads((ROOT/'apps/Apple/Resources'/f'{name}-Info.plist').read_bytes())
                 self.assertEqual(info['CFBundleDisplayName'],display)
                 self.assertEqual(info['CFBundleName'],display if provider else '$(PRODUCT_NAME)')
+
+
+class WindowsPublishTests(unittest.TestCase):
+    """Windows 构建始终使用固定入口，替换失败也不能产生易混淆的版本副本。"""
+
+    @unittest.skipUnless(os.name == 'nt', '需要 Windows 文件占用语义')
+    def test_retry_after_closing_in_use_executable(self):
+        windows = importlib.import_module('build-windows')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / 'PBsync.exe'
+            current.write_bytes(b'old')
+            with tempfile.TemporaryDirectory(dir=root) as staging:
+                candidate = Path(staging) / current.name
+                candidate.write_bytes(b'new')
+                # 普通 Windows 文件句柄拒绝删除共享，模拟运行中 EXE 无法被替换。
+                with current.open('rb') as locked:
+                    with self.assertRaisesRegex(SystemExit, '无法更新'):
+                        windows.publish(candidate, current)
+                    self.assertEqual(locked.read(), b'old')
+                    self.assertEqual(list(root.glob('*.exe')), [current])
+                windows.publish(candidate, current)
+            self.assertEqual(list(root.iterdir()), [current])
+            self.assertEqual(current.read_bytes(), b'new')
+
+
 if __name__=='__main__':unittest.main()

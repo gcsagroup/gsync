@@ -4,6 +4,8 @@
 #include "tray.hpp"
 #include "service_view.hpp"
 #include "service_controls.hpp"
+#include "directory_panel.hpp"
+#include "connection_list.hpp"
 #include "username_input.hpp"
 #include "single_instance.hpp"
 #include "window_backdrop.hpp"
@@ -27,13 +29,12 @@ enum FieldId {
     passwordBox,
     browseButton,
     statusLabel,
-    vaultBox,
     noticeLabel = 312,
     toggleService,
     firstLabel = 330
 };
-constexpr std::array<const wchar_t*, 6> labels{L"监听地址", L"端口", L"数据目录", L"用户名", L"密码", L"保险库地址"};
-constexpr std::array<int, 6> inputs{addressBox, portBox, directoryBox, userBox, passwordBox, vaultBox};
+constexpr std::array<const wchar_t*, 5> labels{L"监听地址", L"端口", L"数据目录", L"用户名", L"密码"};
+constexpr std::array<int, 5> inputs{addressBox, portBox, directoryBox, userBox, passwordBox};
 constexpr UINT_PTR copyFeedbackTimer = 1;
 constexpr UINT_PTR statusPulseTimer = 2;
 constexpr COLORREF warningInk = RGB(158, 58, 40);
@@ -43,6 +44,9 @@ public:
     HWND hwnd{};
     Fonts fonts;
     UsernameInput usernameInput;
+    AddressPopup addressPopup;
+    DirectoryPanel directories;
+    ConnectionList connections;
     int hot{};
     bool ready{};
     UINT explorerRestart = RegisterWindowMessageW(L"TaskbarCreated");
@@ -57,26 +61,22 @@ public:
         child(hwnd, L"BUTTON", L"启用 HTTPS", tab | BS_AUTOCHECKBOX, enableHttps, fonts.body);
         for (size_t i = 0; i < inputs.size(); ++i) {
             int id = inputs[i];
-            child(hwnd, L"STATIC", labels[i], WS_CHILD | SS_OWNERDRAW, firstLabel + static_cast<int>(i),
-                  fonts.small);
+            child(hwnd,L"STATIC",labels[i],WS_CHILD | SS_OWNERDRAW,firstLabel+static_cast<int>(i),fonts.small);
             if (id == addressBox) {
-                auto combo = child(hwnd, L"COMBOBOX", nullptr, tab | CBS_DROPDOWNLIST | WS_VSCROLL, id, fonts.input);
-                if (!SetWindowSubclass(combo, addressControlProc, 1, reinterpret_cast<DWORD_PTR>(&fonts)))
-                    throw Fault("无法初始化监听地址选择框。");
+                auto combo = child(hwnd, L"COMBOBOX", nullptr, tab | comboOptionsStyle, id, fonts.input);
+                attachServiceCombo(combo,addressPopup,fonts);
             } else {
                 DWORD style = tab | ES_AUTOHSCROLL;
                 if (id == passwordBox) style |= ES_PASSWORD;
                 if (id == portBox) style |= ES_NUMBER;
-                if (id == vaultBox) style |= ES_READONLY;
                 auto field = child(hwnd, L"EDIT", nullptr, style, id, fonts.input);
                 if (id == userBox) usernameInput.attach(field);
                 send(field, EM_LIMITTEXT, id == portBox ? 5 : 32767);
-                if (id == userBox || id == passwordBox)
-                    setEditHint(field, id == userBox ? L"输入英文用户名" : L"输入密码", false);
-                if (id == vaultBox) {
-                    setEditHint(field, L"—", false);
-                    child(hwnd, L"BUTTON", L"复制保险库地址",
-                          tab | BS_OWNERDRAW, copyVault, fonts.body);
+                switch (id) {
+                case userBox: setEditHint(field,L"请输入用户名"); break;
+                case passwordBox: setEditHint(field,L"请输入密码"); break;
+                case portBox: setEditHint(field,L"请输入端口"); break;
+                case directoryBox: setEditHint(field,L"请选择数据目录"); break;
                 }
             }
             if (id == directoryBox) child(hwnd, L"BUTTON", L"浏览…", tab | BS_OWNERDRAW, browseButton, fonts.body);
@@ -87,11 +87,14 @@ public:
         }
         child(hwnd, L"STATIC", L"已停止", WS_CHILD | SS_OWNERDRAW, statusLabel, fonts.bodyBold);
         child(hwnd, L"STATIC", L"", WS_CHILD | SS_OWNERDRAW, noticeLabel, fonts.small);
-        PWSTR local{};
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-            SetWindowTextW(control(directoryBox), (Path(local) / L"PBsync" / L"WebDAV").c_str());
-            CoTaskMemFree(local);
-        }
+        const auto local=_wgetenv(L"LOCALAPPDATA");
+        if (!local || !*local) throw Fault("无法定位 WebDAV 配置目录。");
+        const auto config=Path(local)/L"PBsync";
+        SetWindowTextW(control(directoryBox),(config/L"WebDAV").c_str());
+        directories.install(hwnd,fonts);
+        connections.install(hwnd,{control(DirectoryPanel::add),control(DirectoryPanel::confirm),control(DirectoryPanel::cancel)});
+        try { directories.load(config/L"webdav-directories.json"); }
+        catch (const Fault& e) { setNotice(wide(e.what())); }
         refreshAddresses();
         mode_ = selectedMode();
         SetWindowTextW(control(portBox), ports_[static_cast<size_t>(mode_)].c_str());
@@ -109,7 +112,11 @@ public:
     int fieldAt(POINT point) const {
         for (size_t i = 0; i < inputs.size(); ++i)
             if (PtInRect(&view_.fields[i], point) && IsWindowEnabled(control(inputs[i]))) return inputs[i];
-        return 0;
+        if (view_.draftSlot>=0) {
+            const auto row=view_.addressRow(view_.draftSlot,fonts);
+            if (PtInRect(&row.name,point)) return DirectoryPanel::nameInput;
+        }
+        return connections.fieldAt(point);
     }
     bool focusField(POINT point) {
         const int id = fieldAt(point);
@@ -128,7 +135,8 @@ public:
         if (!control(statusLabel)) return;
         RECT frame{};
         GetClientRect(hwnd, &frame);
-        view_.arrange(frame, fonts, 0);
+        const int count=static_cast<int>(directories.folders().size())+1;
+        view_.arrange(frame, fonts, 0, directories.editing(), count);
         if (noticeField_) {
             // 借用原有标签行，按当前字体实际宽度为说明让出位置，卡片和按钮的坐标保持稳定。
             const auto index = static_cast<size_t>(*noticeField_);
@@ -144,27 +152,18 @@ public:
             auto dc = GetDC(hwnd);
             const auto size = measureText(dc, notice_, view_.notice.right - view_.notice.left, fonts.small);
             ReleaseDC(hwnd, dc);
-            view_.arrange(frame, fonts, std::max<int>(px(21), size.cy));
+            view_.arrange(frame, fonts, std::max<int>(px(21), size.cy),directories.editing(),count);
         }
         auto position = [&](int id, RECT r) {
             place(control(id), r.left, r.top, r.right - r.left, r.bottom - r.top);
         };
-        for (auto id : {SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE}) {
-            const int x = frame.right - px(id == SC_CLOSE ? 46 : id == SC_MAXIMIZE ? 92 : 138);
-            position(id, {x, 0, x + px(46), px(captionHeight)});
-        }
+        layoutCaptionButtons(frame.right, fonts, position);
         SetWindowTextW(control(SC_MAXIMIZE), IsZoomed(hwnd) ? L"还原" : L"最大化");
         for (size_t i = 0; i < inputs.size(); ++i) {
             position(firstLabel + static_cast<int>(i), view_.labels[i]);
             RECT r = view_.fields[i];
             if (inputs[i] == addressBox) {
-                // 下拉框的窗口高度包含选项列表，收起部分由系统字体决定。
-                r.left += px(10);
-                r.right -= px(6);
-                const auto boxHeight = send(control(addressBox), CB_GETITEMHEIGHT, WPARAM(-1)) +
-                    2 * GetSystemMetricsForDpi(SM_CYEDGE, fonts.dpi);
-                r.top += std::max<LONG>(0, (r.bottom - r.top - boxHeight) / 2);
-                r.bottom = r.top + px(180);
+                r=arrangeServiceCombo(control(addressBox),addressPopup,r,fonts);
             } else {
                 const int y = (r.top + r.bottom - fonts.inputLineHeight) / 2;
                 r = {r.left + px(11), y, r.right - px(10), y + fonts.inputLineHeight};
@@ -174,7 +173,21 @@ public:
         position(enableHttps, view_.https);
         position(browseButton, view_.browse);
         position(toggleService, view_.action);
-        position(copyVault, view_.copy);
+        if (view_.draftSlot>=0) {
+            const auto row=view_.addressRow(view_.draftSlot,fonts);
+            const auto& r=row.name;
+            const int top=(r.top+r.bottom-fonts.inputLineHeight)/2;
+            position(DirectoryPanel::nameInput,{r.left+px(11),top,r.right-px(10),top+fonts.inputLineHeight});
+            RECT feedback=row.address;
+            InflateRect(&feedback,-px(11),-px(1));
+            position(DirectoryPanel::feedback,feedback);
+            position(DirectoryPanel::confirm,row.copy);
+            position(DirectoryPanel::cancel,row.action);
+        } else {
+            for (int id : {DirectoryPanel::nameInput,DirectoryPanel::feedback,DirectoryPanel::confirm,DirectoryPanel::cancel})
+                ShowWindow(control(id),SW_HIDE);
+        }
+        layoutConnections();
         position(exitApp, view_.exit);
         position(statusLabel, view_.status);
         if (notice_.empty()) ShowWindow(control(noticeLabel), SW_HIDE);
@@ -192,29 +205,24 @@ public:
         DrawIconEx(dc, left, heading + px(2), headingIcon_.get(icon), px(38), px(38), 0, nullptr, DI_NORMAL);
         draw(dc, L"PB Sync WebDAV 服务", {left + px(50), heading, view_.status.left-px(12), heading + px(40)}, fonts.title, ink);
         for (const RECT& card : {view_.settings, view_.links}) roundBox(dc, card, px(26), white, border);
-        auto section = [&](RECT r, LPCWSTR symbol, LPCWSTR title) {
-            const int y = (r.top+r.bottom-px(26))/2;
-            RECT tile{r.left,y,r.left+px(26),y+px(26)};
-            roundBox(dc, tile, px(10), tint, tint);
-            draw(dc, symbol, tile, fonts.icons, green, DT_CENTER);
-            r.left = tile.right + px(9);
-            draw(dc, title, r, fonts.bodyBold, ink);
-        };
-        section(view_.settingsTitle, L"\uE713", L"服务设置");
-        section(view_.linksTitle, L"\uE71B", L"客户端连接地址");
+        draw(dc, L"服务设置", view_.settingsTitle, fonts.bodyBold, ink);
+        draw(dc,L"连接地址",view_.linksTitle,fonts.bodyBold,ink);
+        if (view_.draftSlot>=0) {
+            const auto row=view_.addressRow(view_.draftSlot,fonts);
+            const auto colors=fieldColors(control(DirectoryPanel::nameInput),false);
+            roundBox(dc,row.name,px(16),colors.surface,colors.outline);
+            const auto surface=fieldColors(control(DirectoryPanel::feedback),true).surface;
+            roundBox(dc,row.address,px(16),surface,surface);
+        }
+        connections.paint(dc,fonts);
         for (size_t i = 0; i < inputs.size(); ++i) {
             HWND field = control(inputs[i]);
-            const auto colors = fieldColors(field, inputs[i] == vaultBox);
+            const auto colors = fieldColors(field,false);
             const bool invalid = noticeField_ && static_cast<size_t>(*noticeField_) == i;
             RECT bounds = view_.fields[i];
-            if (GetFocus() == field && IsWindowEnabled(field)) {
-                const auto outline = invalid ? warningInk : green;
-                roundBox(dc, bounds, px(16), outline, outline);
-                InflateRect(&bounds, -px(2), -px(2));
-                roundBox(dc, bounds, px(12), colors.surface, colors.surface);
-            } else roundBox(dc, bounds, px(16), colors.surface, invalid ? warningInk : colors.outline);
+            const auto outline = invalid ? warningInk : colors.outline;
+            roundBox(dc,bounds,px(16),colors.surface,outline);
         }
-        if (!IsZoomed(hwnd)) FrameRect(dc, &frame, theme_.outline);
     }
 
     LRESULT button(const DRAWITEMSTRUCT& item) const {
@@ -223,7 +231,7 @@ public:
             RECT frame{};
             GetClientRect(hwnd, &frame);
             paintBackdropUnder(hwnd, item, frame);
-            paintCaptionButton(item, hot == id, IsZoomed(hwnd) != FALSE, fonts.captionSymbols, CLR_INVALID, ink, theme_.outline);
+            paintCaptionButton(item, hot == id, IsZoomed(hwnd) != FALSE, fonts, CLR_INVALID);
             return TRUE;
         }
         auto dc = item.hDC;
@@ -249,30 +257,32 @@ public:
             return TRUE;
         }
         const bool disabled = (item.itemState & ODS_DISABLED) != 0, pressed = (item.itemState & ODS_SELECTED) != 0;
-        const bool primary = id == toggleService;
+        const bool primary = id == toggleService || id==DirectoryPanel::confirm;
         const bool hovered = (send(item.hwndItem, BM_GETSTATE) & BST_HOT) != 0;
         fill(dc, r, white);
         const auto face = disabled ? soft : primary ? (pressed || hovered ? greenDark : green)
                                                     : pressed || hovered ? tint : fieldSurface;
-        const auto text = disabled ? secondary : primary ? white : id == exitApp ? secondary : ink;
-        if (id != exitApp || pressed || hovered) roundBox(dc, r, px(18), face, primary || disabled ? face : fieldOutline);
-        if (primary) {
+        const auto text = disabled ? secondary : primary ? white : ink;
+        roundBox(dc, r, px(18), face, primary || disabled ? face : fieldOutline);
+        if (id==toggleService) {
             RECT icon{r.left+px(8),r.top,r.left+px(34),r.bottom};
-            draw(dc, server_ ? L"\uE71A" : L"\uE768", icon, fonts.icons, text, DT_CENTER);
+            drawServiceActionIcon(dc,icon,fonts,server_!=nullptr,text);
             r.left = icon.right;
             draw(dc, textOf(item.hwndItem), r, fonts.bodyBold, text);
-        } else if (id == copyVault) {
+        } else if (ConnectionList::isCopy(id)) {
             draw(dc, id == copiedAddress_ ? L"\uE73E" : L"\uE8C8", r, fonts.icons, disabled ? secondary : greenDark, DT_CENTER);
+        } else if (id==DirectoryPanel::confirm) {
+            drawDirectoryAction(dc,r,fonts,DirectoryGlyph::check,text);
+        } else if (id==DirectoryPanel::add || id==DirectoryPanel::cancel || connections.removableIndex(id)) {
+            const auto glyph=id==DirectoryPanel::add ? DirectoryGlyph::add : DirectoryGlyph::cross;
+            drawDirectoryAction(dc,r,fonts,glyph,disabled ? secondary : greenDark);
         } else draw(dc, textOf(item.hwndItem), r, fonts.body, text, DT_CENTER);
-        if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
-            RECT focus = item.rcItem;
-            InflateRect(&focus, -px(3), -px(3));
-            DrawFocusRect(dc, &focus);
-        }
         return TRUE;
     }
 
     void command(int id) {
+        if (directories.editing() && id==IDCANCEL) id=DirectoryPanel::cancel;
+        if (directories.editing() && id==IDOK && GetFocus()==control(DirectoryPanel::nameInput)) id=DirectoryPanel::confirm;
         if (id == toggleService || id == IDOK) {
             // 回车可提交启动表单；运行时只在启停按钮有焦点时才允许用回车停止。
             if (stopping_ || exiting_ || (id == IDOK && server_ && GetFocus() != control(toggleService))) return;
@@ -283,6 +293,24 @@ public:
             selectEndpoint();
         } else if (id == addressBox && !server_) {
             selectEndpoint();
+        } else if (id==DirectoryPanel::add || id==DirectoryPanel::confirm || id==DirectoryPanel::cancel) {
+            if (!IsWindowEnabled(control(id))) return;
+            if (id==DirectoryPanel::confirm) {
+                try { directories.addDirectory(server_.get()); }
+                catch (const Fault& e) { directories.showError(wide(e.what())); return; }
+            }
+            // 打开或提交时显示列表末尾；取消后回到默认行的加号。
+            connections.scrollTo(id==DirectoryPanel::cancel ? 0 : static_cast<int>(directories.folders().size()));
+            directories.edit(id==DirectoryPanel::add);
+            resetCopyFeedback();
+            layout();
+            focusDirectoryAction();
+        } else if (const int index=connections.removableIndex(id)) {
+            if (!directories.available() || exiting_ || stopping_) return;
+            directories.removeDirectory(index,server_.get());
+            resetCopyFeedback();
+            layout();
+            focusDirectoryAction();
         } else if (id == startService && !server_) {
             const auto port = readPort();
             if (!port) throw SettingError(Setting::port, "1–65535");
@@ -295,8 +323,8 @@ public:
             SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
             server_ = std::make_unique<Server>(
                 url, Path(textOf(control(directoryBox))), std::move(auth),
-                [target = hwnd](ULONG error) { PostMessageW(target, serverFinished, error, 0); });
-            SetWindowTextW(control(vaultBox), url.c_str());
+                [target = hwnd](ULONG error) { PostMessageW(target, serverFinished, error, 0); },directories.folders());
+            baseAddress_=std::move(url);
             setNotice(L"");
             update();
         } else if (id == stopService && server_ && !stopping_) {
@@ -306,22 +334,12 @@ public:
             update();
             server_->requestStop();
         } else if (id == browseButton && !server_) {
-            BROWSEINFOW dialog{};
-            dialog.hwndOwner = hwnd;
-            dialog.lpszTitle = L"选择 WebDAV 数据目录";
-            dialog.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-            ModalBackdrop shade(hwnd);
-            auto path = SHBrowseForFolderW(&dialog);
-            if (path) {
-                PWSTR selected{};
-                if (SUCCEEDED(SHGetNameFromIDList(path, SIGDN_FILESYSPATH, &selected))) {
-                    SetWindowTextW(control(directoryBox), selected);
-                    CoTaskMemFree(selected);
-                }
-                CoTaskMemFree(path);
-            }
-        } else if (id == copyVault && server_ && !stopping_) {
-            auto value = textOf(control(vaultBox));
+            auto path=pickServiceDirectory(hwnd,L"选择 WebDAV 数据目录");
+            if (!path.empty()) SetWindowTextW(control(directoryBox),path.c_str());
+        } else if ((ConnectionList::isCopy(id) || id==copyDefaultAddress) && running()) {
+            // 托盘始终复制默认地址；行按钮复制本行只读框里的完整 URL。
+            const auto value=id==copyDefaultAddress ? baseAddress_ : connections.copyValue(id);
+            if (value.empty()) return;
             auto bytes = (value.size() + 1) * sizeof(wchar_t);
             auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
             if (!memory) throw Fault("无法复制连接地址。");
@@ -340,7 +358,7 @@ public:
                 throw Fault("剪贴板当前不可用。");
             }
             resetCopyFeedback();
-            if (SetTimer(hwnd, copyFeedbackTimer, 1400, nullptr)) {
+            if (id!=copyDefaultAddress && SetTimer(hwnd, copyFeedbackTimer, 1400, nullptr)) {
                 copiedAddress_ = id;
                 InvalidateRect(control(id), nullptr, FALSE);
             }
@@ -362,7 +380,7 @@ public:
         resetCopyFeedback();
         server_.reset();
         stopping_ = false;
-        SetWindowTextW(control(vaultBox), L"");
+        baseAddress_.clear();
         setNotice(error ? L"服务已停止，系统错误码 " + std::to_wstring(error) : L"");
         update();
         if (exiting_) DestroyWindow(hwnd);
@@ -425,6 +443,11 @@ public:
         SetFocus(control(inputs[static_cast<size_t>(field)]));
     }
     void fieldEdited(int id) {
+        if (id==DirectoryPanel::nameInput && directories.editing()) {
+            directories.preview();
+            updateDirectoryConfirm();
+            return;
+        }
         if (!noticeField_ || id != inputs[static_cast<size_t>(*noticeField_)]) return;
         if (id == portBox && !readPort()) return;
         if (id == userBox) {
@@ -455,6 +478,20 @@ public:
         RECT slot{px(8), 0, px(33), view_.status.bottom - view_.status.top};
         InvalidateRect(control(statusLabel), &slot, FALSE);
     }
+    void scrollRows(int action) {
+        if (connections.scroll(action)) refreshRows();
+    }
+    bool wheelRows(POINT point,int delta) {
+        ScreenToClient(hwnd,&point);
+        if (!PtInRect(&view_.rows,point)) return false;
+        if (connections.wheel(delta)) refreshRows();
+        return true;
+    }
+    void refreshRows() {
+        resetCopyFeedback();
+        layoutConnections();
+        RedrawWindow(hwnd,&view_.rows,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
     void dpi(int value) {
         fonts.set(value);
         headingIcon_.resize(px(38));
@@ -462,9 +499,9 @@ public:
         for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
             const int id = GetDlgCtrlID(child);
             HFONT font = fonts.body;
-            if (std::ranges::find(inputs, id) != inputs.end()) font = fonts.input;
-            else if (id == noticeLabel || (id >= firstLabel && id < firstLabel + int(labels.size()))) font = fonts.small;
-            else if (id == statusLabel) font = fonts.bodyBold;
+            if (std::ranges::find(inputs, id) != inputs.end() || ConnectionList::isOutput(id) || id==DirectoryPanel::nameInput) font = fonts.input;
+            else if (id == noticeLabel || id==DirectoryPanel::feedback || (id >= firstLabel && id < firstLabel + int(labels.size()))) font = fonts.small;
+            else if (id == statusLabel || ConnectionList::isLabel(id)) font = fonts.bodyBold;
             send(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         }
     }
@@ -478,7 +515,25 @@ private:
     SizedIcon headingIcon_{101};
     int copiedAddress_{};
     bool statusAnimating_{};
-    std::wstring notice_;
+    std::wstring notice_,baseAddress_;
+    // 添加入口随默认行滚动。离开编辑器时只将焦点交给当前可见的控件。
+    void focusDirectoryAction() const {
+        const HWND add=control(DirectoryPanel::add);
+        if (directories.editing()) SetFocus(control(DirectoryPanel::nameInput));
+        else SetFocus(GetWindowLongPtrW(add,GWL_STYLE)&WS_VISIBLE ? add : control(ConnectionList::scrollbar));
+    }
+    void layoutConnections() {
+        const bool editable=directories.available() && !stopping_ && !exiting_;
+        connections.arrange(hwnd,fonts,view_,directories.folders(),running() ? baseAddress_ : L"",editable,control(DirectoryPanel::add));
+        EnableWindow(control(DirectoryPanel::add),editable && !directories.editing());
+        for (int id : {DirectoryPanel::cancel,DirectoryPanel::nameInput})
+            EnableWindow(control(id),editable && directories.editing());
+        updateDirectoryConfirm();
+    }
+    void updateDirectoryConfirm() const {
+        EnableWindow(control(DirectoryPanel::confirm),directories.editing() && !stopping_ && !exiting_ &&
+                     GetWindowTextLengthW(control(DirectoryPanel::nameInput))>0);
+    }
     std::optional<Setting> noticeField_;
     std::array<std::wstring, 3> ports_{L"49176", L"49177", L"49178"};
     bool stopping_{}, exiting_{}, inTray_{};
@@ -516,14 +571,15 @@ private:
             SetWindowTextW(control(portBox), ports_[static_cast<size_t>(mode_)].c_str());
         }
         if (!noticeField_ || *noticeField_ == Setting::address) setNotice(L"");
-        update();
+        // 改监听选项只影响地址和端口；服务状态、托盘与其他字段均无需刷新。
+        InvalidateRect(control(addressBox),nullptr,FALSE);
     }
     void update() {
         constexpr int editable[]{browseButton, directoryBox, userBox, passwordBox, enableHttps, addressBox, portBox};
         for (int id : editable) EnableWindow(control(id), !server_);
         SetWindowTextW(control(toggleService), stopping_ ? L"正在停止" : server_ ? L"停止服务" : L"启动服务");
         EnableWindow(control(toggleService), !stopping_ && !exiting_);
-        EnableWindow(control(copyVault), running());
+        layoutConnections();
         SetWindowTextW(control(statusLabel), stopping_ ? L"正在停止" : running() ? L"运行中" : L"已停止");
         syncStatusPulse(IsWindowVisible(hwnd));
         InvalidateRect(control(statusLabel), nullptr, FALSE);
@@ -553,7 +609,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_NCPAINT:
             return 0;
         case WM_NCACTIVATE:
-            return activateFrame(hwnd, w);
+            return activateFrame(hwnd, w, app->hot);
         case WM_NCHITTEST:
             return mainFrameHitTest(hwnd, l, 0, app->fonts.dpi);
         case WM_SETCURSOR:
@@ -618,16 +674,35 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
+        case WM_VSCROLL:
+            if (l && GetDlgCtrlID(reinterpret_cast<HWND>(l))==ConnectionList::scrollbar) {
+                app->scrollRows(LOWORD(w));
+                return 0;
+            }
+            break;
+        case WM_MOUSEWHEEL:
+            if (app->wheelRows({GET_X_LPARAM(l),GET_Y_LPARAM(l)},GET_WHEEL_DELTA_WPARAM(w))) return 0;
+            break;
         case WM_COMMAND:
+            if ((LOWORD(w)==addressBox) && (HIWORD(w)==CBN_DROPDOWN || HIWORD(w)==CBN_CLOSEUP)) {
+                auto& popup=app->addressPopup;
+                if (HIWORD(w)==CBN_DROPDOWN) popup.opened();
+                else popup.closed();
+                InvalidateRect(app->control(LOWORD(w)),nullptr,FALSE);
+            }
             if (HIWORD(w) == EN_CHANGE) app->fieldEdited(LOWORD(w));
-            if (HIWORD(w) == BN_CLICKED || (LOWORD(w) == addressBox && HIWORD(w) == CBN_SELCHANGE))
+            if (HIWORD(w) == BN_CLICKED || ((LOWORD(w)==addressBox) && HIWORD(w)==CBN_SELCHANGE))
                 app->command(LOWORD(w));
-            if (HIWORD(w) == EN_SETFOCUS || HIWORD(w) == EN_KILLFOCUS ||
-                (LOWORD(w) == addressBox && (HIWORD(w) == CBN_SETFOCUS || HIWORD(w) == CBN_KILLFOCUS)))
-                InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_NOTIFY: {
             auto* item = reinterpret_cast<NMCUSTOMDRAW*>(l);
+            if (item->hdr.code==TTN_GETDISPINFOW) {
+                auto* tip=reinterpret_cast<NMTTDISPINFOW*>(l);
+                HWND source=reinterpret_cast<HWND>(tip->hdr.idFrom);
+                if (GetParent(source)==hwnd)
+                    GetWindowTextW(source,tip->szText,static_cast<int>(std::size(tip->szText)));
+                return 0;
+            }
             if (item->hdr.code == BCN_HOTITEMCHANGE) {
                 InvalidateRect(item->hdr.hwndFrom, nullptr, FALSE);
                 return 0;
@@ -638,12 +713,28 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
             }
             break;
         }
+        case WM_MEASUREITEM:
+            if (w==addressBox) {
+                reinterpret_cast<MEASUREITEMSTRUCT*>(l)->itemHeight=comboOptionHeight(app->fonts);
+                return TRUE;
+            }
+            break;
         case WM_DRAWITEM:
+            if (w==addressBox) {
+                const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
+                if (item.itemState & ODS_COMBOBOXEDIT) paintAddressValue(item.hwndItem, item.hDC, app->fonts);
+                else paintComboOption(item,app->fonts,app->addressPopup.committed());
+                return TRUE;
+            }
             return app->button(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             auto dc = BeginPaint(hwnd, &ps);
-            app->paint(dc);
+            // 将脏区内的背景、卡片与边框合成为一帧，再一次性提交到窗口。
+            {
+                ControlPaintBuffer buffer(dc,ps.rcPaint);
+                app->paint(buffer.dc());
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -653,13 +744,13 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         case WM_CTLCOLOREDIT: {
             int id = GetDlgCtrlID(reinterpret_cast<HWND>(l));
             const bool input = id >= portBox && id <= passwordBox;
-            const bool output = id == vaultBox;
+            const bool output = ConnectionList::isOutput(id) || id==DirectoryPanel::feedback;
             COLORREF bg = input || output ? fieldColors(reinterpret_cast<HWND>(l), output).surface : white;
             HDC dc = reinterpret_cast<HDC>(w);
             SetBkColor(dc, bg);
             SetDCBrushColor(dc, bg);
-            SetTextColor(dc, id == noticeLabel ? warningInk
-                             : id >= firstLabel && id < firstLabel + int(labels.size()) ? secondary
+            SetTextColor(dc, (id == noticeLabel || (id==DirectoryPanel::feedback && app->directories.invalid())) ? warningInk
+                             : id==DirectoryPanel::feedback || (id >= firstLabel && id < firstLabel + int(labels.size())) ? secondary
                                                                        : ink);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
@@ -727,8 +818,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&cls)) return 1;
     // 在系统选定初始显示器后按其 DPI 调整客户区，首次显示时输入框和托盘操作均可见。
-    HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"PB Sync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 844, 575, nullptr, nullptr, instance, &app);
+    HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, cls.lpszClassName, L"PB Sync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 844, 650, nullptr, nullptr, instance, &app);
     if (!hwnd || !pb::prepareMainFrame(hwnd)) return 1;
     // 低完整性级别的再次启动也可请求显示窗口；不开放配置、剪贴板或服务控制消息。
     ChangeWindowMessageFilterEx(hwnd, activateInstance, MSGFLT_ALLOW, nullptr);
@@ -737,7 +828,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     if (GetWindowRect(hwnd, &bounds) && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
         const RECT& work = monitor.rcWork;
         const LONG width = std::min<LONG>(app.px(844), work.right - work.left);
-        const LONG height = std::min<LONG>(app.px(575), work.bottom - work.top);
+        const LONG height = std::min<LONG>(app.px(650), work.bottom - work.top);
         SetWindowPos(hwnd, nullptr, std::clamp(bounds.left, work.left, work.right - width),
                      std::clamp(bounds.top, work.top, work.bottom - height), width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     }

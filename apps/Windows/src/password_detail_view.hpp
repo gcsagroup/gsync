@@ -60,20 +60,4 @@ struct PasswordDetailView {
         drawTextBlock(dc, preview, noteText, f.body, ink, DT_WORDBREAK);
     }
 };
-
-// 显隐使用一对同尺寸的眼睛图标；斜线表示当前按钮执行隐藏操作。
-inline void drawPasswordEye(HDC dc, RECT bounds, const Fonts& f, bool revealed, COLORREF tone) {
-    Gdiplus::Graphics g(dc);
-    shapes::configure(g);
-    g.TranslateTransform((bounds.left + bounds.right) / 2.f, (bounds.top + bounds.bottom) / 2.f);
-    g.ScaleTransform(f.dpi / 96.f, f.dpi / 96.f);
-    Gdiplus::Pen pen(shapes::color(tone), 1.6f);
-    Gdiplus::GraphicsPath eye;
-    eye.AddBezier(-9.f, 0.f, -4.f, -8.f, 4.f, -8.f, 9.f, 0.f);
-    eye.AddBezier(9.f, 0.f, 4.f, 8.f, -4.f, 8.f, -9.f, 0.f);
-    eye.CloseFigure();
-    g.DrawPath(&pen, &eye);
-    g.DrawEllipse(&pen, -2.5f, -2.5f, 5.f, 5.f);
-    if (revealed) g.DrawLine(&pen, -8.f, -8.f, 8.f, 8.f);
-}
 }

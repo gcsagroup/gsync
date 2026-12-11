@@ -1,7 +1,9 @@
 #pragma once
-// 直连会话只依赖对象传输，接口不接受本机文件路径。新建与打开必须由用户分别选择。
+// 直连会话只依赖对象传输。新建需要显式提交，并依靠清单的条件写入避免覆盖已有库。
 #include "vault_transport.hpp"
 namespace pb {
+// 目标已有清单或其他设备抢先完成初始化。调用方应转到解锁，不能用新密码替换原库。
+struct RemoteVaultExists : Fault { RemoteVaultExists() : Fault("此目录已有保险库，请解锁。") {} };
 // 打开时在同一在线清单上自动识别凭据；recovery 为真时只尝试原始密钥。创建始终使用主密码。
 std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create, bool recovery = false);
 class SqlVault;

@@ -83,7 +83,7 @@ void Tray::menu(HWND window, POINT point, bool running, bool stopping) const {
     AppendMenuW(menu, MF_STRING | (running ? MF_GRAYED : 0), startService, L"启动服务");
     AppendMenuW(menu, MF_STRING | (!running || stopping ? MF_GRAYED : 0), stopService, L"停止服务");
     const UINT copy = MF_STRING | (running && !stopping ? 0 : MF_GRAYED);
-    AppendMenuW(menu, copy, copyVault, L"复制保险库地址");
+    AppendMenuW(menu, copy, copyDefaultAddress, L"复制默认目录地址");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, exitApp, L"退出程序");
     SetMenuDefaultItem(menu, showWindow, FALSE);

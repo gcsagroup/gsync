@@ -96,11 +96,4 @@ inline void drawBookmarkRow(HDC dc, RECT r, const Fonts& f, const LibraryRow& ro
     }
     draw(dc, row.title, title, active ? f.bodyBold : f.body, ink);
 }
-
-// 自绘控件遵循系统焦点提示状态。键盘焦点用一枚短竖标，与选中背景分别表达，无外围描边。
-inline void drawFocusMark(HDC dc, RECT face, const Fonts& f, COLORREF tone) {
-    const int mid = (face.top + face.bottom) / 2;
-    RECT mark{face.left + f.px(4), mid - f.px(7), face.left + f.px(7), mid + f.px(7)};
-    roundBox(dc, mark, f.px(3), tone, tone);
-}
 }

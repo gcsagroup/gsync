@@ -77,6 +77,13 @@ int wmain(int argc, wchar_t** argv) {
             return 0;
         }
         auto store = openRemoteVault(link,"fixture-master",true);
+        // 模拟第二台设备读到旧的空目录结果，真实服务的首次发布条件必须保住获胜者的清单。
+        auto original=link->fetch("manifest.pbv",{}).data;
+        link->missing="manifest.pbv";
+        bool collision=false;
+        try { openRemoteVault(link,"competing-master",true); } catch (const RemoteVaultExists&) { collision=true; }
+        link->missing.clear();
+        check(collision && link->fetch("manifest.pbv",{}).data==original,"并发新建覆盖了已有保险库");
         // 恢复材料须验证在线清单，并且错误材料不能写入或创建远端库。
         bool rejectedMaster=false;
         try { store->verifyMasterPassword("incorrect"); } catch(const Fault&) { rejectedMaster=true; }

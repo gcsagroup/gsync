@@ -65,6 +65,7 @@ public:
         check(!(create && recovery), "新建保险库需要设置主密码。");
         auto response = dav_->fetch(manifest);
         if (create) {
+            if (response.code==200) throw RemoteVaultExists();
             check(response.code == 404, "远端目录已有保险库或无法访问。");
             salt_=randomBytes(32);
             auto unique = hex(sha256(salt_));
@@ -431,7 +432,10 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
             catch (const std::exception&) {}
             throw pending;
         }
-        if (!creating && result.code == 412) continue;
+        if (result.code==412) {
+            if (creating) throw RemoteVaultExists();
+            continue;
+        }
         check(result.code == 201 || result.code == 204, "清单发布失败，远端修改尚未确认。");
         root_ = std::move(next);
         tag_.clear();

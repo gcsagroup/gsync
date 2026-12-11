@@ -18,6 +18,8 @@ public:
 };
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password);
+// 只读探测。首页准备新建时还须验证目录没有其他资源，认证失败或不兼容的目录不能当作空库。
+bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password,bool requireEmpty);
 
 struct BookmarkURL { std::string title, url; };
 

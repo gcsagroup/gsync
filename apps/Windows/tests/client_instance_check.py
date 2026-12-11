@@ -26,7 +26,7 @@ user.GetLastActivePopup.restype = w.HWND
 
 
 def check(exe, root, legacy):
-    """覆盖并发冷启动、跨路径启动、最小化、模态输入、退出、崩溃接管，以及可选的旧版兼容。"""
+    """覆盖并发与跨路径启动、最小化还原、连接页草稿保留、退出接管，以及可选的旧版兼容。"""
     if user.FindWindowW(WINDOW, None):
         raise RuntimeError('当前桌面已有 PBsync 窗口，测试应在空闲桌面运行')
     env = dict(os.environ, LOCALAPPDATA=str(root))
@@ -64,20 +64,17 @@ def check(exe, root, legacy):
         assert not user.IsWindowVisible(control(hwnd, 101)), "首屏不应显示密码库导航"
         check_restore(owner, hwnd)
         command(hwnd, 117)
-        dialog = wait('打开首屏 WebDAV 连接表单', lambda: find(owner.pid, 'PBsyncForm'))
+        field = wait('打开页内 WebDAV 连接表单', lambda: control(hwnd,1500) if user.IsWindowVisible(control(hwnd,1500)) else None)
         title = c.create_unicode_buffer(64)
-        user.GetWindowTextW(dialog, title, len(title))
-        assert title.value == '连接 WebDAV'
-        field = control(dialog, 500)
         draft = 'https://example.invalid/unfinished'
         set_text(field, draft)
         assert launch(exe).wait(8) == 0
         # 跨进程的 EDIT 用 WM_GETTEXT 回读合成草稿，GetWindowTextW 只适合读取对方的窗口标题。
         send(field, 0x000d, len(title), c.addressof(title))
         assert title.value == draft, '重复启动后表单草稿发生变化'
-        assert user.GetLastActivePopup(hwnd) == dialog and not user.IsWindowEnabled(hwnd), '焦点应保留在原弹窗'
-        command(dialog, 2)
-        wait('关闭合成连接表单', lambda: not user.IsWindow(dialog))
+        assert user.GetLastActivePopup(hwnd) == hwnd and user.IsWindowEnabled(hwnd), '主窗应保持可用'
+        command(hwnd, 1721)
+        wait('关闭合成连接表单', lambda: not user.IsWindowVisible(field))
         close(owner, hwnd)
 
         # 保留旁观句柄，让内核对象跨越强制退出；继任进程必须能接管遗弃的锁。
