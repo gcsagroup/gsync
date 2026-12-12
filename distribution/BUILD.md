@@ -16,11 +16,11 @@ python3 scripts/build.py cli
 python3 scripts/validate.py
 ```
 
-Mac 固定路径是 `build/GCSA-PBsync.app`。以 `open -n build/GCSA-PBsync.app --args --profile "$PWD/build/clean-acceptance"` 启动空配置，需选用尚未使用的目录。在新 iPhone 模拟器安装 `build/apple/Build/Products/Debug-iphonesimulator/PBsync.app`。将 `fixtures/format-v1/synthetic-v1.pbsync` 放在该模拟器可浏览的文件夹，通过「从备份连接」选取文件。合成样本的口令与恢复密钥位于同目录的 `expected.json`。预期读到 12 项。真实备份应单独保管解密材料。
+Mac 固定路径是 `build/GCSA-PBsync.app`。以 `open -n "build/GCSA-PBsync.app" --args --profile "$PWD/build/clean-acceptance"` 启动空配置，需选用尚未使用的目录。在新 iPhone 模拟器安装 `build/apple/Build/Products/Debug-iphonesimulator/PBsync.app`。将 `fixtures/format-v1/synthetic-v1.pbsync` 放在该模拟器可浏览的文件夹，在旧版空间中通过「从备份连接」选取文件。合成样本的口令与恢复密钥位于同目录的 `expected.json`。预期读到 12 项。真实备份应单独保管解密材料。
 
 `python3 scripts/validate.py --release-check --ui-receipt <实操回执.json>` 运行相同套件并检查发布条件。本地测试错误返回 1，发布条件未齐返回 2。未提供界面回执会标为待实操。回执记录实操现象及本次包内主程序和扩展的 CDHash。新包须重做界面检查。详见 `scripts/candidate_checks.py` 中的必测操作及 `distribution/open-gates.json` 中的逐项待办。
 
-桌面源码通过独立进程调用 `pykeepass`。锁定环境使用 GPL-3.0 的 pykeepass 4.2.0，另有 XML、密钥派生等传递依赖。公开分发前需复核最终打包组合，提供对应许可、声明及适用的源代码材料。内部镜像位于 build/distribution/PBsync-Mac-版本-构建号.dmg。挂载后将 App 复制到应用目录，弹出镜像后启动。当前只验证 Apple Silicon、macOS 27.0.1 的临时签名包；内置 Python 最低系统标记为 26.0。完成签名及实际安装验收后，分别保留 Mac 分发、TestFlight、App Store 的回执。GitHub 与公开云由负责人另行发布。
+桌面源码通过独立进程调用 `pykeepass`。锁定环境使用 GPL-3.0 的 pykeepass 4.2.0，另有 XML、密钥派生等传递依赖。公开分发前需复核最终打包组合，提供对应许可、声明及适用的源代码材料。内部镜像位于 `build/distribution/Gsync-Mac-版本-构建号.dmg`。挂载后将 App 复制到应用目录，弹出镜像后启动。当前只验证 Apple Silicon、macOS 27.0.1 的临时签名包；内置 Python 最低系统标记为 26.0。完成签名及实际安装验收后，分别保留 Mac 分发、TestFlight、App Store 的回执。GitHub 与公开云由负责人另行发布。
 
 生成本地源码候选使用 `build/f14-pack-env/bin/python scripts/prepare-source-kit.py`，固定输出到 `build/distribution/PBsync-source-candidate.zip`。归档包含构建输入、测试、合成样本、依赖许可与逐文件 SHA-256 清单，解压后可按上面的步骤构建。
 

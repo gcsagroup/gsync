@@ -1,5 +1,6 @@
 """在一次性的 Windows 窗口站检查真实复制操作。窗口站拥有独立剪贴板，不读取或替换用户内容。"""
 import argparse
+from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
@@ -52,8 +53,9 @@ def check_username_paste(hwnd):
                 assert read(hwnd, 312) == '请使用半角英文字符'
 
 
-def check(exe, root):
-    # 独立测试进程先切换窗口站与桌面，确保测试工具与被测程序读写同一份私有剪贴板。
+@contextmanager
+def private_desktop(exe, *, shell_dialogs=False):
+    """默认窗口站隔离剪贴板；测试系统文件选择器时可在交互窗口站另建桌面，仅用于文件操作。"""
     name = 'PBsyncClipboard' + uuid.uuid4().hex
     user.CreateWindowStationW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p]
     user.CreateWindowStationW.restype = w.HANDLE
@@ -61,9 +63,13 @@ def check(exe, root):
     user.CreateDesktopW.argtypes = [w.LPCWSTR, w.LPCWSTR, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p]
     user.CreateDesktopW.restype = w.HANDLE
     user.SetThreadDesktop.argtypes = [w.HANDLE]
-    station = user.CreateWindowStationW(name, 0, 0x000f037f, None)
-    assert station and user.SetProcessWindowStation(station)
-    desktop = user.CreateDesktopW('Default', None, None, 0, 0x000f01ff, None)
+    if shell_dialogs:
+        station_name, desktop_name = 'WinSta0', name
+    else:
+        station_name, desktop_name = name, 'Default'
+        station = user.CreateWindowStationW(name, 0, 0x000f037f, None)
+        assert station and user.SetProcessWindowStation(station)
+    desktop = user.CreateDesktopW(desktop_name, None, None, 0, 0x000f01ff, None)
     assert desktop and user.SetThreadDesktop(desktop)
     class StartupInfo(c.Structure):
         _fields_ = [('cb', w.DWORD), ('reserved', w.LPWSTR), ('desktop', w.LPWSTR), ('title', w.LPWSTR),
@@ -74,7 +80,7 @@ def check(exe, root):
         _fields_ = [('process', w.HANDLE), ('thread', w.HANDLE), ('pid', w.DWORD), ('tid', w.DWORD)]
 
     startup = StartupInfo()
-    startup.cb, startup.desktop = c.sizeof(startup), name + '\\Default'
+    startup.cb, startup.desktop = c.sizeof(startup), station_name + '\\' + desktop_name
     kernel = c.windll.kernel32
     kernel.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, c.c_void_p, c.c_void_p, w.BOOL, w.DWORD,
                                       c.c_void_p, w.LPCWSTR, c.POINTER(StartupInfo), c.POINTER(ProcessInfo)]
@@ -83,10 +89,12 @@ def check(exe, root):
     kernel.CloseHandle.argtypes = [w.HANDLE]
     kernel.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
     children = []
-    def launch(*args):
+    def launch(*args,program=exe):
+        # 同一私有桌面上的测试辅助程序也由该上下文持有，仅回收本次创建的进程。
         info = ProcessInfo()
-        command = c.create_unicode_buffer(subprocess.list2cmdline([str(exe.resolve()), *args]))
-        assert kernel.CreateProcessW(str(exe.resolve()), command, None, None, False, 0, None, None,
+        path=str(program.resolve())
+        command = c.create_unicode_buffer(subprocess.list2cmdline([path, *args]))
+        assert kernel.CreateProcessW(path, command, None, None, False, 0, None, None,
                                      c.byref(startup), c.byref(info)), c.WinError()
         kernel.CloseHandle(info.thread)
         children.append(info)
@@ -98,6 +106,19 @@ def check(exe, root):
         assert kernel.GetExitCodeProcess(info.process, c.byref(code)) and code.value == expected, code.value
 
     try:
+        yield launch, exited
+    finally:
+        for p in children:
+            if kernel.WaitForSingleObject(p.process, 0) == 258:
+                kernel.TerminateProcess(p.process, 1)
+                kernel.WaitForSingleObject(p.process, 5000)
+            kernel.CloseHandle(p.process)
+    # 窗口站和桌面句柄随此专用进程退出关闭，均未切换到用户的输入桌面。
+
+
+def check(exe, root):
+    kernel = c.windll.kernel32
+    with private_desktop(exe) as (launch, exited):
         # 冷启动竞争时即使首个窗口尚未建好也只能留下一个进程，崩溃后内核释放互斥量。
         cold = [launch() for _ in range(5)]
         def elected():
@@ -137,13 +158,28 @@ def check(exe, root):
         # 窗口站本身不可见，通过 WS_VISIBLE 验证进程确实恢复了窗口。
         assert user.GetWindowLongW(hwnd, -16) & 0x10000000 and read(hwnd, 306) == 'clipboard-test'
         exited(launch('--fixture'), 183)
-        for button, namespace in ((404, 'bookmarks'), (405, 'vault')):
-            click(hwnd, button)
-            expected = f'http://127.0.0.1:{port}/dav/{namespace}/'
-            wait('图标复制本行完整 URL', lambda: clipboard_text() == expected)
+        # 地址可拖选一部分并按原生选区复制；粘贴和键入均不能改变服务器计算的地址。
+        address = f'http://127.0.0.1:{port}/dav/'
+        output = control(hwnd, 310)
+        assert user.IsWindowEnabled(output) and read(hwnd, 310) == address
+        first, last = 7, 12
+        start = send(output, 0x00d6, first, 0)
+        end = send(output, 0x00d6, last, 0)
+        send(output, 0x0201, 1, start)
+        send(output, 0x0200, 1, end)
+        send(output, 0x0202, 0, end)
+        assert send(output, 0x00b0, 0, 0) == first | (last << 16)
+        send(output, 0x0301, 0, 0)
+        assert clipboard_text() == address[first:last]
+        send(output, 0x0102, ord('X'), 0)
+        send(output, 0x0302, 0, 0)
+        assert read(hwnd, 310) == address
+        # 窗口和托盘共用 WebDAV 连接地址，复制操作只触及当前测试窗口站。
+        click(hwnd, 404)
+        wait('复制连接地址', lambda: clipboard_text() == f'http://127.0.0.1:{port}/dav/')
         click(hwnd, 313)
         wait('同一按钮停服', lambda: read(hwnd, 313) == '启动服务' and read(hwnd, 309) == '已停止')
-        assert not any(user.IsWindowEnabled(control(hwnd, button)) for button in (404, 405))
+        assert not user.IsWindowEnabled(control(hwnd, 404))
         click(hwnd, 406)
         exited(proc, 0)
         reopened = launch()
@@ -151,14 +187,7 @@ def check(exe, root):
         wait('新实例就绪', lambda: control(hwnd, 406))
         click(hwnd, 406)
         exited(reopened, 0)
-    finally:
-        for p in children:
-            if kernel.WaitForSingleObject(p.process, 0) == 258:
-                kernel.TerminateProcess(p.process, 1)
-                kernel.WaitForSingleObject(p.process, 5000)
-            kernel.CloseHandle(p.process)
-    # 窗口站和桌面句柄随此专用进程退出关闭，均未切换到用户的输入桌面。
-    print('Concurrent launch, crash/exit recovery, hidden-window activation, service toggle and both clipboard URLs passed.')
+    print('Concurrent launch, crash/exit recovery, hidden-window activation, service toggle and unified vault clipboard URL passed.')
 
 
 if __name__ == '__main__':

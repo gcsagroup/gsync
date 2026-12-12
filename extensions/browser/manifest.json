@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Gsync 收藏夹与保险库",
-  "version": "2.1.7",
-  "description": "与本机 Gsync 配对，合并收藏夹并向明确的网站提供所选凭据。",
+  "version": "2.2.0",
+  "description": "连接已配对的 Gsync 或 WebDAV 保险库，合并收藏并向当前网站填充所选凭据。",
   "permissions": [
     "bookmarks",
     "storage",
@@ -13,7 +13,10 @@
     "webNavigation"
   ],
   "optional_host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "http://[::1]/*"
   ],
   "background": {
     "service_worker": "background.mjs",

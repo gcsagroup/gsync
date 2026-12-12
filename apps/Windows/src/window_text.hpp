@@ -16,20 +16,17 @@ struct Fonts {
     void set(int value) {
         destroy();
         dpi = value;
-        body = make(16, FW_NORMAL);
-        bodyBold = make(16, FW_SEMIBOLD);
-        small = make(15, FW_NORMAL);
+        body = make(14, FW_NORMAL);
+        bodyBold = make(14, FW_SEMIBOLD);
+        small = make(14, FW_NORMAL);
         caption = make(13, FW_NORMAL);
-        section = make(20, FW_SEMIBOLD);
-        title = make(32, FW_SEMIBOLD);
-        brand = make(23, FW_SEMIBOLD);
+        section = make(17, FW_SEMIBOLD);
+        title = make(24, FW_SEMIBOLD);
+        brand = make(18, FW_SEMIBOLD);
         // 编辑、树和下拉列表由 Windows 排版。选用适合小字号灰阶的系统字体，并按实际行高预留光标和选区。
         HDC dc = GetDC(nullptr);
-        input = make(16, FW_NORMAL, inputFamily(dc));
-        auto previous = dc ? SelectObject(dc, input) : nullptr;
-        TEXTMETRICW metrics{};
-        inputLineHeight = dc && GetTextMetricsW(dc, &metrics) ? metrics.tmHeight : px(24);
-        if (previous) SelectObject(dc, previous);
+        input = make(15, FW_NORMAL, inputFamily(dc));
+        inputLineHeight = nativeLineHeight(dc,input);
         if (dc) ReleaseDC(nullptr, dc);
         icons = make(17, FW_NORMAL, L"Segoe MDL2 Assets");
         featureIcons = make(24, FW_NORMAL, L"Segoe MDL2 Assets");
@@ -52,10 +49,20 @@ private:
         }
         return L"Microsoft YaHei UI";
     }
-    HFONT make(int size, int weight, LPCWSTR family = L"Microsoft YaHei UI") const {
-        return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, family);
+protected:
+    // 原生 EDIT 按字体的实际像素行高布局，切换显示器时重新测量。
+    int nativeLineHeight(HDC dc,HFONT font) const {
+        auto previous = dc ? SelectObject(dc,font) : nullptr;
+        TEXTMETRICW metrics{};
+        const int height=previous && GetTextMetricsW(dc,&metrics) ? metrics.tmHeight : px(24);
+        if (previous) SelectObject(dc,previous);
+        return height;
     }
+    HFONT make(int size, int weight, LPCWSTR family = L"Microsoft YaHei UI", DWORD quality=ANTIALIASED_QUALITY) const {
+        return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS, quality, DEFAULT_PITCH, family);
+    }
+private:
     void destroy() {
         for (auto font : {body, bodyBold, small, caption, section, title, brand, input, icons, featureIcons, captionSymbols}) if (font) DeleteObject(font);
     }

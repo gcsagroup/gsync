@@ -12,9 +12,19 @@ struct LibraryView {
     RECT search{}, edit{}, add{}, lock{}, status{};
     RECT panel{}, heading{}, count{}, tools{}, trash{}, items{}, directory{}, newFolder{};
 
-    void arrange(RECT frame, int sidebar, int split, const Fonts& fonts, bool selection, bool inTrash) {
+    void arrange(RECT frame, int sidebar, int split, const Fonts& fonts, bool selection, bool inTrash,bool iconActions=false) {
         auto px = [&](int n) { return fonts.px(n); };
         const int edge = frame.right - px(24), top = px(frameContentTop + 4);
+        if (iconActions) {
+            // 搜索与新建归入条目列表；右边的阅读区可以从窗口顶部直接展示当前条目。
+            add={split-px(57),top,split-px(19),top+px(38)};
+            lock={sidebar-px(53),px(19),sidebar-px(15),px(57)};
+            search={sidebar+px(20),top+px(52),split-px(19),top+px(90)};
+            const int editTop=(search.top+search.bottom-fonts.inputLineHeight)/2;
+            edit={search.left+px(34),editTop,search.right-px(10),editTop+fonts.inputLineHeight};
+            status={sidebar+px(20),frame.bottom-px(38),split-px(16),frame.bottom-px(6)};
+            return;
+        }
         lock = {edge - px(68), top, edge, top + px(38)};
         add = {lock.left - px(122), top, lock.left - px(10), lock.bottom};
         const int searchWidth = std::clamp<int>((edge - sidebar) / 3, px(148), px(260));
@@ -95,12 +105,5 @@ inline void drawBookmarkRow(HDC dc, RECT r, const Fonts& f, const LibraryRow& ro
         draw(dc, row.subtitle, {title.left, title.bottom, title.right, mid + f.px(22)}, f.caption, secondary);
     }
     draw(dc, row.title, title, active ? f.bodyBold : f.body, ink);
-}
-
-// 自绘控件遵循系统焦点提示状态。键盘焦点用一枚短竖标，与选中背景分别表达，无外围描边。
-inline void drawFocusMark(HDC dc, RECT face, const Fonts& f, COLORREF tone) {
-    const int mid = (face.top + face.bottom) / 2;
-    RECT mark{face.left + f.px(4), mid - f.px(7), face.left + f.px(7), mid + f.px(7)};
-    roundBox(dc, mark, f.px(3), tone, tone);
 }
 }

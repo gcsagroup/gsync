@@ -21,12 +21,12 @@ final class BookmarkWebDialog {
     static final int SAVE = 32;
     private static final String[] FORMATS = {"check", "md", "pdf", "html"};
     private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML", "AI 分类与总结"};
-    private final MainActivity owner;
+    private final BookmarkActivity owner;
     private AlertDialog dialog;
     private Runnable cancel = () -> {};
     private File handoff;
 
-    BookmarkWebDialog(MainActivity owner, android.os.Bundle state) {
+    BookmarkWebDialog(BookmarkActivity owner, android.os.Bundle state) {
         this.owner = owner;
         if (state != null) {
             String name = state.getString("bookmarkExport");
@@ -107,7 +107,7 @@ final class BookmarkWebDialog {
             TextView text = new TextView(owner);
             float d = owner.getResources().getDisplayMetrics().density;
             text.setPadding(Math.round(inset*d), Math.round(10*d), Math.round(16*d), Math.round(10*d));
-            text.setTextSize(16);
+            text.setTextSize(15);
             return text;
         }
         @Override public View getGroupView(int g, boolean open, View old, ViewGroup parent) {

@@ -25,13 +25,16 @@ def include(name, data):
 def include_file(file):
     if file.is_symlink() or not file.is_file():
         raise ValueError('无法归档输入：'+str(file))
-    include(str(file.relative_to(ROOT)),file.read_bytes())
+    include(file.relative_to(ROOT).as_posix(),file.read_bytes())
 
 
 for name in ('LICENSE','VERSION','BUILD_NUMBER','Package.swift','Package.resolved','apps/Apple/project.yml'):
     include_file(ROOT/name)
 patterns = {
     'Sources':['*/*.swift','PBsyncApp/Brand/*.swift','PBsyncApp/Brand/*.png','BookmarkReader/*.cpp','BookmarkReader/*.hpp','BookmarkReader/include/*.h','BookmarkReader/gumbo/*.[ch]'], 'Tests':['*.py','*.mjs','*Tests/*.swift'],
+    'Sources/SQLCipher':['sqlite3.c','include/sqlite3.h','*.txt','README.md'],
+    'Sources/UnifiedVault':['*.cpp','*.hpp','*.mm','include/*.h','*.txt'],
+    'Sources/VaultFormat':['*.sql'],
     'apps/Apple':['CredentialProvider/*.swift','Resources/*.plist','Resources/*.entitlements',
                   'Resources/Gsync.icns','Resources/iOSAssets.xcassets/**/*.json','Resources/iOSAssets.xcassets/**/*.png',
                   'Resources/MacLocalization/*.lproj/InfoPlist.strings'],
@@ -40,7 +43,7 @@ patterns = {
     'extensions/bookmarks-only':['*.mjs','popup.html','manifest.json'],
     # 三个 Windows 扩展的资源构建和后台协议测试共用这组源码。
     'extensions/windows-bookmarks':['*.mjs','popup.html','identities.json'],
-    'apps/Windows/tests':['browser_connection_check.mjs'],
+    'apps/Windows/tests':['browser_connection_check.mjs','browser_credentials_check.mjs'],
     'tools/format-check':['dotnet/FormatCheck.csproj','dotnet/Program.cs','java/FormatCheck.java'],
     'tools/connectors':['connector.py','requirements*.txt'],
     'fixtures':['README.md','bookmarks.html','logins.csv','synthetic.1pux','keepassxc-3.1.kdbx',
@@ -60,6 +63,8 @@ if inputs[notice] != (checkout/'LICENSE').read_bytes():
     raise ValueError('ZIPFoundation 授权文本与锁定依赖不一致')
 inventory.append({'package':'ZIPFoundation',**pin['state'],'license':'MIT','files':[notice],'scope':'主包及扩展'})
 inventory.append({'package':'Gumbo','version':'0.14.1','license':'Apache-2.0','files':['distribution/licenses/Gumbo-Apache-2.0.txt'],'scope':'网页正文解析'})
+inventory.append({'package':'SQLCipher','version':'4.21.0','license':'BSD-3-Clause','files':['Sources/SQLCipher/LICENSE.txt'],'scope':'统一保险库本地文件'})
+inventory.append({'package':'nlohmann/json','version':'3.12.0','license':'MIT','files':['Sources/UnifiedVault/JSON-LICENSE.txt'],'scope':'统一保险库数据编码'})
 runtime = (ROOT/'tools/connectors/requirements-lock.txt').read_text().splitlines()
 packaging = [line for line in (ROOT/'tools/connectors/requirements-build.txt').read_text().splitlines() if not line.startswith('-r ')]
 for line in runtime + packaging:

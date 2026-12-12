@@ -3,6 +3,7 @@ import argparse
 import base64
 import ctypes as c
 from ctypes import wintypes as w
+import hashlib
 import http.client
 from pathlib import Path
 import socket
@@ -10,6 +11,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+from window_corners_check import check_window_corners
 
 ROOT = Path(__file__).resolve().parents[3]
 user = c.windll.user32
@@ -77,6 +79,17 @@ def click(hwnd, field):
     assert user.PostMessageW(control(hwnd, field), 0xf5, 0, 0)
 
 
+def check_directory_picker(pid, hwnd):
+    """目录选择期间由系统禁用宿主，取消后保留原目录与可操作状态。"""
+    previous = read(hwnd, 305)
+    click(hwnd, 308)
+    picker = wait('打开目录选择器', lambda: window(pid, '#32770'))
+    assert not user.IsWindowEnabled(hwnd) and not control(hwnd, 741), '选目录时不应遮暗整个窗体'
+    assert user.PostMessageW(picker, 0x0111, 2, 0)
+    wait('取消目录选择', lambda: not user.IsWindow(picker) and user.IsWindowEnabled(hwnd))
+    assert read(hwnd, 305) == previous
+
+
 def verify_icon(icon, running):
     """读取托盘共用图标的实际位图，检查状态色，以及三角形和方块各自特有的像素。"""
     class IconInfo(c.Structure):
@@ -127,18 +140,17 @@ def check_browser_download(port, path, expected):
                 assert response.status == 200 and response.headers.get_content_type() == 'application/octet-stream'
                 assert response.read() == expected
             else:
-                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="PBsync"'
+                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="PB Sync"'
                 assert response.getheader('Content-Type', '').split(';')[0] == 'text/plain' and response.read() == b''
         finally:
             connection.close()
 
 
 def check_fixture_wrapper(root):
-    """显式运行旧命令时仍能读取既有文件，启动脚本结束后原生服务应释放监听端口。"""
+    """显式运行测试命令时可读取已有清单，启动脚本结束后原生服务应释放监听端口。"""
     script = ROOT / 'apps/Windows/tests/fixture-dav.ps1'
-    folder = root / 'bookmarks'
-    folder.mkdir(parents=True)
-    (folder / 'space.pbsync').write_bytes(b'existing-fixture')
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'manifest.pbv').write_bytes(b'existing-fixture')
     with socket.socket() as reserved:
         reserved.bind(('127.0.0.1', 0))
         port = reserved.getsockname()[1]
@@ -148,7 +160,7 @@ def check_fixture_wrapper(root):
     def ready():
         assert proc.poll() is None, '旧测试命令未能启动服务'
         try:
-            return request(port, 'GET', '/dav/bookmarks/space.pbsync', auth=auth) == (200, b'existing-fixture')
+            return request(port, 'GET', '/dav/manifest.pbv', auth=auth) == (200, b'existing-fixture')
         except OSError:
             return False
     try:
@@ -173,10 +185,13 @@ def tray_command(pid, hwnd, action, running):
     popup = wait('通知区域右键菜单', lambda: window(pid, '#32768'))
     menu = wait('右键菜单句柄', lambda: send(popup, 0x01e1, 0, 0))  # MN_GETHMENU
     ids = [user.GetMenuItemID(menu, i) for i in range(user.GetMenuItemCount(menu))]
-    for cmd in (401, 402, 403, 404, 405, 406):
+    for cmd in (401, 402, 403, 407, 406):
         assert cmd in ids
+    # 托盘与窗口中的复制命令都面向 WebDAV 客户端连接。
+    label = c.create_unicode_buffer(32)
+    assert user.GetMenuStringW(w.HMENU(menu), 407, label, len(label), 0) and label.value == '复制默认目录地址'
     assert bool(user.GetMenuState(menu, 402, 0) & 3) == running
-    assert all(bool(user.GetMenuState(menu, cmd, 0) & 3) != running for cmd in (403, 404, 405))
+    assert all(bool(user.GetMenuState(menu, cmd, 0) & 3) != running for cmd in (403, 407))
     def highlighted():
         return next((cmd for cmd in ids if cmd > 0 and user.GetMenuState(menu, cmd, 0) & 0x80), None)
     for _ in ids:
@@ -188,6 +203,56 @@ def tray_command(pid, hwnd, action, running):
     assert highlighted() == action
     assert user.PostMessageW(popup, 0x0100, 0x0d, 1)
     wait('关闭右键菜单', lambda: not user.IsWindow(popup))
+
+
+def address_list_window(combo):
+    """取得该原生组合框自己的弹层，避免按类名误选其他进程的列表。"""
+    class ComboInfo(c.Structure):
+        _fields_ = [('size', w.DWORD), ('item', w.RECT), ('button', w.RECT), ('state', w.DWORD),
+                    ('combo', w.HWND), ('edit', w.HWND), ('listing', w.HWND)]
+
+    info = ComboInfo()
+    info.size = c.sizeof(info)
+    assert user.GetComboBoxInfo(combo, c.byref(info)) and info.listing
+    return info.listing
+
+
+def check_address_dropdown(hwnd, preview=None):
+    """真实系统列表使用加高选项并与输入框等宽；方向键和回车仍可选择地址，退出后恢复原值。"""
+    combo = control(hwnd, 303)
+    original = send(combo, 0x0147, 0, 0)  # CB_GETCURSEL
+    count = send(combo, 0x0146, 0, 0)
+    assert count > 0 and original >= 0
+    popup = address_list_window(combo)
+    scale = user.GetDpiForWindow(hwnd) / 96
+    try:
+        send(combo, 0x014f, 1, 0)
+        wait('展开监听地址列表', lambda: user.IsWindowVisible(popup))
+        assert send(combo, 0x0154, 0, 0) >= round(38*scale)  # CB_GETITEMHEIGHT
+        entry, listing = w.RECT(), w.RECT()
+        # 外框与标签等宽，内部的原生组合框为抗锯齿圆角留有内边距。
+        assert user.GetWindowRect(control(hwnd,330), c.byref(entry)) and user.GetWindowRect(popup, c.byref(listing))
+        assert abs(entry.left-listing.left) <= 2 and abs(entry.right-listing.right) <= 2
+        if preview:
+            from PIL import ImageGrab
+            user.RedrawWindow(popup, None, None, 0x0181)
+            image = ImageGrab.grab(window=popup).convert('RGB')
+            colors = {color: n for n, color in image.getcolors(image.width * image.height)}
+            assert colors.get((222, 241, 235), 0) > 100, '选中项应使用主题浅绿色'
+            image.save(preview)
+        step = 1 if original < count-1 else -1
+        if count > 1:
+            send(combo, 0x0100, 0x28 if step==1 else 0x26, 1)
+        send(combo, 0x0100, 0x0d, 1)
+        wait('回车收起并选中地址', lambda: not user.IsWindowVisible(popup))
+        assert send(combo, 0x0147, 0, 0) == (original+step if count>1 else original)
+        send(combo, 0x014f, 1, 0)
+        send(combo, 0x0100, 0x1b, 1)
+        wait('Esc 收起列表', lambda: not user.IsWindowVisible(popup))
+    finally:
+        send(combo, 0x014f, 0, 0)
+        send(combo, 0x014e, original, 0)
+        send(hwnd, 0x0111, (1 << 16) | 303, combo)
 
 
 def check_layout(hwnd):
@@ -218,15 +283,18 @@ def check_layout(hwnd):
         for width, height, wide in ((700, 490, False), (1100, 575, True)):
             assert user.SetWindowPos(hwnd, None, 0, 0, round(width*dpi/96), round(height*dpi/96), 0x16)
             frame, caption = rect(hwnd), rect(control(hwnd, 0xf060))
-            boxes = {i: rect(control(hwnd, i)) for i in (300, 303, 304, 305, 306, 307, 308, 309, 310, 311, 313, 404, 405, 406)}
+            boxes = {i: rect(control(hwnd, i)) for i in (300, 303, 304, 305, 306, 307, 308, 309, 310, 313, 404, 406)}
             for bounds in boxes.values():
                 assert frame.left < bounds.left < bounds.right < frame.right
                 assert caption.bottom + round(16*dpi/96) <= bounds.top < bounds.bottom < frame.bottom
             assert boxes[303].right < boxes[304].left and boxes[305].right < boxes[308].left
+            # 端口标签与输入外框同宽。「浏览」和端口共用右列，目录与监听地址共用左列。
+            addr, port, folder = (rect(control(hwnd, i)) for i in (330, 331, 332))
+            assert (port.left, port.right) == (boxes[308].left, boxes[308].right)
+            assert (addr.left, addr.right) == (folder.left, folder.right)
             assert boxes[313].right < boxes[406].left and not control(hwnd, 402) and not control(hwnd, 403)
-            assert boxes[310].bottom < boxes[311].top and boxes[404].bottom < boxes[405].top
-            for field, button in ((310, 404), (311, 405)):
-                assert boxes[field].right < boxes[button].left and boxes[button].top <= boxes[field].top < boxes[button].bottom
+            assert not control(hwnd, 311) and not control(hwnd, 405)
+            assert boxes[310].right < boxes[404].left and boxes[404].top <= boxes[310].top < boxes[404].bottom
             assert boxes[309].bottom < boxes[300].top and boxes[309].left > frame.left + (frame.right-frame.left)//2
             assert boxes[306].top == boxes[307].top and boxes[306].right < boxes[307].left
             # 复选框自绘为滑块，确认完整协议名称与滑轨在最窄布局中也能并列。
@@ -240,6 +308,37 @@ def check_layout(hwnd):
                           original.bottom-original.top, 0x14)
 
 
+def check_field_focus(hwnd):
+    """普通输入框可切换焦点；停服时的相对路径输出禁用，鼠标和 Tab 均会跳过。"""
+    output = control(hwnd, 310)
+    kind = c.create_unicode_buffer(24)
+    user.GetClassNameW(output, kind, len(kind))
+    assert kind.value.casefold() == 'edit' and user.GetWindowLongW(output, -16) & 0x800
+    assert not user.IsWindowEnabled(output)
+
+    dpi = user.GetDpiForWindow(hwnd)
+    def click_padding(field):
+        bounds = w.RECT()
+        user.GetWindowRect(control(hwnd, field), c.byref(bounds))
+        point = w.POINT(bounds.left-round(4*dpi/96), (bounds.top+bounds.bottom)//2)
+        user.ScreenToClient(hwnd, c.byref(point))
+        send(hwnd, 0x0201, 1, (point.y << 16) | (point.x & 0xffff))
+        send(hwnd, 0x0202, 0, (point.y << 16) | (point.x & 0xffff))
+
+    for field in (306, 307, 304):
+        user.RedrawWindow(hwnd, None, None, 0x0181)
+        click_padding(field)
+        assert focused_control(hwnd) == control(hwnd, field)
+        dirty = w.RECT()
+        # 有的桌面在查询前已完成绘制；仍在排队的焦点更新必须远小于整个窗体。
+        if user.GetUpdateRect(hwnd, c.byref(dirty), False):
+            frame = w.RECT()
+            user.GetClientRect(hwnd, c.byref(frame))
+            assert dirty.bottom-dirty.top < frame.bottom // 2
+    click_padding(310)
+    assert focused_control(hwnd) == control(hwnd, 304)
+
+
 def check_form_feedback(hwnd, screenshot):
     """启动时只提示当前错误；错误和标签同排，按钮、地址行不跳动，改对内容才撤下提示。"""
     def bounds(field):
@@ -248,13 +347,13 @@ def check_form_feedback(hwnd, screenshot):
         return r.left, r.top, r.right, r.bottom
 
     def submit(field, message):
-        positions = [bounds(i) for i in (313, 310, 311, 404, 405)]
+        positions = [bounds(i) for i in (313, 310, 404)]
         send(control(hwnd, 313), 0xf5, 0, 0)
         assert user.IsWindowVisible(control(hwnd, 312)) and read(hwnd, 312) == message
         assert focused_control(hwnd) == control(hwnd, field)
         label, hint, edit = bounds(330 + field - 303), bounds(312), bounds(field)
         assert label[2] < hint[0] < hint[2] and label[1] <= hint[1] < hint[3] <= edit[1]
-        assert positions == [bounds(i) for i in (313, 310, 311, 404, 405)]
+        assert positions == [bounds(i) for i in (313, 310, 404)]
 
     submit(306, '请填写用户名')
     if screenshot:
@@ -317,7 +416,7 @@ def check_cold_start(exe):
 
 
 def check_field_styles(hwnd, *, running=False, focused=False):
-    """抽查绘制结果，输入区、只读地址和锁定参数须可分辨，聚焦后外缘呈现两像素强调色。"""
+    """抽查绘制结果，输入区、只读地址和锁定参数须可分辨，聚焦后保持原有中性外缘。"""
     from PIL import ImageGrab
     user.UpdateWindow(hwnd)
     picture = ImageGrab.grab(window=hwnd).convert('RGB')
@@ -330,27 +429,43 @@ def check_field_styles(hwnd, *, running=False, focused=False):
         return picture.getpixel((point.x, point.y))
     assert pixel(306, -4) == ((237,240,239) if running else (255,255,255))
     assert pixel(310, -4) == (243,247,245)
+    # 数据目录和连接路径在可编辑、只读及停服状态都应有清晰的深色字芯。
+    # 只取原生文字控件的客户区，避开外框，并兼容系统选择的灰阶或子像素平滑。
+    for field in (305, 310):
+        r = w.RECT()
+        assert user.GetWindowRect(control(hwnd, field), c.byref(r))
+        origin = w.POINT(r.left, r.top)
+        user.ScreenToClient(hwnd, c.byref(origin))
+        area = picture.crop((origin.x, origin.y, origin.x+r.right-r.left, origin.y+r.bottom-r.top))
+        colors = area.getcolors(area.width * area.height)
+        assert sum(count for count, rgb in colors if max(rgb) < 90) >= 4, f'路径文字过浅: {field}'
     if focused:
-        assert pixel(306, -10) == (0,110,92)
+        assert pixel(306, -10) != (0,110,92)
 
 
 def check_status_pulse(hwnd, running):
     """采样实际显示的状态点，启用系统动画时外圈应变化；停止或减少动画时应保持静止。"""
     from PIL import ImageGrab
     badge = control(hwnd, 309)
-    bounds = w.RECT()
-    assert user.GetWindowRect(badge, c.byref(bounds))
-    center = w.POINT(bounds.left, (bounds.top + bounds.bottom)//2)
-    user.ScreenToClient(hwnd, c.byref(center))
     motion = w.BOOL()
     assert user.SystemParametersInfoW(0x1042, 0, c.byref(motion), 0)  # SPI_GETCLIENTAREAANIMATION
     dpi = user.GetDpiForWindow(badge)
-    # 从窗体自身的画面取样，避免托盘菜单退场及桌面合成的过渡帧遮住停止图标。
-    samples = set()
-    for _ in range(10):
+    tone = (0, 110, 92) if running else (232, 238, 235)
+    def sample():
+        # ImageGrab 抓取整窗。托盘恢复时按当前窗口和子控件的实际位置换算像素坐标。
+        bounds, frame = w.RECT(), w.RECT()
+        assert user.GetWindowRect(badge, c.byref(bounds)) and user.GetWindowRect(hwnd, c.byref(frame))
+        x, y = bounds.left-frame.left, (bounds.top+bounds.bottom)//2-frame.top
         picture = ImageGrab.grab(window=hwnd).convert('RGB')
-        row = tuple(picture.getpixel((center.x + round(x*dpi/96), center.y)) for x in range(10, 31))
-        assert ((0, 110, 92) if running else (232, 238, 235)) in row
+        return tuple(picture.getpixel((x+round(offset*dpi/96), y)) for offset in range(10,31))
+    # 窗口先可见，托盘恢复后的首帧稍后送达。从正确的首帧开始，连续检查整段状态动画。
+    def painted():
+        row = sample()
+        return row if tone in row else None
+    samples = {wait('状态徽标完成首帧绘制', painted)}
+    for _ in range(10):
+        row = sample()
+        assert tone in row
         samples.add(row)
         time.sleep(.1)
     assert (len(samples) > 1) == bool(running and motion.value), (len(samples), running, motion.value)
@@ -369,9 +484,8 @@ def check_lan_port(hwnd, address, root):
     write(hwnd, 307, password)
     click(hwnd, 313)
     base = f'http://{address}:{port}/dav/'
-    wait('绑定局域网自定义端口', lambda: read(hwnd, 310) == base + 'bookmarks/')
-    assert read(hwnd, 311) == base + 'vault/'
-    assert request(port, 'PROPFIND', '/dav/bookmarks/', auth=auth, host=address, Depth='1')[0] == 207
+    wait('绑定局域网自定义端口', lambda: read(hwnd, 310) == base)
+    assert request(port, 'PROPFIND', '/dav/', auth=auth, host=address, Depth='1')[0] == 207
     click(hwnd, 313)
     wait('停止后可编辑同一端口', lambda: user.IsWindowEnabled(control(hwnd, 304)) and read(hwnd, 304) == str(port))
     write(hwnd, 306, '')
@@ -382,13 +496,19 @@ def check(exe, root, screenshot=None, lan=False):
     app = subprocess.Popen([exe])
     try:
         hwnd = wait('显示 WebDAV 窗体', lambda: window(app.pid, 'PBsyncWebDavWindow'))
+        assert user.FindWindowExW(None, None, 'PBsyncWebDavWindow', 'Gsync WebDAV 服务') == hwnd
         wait('创建编辑控件', lambda: control(hwnd, 303))
         wait('显示无边框窗体', lambda: user.IsWindowVisible(hwnd) and not user.GetWindowLongW(hwnd, -16) & 0x00c00000)
         idle_icon = wait('初始停止图标', lambda: send(hwnd, 0x7f, 0, 0))
         verify_icon(idle_icon, False)
         assert read(hwnd, 309) == '已停止' and not user.IsWindowVisible(control(hwnd, 312))
-        assert read(hwnd, 313) == '启动服务' and not any(user.IsWindowEnabled(control(hwnd, i)) for i in (404, 405))
+        assert read(hwnd, 313) == '启动服务' and not user.IsWindowEnabled(control(hwnd, 404))
+        assert not control(hwnd,335) and read(hwnd,310) == '/dav/', '停服时显示默认相对路径'
+        check_window_corners(hwnd, resize=True)
         check_layout(hwnd)
+        check_address_dropdown(hwnd)
+        check_field_focus(hwnd)
+        check_directory_picker(app.pid, hwnd)
         if screenshot:
             from PIL import ImageGrab
             user.UpdateWindow(hwnd)
@@ -423,7 +543,7 @@ def check(exe, root, screenshot=None, lan=False):
             for invalid in ('0', '65536'):
                 write(hwnd, 304, invalid)
                 send(control(hwnd, 313), 0xf5, 0, 0)
-                assert '65535' in read(hwnd, 312) and user.IsWindowEnabled(control(hwnd, 304)) and not read(hwnd, 310)
+                assert '65535' in read(hwnd, 312) and user.IsWindowEnabled(control(hwnd, 304)) and read(hwnd, 310) == '/dav/'
             if lan:
                 check_lan_port(hwnd, options[0], root)
             send(combo, 0x14e, len(options)-1, 0)
@@ -481,14 +601,14 @@ def check(exe, root, screenshot=None, lan=False):
             tls_port = available.getsockname()[1]
         write(hwnd, 304, str(tls_port))
         click(hwnd, 313)
-        wait('注册 HTTPS 监听', lambda: read(hwnd, 310) == f'https://127.0.0.1:{tls_port}/dav/bookmarks/')
-        assert read(hwnd, 311) == f'https://127.0.0.1:{tls_port}/dav/vault/' and not user.IsWindowEnabled(https)
+        wait('注册 HTTPS 监听', lambda: read(hwnd, 310) == f'https://127.0.0.1:{tls_port}/dav/')
+        assert not user.IsWindowEnabled(https)
         try:
-            assert request(tls_port, 'PROPFIND', '/dav/bookmarks/', Depth='1')[0] != 207
+            assert request(tls_port, 'PROPFIND', '/dav/', Depth='1')[0] != 207
         except (OSError, http.client.HTTPException):
             pass
         click(hwnd, 313)
-        wait('停止后协议可编辑', lambda: user.IsWindowEnabled(https) and not read(hwnd, 310))
+        wait('停止后协议可编辑', lambda: user.IsWindowEnabled(https) and read(hwnd, 310) == '/dav/')
         click(hwnd, 300)
         wait('取消 HTTPS 转为 HTTP', lambda: not send(https, 0xf0, 0, 0) and read(hwnd, 304) == '51001')
         # 用普通 TCP 监听占住新端口，失败后应能原地重试。
@@ -500,27 +620,26 @@ def check(exe, root, screenshot=None, lan=False):
             click(hwnd, 313)
             wait('监听冲突', lambda: bool(read(hwnd, 312)) and user.IsWindowVisible(control(hwnd, 312))
                  and user.IsWindowEnabled(control(hwnd, 313)))
-            assert not read(hwnd, 310)
+            assert read(hwnd, 310) == '/dav/'
         click(hwnd, 313)
         url = f'http://127.0.0.1:{port}/dav/'
-        wait('启动服务', lambda: read(hwnd, 310) == url + 'bookmarks/')
-        assert read(hwnd, 311) == url + 'vault/'
+        wait('启动服务', lambda: read(hwnd, 310) == url)
         assert read(hwnd, 309) == '运行中' and not user.IsWindowVisible(control(hwnd, 312))
-        assert read(hwnd, 313) == '停止服务' and all(user.IsWindowEnabled(control(hwnd, i)) for i in (404,405))
+        assert read(hwnd, 313) == '停止服务' and user.IsWindowEnabled(control(hwnd, 404))
         if screenshot:
             check_field_styles(hwnd, running=True)
             check_status_pulse(hwnd, True)
         assert not user.IsWindowEnabled(control(hwnd, 304))
-        assert (read(hwnd, 404), read(hwnd, 405)) == ('复制收藏夹地址','复制密码库地址')
+        assert read(hwnd, 404) == '复制连接地址'
         active_icon = send(hwnd, 0x7f, 0, 0)
         assert active_icon and active_icon != idle_icon
         verify_icon(active_icon, True)
-        obj = '/dav/bookmarks/space.pbsync'
+        obj = '/dav/' + hashlib.sha256(b'first').hexdigest() + '.pbo'
         assert request(port, 'PUT', obj, b'first')[0] == 428
         assert request(port, 'PUT', obj, b'first', **{'If-None-Match': '*'})[0] == 201
         assert request(port, 'PUT', obj, b'other', **{'If-None-Match': '*'})[0] == 412
         check_browser_download(port, obj, b'first')
-        status, listing = request(port, 'PROPFIND', '/dav/bookmarks/', b'<propfind/>', Depth='1')
+        status, listing = request(port, 'PROPFIND', '/dav/', b'<propfind/>', Depth='1')
         assert status == 207 and obj.encode() in listing
         assert request(port, 'GET', '/dav/vault/space.pbsync')[0] == 404
         assert request(port, 'PUT', '/dav/vault/' + 'a' * 36 + '.extra.pbop', b'x', **{'If-None-Match': '*'})[0] == 404
@@ -542,11 +661,11 @@ def check(exe, root, screenshot=None, lan=False):
         assert request(port, 'GET', obj) == (200, b'first')
         # 在客户端暂停传输时从右键菜单停止；只在完整接收后才写入库。
         with socket.create_connection(('127.0.0.1', port), timeout=3) as upload:
-            upload.sendall((f'PUT /dav/vault/space.pbsync HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+            upload.sendall((f'PUT /dav/manifest.pbv HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
                             f'Authorization: {AUTH}\r\nIf-None-Match: *\r\nContent-Length: 80\r\n\r\npart').encode())
             tray_command(app.pid, hwnd, 403, True)
-            wait('停止状态图标', lambda: send(hwnd, 0x7f, 0, 0) == idle_icon and read(hwnd, 309) == '已停止' and not read(hwnd, 310))
-        assert read(hwnd, 313) == '启动服务' and not any(user.IsWindowEnabled(control(hwnd, i)) for i in (404,405))
+            wait('停止状态图标', lambda: send(hwnd, 0x7f, 0, 0) == idle_icon and read(hwnd, 309) == '已停止' and read(hwnd, 310) == '/dav/')
+        assert read(hwnd, 313) == '启动服务' and not user.IsWindowEnabled(control(hwnd, 404))
         assert user.IsWindowEnabled(control(hwnd, 304))
         if screenshot:
             tray_command(app.pid, hwnd, 401, False)
@@ -554,11 +673,11 @@ def check(exe, root, screenshot=None, lan=False):
             check_status_pulse(hwnd, False)
             click(hwnd, 0xf020)
             wait('再次收起已停止的窗口', lambda: not user.IsWindowVisible(hwnd))
-        assert not list((root / 'vault').iterdir()) and not user.IsWindowVisible(hwnd)
+        assert not (root / 'manifest.pbv').exists() and not list(root.glob('.pending-*')) and not user.IsWindowVisible(hwnd)
         tray_command(app.pid, hwnd, 402, False)
-        wait('托盘重启', lambda: read(hwnd, 310) == url + 'bookmarks/')
+        wait('托盘重启', lambda: read(hwnd, 310) == url)
         assert request(port, 'GET', obj) == (200, b'first')
-        assert request(port, 'PUT', '/dav/vault/space.pbsync', b'complete', **{'If-None-Match': '*'})[0] == 201
+        assert request(port, 'PUT', '/dav/manifest.pbv', b'complete', **{'If-None-Match': '*'})[0] == 201
         tray_command(app.pid, hwnd, 406, True)
         assert app.wait(5) == 0
         with socket.socket() as probe:

@@ -21,7 +21,7 @@ export class BrowserConnection {
 
   async request(payload) {
     const {pairingToken, installationId} = await this.api.storage.local.get(['pairingToken', 'installationId']);
-    if (!pairingToken) throw new Error('请在 Gsync 的「同步与连接」中选择此浏览器。');
+    if (!pairingToken) throw new Error('请在 Gsync 的「连接与备份」中选择此浏览器。');
     return this.exchange({...payload, installationId}, pairingToken);
   }
 

@@ -23,12 +23,19 @@
 		356019E38E1FF9B246055D60 /* MacBiometricUnlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B335349CDE979ACF1F72BA0 /* MacBiometricUnlock.swift */; };
 		39FA6E451778F60C658AC4FE /* ExternalSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26782E0DBFF2498416B1E71E /* ExternalSources.swift */; };
 		434DF40871BACEF9C8330F39 /* AccountDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80EE1D7C3E17463C06D31A52 /* AccountDevices.swift */; };
+		46FC78FDE0721CCDB23FDFE0 /* VaultLandingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F39934D4E1EEC6817432014 /* VaultLandingCard.swift */; };
+		486F888853CD22C09251751C /* UnifiedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10DBCA927501591589BF039 /* UnifiedVaultView.swift */; };
+		4A45E02032556180BF77F5C6 /* UnifiedPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D34D96DEA4A244F2F8D9151 /* UnifiedPairing.swift */; };
 		4A7B2ABE5179C8665267F50D /* AccountDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80EE1D7C3E17463C06D31A52 /* AccountDevices.swift */; };
 		4BB66FE1385BC0A89D9D5E5E /* Gumbo-Apache-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = 995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */; };
 		4DF6EBC359AAC7FB0449BD83 /* PBsyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = 343F2650C29318B28D9475EC /* PBsyncCore */; };
 		4F99C5CF62134B46C87C1BF0 /* ZIPFoundation-MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = 131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */; };
+		4FAFCC3130B6BD45B5F69ED0 /* UnifiedPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D34D96DEA4A244F2F8D9151 /* UnifiedPairing.swift */; };
+		5032D42A2F58B348726A4843 /* UnifiedVaultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10DBCA927501591589BF039 /* UnifiedVaultView.swift */; };
+		53E5F8341AA50FD155AC577E /* UnifiedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2469368B3777639C042ECEFD /* UnifiedVaultModel.swift */; };
 		5704A93B71A980BC6919581F /* PBsyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0309665E2B2CE01DDB6135BB /* PBsyncCore */; };
 		57B1B37BAAAE5C66E8C42E3C /* BrowserBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB831A738510AACF9E3794B /* BrowserBridge.swift */; };
+		599D2B7D31001A7E393C34AE /* VaultLandingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F39934D4E1EEC6817432014 /* VaultLandingCard.swift */; };
 		5A28078C1466329D74949723 /* ConnectorNotices in Resources */ = {isa = PBXBuildFile; fileRef = 6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */; };
 		66018EE9386737BD80B73585 /* DesktopLibraries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D623DA97480C093283316FC /* DesktopLibraries.swift */; };
 		669A15BAFD44E99E112736FA /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E85D52ADD41EB946D7098E /* AppModel.swift */; };
@@ -44,6 +51,7 @@
 		810813056B738A3132AE96AB /* ItemViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE63A338B52BDBCC1859CAB1 /* ItemViews.swift */; };
 		87CF229CCE8219A0E32B9174 /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F453EE02D6DBDCBC5C24635C /* CredentialProviderViewController.swift */; };
 		88F80710CF6FAD82D676ABAB /* PBsyncCredentialsIOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8D03C4E75D58567A9404F9C1 /* UnifiedVaultModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2469368B3777639C042ECEFD /* UnifiedVaultModel.swift */; };
 		8F92F0A6E9B3B11179FC6491 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E85D52ADD41EB946D7098E /* AppModel.swift */; };
 		9359DFBDD4B1B34D6D44E22C /* DesktopConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */; };
 		941B5A47C258F81124076A3C /* GsyncMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF19B261D75600B168531DA8 /* GsyncMark.swift */; };
@@ -120,14 +128,15 @@
 		0BB831A738510AACF9E3794B /* BrowserBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserBridge.swift; sourceTree = "<group>"; };
 		0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PBsyncCredentialsIOS.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		11CEBD926375B894E8E9EEE1 /* iOSAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSAssets.xcassets; sourceTree = "<group>"; };
-		126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PBsyncIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		131E5AE4C7D2A1CFC9FC139B /* ZIPFoundation-MIT.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "ZIPFoundation-MIT.txt"; sourceTree = "<group>"; };
+		2469368B3777639C042ECEFD /* UnifiedVaultModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedVaultModel.swift; sourceTree = "<group>"; };
 		26782E0DBFF2498416B1E71E /* ExternalSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalSources.swift; sourceTree = "<group>"; };
 		387F07FD1E08A91B12E419C8 /* PBsyncApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PBsyncApp.swift; sourceTree = "<group>"; };
 		4B335349CDE979ACF1F72BA0 /* MacBiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBiometricUnlock.swift; sourceTree = "<group>"; };
 		4BE7CBFCFDB687380E4B2DAF /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
-		57969B312D864321735013E7 /* PBsyncMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PBsyncMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5B4BA1664355E3BAE8706EE2 /* Gsync.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Gsync.icns; sourceTree = "<group>"; };
+		5D34D96DEA4A244F2F8D9151 /* UnifiedPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedPairing.swift; sourceTree = "<group>"; };
+		5F39934D4E1EEC6817432014 /* VaultLandingCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLandingCard.swift; sourceTree = "<group>"; };
 		67E85D52ADD41EB946D7098E /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		6A6BB6005DA637B6D4FC4BD1 /* BookmarkAIView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkAIView.swift; sourceTree = "<group>"; };
 		6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ConnectorNotices; path = "../../build/mac-connector/ConnectorNotices"; sourceTree = SOURCE_ROOT; };
@@ -136,7 +145,10 @@
 		830ACACA55C66B87A2F33788 /* GCSA-PBsync */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "GCSA-PBsync"; path = ../..; sourceTree = SOURCE_ROOT; };
 		87ACCCF69575332F7E722B72 /* pbsync-connector */ = {isa = PBXFileReference; path = "pbsync-connector"; sourceTree = "<group>"; };
 		995F00527122FB14F9CC1784 /* Gumbo-Apache-2.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Gumbo-Apache-2.0.txt"; sourceTree = "<group>"; };
+		9C54BF2936EA3347E3D465E6 /* PBsync.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PBsync.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9D623DA97480C093283316FC /* DesktopLibraries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopLibraries.swift; sourceTree = "<group>"; };
+		B10DBCA927501591589BF039 /* UnifiedVaultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedVaultView.swift; sourceTree = "<group>"; };
+		B13F912990931F17B221D04E /* GCSA-PBsync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "GCSA-PBsync.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B921C54B39C5870EA58F1660 /* GsyncMark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = GsyncMark.png; sourceTree = "<group>"; };
 		CCC90FA6EA645EE1C013ACBD /* PBsyncCredentialsMac.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PBsyncCredentialsMac.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D0D4786BF5FEB8DD75ECE653 /* DesktopConnectionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopConnectionsView.swift; sourceTree = "<group>"; };
@@ -198,10 +210,10 @@
 		4B7B31A353F663C2CE475A7B /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				B13F912990931F17B221D04E /* GCSA-PBsync.app */,
+				9C54BF2936EA3347E3D465E6 /* PBsync.app */,
 				0BE94162E8095E7BA726B081 /* PBsyncCredentialsIOS.appex */,
 				CCC90FA6EA645EE1C013ACBD /* PBsyncCredentialsMac.appex */,
-				126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */,
-				57969B312D864321735013E7 /* PBsyncMac.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -288,6 +300,10 @@
 				08526BB4F665F5CF8E5BAD94 /* SettingsViews.swift */,
 				803A8645EEAFA4ECA1B4838B /* SpaceSync.swift */,
 				DF8CB46FFE2D1A4B43AF7F88 /* SystemExchange.swift */,
+				5D34D96DEA4A244F2F8D9151 /* UnifiedPairing.swift */,
+				2469368B3777639C042ECEFD /* UnifiedVaultModel.swift */,
+				B10DBCA927501591589BF039 /* UnifiedVaultView.swift */,
+				5F39934D4E1EEC6817432014 /* VaultLandingCard.swift */,
 				C5E14E88775F301281C022D3 /* Brand */,
 			);
 			name = PBsyncApp;
@@ -332,7 +348,7 @@
 				343F2650C29318B28D9475EC /* PBsyncCore */,
 			);
 			productName = PBsyncMac;
-			productReference = 57969B312D864321735013E7 /* PBsyncMac.app */;
+			productReference = B13F912990931F17B221D04E /* GCSA-PBsync.app */;
 			productType = "com.apple.product-type.application";
 		};
 		B2F2B0FC54C504B0C36252AF /* PBsyncCredentialsMac */ = {
@@ -374,7 +390,7 @@
 				5687DE64037AC8B2CA36429F /* PBsyncCore */,
 			);
 			productName = PBsyncIOS;
-			productReference = 126B0E69D88C908A0E7A61BB /* PBsyncIOS.app */;
+			productReference = 9C54BF2936EA3347E3D465E6 /* PBsync.app */;
 			productType = "com.apple.product-type.application";
 		};
 		E0DAF0519490D1624D95838C /* PBsyncCredentialsIOS */ = {
@@ -516,6 +532,10 @@
 				A7B4DB671DB44C42942A4DA8 /* SettingsViews.swift in Sources */,
 				F4DD8BC10C2D439AB7411547 /* SpaceSync.swift in Sources */,
 				DDFDA0F92B6A036A92920723 /* SystemExchange.swift in Sources */,
+				4A45E02032556180BF77F5C6 /* UnifiedPairing.swift in Sources */,
+				53E5F8341AA50FD155AC577E /* UnifiedVaultModel.swift in Sources */,
+				486F888853CD22C09251751C /* UnifiedVaultView.swift in Sources */,
+				46FC78FDE0721CCDB23FDFE0 /* VaultLandingCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -550,6 +570,10 @@
 				72625D1FD89075A864E4CF19 /* SettingsViews.swift in Sources */,
 				30AD57A2012E2EDAF413C16E /* SpaceSync.swift in Sources */,
 				01AE3232AF589E2B981D78D0 /* SystemExchange.swift in Sources */,
+				4FAFCC3130B6BD45B5F69ED0 /* UnifiedPairing.swift in Sources */,
+				8D03C4E75D58567A9404F9C1 /* UnifiedVaultModel.swift in Sources */,
+				5032D42A2F58B348726A4843 /* UnifiedVaultView.swift in Sources */,
+				599D2B7D31001A7E393C34AE /* VaultLandingCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

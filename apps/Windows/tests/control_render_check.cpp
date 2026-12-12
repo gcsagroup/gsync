@@ -1,7 +1,14 @@
 // 在内存位图上走实际控件绘制路径，验证不同 DPI 的边缘覆盖率、文本色彩与列表行坐标。
-#include "form_controls.hpp"
+#include "edit_hint.hpp"
+#include "vault_landing.hpp"
+#include "vault_start_view.hpp"
+#include "vault_create_page.hpp"
+#include "vault_webdav_page.hpp"
 #include "library_view.hpp"
 #include "sidebar_navigation.hpp"
+#include "sync_view.hpp"
+#include "browser_guide_check.hpp"
+#include "../webdav/service_controls.hpp"
 #include <cstdio>
 #include <set>
 #include <stdexcept>
@@ -44,6 +51,35 @@ std::set<COLORREF> colorsIn(HDC dc, RECT area) {
     for (int y = area.top; y < area.bottom; ++y)
         for (int x = area.left; x < area.right; ++x) colors.insert(GetPixel(dc, x, y));
     return colors;
+}
+
+// 用真实禁用 EDIT 的打印路径检验停服地址在各档 DPI 的行高和字芯对比度。
+void checkServicePath(HDC dc,int dpi) {
+    pb::davhost::ServiceFonts fonts;
+    fonts.set(dpi);
+    const RECT area{0,0,fonts.px(135),fonts.pathLineHeight};
+    HWND host=CreateWindowW(L"STATIC",nullptr,WS_POPUP,0,0,area.right,area.bottom,nullptr,nullptr,nullptr,nullptr);
+    require(host!=nullptr,"create path host");
+    SetWindowSubclass(host,[](HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR)->LRESULT {
+        if (msg!=WM_CTLCOLORSTATIC) return DefSubclassProc(hwnd,msg,w,l);
+        HDC target=reinterpret_cast<HDC>(w);
+        SetTextColor(target,ink);
+        SetDCBrushColor(target,pb::davhost::fieldColors(reinterpret_cast<HWND>(l),true).surface);
+        return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+    },1,0);
+    HWND path=child(host,L"EDIT",L"/dav/work/",WS_CHILD|WS_DISABLED|ES_READONLY,1,fonts.path);
+    place(path,0,0,area.right,area.bottom);
+    pb::davhost::attachPathEdit(path);
+    auto previous=SelectObject(dc,fonts.path);
+    TEXTMETRICW metrics{};
+    require(GetTextMetricsW(dc,&metrics) && metrics.tmHeight==area.bottom,"path uses measured native line height");
+    SelectObject(dc,previous);
+    fill(dc,area,white);
+    send(path,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    const auto colors=colorsIn(dc,area);
+    require(std::ranges::any_of(colors,[](COLORREF c){return std::max({GetRValue(c),GetGValue(c),GetBValue(c)})<90;}),
+            "disabled address retains dark strokes");
+    DestroyWindow(host);
 }
 
 void checkControls(HDC dc, int dpi) {
@@ -93,7 +129,7 @@ void checkControls(HDC dc, int dpi) {
 
     // 黑底白字的灰阶应有中间亮度，RGB 三个通道必须一致，避免文字和符号边缘出现彩边。
     for (const auto& [font, label] : {std::pair{fonts.bodyBold, L"定时同步"}, std::pair{fonts.body, L"WebDAV"},
-                                      std::pair{fonts.icons, L"\uE72E\uE721"}, std::pair{fonts.captionSymbols, L"\uE8BB"}}) {
+                                      std::pair{fonts.icons, L"\uE72E\uE721"}, std::pair{fonts.captionSymbols, L"\uE922"}}) {
         fill(dc, area, RGB(0,0,0));
         draw(dc, label, area, font, white);
         const auto colors = colorsIn(dc, area);
@@ -129,8 +165,92 @@ void checkControls(HDC dc, int dpi) {
     }
 }
 
+// 在实际标题按钮的离屏绘制路径中取样。分数缩放和弹窗的奇数高度下，四个叉臂都要清晰可见。
+void checkCaptionButtons(HDC dc, int dpi) {
+    Fonts fonts;
+    fonts.set(dpi);
+    const int ids[]{SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE};
+    int index = 0, right = 300;
+    pb::layoutCaptionButtons(right, fonts, [&](int id, RECT slot) {
+        require(index < 3 && id == ids[index++] && slot.right == right, "caption buttons meet edge to edge");
+        require(slot.right - slot.left == fonts.px(46) && slot.bottom == fonts.px(32), "caption button size");
+        right = slot.left;
+    });
+    require(index == 3, "all three caption buttons placed");
+
+    // 隐藏宿主始终未激活，关闭按钮仍使用标题栏前景。父窗被禁用时子控件本身可能没有 ODS_DISABLED。
+    HWND owner = CreateWindowW(L"STATIC",nullptr,WS_POPUP,0,0,10,10,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    require(owner != nullptr, "caption host");
+    struct Owner { HWND window; ~Owner() { DestroyWindow(window); } } cleanup{owner};
+    HWND close = CreateWindowW(L"BUTTON",L"关闭",WS_CHILD,0,0,10,10,owner,nullptr,GetModuleHandleW(nullptr),nullptr);
+    require(close && GetActiveWindow() != owner, "inactive caption host");
+    for (int height : {32, 31}) {
+        const RECT slot{11, 7, 11 + fonts.px(46), 7 + fonts.px(height)};
+        const int mx = (slot.left + slot.right - 1) / 2, my = (slot.top + slot.bottom - 1) / 2;
+        const int arm = fonts.px(3), x1 = mx - arm, y1 = my - arm;
+        const int x2 = slot.left + slot.right - 1 - x1, y2 = slot.top + slot.bottom - 1 - y1;
+        for (int state : {0, ODS_HOTLIGHT, ODS_SELECTED, ODS_DISABLED | ODS_SELECTED}) {
+            DRAWITEMSTRUCT item{};
+            item.CtlID = SC_CLOSE;
+            item.hwndItem = close;
+            item.rcItem = slot;
+            item.itemState = state & ~ODS_DISABLED;
+            EnableWindow(owner, !(state & ODS_DISABLED));
+            // 模态禁用与旧按压/悬停同时出现时，应回到与页面相同的普通前景色。
+            const auto face = state == ODS_SELECTED ? RGB(196,43,28) : state == ODS_HOTLIGHT ? RGB(232,17,35) : tint;
+            const auto stroke = face == tint ? pb::captionInk : white;
+            {
+                ControlPaintBuffer buffer(dc, slot);
+                item.hDC = buffer.dc();
+                fill(item.hDC, slot, tint);
+                pb::paintCaptionButton(item, state == ODS_HOTLIGHT || (state & ODS_DISABLED), false, fonts, CLR_INVALID);
+            }
+            // 对照 100% 缩放系统标题栏的十像素字形，四个端点均为实色，邻边保留平滑过渡。
+            if (dpi==96) {
+                const int left=slot.left+(slot.right-slot.left-10)/2, top=slot.top+(slot.bottom-slot.top-10)/2;
+                for (int y=0;y<10;++y) for (int x=0;x<10;++x) {
+                    const int d=std::min(std::abs(x-y),std::abs(9-x-y));
+                    const int expected=d==0 ? GetGValue(stroke) : d==1 ? (3*GetGValue(face)+GetGValue(stroke))/4 : GetGValue(face);
+                    require(std::abs(GetGValue(GetPixel(dc,left+x,top+y))-expected)<=2,"close matches native stroke coverage");
+                }
+            }
+            require(GetPixel(dc, mx, y1) == face && GetPixel(dc, x1, my) == face, "open spaces between close strokes");
+            for (POINT p : {POINT{mx,my}, POINT{x1,y1}, POINT{x2,y1}, POINT{x1,y2}, POINT{x2,y2}}) {
+                // 中心可能落在半像素处，在预期笔画位置左右各容许一个物理像素。
+                int contrast = 0;
+                for (int x = p.x - 1; x <= p.x + 1; ++x)
+                    contrast = std::max(contrast, std::abs(GetGValue(GetPixel(dc, x, p.y)) - GetGValue(face)));
+                if (3 * contrast < 2 * std::abs(GetGValue(stroke) - GetGValue(face))) {
+                    std::fprintf(stderr, "close stroke at %d DPI, height %d, state %d, (%ld,%ld): contrast %d\n",
+                                 dpi, height, state, p.x, p.y, contrast);
+                    throw std::runtime_error("close stroke contrast");
+                }
+            }
+        }
+    }
+}
+
+// 在最小窗和宽窗检查位置、浏览器行、备份双入口及状态反馈，缩放后控件不可遮盖文字。
+void checkSyncLayout(int dpi) {
+    Fonts f;
+    f.set(dpi);
+    for (SIZE window : {SIZE{980,590}, SIZE{1160,742}, SIZE{1920,1080}}) {
+        SyncView view;
+        RECT area{f.px(233), f.px(48), f.px(window.cx - 26), f.px(window.cy - 12)};
+        view.arrange(area,f);
+        require(view.location.right < view.connect.left && view.connect.right < area.right &&
+                view.vault.bottom < view.browserTitle.top, "vault location and WebDAV action");
+        for (size_t i=0; i<view.rows.size(); ++i)
+            require(view.pair[i].top > view.rows[i].top && view.pair[i].bottom < view.rows[i].bottom &&
+                    view.pair[i].right == view.rows[i].right, "independent browser actions");
+        require(view.browsers.bottom < view.backupTitle.top && view.backupTitle.bottom < view.backup.top &&
+                view.backup.right < view.recovery.left && view.backup.bottom < view.feedback.top &&
+                view.feedback.bottom-view.feedback.top >= f.px(20), "backup, recovery and result fit");
+    }
+}
+
 // 对照解锁框实际字号、行高与背景。原来的 GDI 路径在小字号下最多只有 16 个灰阶。
-// 只使用合成字段和隐藏的原生复选框，不读取或截取保险库窗口。
+// 只使用合成字段和隐藏的原生编辑框，不读取或截取保险库窗口。
 void checkFormText(HDC dc, int dpi) {
     Fonts f;
     f.set(dpi);
@@ -143,20 +263,25 @@ void checkFormText(HDC dc, int dpi) {
     for (auto c : shades)
         require(GetRValue(c) == GetGValue(c) && GetGValue(c) == GetBValue(c), "field label grayscale");
 
-    const auto check = CreateWindowW(L"BUTTON", L"使用恢复密钥", WS_POPUP | BS_AUTOCHECKBOX,
-        0, 0, row.right, px(25), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-    require(check != nullptr, "create native recovery option");
-    NMCUSTOMDRAW item{};
-    item.hdr.hwndFrom = check;
-    item.hdc = dc;
-    item.rc = {0, 0, row.right, px(25)};
-    for (auto state : {BST_UNCHECKED, BST_CHECKED}) {
-        send(check, BM_SETCHECK, state);
-        paintFormCheck(item, f, L"使用恢复密钥");
-        require(send(check, BM_GETCHECK) == state, "preserve native recovery selection");
-        require(colorsIn(dc, {px(22), 0, row.right, px(25)}).size() > 16, "recovery option label strokes");
+    // 展示省略不改变原路径；文件名优先且 UTF-16 辅助平面字符不得截成半个。
+    for (std::wstring original : {L"C:\\documents\\很长的资料目录\\备份文件.pbsync",
+                                  L"https://vault.example/long-folder/备份文件.pbsync"}) {
+        const auto shortPath=pb::compactLocation(dc,original,px(160),f.small);
+        require(shortPath.starts_with(original.substr(0,3)) && shortPath.ends_with(L"备份文件.pbsync")
+                && shortPath.find(L'…')!=shortPath.npos, "middle ellipsis preserves location");
+        require(measureText(dc,shortPath,0,f.small).cx<=px(160), "shortened path fits");
+        require(pb::compactLocation(dc,original,measureText(dc,original,0,f.small).cx,f.small)==original,
+                "exact fit preserves full path");
     }
-    DestroyWindow(check);
+    const std::wstring emojiPath=L"C:\\📁📁📁📁📁📁📁📁📁📁📁📁.pbsync";
+    for (int width : {1, 28, 60, 98, 128}) {
+        auto value=pb::compactLocation(dc,emojiPath,px(width),f.small);
+        for (size_t i=0;i<value.size();++i) {
+            if (IS_HIGH_SURROGATE(value[i])) {
+                require(++i<value.size() && IS_LOW_SURROGATE(value[i]),"split high surrogate");
+            } else require(!IS_LOW_SURROGATE(value[i]),"split low surrogate");
+        }
+    }
 
     // 从真实编辑框取回字体，用原生 GDI 检查灰阶和行高；同时核对选区仍按原字符索引工作。
     const auto parent = CreateWindowW(L"STATIC", nullptr, WS_POPUP, 0, 0, row.right, f.inputLineHeight,
@@ -182,6 +307,28 @@ void checkFormText(HDC dc, int dpi) {
     require(inputColors.size() > 4 && f.inputLineHeight >= px(16), "native edit antialiasing and line height");
     for (auto c : inputColors)
         require(GetRValue(c) == GetGValue(c) && GetGValue(c) == GetBValue(c), "native edit grayscale");
+    // 使用实际 EDIT 的打印消息覆盖空字段提示，确保高对比灰阶渲染也用于密码框。
+    SetWindowTextW(edit,L"");
+    send(edit,EM_SETPASSWORDCHAR,L'●');
+    setEditHint(edit,L"主密码或恢复密钥");
+    fill(dc,field,white);
+    send(edit,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    require(colorsIn(dc,field).size()>16,"native field cue coverage");
+    // 安装真实表单，检查提示可被系统读取且不会成为提交值；键入与清空均保留同一提示。
+    VaultWebDavPage dav;
+    VaultCreatePage creation;
+    dav.install(parent,f);
+    creation.install(parent,f);
+    for (auto [id,label] : {std::pair{1500,davAddressHint}, {1501,L"请输入用户名"}, {1502,L"请输入密码"},
+                             {1503,L"请输入主密码或恢复密钥"}, {501,L"请设置主密码"}, {502,L"请再次输入主密码"}}) {
+        auto input=GetDlgItem(parent,id);
+        wchar_t cue[128]{};
+        require(input && textOf(input).empty(),"form hint has no field value");
+        SetWindowTextW(input,L"x");
+        SetWindowTextW(input,L"");
+        require(send(input,EM_GETCUEBANNER,reinterpret_cast<WPARAM>(cue),std::size(cue)) &&
+                std::wstring_view(cue)==label && textOf(input).empty(),"native cue survives editing");
+    }
     DestroyWindow(parent);
 
     // 带省略号的列表行在非零原点内定位，局部刷新不能污染邻行或重绘被裁去的文字。
@@ -273,17 +420,173 @@ void checkLibraryLayout(int dpi) {
                 fullHeight - view.items.bottom >= px(40), "trash and selected row actions");
     }
 }
+
+// 首次进入的三个操作在同一行或同一列中等大排列；错误提示不能挤占窗口控制区。
+void checkStartLayout(int dpi) {
+    Fonts f;
+    f.set(dpi);
+    VaultStartView start;
+    for (SIZE size : {SIZE{1160,742}, SIZE{980,590}, SIZE{631,460}, SIZE{480,320}}) {
+        const RECT frame{0,0,f.px(size.cx),f.px(size.cy)};
+        for (bool message : {false,true}) {
+            start.arrange(frame,f,message);
+            require(start.stacked == (size.cx < 650), "vault choices switch layout together");
+            const auto first = start.cards.front(), last = start.cards.back();
+            require(first.left >= f.px(24) && last.right <= frame.right-f.px(24) &&
+                    std::abs(first.left+last.right-frame.right) <= 1, "center all three vault choices");
+            for (size_t i=0; i<start.cards.size(); ++i) {
+                RECT r = start.cards[i];
+                require(std::abs((r.right-r.left)-(first.right-first.left))<=1 && r.bottom-r.top == first.bottom-first.top,
+                        "equal vault action sizes");
+                if (i) require(start.stacked ? r.left == first.left && r.top > start.cards[i-1].bottom :
+                               r.top == first.top && r.left > start.cards[i-1].right, "vault actions do not overlap");
+            }
+            require(start.heading.top >= f.px(60) && start.heading.bottom < first.top &&
+                    start.feedback.top > last.bottom && start.feedback.bottom <= frame.bottom, "status areas fit");
+        }
+    }
 }
 
-int wmain() {
+// 最近库与新选本地文件显示文件名，WebDAV 仍显示地址。输入框上方的标签与错误共用一行，避开 Hello 按钮。
+void checkLandingLayout(int dpi) {
+    Fonts f;
+    f.set(dpi);
+    pb::VaultLanding card;
+    require(card.vaultName(LR"(C:\工作\资料.pbsync)", false) == L"资料" &&
+            card.vaultName(L"资料.pbsync", false) == L"资料" &&
+            card.vaultName(L"工作.去年.PBSYNC",false)==L"工作.去年" && card.vaultName(L".hidden",false)==L".hidden" &&
+            card.vaultName(L"工作",false)==L"工作" && card.vaultName(L"https://example.test/vault/", true) == L"WebDAV 保险库", "local and remote identity");
+    for (SIZE size : {SIZE{1160,742}, SIZE{980,590}, SIZE{631,460}, SIZE{480,360}}) {
+        const RECT frame{0,0,f.px(size.cx),f.px(size.cy)};
+        card.arrange(frame,f,true,f.px(200));
+        const auto first = card.alternatives.front();
+        require(card.heading.top >= f.px(64) && card.heading.left == card.panel.left &&
+                card.heading.bottom < card.panel.top && card.panel.left == first.left &&
+                card.panel.right == card.alternatives.back().right, "shared left-aligned content column");
+        require(card.icon.right < card.name.left && card.name.bottom <= card.location.top &&
+                card.location.bottom < card.divider.top && card.divider.bottom < card.hello.top &&
+                card.credentialLabel.right < card.hello.left && card.hello.bottom < card.password.top,
+                "location, credential label and biometric action stay separate");
+        require(card.password.top == card.primary.top && card.password.bottom == card.primary.bottom &&
+                card.password.right < card.primary.left && card.eye.right < card.password.right,
+                "credential controls fit inside the panel");
+        require(card.credentialLabel.bottom-card.credentialLabel.top >= f.px(35) &&
+                card.panel.bottom-card.password.bottom==f.px(size.cy<420 ? 14 : 24) &&
+                card.openFile.left>card.location.right && card.openFile.top==card.location.top &&
+                card.openFile.right<=card.primary.right && card.openFile.right-card.openFile.left>=f.px(96) &&
+                card.openFile.bottom-card.openFile.top>=f.px(24), "path action fits its icon, label and click target");
+        card.arrange(frame,f,false,f.px(5000));
+        require(card.openFile.right==card.primary.right && card.location.right<card.openFile.left &&
+                card.credentialLabel.right==card.primary.right,"long paths yield space to open and feedback");
+        require(first.top > card.panel.bottom && first.bottom < frame.bottom, "alternative actions fit");
+        for (size_t i=1; i<card.alternatives.size(); ++i) {
+            const auto r = card.alternatives[i];
+            require(r.top == first.top && r.bottom == first.bottom && std::abs((r.right-r.left)-(first.right-first.left))<=1 &&
+                    r.left > card.alternatives[i-1].right, "two equal unlock-page shortcuts");
+        }
+    }
+}
+
+// 新建、本次连接及已给定主密码的重连共享卡片布局。工作区受限时标签、输入和提交仍各有空间。
+void checkVaultSetup(int dpi) {
+    Fonts f;
+    f.set(dpi);
+    for (auto step : {SetupStep::local,SetupStep::server,SetupStep::remoteCreate,SetupStep::unlock}) {
+        VaultSetupPanel panel(step);
+        for (int height : {panel.height(), 320}) {
+            RECT frame{0,0,f.px(height==320 ? 360 : panel.width()),f.px(height)};
+            panel.arrange(frame,f);
+            require(panel.heading.left==panel.card.left && panel.heading.bottom<panel.card.top &&
+                    panel.cancel.right<panel.submit.left && panel.submit.bottom<panel.card.bottom, "actions inside setup card");
+            for (int i=panel.firstField(); i<panel.fieldEnd(); ++i) {
+                const auto& row = panel.fields[i];
+                if (panel.isFile(i)) {
+                    require(row.box.top>panel.card.top && row.box.bottom<panel.divider.top,"file identity above divider");
+                    continue;
+                }
+                require(row.label.left > panel.card.left && row.label.right < panel.card.right &&
+                        row.label.top > panel.card.top && row.label.bottom > row.label.top &&
+                        row.box.top > row.label.bottom && row.box.bottom-row.box.top >= f.inputLineHeight &&
+                        row.box.bottom < panel.submit.top,"setup label and input fit");
+                if (i==panel.firstField()) continue;
+                const auto previous = panel.fields[i-1];
+                require(row.label.top>previous.box.bottom ||
+                        (row.label.top==previous.label.top && row.box.left>previous.box.right),"separate setup fields");
+            }
+        }
+    }
+    // 新建主页面必须留出品牌区，错误紧跟对应输入框，长路径或重试不能挤走后续字段和按钮。
+    VaultCreatePage page;
+    auto& panel=page.panel;
+    for (SIZE size : {SIZE{1160,742},SIZE{980,590},SIZE{520,700},SIZE{480,320}}) for (int field : {0,1,2}) {
+        RECT frame{0,0,f.px(size.cx),f.px(size.cy)};
+        panel.errorField=-1;
+        panel.arrange(page.bounds(frame,f),f);
+        const auto before=panel;
+        panel.errorField=field;
+        panel.arrange(page.bounds(frame,f),f);
+        require(EqualRect(&before.card,&panel.card) && EqualRect(&before.divider,&panel.divider) &&
+                EqualRect(&before.submit,&panel.submit) && EqualRect(&before.fields[1].box,&panel.fields[1].box) &&
+                EqualRect(&before.fields[2].box,&panel.fields[2].box),"validation leaves form geometry unchanged");
+        const bool stacked=panel.fields[1].box.top<panel.fields[2].box.top;
+        require(stacked==(size.cx==520),"password fields reflow in narrow windows");
+        require(panel.heading.top>=f.px(60) && panel.feedback.top>panel.fields[field].box.bottom &&
+                panel.feedback.bottom<=(field==0 ? panel.divider.top : field==1 && stacked ? panel.fields[2].label.top : panel.submit.top) &&
+                panel.feedback.bottom-panel.feedback.top>=f.px(20) && panel.submit.bottom<=frame.bottom,
+                "inline create error fits below its own field");
+    }
+}
+
+// 连续两帧只改变居中的圆弧。其余按钮内面保持绿色，即使静态文字也不能残留。
+void checkUnlockSpinner(HDC dc, int dpi) {
+    Fonts f;
+    f.set(dpi);
+    const RECT button{0,0,f.px(92),f.px(44)};
+    std::vector<COLORREF> previous;
+    pb::VaultLanding::paintBusyButton(dc,button,f,L"",0.f,true,white);
+    for (int y=0; y<button.bottom; ++y) for (int x=0; x<button.right; ++x)
+        previous.push_back(GetPixel(dc,x,y));
+    pb::VaultLanding::paintBusyButton(dc,button,f,L"",120.f,true,white);
+    int changes=0;
+    RECT interior=button;
+    InflateRect(&interior,-f.px(6),-f.px(6));
+    for (int y=0; y<button.bottom; ++y) for (int x=0; x<button.right; ++x) {
+        const auto before=previous[size_t(y*button.right+x)], after=GetPixel(dc,x,y);
+        const bool central = std::abs(x-button.right/2)<=f.px(11) && std::abs(y-button.bottom/2)<=f.px(11);
+        if (PtInRect(&interior,{x,y}) && !central)
+            require(before==green && after==green,"unlock has no visible label");
+        if (after!=before) {
+            require(central,"spinner stays centered in button");
+            ++changes;
+        }
+    }
+    require(changes>8,"unlock spinner advances");
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
     try {
         WindowGraphicsRuntime graphics;
         require(graphics.ready(), "start GDI+");
+        if (argc == 2 && std::wstring_view(argv[1]) == L"--browser-guide") {
+            INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+            InitCommonControlsEx(&controls);
+            pb::test::checkBrowserGuide();
+            std::puts("Browser guides: installation, sync receipt, expiry and lock passed");
+            return 0;
+        }
         Surface surface;
         for (int dpi : {96, 120, 144, 192}) {
+            checkServicePath(surface.dc(),dpi);
             checkControls(surface.dc(), dpi);
+            checkCaptionButtons(surface.dc(), dpi);
+            checkSyncLayout(dpi);
             checkFormText(surface.dc(), dpi);
             checkNavigation(dpi);
+            checkStartLayout(dpi);
+            checkLandingLayout(dpi);
+            checkVaultSetup(dpi);
+            checkUnlockSpinner(surface.dc(),dpi);
             checkLibraryLayout(dpi);
             std::printf("%d DPI passed\n", dpi);
         }

@@ -211,7 +211,7 @@ struct BrowserBridge::Impl {
             Bytes secret;
             try { secret = pairingKey(channel, enroll); }
             catch (const Fault& error) { return report(error.what()); }
-            if (secret.size() != 32) return report("请在 Gsync 同步页连接此浏览器。");
+            if (secret.size() != 32) return report("请在 Gsync 的「连接与备份」页连接此浏览器。");
             KeyWipe clearKey{secret};
             auto id = nonce(wire.at("id").get<std::string>());
             if (!wire.at("issuedAt").is_number_integer()) return report("浏览器请求时间无效。");
@@ -226,8 +226,9 @@ struct BrowserBridge::Impl {
                 auto payload = wireJSON(clear);
                 if (enroll) {
                     if (payload.at("command") != "browser.enroll") throw Fault("邀请只允许配对。");
-                    payload["installationId"] = nonce(payload.at("installationId").get<std::string>());
                 }
+                // 每个已配对配置独立申请网站授权，沿用领取邀请时的规范化标识。
+                if (!channel.empty()) payload["installationId"] = nonce(payload.at("installationId").get<std::string>());
                 result = Json{{"ok", true}, {"payload", action(channel, enroll, payload)}};
             } catch (const Fault& error) { result = Json{{"ok", false}, {"error", error.what()}}; }
             catch (...) { result = Json{{"ok", false}, {"error", "浏览器收藏夹请求无效。"}}; }
@@ -241,7 +242,7 @@ struct BrowserBridge::Impl {
                 response = pack(Json{{"ok", false}, {"error", "收藏夹超过浏览器单次响应上限。"}});
             }
             return response;
-        } catch (...) { return report("浏览器授权无效，请在 PBsync 中重新连接。"); }
+        } catch (...) { return report("浏览器授权无效，请在 Gsync 中重新连接。"); }
     }
 };
 
@@ -288,7 +289,7 @@ int runBrowserHost(const Path& profile) {
             auto value = wireJSON(request);
             if (value.contains("nativeBookmarkRoute")) response = packBytes(Json{{"outcome", "unsupported"}}.dump());
             else {
-                if (!WaitNamedPipeW(address.c_str(), 2000)) throw Fault("请先打开并解锁 Windows 版 Gsync。");
+                if (!WaitNamedPipeW(address.c_str(), 2000)) throw Fault("请先打开并解锁 Windows Gsync。");
                 WinHandle pipe(CreateFileW(address.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
                 if (!pipe.valid() || !sendFrame(pipe.handle, request, requestLimit, true)) throw Fault("Gsync 正在处理，请稍后再试。");

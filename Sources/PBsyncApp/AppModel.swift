@@ -9,8 +9,10 @@ import AppKit
 import UIKit
 #endif
 
+/// 系统文件选择器按调用方声明的类型，原样写出用户选择导出的二进制或 UTF-8 内容。
 struct ExportDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
+    static var writableContentTypes: [UTType] { [.data, .plainText] }
     var data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
@@ -38,6 +40,11 @@ struct ExportDocument: FileDocument {
     @Published var autoSavePages = ""
     @Published var autoFillOrigins = ""
     var stores: [UUID: VaultStore] = [:]
+    var unifiedStores: [UUID: UnifiedFeatureStore] = [:]
+    func websiteStore(_ id: UUID) -> (any WebsiteStore)? {
+        if let unified=unifiedStores[id] { return unified }
+        return stores[id]
+    }
     @Published var bridgeToken = ""
     @Published var bridgeBookmarkID: UUID?
     @Published var bridgeVaultID: UUID?
@@ -115,11 +122,17 @@ struct ExportDocument: FileDocument {
             return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
-    init(root profile: URL? = nil, startBrowserBridge: Bool = true) {
+    init(root profile: URL? = nil, startBrowserBridge: Bool = true, unifiedOnly: Bool = false) {
         usesSeparateProfile = profile != nil || ProcessInfo.processInfo.arguments.contains("--profile")
         root = FileManager.default.temporaryDirectory.appendingPathComponent("PBsync-unavailable")
         do {
             root = try profile ?? AppPaths.root(); deviceID = try AppPaths.deviceID(at: root)
+            if unifiedOnly {
+                #if os(macOS)
+                if startBrowserBridge { startBridge() }
+                #endif
+                return
+            }
             entries = try Catalog.read(at: root)
             for entry in entries { stores[entry.id] = try VaultStore(fileURL: root.appendingPathComponent(entry.filename), deviceID: deviceID) }
             selectedID = entries.first?.id
@@ -133,21 +146,26 @@ struct ExportDocument: FileDocument {
             }
             if startBrowserBridge {
                 startBridge()
-                let args = CommandLine.arguments
-                if let index = args.firstIndex(of: "--unlock-bookmarks-stdin"), args.indices.contains(index+1),
-                   let id = UUID(uuidString: args[index+1]), entries.contains(where: { $0.id == id && $0.kind == .bookmarks }),
-                   isatty(STDIN_FILENO) == 0 {
-                    selectSpace(id)
-                    Task {
-                        let input = await Task.detached { try? FileHandle.standardInput.read(upToCount: 4097) }.value
-                        guard let input, input.count <= 4096, selectedID == id, let value = String(data:input, encoding:.utf8) else { return }
-                        await unlock(password:value.trimmingCharacters(in:.newlines))
-                    }
-                }
+                unlockBookmarkFromStandardInput()
             }
             #endif
         } catch { report(error) }
     }
+    #if os(macOS)
+    func unlockBookmarkFromStandardInput() {
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--unlock-bookmarks-stdin"), args.indices.contains(index+1),
+           let id = UUID(uuidString: args[index+1]), entries.contains(where: { $0.id == id && $0.kind == .bookmarks }),
+           isatty(STDIN_FILENO) == 0 {
+            selectSpace(id)
+            Task {
+                let input = await Task.detached { try? FileHandle.standardInput.read(upToCount: 4097) }.value
+                guard let input, input.count <= 4096, selectedID == id, let value = String(data:input, encoding:.utf8) else { return }
+                await unlock(password:value.trimmingCharacters(in:.newlines))
+            }
+        }
+    }
+    #endif
     func report(_ error: Error) {
         self.error = (error as? PBError)?.localizedDescription ?? "操作未完成。请检查文件权限、文件格式或连接状态；本地有效数据已保留。"
     }
@@ -168,7 +186,7 @@ struct ExportDocument: FileDocument {
         if let entry = selected { section = entry.kind == .bookmarks ? "收藏夹" : "保险库" }
     }
     func refresh(_ id: UUID, userActivity: Bool = true) async throws {
-        guard let store = stores[id], !lockingSpaces.contains(id) else { throw PBError.locked }
+        guard let store = websiteStore(id), !lockingSpaces.contains(id) else { throw PBError.locked }
         let generation = lockGeneration[id, default: 0]
         let snapshot = try await store.snapshot()
         guard generation == lockGeneration[id, default: 0], !lockingSpaces.contains(id) else { throw PBError.locked }
@@ -325,6 +343,10 @@ struct ExportDocument: FileDocument {
         await lockAll()
     }
     func checkIdle(at now: Date = Date()) async { if now.timeIntervalSince(lastActivity) > 300 { await lockForInactivity() } }
+    // 锁定统一保险库时同步使配对桥上已分发的请求身份失效，然后由所有者释放原生句柄。
+    func advanceUnifiedSessions() {
+        for id in unifiedStores.keys { lockGeneration[id,default:0] += 1 }
+    }
     func spaceSession(_ id: UUID) -> String {
         "\(processSession.uuidString)/\(id.uuidString)/\(lockGeneration[id, default: 0])"
     }
@@ -535,19 +557,30 @@ struct ExportDocument: FileDocument {
             try await refresh(id); status[id] = "已迁移并轮换密钥 · 请让其他设备连接新位置，并撤销旧存储凭据"
         } catch { report(error) }
     }
-    func copy(_ text: String) {
+    /// 只在用户发起复制时写入本机剪贴板，按 changeCount 清理自己的内容，保留用户随后的复制。
+    @discardableResult func copy(_ text: String) -> Bool {
         let token = UUID(); clipboardToken = token; touch()
         #if os(macOS)
-        pasteboard.clearContents(); pasteboard.setString(text, forType: .string)
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        guard item.setString(text, forType: .string), pasteboard.writeObjects([item]) else { return false }
         #else
-        pasteboard.setItems([[UIPasteboard.typeAutomatic: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+        Self.copyLocal(text)
         #endif
         copiedChange = pasteboard.changeCount; copiedSpace = selectedID
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 30_000_000_000)
             if self?.clipboardToken == token { self?.clearClipboard() }
         }
+        return true
     }
+    #if os(iOS)
+    /// iOS 统一保险库和原有复制入口共用本机范围与系统过期时间。
+    static func copyLocal(_ text: String) {
+        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+    }
+    #endif
     func clearClipboard() {
         defer { copiedChange = nil; copiedSpace = nil; clipboardToken = UUID() }
         guard let copiedChange, pasteboard.changeCount == copiedChange else { return }

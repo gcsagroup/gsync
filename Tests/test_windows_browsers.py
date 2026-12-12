@@ -23,7 +23,10 @@ class WindowsBrowsers(unittest.TestCase):
                 with self.subTest(channel=channel):
                     package = json.loads(bundle.read_text(encoding='utf-8'))
                     manifest = json.loads(package['files']['manifest.json'])
-                    self.assertTrue(manifest['name'].startswith('Gsync 书签'))
+                    # 检查真正写入内置包的清单与弹窗，各浏览器显示同一品牌且仍可辨别渠道。
+                    title = {'edge':'Edge','chrome':'Chrome','firefox':'Firefox'}[channel]
+                    self.assertEqual(manifest['name'], f'Gsync 保险库 · {title}')
+                    self.assertIn('<title>Gsync 保险库</title>', package['files']['popup.html'])
                     self.assertEqual(manifest['action']['default_icon'], manifest['icons'])
                     self.assertEqual(set(manifest['icons']), {'16', '32', '48', '128'})
                     if channel == 'firefox':
@@ -35,7 +38,12 @@ class WindowsBrowsers(unittest.TestCase):
                         self.assertEqual(manifest['background']['service_worker'], 'background.mjs')
                     self.assertEqual(package['identity'], identity)
                     identities.add(identity)
-                    self.assertEqual(set(manifest['permissions']), {'bookmarks', 'storage', 'alarms', 'nativeMessaging'})
+                    # 填充只能操作用户激活的网页；目标服务和自动填充网站分别按主机申请。
+                    self.assertEqual(set(manifest['permissions']),
+                                     {'bookmarks','storage','alarms','nativeMessaging','activeTab','scripting'})
+                    self.assertFalse(manifest.get('host_permissions'))
+                    self.assertEqual(set(manifest['optional_host_permissions']),{'https://*/*','http://*/*'})
+                    self.assertIn('remote-lookup.mjs',package['files'])
                     directory = root / channel
                     directory.mkdir()
                     for name, content in package['files'].items():
@@ -48,4 +56,6 @@ class WindowsBrowsers(unittest.TestCase):
                     self.assertTrue(all((directory / icon).is_file() for icon in manifest['icons'].values()))
                     subprocess.run(['node', str(ROOT / 'apps/Windows/tests/browser_connection_check.mjs'),
                                     str(directory), channel], check=True, timeout=20)
+                    subprocess.run(['node', str(ROOT / 'apps/Windows/tests/browser_credentials_check.mjs'),
+                                    str(directory)], check=True, timeout=20)
             self.assertEqual(len(identities), 3)

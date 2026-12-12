@@ -1,8 +1,8 @@
 # Firefox 常驻扩展准备与签名
 
-2026-11-20。当前扩展为 2.1.6，Firefox 最低版本 142。默认日常接入只使用“PBsync 书签”，不需要完整保险库扩展的网页权限。
+更新于 2026-12-12。仅同步浏览器书签可使用「Gsync 书签」2.1.7。访问网站凭据或直连 WebDAV 可使用「Gsync 收藏夹与保险库」2.2.0。两种扩展的 Firefox 最低版本均为 142。
 
-## 当前结果
+## 2.1.6 版检查记录（2026-11-20）
 
 - 两种 Firefox 扩展均通过 Mozilla `web-ext` 10.8.0 官方检查，0 错误、0 警告。最低版本调整覆盖 `data_collection_permissions` 的兼容要求。
 - 归档包含 MIT 许可证。`build/extensions/package-receipts.json` 保存版本、权限、未签名状态和实际 ZIP 的 SHA-256；归档来自源码，不含本机配对密钥、浏览器资料或用户数据。
@@ -34,4 +34,4 @@ node build/firefox-signing-tools/node_modules/web-ext/bin/web-ext.js lint \
 
 仅书签扩展身份固定为 `pbsync-bookmarks@gcsa.local`，权限为 `bookmarks`、`storage`、`alarms`、`nativeMessaging`。现有日常配对仍使用这个身份；换成完整扩展 `pbsync@gcsa.local` 会改变身份与权限，不能混作同一个升级。
 
-扩展通过认证加密消息向本机 PBsync 传递书签；App 再按用户选择的存储位置同步。包内当前数据声明为 `none`，正式提交时仍需按这条完整数据流核对 AMO 的采集声明，不能把本机检查通过当作隐私声明或人工审核已经通过。
+扩展通过认证加密消息向本机 Gsync 传递书签；App 再按用户选择的存储位置同步。包内当前数据声明为 `none`，正式提交时仍需按这条完整数据流核对 AMO 的采集声明，不能把本机检查通过当作隐私声明或人工审核已经通过。

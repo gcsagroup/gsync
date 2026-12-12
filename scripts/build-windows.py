@@ -3,35 +3,44 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import urllib.request
+import tempfile
 
 from build import ROOT, BUILD, bump, run
 from windows_browser_resources import write_browser_resources
+from windows_sqlcipher import build_sqlcipher
 
 TARGET = BUILD / 'windows'
 SOURCE = ROOT / 'apps' / 'Windows'
-JSON_URL = 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp'
-JSON_SHA256 = 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63'
+UNIFIED = ROOT / 'Sources' / 'UnifiedVault'
 
-
-def get_json() -> Path:
-    header = TARGET / 'deps' / 'json.hpp'
-    header.parent.mkdir(parents=True, exist_ok=True)
-    if not header.is_file():
-        with urllib.request.urlopen(JSON_URL, timeout=30) as response:
-            contents = response.read(2_000_000)
-        if hashlib.sha256(contents).hexdigest() != JSON_SHA256:
-            raise ValueError('JSON 编译头文件校验失败')
-        header.write_bytes(contents)
-    elif hashlib.sha256(header.read_bytes()).hexdigest() != JSON_SHA256:
-        raise ValueError('本地 JSON 编译头文件校验失败')
-    return header
+def select_mingw(prefix: str) -> str:
+    """在本机候选目录中选取版本最高且包含 x64 C/C++ 和二进制工具的 MinGW；不改系统 PATH。"""
+    if os.name == 'nt':
+        candidates = [Path(p) for p in os.get_exec_path() if p]
+        candidates += list(Path('C:/Qt/Tools').glob('mingw*_64/bin'))
+        candidates += [Path('C:/msys64') / name / 'bin' for name in ('ucrt64', 'mingw64')]
+        available = []
+        for directory in dict.fromkeys(candidates):
+            cc = directory / (prefix + 'gcc.exe')
+            cxx = directory / (prefix + 'g++.exe')
+            if not cc.is_file() or not cxx.is_file():
+                continue
+            if not all(any((directory / (p + tool + '.exe')).is_file() for p in (prefix,''))
+                       for tool in ('windres','objdump')):
+                continue
+            version = subprocess.check_output([str(cxx), '-dumpfullversion'], text=True).strip()
+            if re.fullmatch(r'\d+(?:\.\d+)*', version):
+                available.append((tuple(map(int, version.split('.'))), directory))
+        if not available:
+            raise SystemExit('未找到完整的本机 MinGW-w64 x64 工具链')
+        directory = max(available, key=lambda entry: entry[0])[1]
+        os.environ['PATH'] = str(directory) + os.pathsep + os.environ.get('PATH','')
+    return subprocess.check_output([prefix + 'g++','--version'],text=True).splitlines()[0]
 
 
 def rc_path(path: Path) -> str:
@@ -50,6 +59,8 @@ def write_resource(exe_name: str, description: str, version: str, number: int) -
         # 单个 EXE 携带三份独立扩展，复制到另一台 Windows 后仍能从客户端开始安装。
         for resource_id, package in enumerate(write_browser_resources(TARGET), 310):
             navigation += f'\n{resource_id} RCDATA {rc_path(package)}'
+        for resource_id, license_name in ((204, 'LICENSE.txt'), (205, 'OpenSSL-LICENSE.txt'), (206, 'zlib-LICENSE.txt')):
+            navigation += f'\n{resource_id} RCDATA {rc_path(ROOT / "Sources/SQLCipher" / license_name)}'
     resource.write_text(f'''
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
 101 ICON {rc_path(SOURCE / 'PBsync.ico')}
@@ -101,16 +112,14 @@ def verify_imports(objdump: str, staged: Path, extra_dlls: set[str]) -> set[str]
     return imports
 
 
-def publish(staged: Path, name: str, version: str, number: int) -> Path:
-    """运行中的 EXE 在 Windows 可能被占用；保留该进程并交付已检查的同版本独立文件。"""
-    destination = TARGET / name
+def publish(staged: Path, destination: Path) -> Path:
+    """检查通过后原子替换固定入口；文件被占用时保留原版并明确报告失败。"""
     try:
         staged.replace(destination)
     except PermissionError as error:
         if os.name != 'nt' or error.winerror not in (5, 32) or not destination.is_file():
             raise
-        destination = TARGET / f'{Path(name).stem}-{version}.{number}.exe'
-        staged.replace(destination)
+        raise SystemExit(f'无法更新 {destination}，请关闭占用该文件的程序并确认目录可写，然后重新构建。') from error
     return destination
 
 
@@ -121,28 +130,38 @@ def main() -> None:
 
     target = TARGET
     target.mkdir(parents=True, exist_ok=True)
+    # 链接、依赖检查或发布失败时也清掉本次候选文件，输出目录只保留固定入口。
+    with tempfile.TemporaryDirectory(prefix='.link-', dir=target) as staging:
+        build(target, Path(staging), options.tests)
+
+
+def build(target: Path, staging: Path, with_tests: bool) -> None:
+    """在同卷临时目录链接客户端和服务；完成导入检查与可选测试工具编译后发布。"""
     exe_name = 'PBsync.exe'
     prefix = 'x86_64-w64-mingw32-'
+    compiler_version = select_mingw(prefix)
     # 原生 MinGW 的二进制工具常用无前缀文件名；交叉编译仍只用目标工具链。
     windres = shutil.which(prefix + 'windres') or (os.name == 'nt' and shutil.which('windres'))
     objdump = shutil.which(prefix + 'objdump') or (os.name == 'nt' and shutil.which('objdump'))
     if not all((shutil.which(prefix + 'gcc'), shutil.which(prefix + 'g++'), windres, objdump)):
         raise SystemExit('缺少 Windows x64 MinGW-w64 编译器或二进制工具')
-    header = get_json()
     version, number = bump('windows-x64')
     parts = version.split('.')
     if len(parts) != 2 or any(not part.isdigit() for part in parts) or not 1 <= number <= 65535:
         raise ValueError('Windows 文件版本必须为两段数字和有效的构建号')
     logs = target / 'logs'
     logs.mkdir(exist_ok=True)
+    (logs / f'toolchain-{number}.log').write_text(compiler_version + '\n' + str(shutil.which(prefix+'g++')) + '\n', encoding='utf-8')
     resource = write_resource(exe_name, 'Gsync Windows', version, number)
     run([windres, '--input', str(resource), '--output', str(target / 'resource.o')], logs / f'resource-{number}.log')
     flags = ['-std=c++20', '-municode', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-D_WIN32_WINNT=0x0A00',
              '-O2', '-Wall', '-Wextra', '-Werror', '-finput-charset=UTF-8',
-             '-I' + str(header.parent), '-I' + str(SOURCE / 'src')]
+             '-I' + str(UNIFIED), '-I' + str(SOURCE / 'src')]
     libraries = ['-static', '-static-libgcc', '-static-libstdc++', '-s', '-lbcrypt', '-lcrypt32',
                  '-lole32', '-lruntimeobject', '-lwinhttp', '-lws2_32', '-lshlwapi', '-lxmllite', '-lcomctl32', '-lcomdlg32', '-luxtheme', '-ldwmapi', '-lgdiplus', '-lgdi32', '-lshell32', '-lwtsapi32']
     reader = ROOT / 'Sources/BookmarkReader'
+    sql_include, sql_libraries = build_sqlcipher(target, prefix + 'gcc', logs / f'sqlcipher-{number}.log')
+    flags.extend(['-DSQLITE_HAS_CODEC', '-I' + str(sql_include)])
     flags.append('-I' + str(reader / 'include'))
     reader_objects = []
     for source in sorted((reader / 'gumbo').glob('*.c')):
@@ -154,13 +173,15 @@ def main() -> None:
         run([prefix + 'g++', *flags, '-c', str(source), '-o', str(output)], logs / f'{source.stem}-{number}.log')
         reader_objects.append(str(output))
     objects = []
-    for name in ('vault', 'dav', 'browser_setup', 'browser_bridge', 'windows_hello', 'bookmark_web', 'main'):
+    for name in ('vault', 'dav', 'browser_setup', 'browser_bridge', 'windows_hello', 'bookmark_web', 'sql_vault',
+                 'vault_wire', 'remote_vault', 'browser_credentials', 'main'):
         output = target / (name + '.o')
-        run([prefix + 'g++', *flags, '-c', str(SOURCE / 'src' / (name + '.cpp')), '-o', str(output)],
+        source = (UNIFIED if name in ('sql_vault', 'remote_vault', 'vault_wire') else SOURCE / 'src') / (name + '.cpp')
+        run([prefix + 'g++', *flags, '-c', str(source), '-o', str(output)],
             logs / f'{name}-{number}.log')
         objects.append(str(output))
-    libraries = reader_objects + libraries
-    staged = target / f'PBsync-{number}.tmp.exe'
+    libraries = reader_objects + sql_libraries + libraries
+    staged = staging / exe_name
     run([prefix + 'g++', '-municode', '-mwindows', *objects, str(target / 'resource.o'),
          *libraries, '-o', str(staged)], logs / f'link-{number}.log')
 
@@ -170,20 +191,36 @@ def main() -> None:
     dav_res_obj = target / 'webdav-resource.o'
     run([windres, '--input', str(dav_resource), '--output', str(dav_res_obj)], logs / f'webdav-resource-{number}.log')
     dav_objects = []
-    for module in ('server', 'requests', 'tray', 'fixture', 'window'):
+    for module in ('server', 'shared_directories', 'requests', 'tray', 'fixture', 'window'):
         obj = target / f'webdav-{module}.o'
         run([prefix + 'g++', *flags, '-c', str(SOURCE / 'webdav' / (module + '.cpp')), '-o', str(obj)],
             logs / f'webdav-{module}-{number}.log')
         dav_objects.append(str(obj))
-    dav_staged = target / f'PBsync-WebDAV-{number}.tmp.exe'
+    dav_staged = staging / dav_name
     run([prefix + 'g++', '-municode', '-mwindows', *dav_objects, objects[0], str(dav_res_obj),
          '-static', '-s', '-lhttpapi', '-liphlpapi', '-lws2_32', '-lbcrypt', '-lcrypt32', '-ldwmapi',
-         '-lshell32', '-lcomctl32', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
+         '-lshell32', '-lcomctl32', '-luxtheme', '-lgdiplus', '-lgdi32', '-limm32', '-lole32', '-luuid', '-o', str(dav_staged)], logs / f'webdav-link-{number}.log')
     dav_imports = verify_imports(objdump, dav_staged, {'httpapi.dll', 'iphlpapi.dll', 'imm32.dll'})
-    if options.tests:
-        # 真彩位图验收直接复用两个窗口的控件绘制路径，不依赖显示器或用户的桌面缩放。
+    if with_tests:
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests/apple_abi_check.cpp'), str(UNIFIED / 'apple_bridge.cpp'),
+             *objects[:2], str(target/'remote_vault.o'), str(target/'sql_vault.o'), str(target/'vault_wire.o'),
+             str(target/'browser_credentials.o'), *libraries, '-o', str(target/'AppleAbiCheck.exe')],
+            logs / f'apple-abi-tests-{number}.log')
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'remote_vault_check.cpp'), *objects[:2],
+             str(target / 'remote_vault.o'), str(target / 'sql_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
+             *libraries, '-o', str(target / 'RemoteVaultCheck.exe')],
+            logs / f'remote-vault-tests-{number}.log')
+        run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'unified_vault_check.cpp'),
+             objects[0], str(target / 'sql_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
+             *libraries, '-o', str(target / 'UnifiedVaultCheck.exe')],
+            logs / f'unified-vault-tests-{number}.log')
+        # GUI 验收与产品使用同一 DPI 清单和 v6 公共控件，否则向导按钮不会走 NM_CUSTOMDRAW。
+        manifest_rc = target / 'control-render-manifest.rc'
+        manifest_rc.write_text(f'1 24 {rc_path(SOURCE / "app.manifest")}\n', encoding='utf-8')
+        manifest_obj = target / 'control-render-manifest.o'
+        run([windres, '--input', str(manifest_rc), '--output', str(manifest_obj)], logs / f'control-render-manifest-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'control_render_check.cpp'),
-             '-static', '-s', '-luxtheme', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
+             str(manifest_obj), '-static', '-s', '-lcomctl32', '-luxtheme', '-ldwmapi', '-lgdiplus', '-lgdi32', '-o', str(target / 'ControlRenderCheck.exe')],
             logs / f'control-render-tests-{number}.log')
         run([prefix + 'g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              str(SOURCE / 'tests' / 'webdav_address_check.cpp'), '-o', str(target / 'WebDavAddressCheck.exe')],
@@ -202,8 +239,8 @@ def main() -> None:
              '-o', str(capture)], logs / f'capture-{number}.log')
         run([prefix + 'g++', '-municode', '-mwindows', *objects[:-1], str(capture), str(target / 'resource.o'),
              *libraries, '-o', str(target / 'WindowCheck.exe')], logs / f'capture-link-{number}.log')
-    destination = publish(staged, exe_name, version, number)
-    dav_destination = publish(dav_staged, dav_name, version, number)
+    destination = publish(staged, target / exe_name)
+    dav_destination = publish(dav_staged, target / dav_name)
     (target / 'imports.txt').write_text('\n'.join(sorted(imports)) + '\n', encoding='utf-8')
     print(f'Windows Ver {version} ({number}) {destination}')
     (target / 'webdav-imports.txt').write_text('\n'.join(sorted(dav_imports)) + '\n', encoding='utf-8')

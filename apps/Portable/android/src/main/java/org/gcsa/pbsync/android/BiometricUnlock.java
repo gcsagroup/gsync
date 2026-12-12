@@ -21,10 +21,20 @@ import javax.crypto.spec.GCMParameterSpec;
 final class BiometricUnlock {
     private final Activity activity;
     private final SharedPreferences preferences;
+    private final boolean unified;
+    private final boolean previousUnifiedSlot;
+    private static final String OLD_BOOKMARKS = "org.gcsa.pbsync.bio.v1.bookmarks";
 
-    BiometricUnlock(Activity activity) {
+    BiometricUnlock(Activity activity, boolean unified) {
         this.activity = activity;
+        this.unified = unified;
         preferences = activity.getSharedPreferences("local-biometric-unlock", Activity.MODE_PRIVATE);
+        // 早期统一库与独立收藏夹曾使用同名密钥。升级时按原有保险库位置固定归属。
+        if (!preferences.contains("old-bookmarks-used-by-unified")) {
+            String location = activity.getSharedPreferences("vault-locations-v2", Activity.MODE_PRIVATE).getString("biometric", "");
+            preferences.edit().putBoolean("old-bookmarks-used-by-unified", !location.isEmpty() && preferences.contains(OLD_BOOKMARKS)).apply();
+        }
+        previousUnifiedSlot = preferences.getBoolean("old-bookmarks-used-by-unified", false);
     }
 
     /** 仅判断是否显示生物识别入口，解锁仍需系统提示框为本次密码操作授权。 */
@@ -55,7 +65,9 @@ final class BiometricUnlock {
     boolean configured(boolean bookmarks) { return preferences.contains(alias(bookmarks)); }
 
     private String alias(boolean bookmarks) {
-        return "org.gcsa.pbsync.bio.v1." + (bookmarks ? "bookmarks" : "vault");
+        if (unified) return previousUnifiedSlot ? OLD_BOOKMARKS : "org.gcsa.pbsync.bio.unified";
+        if (!bookmarks) return "org.gcsa.pbsync.bio.v1.vault";
+        return previousUnifiedSlot ? "org.gcsa.pbsync.bio.legacy.bookmarks" : OLD_BOOKMARKS;
     }
 
     private KeyStore keyStore() throws Exception {

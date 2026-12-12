@@ -70,7 +70,7 @@ void registerHost(HKEY userRegistry, const BrowserTarget& target, const Path& ma
     if (!length || length >= exe.size()) throw Fault("无法定位 Gsync 程序。");
     exe.resize(length);
     const auto host = std::string("com.gcsa.pbsync.") + target.channel;
-    Json config{{"name", host}, {"path", utf8(exe)}, {"description", "PBsync bookmarks"}, {"type", "stdio"}};
+    Json config{{"name", host}, {"path", utf8(exe)}, {"description", "Gsync bookmarks"}, {"type", "stdio"}};
     config[target.channel == std::string_view("firefox") ? "allowed_extensions" : "allowed_origins"] = Json::array({identity});
     const auto subkey = std::wstring(L"Software\\") + target.registry + L"\\NativeMessagingHosts\\" + wide(host);
     HKEY key{};

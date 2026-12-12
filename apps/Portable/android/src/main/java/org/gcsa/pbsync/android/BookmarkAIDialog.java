@@ -8,17 +8,21 @@ import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
 import org.gcsa.pbsync.SpaceSession;
+import org.gcsa.pbsync.BookmarkAIStore;
 import org.gcsa.pbsync.SpaceSession.*;
 import org.json.*;
 
 final class BookmarkAIDialog {
-    private final MainActivity owner;
+    private static String rootName(BookmarkAIStore session) {
+        return session instanceof SpaceSession ? "收藏夹栏" : "根目录";
+    }
+    private final BookmarkActivity owner;
     private AlertDialog dialog;
     private AlertDialog rootDialog;
     private BookmarkAI engine;
     private ExecutorService executor;
     private volatile int generation;
-    BookmarkAIDialog(MainActivity owner) {
+    BookmarkAIDialog(BookmarkActivity owner) {
         this.owner = owner;
     }
 
@@ -198,7 +202,7 @@ final class BookmarkAIDialog {
         }
         configureWith(previous, done);
     }
-    void start(SpaceSession session, AIInput selection) {
+    void start(BookmarkAIStore session, AIInput selection) {
         close();
         if (selection.items().isEmpty()) {
             toast("此范围没有收藏");
@@ -251,13 +255,13 @@ final class BookmarkAIDialog {
         for (int i = 0; i < quotes.length(); i++)
             out.append("\n原文 · 「").append(quotes.optString(i)).append("」");
     }
-    private void report(int token, SpaceSession session, String message) {
+    private void report(int token, BookmarkAIStore session, String message) {
         owner.runOnUiThread(() -> {
             if (token == generation && owner.activeSpace(session))
                 dialog.setMessage(message);
         });
     }
-    private void run(SpaceSession session, AIInput selection, AISettings settings) {
+    private void run(BookmarkAIStore session, AIInput selection, AISettings settings) {
         if (!owner.activeSpace(session))
             return;
         int token = generation;
@@ -310,7 +314,7 @@ final class BookmarkAIDialog {
             }
         });
     }
-    private void failure(int token, SpaceSession session, Exception e) {
+    private void failure(int token, BookmarkAIStore session, Exception e) {
         owner.runOnUiThread(() -> {
             if (token != generation || !owner.activeSpace(session))
                 return;
@@ -328,7 +332,7 @@ final class BookmarkAIDialog {
             this.name = name;
         }
     }
-    private void preview(SpaceSession session, List<AIItem> items, List<AIFolder> folders,
+    private void preview(BookmarkAIStore session, List<AIItem> items, List<AIFolder> folders,
         List<BookmarkAI.Draft> drafts, BookmarkAI task) {
         int token = generation;
         List<Choice> choices = new ArrayList<>();
@@ -349,9 +353,9 @@ final class BookmarkAIDialog {
             Runnable rename = () -> {
                 String label = "保留原目录";
                 if (!choice.name.isEmpty())
-                    label = "新建根目录文件夹 · " + choice.name;
+                    label = "新建文件夹 · " + choice.name;
                 else if ("".equals(choice.folder))
-                    label = "根目录";
+                    label = rootName(session);
                 else
                     for (AIFolder dir : folders)
                         if (dir.id().equals(choice.folder)) {
@@ -361,7 +365,7 @@ final class BookmarkAIDialog {
                 button.setText("目标 · " + label);
             };
             rename.run();
-            button.setOnClickListener(v -> selectTarget(folders, choice, rename));
+            button.setOnClickListener(v -> selectTarget(session, folders, choice, rename));
         }
         AlertDialog.Builder b = new AlertDialog.Builder(owner)
                                     .setTitle("分类预览 · 已读 " + complete + " / " + items.size())
@@ -425,7 +429,7 @@ final class BookmarkAIDialog {
                     if (choice.name.isEmpty()
                         && (choice.folder == null || Objects.equals(item.parent(), choice.folder)))
                         continue;
-                    AIFolder target = "".equals(choice.folder) ? new AIFolder("", "根目录") : null;
+                    AIFolder target = "".equals(choice.folder) ? new AIFolder("", rootName(session)) : null;
                     for (AIFolder f : folders) if (f.id().equals(choice.folder)) { target = f; break; }
                     moves.add(new AIChange(item, drafts.get(i).info().toString(), target, choice.name));
                 }
@@ -463,8 +467,8 @@ final class BookmarkAIDialog {
         dialog = nested;
         nested.show();
     }
-    private void selectTarget(List<AIFolder> folders, Choice choice, Runnable update) {
-        List<String> names = new ArrayList<>(Arrays.asList("保留原目录", "根目录", "新建根目录文件夹…"));
+    private void selectTarget(BookmarkAIStore session, List<AIFolder> folders, Choice choice, Runnable update) {
+        List<String> names = new ArrayList<>(Arrays.asList("保留原目录", rootName(session), "新建文件夹…"));
         for (AIFolder f : folders) names.add(f.name());
         AlertDialog page = dialog;
         child(new AlertDialog.Builder(owner)

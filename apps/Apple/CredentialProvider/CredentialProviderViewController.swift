@@ -8,7 +8,11 @@ import UIKit
 #endif
 
 @MainActor final class ProviderModel: ObservableObject {
-    @Published var entries: [CatalogEntry] = []
+    @Published var location: VaultLocation?
+    @Published var user=""
+    @Published var access=""
+    private var session: UnifiedVaultSession?
+    private var store: UnifiedFeatureStore?
     @Published var selectedID: UUID?
     @Published var password = ""
     @Published var state: SpaceState?
@@ -21,7 +25,6 @@ import UIKit
     @Published var requestedRecord: String?
     @Published var oneTimeCode = false
     private var generation = UUID()
-    var stores: [UUID: VaultStore] = [:]
     weak var controller: CredentialProviderViewController?
     var items: [Item] {
         guard let state else { return [] }
@@ -47,23 +50,33 @@ import UIKit
             }
         }
     }
-    func load() {
-        do {
-            let root = try AppPaths.root(), device = try AppPaths.deviceID(at: root)
-            entries = try Catalog.read(at: root).filter { $0.kind == .vault }
-            for entry in entries { stores[entry.id] = try VaultStore(fileURL: root.appendingPathComponent(entry.filename), deviceID: device) }
-            selectedID = entries.first?.id
-        } catch { show(error) }
+    func load() { location=VaultLocation.recent }
+    /// 登录请求按系统指定的 HTTPS 来源定位；没有可验证的来源时返回空结果。
+    private func candidates(_ store:UnifiedFeatureStore) async throws -> SpaceState {
+        if registration != nil || assertion != nil || parameters != nil || oneTimeCode { return try await store.snapshot() }
+        var revisions:[UUID:Revision]=[:]
+        let origins=Set(services.compactMap { service in
+            CredentialPolicy.origin(service.type == .URL ? service.identifier:"https://"+service.identifier)
+        })
+        for origin in origins {
+            let matched=try await store.siteState(origin)
+            for row in matched.revisions { revisions[row.id]=row }
+        }
+        return SpaceState(name:"保险库",kind:.vault,revisions:Array(revisions.values))
     }
     func show(_ error: Error) { self.error = (error as? PBError)?.localizedDescription ?? "凭据请求未完成，未提供秘密。" }
     func unlock() async {
-        guard let id = selectedID, let store = stores[id] else { return }; busy = true; defer { busy = false; password = "" }
-        let epoch = generation
+        guard let location, !busy else { return }
+        busy=true; defer { busy=false; password=""; access="" }
+        let epoch=generation
         do {
-            try await store.unlock(password: password)
-            let snapshot = try await store.snapshot()
-            guard generation == epoch, selectedID == id else { await store.lock(); return }
-            state = snapshot
+            let opened=try await location.open(password:password,user:user,access:access)
+            let source=UnifiedFeatureStore(session:opened,bookmarks:false), id=try await source.identity()
+            let snapshot=try await candidates(source)
+            guard generation==epoch else { await opened.lock(); return }
+            session=opened; store=source; selectedID=id; state=snapshot
+            // 远端凭据只在本次系统填充请求中提供，系统持久建议索引不得建立远端副本。
+            if location.remote { return }
             let identities: [any ASCredentialIdentity] = (state?.items ?? []).flatMap { item -> [any ASCredentialIdentity] in
                 if item.kind == .login {
                     return item.urls.compactMap { url in
@@ -80,10 +93,10 @@ import UIKit
         } catch { show(error) }
     }
     func select(_ item: Item) async {
-        guard let selectedID, let store = stores[selectedID], let controller else { return }
+        guard let store, let controller else { return }
         do {
             let epoch = generation
-            let snapshot = try await store.snapshot()
+            let snapshot = try await candidates(store)
             guard epoch == generation else { return }
             state = snapshot
             guard let item = items.first(where: { $0.id == item.id }) else { throw PBError.unauthorized }
@@ -107,7 +120,7 @@ import UIKit
     }
     func register() async {
         guard let request = registration, let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
-              let id = selectedID, let store = stores[id], state != nil else { return }
+              let store, state != nil else { return }
         do {
             guard request.clientDataHash.count == 32, request.supportedAlgorithms.contains(where: { $0.rawValue == -7 }) else { throw PBError.unsupported }
             if #available(macOS 15, iOS 18, *), let excluded = request.excludedCredentials {
@@ -118,7 +131,7 @@ import UIKit
             let material = try PasskeyMaterial(relyingParty: identity.relyingPartyIdentifier, userName: identity.userName, userHandle: identity.userHandle)
             let response = try material.registration()
             let epoch = generation
-            _ = try await store.save(material.item())
+            try await store.save(material.item())
             guard epoch == generation else { return }
             let credential = ASPasskeyRegistrationCredential(relyingParty: material.relyingParty, clientDataHash: request.clientDataHash, credentialID: material.credentialID, attestationObject: response.attestationObject)
             controller?.extensionContext.completeRegistrationRequest(using: credential, completionHandler: nil)
@@ -128,8 +141,8 @@ import UIKit
     func invalidate() {
         generation = UUID(); state = nil; password = ""; registration = nil; assertion = nil
         parameters = nil; requestedRecord = nil; services = []; oneTimeCode = false; error = nil
-        let active = Array(stores.values)
-        Task { for store in active { await store.lock() } }
+        let active=session; session=nil; store=nil; selectedID=nil; access=""
+        Task { await active?.lock() }
     }
     func cancel() { invalidate(); controller?.extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userCanceled.rawValue)) }
 }
@@ -147,10 +160,16 @@ struct ProviderView: View {
                 Text(identity.userName).foregroundStyle(.secondary)
             } else { Text(model.services.map(\.identifier).joined(separator: "、")).font(.callout).foregroundStyle(.secondary) }
             if model.state == nil {
-                Picker("保险库", selection: $model.selectedID) { ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in Text("保险库 \(index + 1)").tag(Optional(entry.id)) } }
+                if let location=model.location {
+                    Text(location.display).font(.caption).textSelection(.enabled)
+                    if location.remote {
+                        TextField("WebDAV 用户名",text:$model.user)
+                        SecureField("WebDAV 访问密码",text:$model.access)
+                    }
+                }
                 SecureField("主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }
                 Button("解锁并核对网站") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).disabled(model.password.isEmpty || model.busy)
-                if model.entries.isEmpty { Text("请先在 Gsync 创建保险库并确认共享容器已获签名授权。").font(.caption) }
+                if model.location == nil { Text("请先在 Gsync App 创建保险库并确认共享容器已获签名授权。").font(.caption) }
             } else if model.registration != nil { Button("确认创建通行密钥") { Task { await model.register() } }.buttonStyle(.borderedProminent) }
             else {
                 if model.items.isEmpty { Text("没有精确匹配此服务的凭据。未获得服务身份时不会猜测。").foregroundStyle(.secondary) }
@@ -185,8 +204,6 @@ struct ProviderView: View {
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) { extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userInteractionRequired.rawValue)) }
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         model.requestedRecord = credentialRequest.credentialIdentity.recordIdentifier
-        if let record = model.requestedRecord, let part = record.split(separator:":").first,
-           let vault = UUID(uuidString:String(part)), model.entries.contains(where:{$0.id == vault}) { model.selectedID = vault }
         if let password = credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity { model.services = [password.serviceIdentifier] }
         if let request = credentialRequest as? ASPasskeyCredentialRequest { model.assertion = request }
     }

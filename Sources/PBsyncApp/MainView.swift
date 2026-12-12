@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var model: AppModel
+    let openUnified: () -> Void
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var showCreate = false
     @State private var showImport = false
@@ -36,6 +37,7 @@ struct MainView: View {
                 }
                 List {
                     Section("工作空间") {
+                        Button(action: openUnified) { Label("返回统一保险库", systemImage: "arrow.backward") }.disabled(model.busy)
                         ForEach(sections, id: \.0) { name, icon in
                             Button { model.selectSection(name); selection = nil; compactColumn = .detail } label: {
                                 HStack(spacing: 10) {

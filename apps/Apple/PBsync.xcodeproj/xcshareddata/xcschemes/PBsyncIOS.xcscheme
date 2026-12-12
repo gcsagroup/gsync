@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "D6B33DE9A88E9CFB488EBB85"
-               BuildableName = "PBsyncIOS.app"
+               BuildableName = "PBsync.app"
                BlueprintName = "PBsyncIOS"
                ReferencedContainer = "container:PBsync.xcodeproj">
             </BuildableReference>
@@ -33,7 +33,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D6B33DE9A88E9CFB488EBB85"
-            BuildableName = "PBsyncIOS.app"
+            BuildableName = "PBsync.app"
             BlueprintName = "PBsyncIOS"
             ReferencedContainer = "container:PBsync.xcodeproj">
          </BuildableReference>
@@ -56,7 +56,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D6B33DE9A88E9CFB488EBB85"
-            BuildableName = "PBsyncIOS.app"
+            BuildableName = "PBsync.app"
             BlueprintName = "PBsyncIOS"
             ReferencedContainer = "container:PBsync.xcodeproj">
          </BuildableReference>
@@ -73,7 +73,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "D6B33DE9A88E9CFB488EBB85"
-            BuildableName = "PBsyncIOS.app"
+            BuildableName = "PBsync.app"
             BlueprintName = "PBsyncIOS"
             ReferencedContainer = "container:PBsync.xcodeproj">
          </BuildableReference>

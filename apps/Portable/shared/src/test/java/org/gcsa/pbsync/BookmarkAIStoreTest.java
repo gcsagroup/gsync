@@ -18,10 +18,10 @@ import static org.junit.Assert.*;
 
 public class BookmarkAIStoreTest {
     @Rule public TemporaryFolder files = new TemporaryFolder();
-    private SpaceSession open() throws Exception {
+    private LegacySpaceSession open() throws Exception {
         Path archive = files.getRoot().toPath().resolve("sample.pbsync");
         try (InputStream seed = getClass().getResourceAsStream("/ai-bookmarks.pbsync")) { Files.copy(seed, archive); }
-        return SpaceSession.openLocal(archive, "AndroidAIExample-42".toCharArray(), false);
+        return LegacySpaceSession.openLocal(archive, "AndroidAIExample-42".toCharArray(), false);
     }
     private String record(AIItem item, boolean complete) throws Exception {
         JSONObject info = new JSONObject().put("status", complete ? "complete" : "pending").put("urls", new JSONArray(item.urls()));
@@ -31,7 +31,7 @@ public class BookmarkAIStoreTest {
         return info.toString();
     }
     @Test public void oldOrNonIntegerEvidenceVersionIsPendingAndCannotMove() throws Exception {
-        try (SpaceSession store = open()) {
+        try (LegacySpaceSession store = open()) {
             AIItem item = store.aiInput(null, null).items().get(0);
             byte[] before = Files.readAllBytes(files.getRoot().toPath().resolve("sample.pbsync"));
             for (Object version : new Object[]{null, "2", false, 0, 1, 3, 2.5}) {
@@ -46,7 +46,7 @@ public class BookmarkAIStoreTest {
         }
     }
     @Test public void pendingNeverMovesAndStaleBatchCreatesNoFolder() throws Exception {
-        try (SpaceSession store = open()) {
+        try (LegacySpaceSession store = open()) {
             AIInput input = store.aiInput(null, null);
             AIItem one = input.items().get(0), two = input.items().get(1);
             assertEquals(3, store.aiInput(null, input.folders().get(0).id()).items().size());
@@ -61,7 +61,7 @@ public class BookmarkAIStoreTest {
         }
     }
     @Test public void cancellationBeforeFileReplacementKeepsArchiveUntouched() throws Exception {
-        try (SpaceSession store = open()) {
+        try (LegacySpaceSession store = open()) {
             AIItem item = store.aiInput(null, null).items().get(0);
             byte[] before = Files.readAllBytes(files.getRoot().toPath().resolve("sample.pbsync"));
             java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
@@ -72,7 +72,7 @@ public class BookmarkAIStoreTest {
         }
     }
     @Test public void confirmedBatchCreatesOneFolderAndKeepsNotesAndSources() throws Exception {
-        try (SpaceSession store = open()) {
+        try (LegacySpaceSession store = open()) {
             List<AIItem> items = store.aiInput(null, null).items();
             AIItem one = items.get(0), two = items.get(1), pending = items.get(2);
             store.save(one.id(), "bookmark", one.title(), one.urls().get(0), "", "", "手写备注", one.parent());
