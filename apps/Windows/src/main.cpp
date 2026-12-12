@@ -8,6 +8,7 @@
 #include "library_view.hpp"
 #include "password_detail_view.hpp"
 #include "login_editor.hpp"
+#include "password_generator_panel.hpp"
 #include "private_clipboard.hpp"
 #include "sidebar_navigation.hpp"
 #include "single_instance.hpp"
@@ -72,6 +73,7 @@ bool activateClient(HWND window) {
 constexpr DWORD children = WS_CHILD | WS_TABSTOP;
 constexpr UINT finished = WM_APP + 1;
 constexpr UINT folderTreeInput = WM_APP + 6;
+constexpr UINT fitLoginNotes = WM_APP + 7;
 constexpr UINT_PTR syncTimer = 1, listTimer = 2, navigationTimer = 3, folderActionsTimer = 4, landingTimer = 5, copyFieldTimer = 6;
 constexpr int minWidth = 980, minHeight = 590;
 // 密码库详情区从页首状态下方开始，与收藏夹面板的起点一致。
@@ -82,7 +84,7 @@ enum Control {
     trashButton, folderButton, editButton, deleteButton, upButton, downButton, restoreButton,
     revealButton, openFolderButton, connectBooksButton,
     fileButton = 122, detailButton, edgeButton, helloButton, webButton, webCancelButton,
-    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, saveRecoveryButton = 136, moreEntryButton, unlockEyeButton,
+    chromeButton, firefoxButton, createButton, masterBox, backupButton, attachmentButton, saveRecoveryButton = 136, moreEntryButton, unlockEyeButton, generatorTool,
 };
 constexpr std::array<int, 3> browserButtons{edgeButton, chromeButton, firefoxButton};
 constexpr std::array<int, 3> vaultStartButtons{fileButton, createButton, connectBooksButton};
@@ -140,6 +142,7 @@ struct Form {
     FormKind kind;
     std::wstring notice{};
     RecoveryKeyPanel* recovery{};
+    PasswordGeneratorPanel* generator{};
     bool done{}, accepted{};
     std::vector<HWND> inputs{};
     Fonts fonts{};
@@ -154,6 +157,7 @@ struct Form {
     ~Form() { if (window) DestroyWindow(window); }
 
     int rowsHeight() const {
+        if (generator) return PasswordGeneratorPanel::bodyHeight;
         if (recovery) return RecoveryKeyPanel::bodyHeight;
         int total = notice.empty() ? 0 : noticeHeight;
         for (const auto& field : fields) total += field.rowHeight();
@@ -225,8 +229,9 @@ struct Form {
                 send(inputs[i], EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(fonts.px(7), fonts.px(7)));
         }
         if (recovery) recovery->layout(window, fonts, right, start, footer);
-        position(IDOK, fonts.bodyBold, right - 110, footer + 15, 110, 34);
-        if (kind != FormKind::acknowledge) position(IDCANCEL, fonts.body, right - 224, footer + 15, 104, 34);
+        if (generator) generator->layout(window,fonts,right,start,footer);
+        position(IDOK, fonts.bodyBold, right-110, footer + 15, 110, 34);
+        if (GetDlgItem(window,IDCANCEL)) position(IDCANCEL, fonts.body, right - 224, footer + 15, 104, 34);
     }
 
     void paint() const {
@@ -244,6 +249,11 @@ struct Form {
         RECT client{};
         GetClientRect(window, &client);
         FillRect(dc, &dirty, theme.canvas);
+        if (generator) {
+            draw(dc,title,{fonts.px(24),fonts.px(frameContentTop-9),client.right-fonts.px(24),fonts.px(headerHeight)},fonts.title,ink);
+            generator->paintSample(dc,fonts);
+            return;
+        }
         const int edge = fonts.px(headerHeight), footer = client.bottom - fonts.px(footerHeight);
         fill(dc, {0, 0, client.right, edge}, tint);
         fill(dc, {0, footer, client.right, client.bottom}, soft);
@@ -315,6 +325,7 @@ struct Form {
                 return TRUE;
             }
             if (form->recovery && form->recovery->drawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(l), form->fonts)) return TRUE;
+            if (form->generator && form->generator->drawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(l),form->fonts)) return TRUE;
             if (const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(l); item.CtlType == ODT_STATIC) {
                 fill(item.hDC, item.rcItem, paper);
                 const auto text = textOf(item.hwndItem);
@@ -324,7 +335,7 @@ struct Form {
             }
             if (w == SC_CLOSE) {
                 paintCaptionButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l), form->hotCaption == SC_CLOSE,
-                    false, form->fonts, tint);
+                    false, form->fonts, form->generator ? paper : tint);
                 return TRUE;
             }
             break;
@@ -332,11 +343,13 @@ struct Form {
             // 只接管表单按钮的外观。回车、Esc、空格、焦点及复选状态继续由原生控件处理。
             auto item = reinterpret_cast<NMCUSTOMDRAW*>(l);
             const auto id = item->hdr.idFrom;
+            if (form->generator && item->hdr.code==NM_CUSTOMDRAW && id>=PasswordGeneratorPanel::slider &&
+                id<=PasswordGeneratorPanel::lastGroup) return form->generator->customDraw(*item,form->fonts);
             if (item->hdr.code != NM_CUSTOMDRAW || item->dwDrawStage != CDDS_PREPAINT) break;
             if (id == IDOK || id == IDCANCEL || id == 650 || id == RecoveryKeyPanel::saveId) {
                 const bool primary = id == IDOK, pressed = item->uItemState & CDIS_SELECTED;
                 const COLORREF face = primary ? (pressed ? greenDark : green) : pressed ? tint : white;
-                fill(item->hdc, item->rc, id == 650 ? paper : soft);
+                fill(item->hdc, item->rc, id == 650 || form->generator ? paper : soft);
                 roundBox(item->hdc, item->rc, form->fonts.px(14), face, primary ? face : border);
                 draw(item->hdc, textOf(item->hdr.hwndFrom), item->rc,
                     primary ? form->fonts.bodyBold : id == 650 ? form->fonts.small : form->fonts.body,
@@ -345,6 +358,10 @@ struct Form {
             return CDRF_SKIPDEFAULT;
         }
         case WM_PAINT: form->paint(); return 0;
+        case WM_HSCROLL:
+            if (form->generator && !form->done && l && GetDlgCtrlID(reinterpret_cast<HWND>(l))==PasswordGeneratorPanel::slider)
+                form->generator->scroll(window);
+            return 0;
         case WM_ERASEBKGND: return 1;
         case WM_CTLCOLORBTN:
             // 复制按钮在离屏缓冲一次画完，阻止原生 BUTTON 先擦出一帧空白背景。
@@ -373,6 +390,8 @@ struct Form {
             RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
             return 0;
         }
+        if (message==WM_COMMAND && form->generator && !form->done && HIWORD(w)==BN_CLICKED &&
+            form->generator->click(window,LOWORD(w))) return 0;
         if (message == WM_COMMAND && form->recovery && HIWORD(w) == BN_CLICKED &&
             (LOWORD(w) == RecoveryKeyPanel::copyId || LOWORD(w) == RecoveryKeyPanel::saveId)) {
             if (!form->done) {
@@ -391,6 +410,7 @@ struct Form {
         if (message == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
             if (form->done) return 0;
             bool ok = LOWORD(w) == IDOK;
+            if (ok && form->generator && form->generator->value().empty()) return 0;
             for (size_t i = 0; i < form->fields.size(); ++i) {
                 auto& field = form->fields[i];
                 if (ok) {
@@ -406,8 +426,11 @@ struct Form {
                 if (field.secret) SetWindowTextW(form->inputs[i], L"");
             }
             if (form->recovery) form->recovery->clear(window);
+            if (form->generator && !ok) form->generator->discard(window);
             form->accepted = ok;
             form->done = true;
+            // 锁屏等同步通知可能在 GetMessage 内分派。唤醒嵌套循环，空闲时也要立即撤下预览。
+            PostMessageW(window,WM_NULL,0,0);
             return 0;
         }
         if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(w) == SC_CLOSE && HIWORD(w) == BN_CLICKED)) {
@@ -482,12 +505,13 @@ struct Form {
         }
         if (recovery) recovery->create(window, fonts);
         child(window, L"BUTTON", button.c_str(), children | BS_DEFPUSHBUTTON, IDOK, fonts.bodyBold);
-        if (kind != FormKind::acknowledge) child(window, L"BUTTON", L"取消", children | BS_PUSHBUTTON, IDCANCEL, fonts.body);
+        if (generator) generator->create(window,fonts);
+        else if (kind != FormKind::acknowledge) child(window, L"BUTTON", L"取消", children | BS_PUSHBUTTON, IDCANCEL, fonts.body);
         child(window, L"BUTTON", L"关闭", WS_CHILD | BS_OWNERDRAW, SC_CLOSE, fonts.body);
         send(window,WM_UPDATEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS));
         layoutFields();
-        // 仅放行明确标记的遮罩凭据表单；显示恢复密钥以及其他私有内容的弹窗仍在首次绘制前启用保护。
-        if (kind != FormKind::maskedCredentials || recovery)
+        // 用户主动打开的生成预览与编辑器使用相同的显示策略，恢复密钥等私有弹窗仍单独保护。
+        if (!generator && (kind != FormKind::maskedCredentials || recovery))
             SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
         auto previousFocus = GetFocus();
         // 禁用宿主即可隔离输入。只显示已经排好的表单，开关弹窗时宿主内容保持原有亮度。
@@ -507,7 +531,7 @@ struct Form {
         // 先恢复宿主再销毁模态窗口，避免系统在两者之间短暂激活另一个应用。
         EnableWindow(owner, TRUE);
         DestroyWindow(window);
-        if (GetActiveWindow() == owner && IsChild(owner, previousFocus) && IsWindowEnabled(previousFocus))
+        if (GetActiveWindow() == owner && IsChild(owner, previousFocus) && IsWindowVisible(previousFocus) && IsWindowEnabled(previousFocus))
             SetFocus(previousFocus);
         return accepted;
     }
@@ -575,29 +599,25 @@ public:
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"},
             {helloButton, L"启用 Windows Hello"}, {fileButton, L"打开保险库"}, {createButton, L"新建保险库"},
             {connectBooksButton, L"连接 WebDAV"}, {detailButton, L"查看"},
-            {attachmentButton,L"附件"}, {moreEntryButton,L"更多操作"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"},
+            {attachmentButton,L"附件"}, {moreEntryButton,L"更多操作"}, {generatorTool,L"密码生成器"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"},
             // 可见按钮的创建次序同时决定 Tab 顺序，与管理页从上到下、从左到右的操作次序一致。
             {edgeButton, L"连接 Edge"}, {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"},
             {backupButton,L"备份或恢复保险库"}, {saveRecoveryButton, L"保存恢复密钥"}
         }) controls.emplace(id, child(window, L"BUTTON", title, children | BS_OWNERDRAW, id, fonts.body));
         loginEditor.install(window,fonts,controls);
-        constexpr std::array fieldActions{L"复制标题",L"复制网站",L"复制用户名",L"复制密码",L"复制备注",L"打开网站"};
+        constexpr std::array fieldActions{L"复制网站",L"复制用户名",L"复制密码",L"复制备注",L"打开网址"};
         for (size_t i=0;i<fieldActions.size();++i) {
-            int id=PasswordDetailView::copyTitle+static_cast<int>(i);
+            int id=PasswordDetailView::copyWebsite+static_cast<int>(i);
             controls.emplace(id,child(window,L"BUTTON",fieldActions[i],children|BS_OWNERDRAW,id,fonts.body));
         }
-        // 图标按钮的原生标题同时用于读屏和悬停提示，显隐切换后按当前标题读取。
+        // 仅解锁页保留原有的眼睛提示。密码库图标直接使用原生按钮名称提供读屏语义。
         HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window, nullptr, GetModuleHandleW(nullptr), nullptr);
-        for (int id : std::array<int,10>{moreEntryButton,revealButton,unlockEyeButton,LoginEditor::eye,
-                PasswordDetailView::copyTitle,PasswordDetailView::copyWebsite,PasswordDetailView::copyUsername,
-                PasswordDetailView::copyPassword,PasswordDetailView::copyNotes,PasswordDetailView::openWebsite}) {
-            TOOLINFOW tool{};
-            tool.cbSize = sizeof(tool); tool.hwnd = window;
-            tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-            tool.uId = reinterpret_cast<UINT_PTR>(control(id)); tool.lpszText = LPSTR_TEXTCALLBACKW;
-            send(tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
-        }
+        TOOLINFOW tool{};
+        tool.cbSize=sizeof(tool); tool.hwnd=window;
+        tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;
+        tool.uId=reinterpret_cast<UINT_PTR>(control(unlockEyeButton)); tool.lpszText=LPSTR_TEXTCALLBACKW;
+        send(tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tool));
 
         controls.emplace(searchBox, child(window, L"EDIT", nullptr, children | ES_AUTOHSCROLL, searchBox, fonts.input));
         controls.emplace(masterBox, child(window, L"EDIT", nullptr, children | ES_PASSWORD | ES_AUTOHSCROLL, masterBox, fonts.input));
@@ -705,6 +725,13 @@ public:
 
         const bool maximized = IsZoomed(window) != FALSE;
         layoutCaptionButtons(frame.right, fonts, placeAction);
+        if (!locking && !createPage.active && !davPage.active) {
+            if (onLanding()) pos(generatorTool,px(168),px(19),px(128),px(38));
+            else {
+                const bool hasHello=page!=Page::sync && !recent.empty() && !isRemoteLocation();
+                pos(generatorTool,px(13),frame.bottom-px(hasHello ? 104 : 58),side()-px(26),px(38));
+            }
+        }
         const auto maximizeLabel = maximized ? L"还原" : L"最大化";
         if (textOf(control(SC_MAXIMIZE)) != maximizeLabel) SetWindowTextW(control(SC_MAXIMIZE), maximizeLabel);
         if (!onLanding() && !davPage.active) {
@@ -751,7 +778,7 @@ public:
             placeAction(saveRecoveryButton, syncView.recovery);
             for (size_t i = 0; i < browserButtons.size(); ++i) placeAction(browserButtons[i], syncView.pair[i]);
         } else {
-            library.arrange(frame, side(), center, fonts, showActions, space.trash);
+            library.arrange(frame, side(), center, fonts, showActions, space.trash,page==Page::passwords);
             placeAction(searchBox, library.edit);
             placeAction(primaryButton, library.add);
             placeAction(lockButton, library.lock);
@@ -766,14 +793,15 @@ public:
                 if (!space.trash) placeAction(folderButton, library.newFolder);
                 if (!rows.empty() || itemList.active()) placeAction(itemsBox, library.items);
             } else {
-                passwordDetail.arrange(center, frame.right, header(), frame.bottom, fonts, space.trash);
-                pos(trashButton, center - px(105), header() + px(6), px(91), px(30));
+                passwordDetail.arrange(center, frame.right, px(frameContentTop), frame.bottom, fonts, space.trash);
+                pos(trashButton, center - px(105), header() + px(16), px(91), px(30));
                 if (!rows.empty() || itemList.active())
-                    pos(itemsBox, side() + px(13), header() + px(43), middle() - px(25), frame.bottom - header() - px(50));
+                    pos(itemsBox, side() + px(13), header() + px(54), middle() - px(25),
+                        (space.status.empty() ? frame.bottom-px(10) : library.status.top)-header()-px(54));
             }
 
             if (page==Page::passwords && loginEditor.active) {
-                loginEditor.layout({center,header(),frame.right,frame.bottom},fonts,placeAction);
+                loginEditor.layout({center,px(frameContentTop),frame.right,frame.bottom},fonts,placeAction);
             } else if (showActions) {
                 if (space.trash) {
                     pos(restoreButton, center + px(23), frame.bottom - px(66), px(111), px(34));
@@ -800,7 +828,7 @@ public:
             if (!visible.contains(id) && (GetWindowLongPtrW(handle,GWL_STYLE)&WS_VISIBLE))
                 placements.push_back({handle,0,0,0,0,SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE});
             bool enabled = !busy || id == lockButton || id == webCancelButton || isCaptionButton(id);
-            if (loginEditor.active && !isCaptionButton(id) && id!=lockButton) {
+            if (loginEditor.active && !isCaptionButton(id) && id!=lockButton && id!=generatorTool) {
                 enabled=enabled && id>=LoginEditor::title && id<=LoginEditor::message &&
                     (!loginEditor.pending || id==LoginEditor::save || id==LoginEditor::cancel || id==LoginEditor::message);
             }
@@ -820,6 +848,9 @@ public:
                 for (const auto& p : placements)
                     SetWindowPos(p.child,nullptr,p.x,p.y,p.width,p.height,flags|p.flags);
         }
+        // 批量定位后 EDIT 才具有最终行宽，缩放或打开已有备注也要按新的折行结果适配。
+        if (loginEditor.active && loginEditor.fitNotes(control(LoginEditor::notes)))
+            PostMessageW(window,fitLoginNotes,0,0);
         InvalidateRect(window, nullptr, FALSE);
         // 入口页之间保留相同按钮。系统从最小化还原时可能沿用相同尺寸，此时也要补画所有可见子窗口。
         if (redrawChildren || backgroundChanged || !placements.empty()) {
@@ -835,8 +866,8 @@ public:
             const HWND handle = control(id);
             if (id != activeLandingButton && textOf(handle) != text) SetWindowTextW(handle, text);
         };
-        label(primaryButton, !opened ? (locking ? L"正在锁定…" : L"解锁") : page == Page::bookmarks ? L"＋ 新增收藏" : L"＋ 新增密码");
-        label(fileButton, onLanding() && !choosingVault() ? L"打开" : L"打开保险库");
+        label(primaryButton, !opened ? (locking ? L"正在锁定…" : L"解锁") : page == Page::bookmarks ? L"＋ 新增收藏" : L"新增密码");
+        label(fileButton, onLanding() && !choosingVault() ? VaultLanding::changeFileLabel : L"打开保险库");
         label(createButton,L"新建保险库");
         label(VaultSetupPanel::createSubmit,L"创建保险库");
         label(connectBooksButton,L"连接 WebDAV");
@@ -925,10 +956,10 @@ public:
                 draw(dc, empty, library.items, fonts.body, secondary, DT_CENTER);
             }
         } else {
-            fill(dc, {side(), header(), frame.right, header()+1}, border);
-            fill(dc, {split, header(), split+1, frame.bottom}, border);
-            draw(dc, space.trash ? L"回收站" : L"登录条目", {left, header(), split - px(110), header() + px(43)}, fonts.small, secondary);
-            if (rows.empty()) draw(dc, space.trash ? L"回收站为空" : L"没有匹配的条目", {left, header()+px(49), split, header()+px(89)}, fonts.body, secondary);
+            fill(dc,{split+1,px(frameContentTop),frame.right,frame.bottom},white);
+            fill(dc, {split, px(frameContentTop), split+1, frame.bottom}, border);
+            draw(dc, space.trash ? L"回收站" : L"登录条目", {left, header()+px(11), split-px(110), header()+px(51)}, fonts.small, secondary);
+            if (rows.empty()) draw(dc, space.trash ? L"回收站为空" : L"没有匹配的条目", {left, header()+px(57), split, header()+px(97)}, fonts.body, secondary);
             if (loginEditor.active) {
                 loginEditor.paint(dc,fonts);
                 return;
@@ -998,7 +1029,7 @@ public:
         const auto surface = rail ? libraryRail : onPanel ? white : bookmarks ? libraryGround : paper;
         const auto dc = item.hDC;
         const auto r = item.rcItem;
-        if (id>=PasswordDetailView::copyTitle && id<=PasswordDetailView::openWebsite) {
+        if (id>=PasswordDetailView::copyWebsite && id<=PasswordDetailView::openWebsite) {
             passwordDetail.paintAction(item,fonts,selected ? &*selected : nullptr,copiedField);
             return;
         }
@@ -1017,15 +1048,19 @@ public:
             drawToggle(dc, r, fonts, L"", static_cast<bool>(sessionKeys[dataIndex()]), disabled);
             return;
         }
-        if (!bookmarks && (id == editButton || id == detailButton || id == moreEntryButton || id == revealButton)) {
-            const bool eye = id == revealButton;
-            fill(dc, r, eye ? white : paper);
-            roundBox(dc, r, px(13), pressed || (eye && reveal) ? tint : eye ? libraryGround : white, eye ? (reveal ? green : libraryGround) : border);
-            if (eye) drawPasswordEye(dc, r, fonts, reveal, disabled ? secondary : greenDark);
-            else if (id == moreEntryButton) draw(dc, L"\uE712", r, fonts.icons, tone, DT_CENTER);
+        if (page==Page::passwords && (main || id==lockButton || id==editButton || id==detailButton ||
+                                      id==moreEntryButton || id==revealButton)) {
+            const bool inRow=id==revealButton;
+            const auto background=main ? face : pressed || (inRow && reveal) ? tint : white;
+            fill(dc,r,id==lockButton ? libraryRail : main ? paper : white);
+            if (main || pressed || (inRow && reveal))
+                roundBox(dc,r,px(14),background,background);
+            const auto stroke=disabled ? secondary : main ? white : greenDark;
+            if (inRow || id==detailButton) drawPasswordEye(dc,r,fonts,inRow && reveal,stroke);
             else {
-                draw(dc, id == editButton ? L"\uE70F" : L"\uE890", {px(10), r.top, px(28), r.bottom}, fonts.icons, greenDark, DT_CENTER);
-                draw(dc, textOf(item.hwndItem), {px(32), r.top, r.right - px(6), r.bottom}, fonts.small, tone, DT_CENTER);
+                const auto icon=main ? PasswordIcon::add : id==editButton ? PasswordIcon::edit :
+                                id==lockButton ? PasswordIcon::lock : PasswordIcon::more;
+                drawPasswordIcon(dc,r,fonts,icon,stroke);
             }
             return;
         }
@@ -1054,6 +1089,16 @@ public:
         const auto id = static_cast<int>(item.CtlID);
         RECT r = item.rcItem;
         auto dc = item.hDC;
+        if (id==generatorTool) {
+            const auto face=onLanding() ? VaultLanding::canvas : libraryRail;
+            const auto tone=(item.itemState&ODS_DISABLED) ? secondary : greenDark;
+            fill(dc,r,face);
+            if (item.itemState&ODS_SELECTED) roundBox(dc,r,px(14),tint,tint);
+            if (onLanding()) fill(dc,{0,px(10),1,r.bottom-px(10)},border);
+            drawPasswordIcon(dc,{px(9),r.top,px(39),r.bottom},fonts,PasswordIcon::dice,tone);
+            draw(dc,L"密码生成器",{px(46),r.top,r.right,r.bottom},fonts.small,tone);
+            return TRUE;
+        }
         if (activeLandingButton && id == activeLandingButton) {
             const float angle = animateLanding ? static_cast<float>(GetTickCount64() % 1200) * 0.3f : -90.0f;
             // 解锁只显示圆弧；原生按钮仍以「解锁中」向辅助功能报告状态。
@@ -1104,8 +1149,12 @@ public:
             }
         } else if (id==fileButton && onLanding() && !choosingVault()) {
             fill(dc,r,white);
-            roundBox(dc,r,px(10),item.itemState & ODS_SELECTED ? tint : soft,soft);
-            draw(dc,L"打开",r,fonts.small,greenDark,DT_CENTER);
+            const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+            const auto tone = item.itemState & ODS_DISABLED ? secondary : pressed ? greenDark : green;
+            if (pressed) roundBox(dc,r,px(10),tint,tint);
+            RECT icon{r.left+px(5),r.top,r.left+px(23),r.bottom};
+            drawSelectionIcon(dc,icon,SelectionIcon::folder,false,tone);
+            draw(dc,textOf(item.hwndItem),{icon.right+px(4),r.top,r.right,r.bottom},fonts.small,tone);
         } else if (auto button = std::ranges::find(vaultStartButtons, id); onLanding() && button != vaultStartButtons.end()) {
             using Style = VaultStartView::CardStyle;
             const auto style = choosingVault() ? (startView.stacked ? Style::row : Style::tile) : Style::shortcut;
@@ -1260,30 +1309,16 @@ public:
         return true;
     }
 
-    // 仅在明确显示明文时保护整窗；系统无法启用保护时继续使用原生密码遮罩。
+    // 眼睛只改变当前输入框的遮罩，保留选区和草稿；空框继续遮罩下一次输入。
     void setUnlockRevealed(bool show) {
         if (unlockRevealed==show) return;
         auto edit=control(masterBox);
-        if (show && (!GetWindowTextLengthW(edit) || !updateCaptureProtection(true))) return;
+        if (show && !GetWindowTextLengthW(edit)) return;
         unlockRevealed=show;
         send(edit,EM_SETPASSWORDCHAR,show ? 0 : unlockMask);
         InvalidateRect(edit,nullptr,TRUE);
         SetWindowTextW(control(unlockEyeButton),show ? L"隐藏解锁凭据" : L"显示解锁凭据");
         InvalidateRect(control(unlockEyeButton),nullptr,FALSE);
-        if (!show) updateCaptureProtection();
-    }
-
-    // 任务栏预览与屏幕共享共用整窗捕获策略。只依据明文显隐，重新遮罩后先重绘再释放保护。
-    bool updateCaptureProtection(bool aboutToReveal=false) const {
-        const bool revealed = davPage.active ? davPage.revealed(window) : createPage.active
-            ? !send(control(501),EM_GETPASSWORDCHAR) || !send(control(502),EM_GETPASSWORDCHAR)
-            : onLanding() ? unlockRevealed : reveal || (loginEditor.active && loginEditor.revealed);
-        const bool protect = aboutToReveal || revealed;
-        const DWORD target = protect ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
-        DWORD current{};
-        if (GetWindowDisplayAffinity(window,&current) && current==target) return true;
-        if (!protect) RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW | RDW_ALLCHILDREN);
-        return SetWindowDisplayAffinity(window,target)!=FALSE;
     }
 
     // 失活和最小化可能分别到达。只撤销明文显示，不清空正在编辑的草稿。
@@ -1291,15 +1326,19 @@ public:
         setUnlockRevealed(false);
         if (davPage.active) davPage.mask(window);
         else if (createPage.active) createPage.mask(window);
-        else if (loginEditor.active && loginEditor.revealed) loginEditor.mask(window,false);
-        else if (reveal) { hideDetailPassword(); return; }
-        else return;
-        updateCaptureProtection();
+        else if (loginEditor.revealed) loginEditor.mask(window,false);
+        else hideDetailPassword();
     }
 
     void onCommand(int id, int notification) {
+        if (id==generatorTool && notification==BN_CLICKED) {
+            // 工具只依赖入口自身的布局与启用状态；桌面合成器是否正在展示宿主不决定生成能力。
+            if (!busy && !modal && !locking && (GetWindowLongPtrW(control(id),GWL_STYLE)&WS_VISIBLE) && IsWindowEnabled(control(id)))
+                showPasswordGenerator(PasswordGeneratorPanel::Mode::standalone);
+            return;
+        }
         if (id == masterBox && notification == EN_CHANGE) {
-            // 遮罩输入只更新文本和校验提示，避免每个按键都切换整窗的捕获策略。
+            // 清空凭据后恢复遮罩，以免下次输入意外显示明文。
             bool populated=GetWindowTextLengthW(control(masterBox))>0;
             if (!populated) setUnlockRevealed(false);
             if (populated && !busy && onLanding() && !spaces[dataIndex()].status.empty()) {
@@ -1322,11 +1361,11 @@ public:
         }
         if (loginEditor.active && id!=lockButton) {
             if (id>=LoginEditor::title && id<=LoginEditor::notes && notification==EN_CHANGE) {
+                if (id==LoginEditor::notes && loginEditor.fitNotes(control(id)))
+                    PostMessageW(window,fitLoginNotes,0,0);
                 // 删除最后一个字符时结束本次明文查看，下次输入从遮罩开始。
-                if (id==LoginEditor::password && loginEditor.revealed && !GetWindowTextLengthW(control(id))) {
+                if (id==LoginEditor::password && loginEditor.revealed && !GetWindowTextLengthW(control(id)))
                     loginEditor.mask(window,false);
-                    updateCaptureProtection();
-                }
                 if (!loginEditor.pending && GetWindowTextLengthW(control(LoginEditor::message)))
                     SetWindowTextW(control(LoginEditor::message),L"");
             } else if (!busy && !modal && notification==BN_CLICKED) handleLoginEditor(id);
@@ -1379,7 +1418,7 @@ public:
         case backupButton: backup(index); break;
         case attachmentButton: manageAttachments(index); break;
         case moreEntryButton: showEntryMenu(); break;
-        case PasswordDetailView::copyTitle: case PasswordDetailView::copyWebsite: case PasswordDetailView::copyUsername:
+        case PasswordDetailView::copyWebsite: case PasswordDetailView::copyUsername:
         case PasswordDetailView::copyPassword: case PasswordDetailView::copyNotes: case PasswordDetailView::openWebsite:
             handleLoginField(id);
             break;
@@ -1397,7 +1436,6 @@ public:
                 resetUnlockInput();
                 createPage.active=true;
                 layout();
-                updateCaptureProtection();
                 SetFocus(control(500));
             }
             break;
@@ -1493,10 +1531,9 @@ public:
                 if (reveal) hideDetailPassword();
                 else {
                     selected->password = space.vault->detail(space.selected).password;
-                    if (!updateCaptureProtection(true)) { clearPassword(); break; }
                     reveal = true;
                     SetWindowTextW(control(revealButton), L"隐藏密码");
-                    InvalidateRect(window, nullptr, FALSE);
+                    InvalidateRect(window, &passwordDetail.rows.back(), FALSE);
                 }
             }
             break;
@@ -1790,7 +1827,6 @@ private:
     void clearChosenFile() {
         resetUnlockInput();
         chosenFile.clear();
-        updateCaptureProtection();
     }
     std::set<std::pair<std::string,std::string>> credentialGrants;
     std::unique_ptr<BrowserBridge> browser;
@@ -1860,14 +1896,13 @@ private:
             selected->password.clear();
         }
     }
-    // 详情栏按需读取明文；先擦除并重绘为圆点，再恢复窗口捕获。
+    // 详情栏只在主动查看期间持有明文；切换条目、窗口失活或最小化时擦除并重绘为圆点。
     void hideDetailPassword() {
         if (!reveal) return;
         clearPassword();
         reveal = false;
         SetWindowTextW(control(revealButton), L"显示密码");
-        InvalidateRect(window,nullptr,FALSE);
-        updateCaptureProtection();
+        InvalidateRect(window,&passwordDetail.rows.back(),FALSE);
     }
     void clearDetail() {
         clearCopyFeedback();
@@ -1991,13 +2026,14 @@ private:
 
     // 编辑与确认共用模态会话，锁屏会取消正在显示的窗口并使本次返回值失效。
     bool form(std::wstring title, std::wstring button, std::span<Field> fields,
-              FormKind kind = FormKind::standard, std::wstring notice = {}, RecoveryKeyPanel* recovery = nullptr) {
+              FormKind kind = FormKind::standard, std::wstring notice = {}, RecoveryKeyPanel* recovery = nullptr,
+              PasswordGeneratorPanel* generator = nullptr) {
         const bool previouslyModal = modal;
         auto* previousForm = activeForm;
         modal = true;
         auto generation = lockGeneration;
         Form form{previousForm ? previousForm->window : window, nullptr, theme, std::move(title), std::move(button),
-            fields, kind, std::move(notice), recovery};
+            fields, kind, std::move(notice), recovery, generator};
         activeForm = &form;
         try {
             auto accepted = form.show();
@@ -2133,7 +2169,6 @@ private:
             PageTransition transition(window);
             createPage.clear(window);
             refresh();
-            updateCaptureProtection();
             SetFocus(control(createButton));
             return;
         }
@@ -2151,20 +2186,11 @@ private:
             if (!panel.validate(window,!createPage.path.empty())) return;
             panel.setFeedback(window,-1,L"");
             createPage.mask(window);
-            updateCaptureProtection();
             auto password=textOf(control(501));
             openLocal(dataIndex(),Path(createPage.path),std::make_shared<Secret>(password),true);
             return;
         }
-        const bool toggle=(id==601 || id==602) && notification==BN_CLICKED;
-        if (toggle) {
-            HWND edit=control(id-100);
-            if (!GetWindowTextLengthW(edit)) { SetFocus(edit); return; }
-            if (send(edit,EM_GETPASSWORDCHAR) && !updateCaptureProtection(true)) return;
-        }
         panel.handleField(window,id,notification);
-        if (toggle || ((id==501 || id==502) && notification==EN_CHANGE))
-            updateCaptureProtection();
     }
 
     void chooseFile(int index) {
@@ -2183,7 +2209,7 @@ private:
         modal = false;
         if (!accepted || lockGeneration != generation) return;
         PageTransition transition(window,onLanding());
-        // 选定文件和最近位置共用遮罩解锁页，直到用户点显隐按钮才需要整窗保护。
+        // 选定文件和最近位置共用解锁页，切换文件时清空旧草稿并恢复遮罩。
         if (onLanding()) {
             chosenFile = selectedFile;
             resetUnlockInput();
@@ -2293,7 +2319,6 @@ private:
         davUnlockMaster=std::move(master);
         davPage.open(window,address,bool(davUnlockMaster));
         layout();
-        updateCaptureProtection();
         SetFocus(davPage.field(window,0));
     }
 
@@ -2304,21 +2329,18 @@ private:
             if (!panel.serverFields()) {
                 davPage.show(window,SetupStep::server);
                 layout();
-                updateCaptureProtection();
                 SetFocus(davPage.field(window,0));
                 return;
             }
             const bool fromUnlock=davPage.reconnect;
             clearDavPage();
             refresh();
-            updateCaptureProtection();
             SetFocus(control(fromUnlock ? masterBox : connectBooksButton));
             return;
         }
         if ((id==IDOK || id==VaultWebDavPage::submit) && notification==BN_CLICKED) {
             if (!panel.validate(window)) return;
             davPage.mask(window);
-            updateCaptureProtection();
             panel.setFeedback(window,-1,L"");
             const auto address=textOf(davPage.field(window,0));
             auto access=std::make_shared<DavCredentials>();
@@ -2363,15 +2385,7 @@ private:
             },VaultWebDavPage::submit);
             return;
         }
-        const int role=id-VaultSetupPanel::remoteOffset;
-        const bool toggle=role>=602 && role<=605 && notification==BN_CLICKED;
-        if (toggle) {
-            HWND edit=davPage.field(window,role-600);
-            if (!GetWindowTextLengthW(edit)) { SetFocus(edit); return; }
-            if (send(edit,EM_GETPASSWORDCHAR) && !updateCaptureProtection(true)) return;
-        }
-        panel.handleField(window,role,notification);
-        if (toggle || (role>=502 && role<=505 && notification==EN_CHANGE)) updateCaptureProtection();
+        panel.handleField(window,id-VaultSetupPanel::remoteOffset,notification);
     }
 
     // 已有库只走解锁；服务器密码只交给传输层，主密码或恢复密钥只交给加密层。
@@ -2449,7 +2463,6 @@ private:
         std::wstring text;
         WipeBuffer wipe{text};
         switch (id) {
-        case PasswordDetailView::copyTitle: text=wide(selected->title); break;
         case PasswordDetailView::copyWebsite: text=wide(selected->url); break;
         case PasswordDetailView::copyUsername: text=wide(selected->username); break;
         case PasswordDetailView::copyNotes: text=wide(selected->notes); break;
@@ -2467,6 +2480,17 @@ private:
         InvalidateRect(control(id),nullptr,FALSE);
     }
 
+    // 独立入口不需要条目或保险库。只有从编辑器打开并确认，才允许写入仍有效的当前草稿。
+    void showPasswordGenerator(PasswordGeneratorPanel::Mode mode) {
+        PasswordGeneratorPanel generator(mode);
+        const bool accepted=form(L"密码生成器",generator.standalone() ? L"复制密码" : L"确认使用",
+                                 {},FormKind::standard,{},nullptr,&generator);
+        if (accepted && !generator.standalone() && loginEditor.active) {
+            SetWindowTextW(control(LoginEditor::password),generator.value().c_str());
+            SetFocus(control(LoginEditor::password));
+        }
+    }
+
     // 原位编辑期间只接受草稿操作和锁定；保存失败保留内容，取消返回原选中项。
     void handleLoginEditor(int id) {
         if (id==IDCANCEL) id=LoginEditor::cancel;
@@ -2474,7 +2498,6 @@ private:
         if (id==LoginEditor::cancel) {
             loginEditor.close(window);
             layout();
-            updateCaptureProtection();
             SetFocus(control(IsWindowVisible(control(editButton)) ? editButton : primaryButton));
         } else if (id==LoginEditor::save) {
             auto& space=spaces[1];
@@ -2483,19 +2506,13 @@ private:
                 space.trash=false;
                 clearSearch();
                 saved(1);
-                updateCaptureProtection();
                 SetFocus(control(itemsBox));
             } else layout();
         } else if (!loginEditor.pending && id==LoginEditor::generate) {
-            auto password=generateLoginPassword();
-            WipeBuffer wipe{password};
-            SetWindowTextW(control(LoginEditor::password),password.c_str());
-            SetFocus(control(LoginEditor::password));
+            showPasswordGenerator(PasswordGeneratorPanel::Mode::editor);
         } else if (!loginEditor.pending && id==LoginEditor::eye) {
             if (!GetWindowTextLengthW(control(LoginEditor::password))) { SetFocus(control(LoginEditor::password)); return; }
-            if (!loginEditor.revealed && !updateCaptureProtection(true)) return;
             loginEditor.mask(window,!loginEditor.revealed);
-            updateCaptureProtection();
         }
     }
 
@@ -2511,7 +2528,6 @@ private:
             hideDetailPassword();
             loginEditor.start(window,value);
             layout();
-            updateCaptureProtection();
             SetFocus(control(LoginEditor::title));
             return;
         }
@@ -2592,6 +2608,14 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_NCCALCSIZE: return 0;
         case WM_ACTIVATE:
             if (LOWORD(w)==WA_INACTIVE) app->maskVisiblePasswords();
+            break;
+        case WM_SETCURSOR:
+            if (LOWORD(l)==HTCLIENT && IsWindowEnabled(reinterpret_cast<HWND>(w)) &&
+                (reinterpret_cast<HWND>(w)==app->control(PasswordDetailView::openWebsite) ||
+                (reinterpret_cast<HWND>(w)==app->control(fileButton) && app->onLanding() && !app->choosingVault()))) {
+                SetCursor(LoadCursorW(nullptr,IDC_HAND));
+                return TRUE;
+            }
             break;
         case WM_LBUTTONDOWN:
             if (app->davPage.active && IsWindowEnabled(app->control(VaultWebDavPage::submit))) {
@@ -2708,6 +2732,9 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (w == PBT_APMSUSPEND) app->lockAll();
             return TRUE;
         case WM_APP + 3: app->webProgress(); return 0;
+        case fitLoginNotes:
+            if (app->loginEditor.active) app->layout();
+            return 0;
         case finished: app->complete(); return 0;
         case browserMessage: app->receiveBrowser(); return 0;
 #ifdef PBSYNC_UI_CAPTURE
@@ -2751,7 +2778,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     WindowGraphicsRuntime graphics;
     if (!graphics.ready()) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
     WNDCLASSW cls{};
     cls.lpfnWndProc = mainProc;

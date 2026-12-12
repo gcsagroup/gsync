@@ -55,10 +55,6 @@ struct VaultWebDavPage {
         active=true;
     }
     void mask(HWND host) const { for (int i : {2,3,4,5}) panel.reveal(host,i,false); }
-    bool revealed(HWND host) const {
-        for (int i : {2,3,4,5}) if (!send(field(host,i),EM_GETPASSWORDCHAR)) return true;
-        return false;
-    }
     // 取消、锁屏或连接成功都丢弃草稿及系统编辑框撤销记录。
     void clear(HWND host) {
         active=false;

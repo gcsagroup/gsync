@@ -30,6 +30,7 @@ inline std::wstring compactLocation(HDC dc, std::wstring_view path, int width, H
 
 struct VaultLanding {
     static constexpr COLORREF canvas = RGB(244,247,246);
+    static constexpr auto changeFileLabel = L"更换文件";
     static constexpr int maxWidth=800, pageMargin=24, titleSpace=50, cardPadding=24, inputHeight=44;
     static int contentWidth(int width, const ui::Fonts& f, int gap) {
         // 三个等宽入口需要整像素，跨页面沿用同一个取整后的左右边缘。
@@ -39,7 +40,7 @@ struct VaultLanding {
     RECT password{}, eye{}, primary{}, hello{}, openFile{};
     std::array<RECT,2> alternatives{};
 
-    // 按路径的显示宽度紧随其后放置「打开」；长路径先为按钮留出空间再省略显示。
+    // 路径与更换入口同行；优先保留完整操作，再压缩路径中段。
     void arrange(RECT frame, const ui::Fonts& f, bool showHello, int pathWidth) {
         const auto px = [&](int n) { return f.px(n); };
         const int frameWidth = frame.right-frame.left, frameHeight = frame.bottom-frame.top;
@@ -48,7 +49,7 @@ struct VaultLanding {
         const int width = contentWidth(frameWidth,f,gap), optionWidth = (width-gap)/2;
         const int left = frame.left+(frameWidth-width)/2, right = left+width;
         const int inner = left+pad, end = right-pad;
-        const int headingSpace = px(compact ? 38 : titleSpace), identityHeight = px(compact ? 42 : 48);
+        const int headingSpace = px(compact ? 38 : titleSpace), identityHeight = px(compact ? 46 : 48);
         const int sectionGap = px(compact ? 8 : 16), labelHeight = px(36);
         const int fieldHeight = px(compact ? 40 : inputHeight), optionHeight = px(compact ? 42 : 60);
         // 输入框上方的标签行兼作错误提示，卡片底部只留内边距。
@@ -58,8 +59,8 @@ struct VaultLanding {
         heading = {left,top,right,top+px(34)};
         panel = {left,top+headingSpace,right,top+headingSpace+panelHeight};
         icon = {inner,panel.top+pad,inner+identityHeight,panel.top+pad+identityHeight};
-        name = {icon.right+px(14),icon.top,end,icon.top+identityHeight/2};
-        const int openWidth=px(50), textGap=px(8);
+        name = {icon.right+px(14),icon.top,end,icon.bottom-px(24)};
+        const int openWidth=px(96), textGap=px(8);
         const int textEnd=std::min<LONG>(name.left+pathWidth,end-openWidth-textGap);
         location = {name.left,name.bottom,textEnd,icon.bottom};
         openFile = {textEnd+textGap,location.top,textEnd+textGap+openWidth,location.bottom};

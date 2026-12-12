@@ -4,6 +4,7 @@
 #include "vault_platform.hpp"
 #include <winhttp.h>
 #include <algorithm>
+#include <array>
 
 namespace pb::ui {
 // 临时明文在正常返回和异常退出时都擦除，控件中的草稿由编辑页单独清理。
@@ -12,22 +13,38 @@ template<class Buffer> struct WipeBuffer {
     ~WipeBuffer() { SecureZeroMemory(value.data(),value.size()*sizeof(typename Buffer::value_type)); }
 };
 
-// 字符表恰有 64 项，每个随机字节的低六位均匀选字。整组重抽保证四类字符都出现。
-inline std::wstring generateLoginPassword() {
-    constexpr std::wstring_view alphabet=L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    static_assert(alphabet.size()==64);
-    std::wstring password(24,L' ');
+inline constexpr int minLoginLength=8, defaultLoginLength=24, maxLoginLength=64;
+inline constexpr std::array<std::wstring_view,4> loginAlphabets{
+    L"abcdefghijklmnopqrstuvwxyz", L"ABCDEFGHIJKLMNOPQRSTUVWXYZ", L"0123456789", L"!@#$%&*+-_=?.:"};
+inline constexpr unsigned allLoginGroups=(1u<<loginAlphabets.size())-1;
+
+// 用系统随机源采样，每个选中的字符集至少出现一次。拒绝不能均分字母表的随机字节，整组重抽缺少字符集的结果。
+inline std::wstring generateLoginPassword(int length,unsigned groups) {
+    if (length<minLoginLength || length>maxLoginLength || !groups || (groups & ~allLoginGroups))
+        throw Fault("请选择有效的密码长度和字符类型。");
+    std::vector<std::pair<wchar_t,unsigned>> alphabet;
+    for (size_t i=0;i<loginAlphabets.size();++i) {
+        const unsigned bit=1u<<i;
+        if (groups & bit) for (wchar_t c : loginAlphabets[i]) alphabet.emplace_back(c,bit);
+    }
+    const auto limit=256-256%alphabet.size();
+    std::array<wchar_t,maxLoginLength> candidate{};
+    WipeBuffer clear{candidate};
     for (;;) {
-        auto bytes=randomBytes(password.size());
+        auto bytes=randomBytes(2*length);
         WipeBuffer eraseBytes{bytes};
-        unsigned classes=0;
-        for (size_t i=0;i<bytes.size();++i) {
-            const auto n=bytes[i]&63;
-            password[i]=alphabet[n];
-            classes |= n<26 ? 1u : n<52 ? 2u : n<62 ? 4u : 8u;
+        unsigned present=0;
+        int count=0;
+        for (auto byte : bytes) {
+            if (byte>=limit) continue;
+            auto [ch,bit]=alphabet[byte%alphabet.size()];
+            candidate[count++]=ch;
+            present|=bit;
+            if (count==length) {
+                if (present==groups) return {candidate.data(),static_cast<size_t>(length)};
+                break;
+            }
         }
-        if (classes==15) return password;
-        SecureZeroMemory(password.data(),password.size()*sizeof(wchar_t));
     }
 }
 

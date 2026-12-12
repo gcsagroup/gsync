@@ -473,7 +473,8 @@ void checkLandingLayout(int dpi) {
         require(card.credentialLabel.bottom-card.credentialLabel.top >= f.px(35) &&
                 card.panel.bottom-card.password.bottom==f.px(size.cy<420 ? 14 : 24) &&
                 card.openFile.left>card.location.right && card.openFile.top==card.location.top &&
-                card.openFile.right<=card.primary.right, "inline feedback and path action fit");
+                card.openFile.right<=card.primary.right && card.openFile.right-card.openFile.left>=f.px(96) &&
+                card.openFile.bottom-card.openFile.top>=f.px(24), "path action fits its icon, label and click target");
         card.arrange(frame,f,false,f.px(5000));
         require(card.openFile.right==card.primary.right && card.location.right<card.openFile.left &&
                 card.credentialLabel.right==card.primary.right,"long paths yield space to open and feedback");

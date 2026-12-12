@@ -169,22 +169,22 @@ public:
     }
 
     // 显隐、焦点和编辑反馈共用字段处理；提交和返回交给各自的页面或弹窗。
-    bool handleField(HWND window, int id, int notification) {
+    void handleField(HWND window, int id, int notification) {
         const int eye = id-firstEye;
         if (eye>=firstField() && eye<fieldEnd() && notification==BN_CLICKED) {
             HWND input = widget(window,500+eye);
-            reveal(window,eye,send(input,EM_GETPASSWORDCHAR)!=0);
+            // 空密码框仍将下一次输入显示为圆点；有内容时只切换被点击的字段。
+            if (GetWindowTextLengthW(input)) reveal(window,eye,send(input,EM_GETPASSWORDCHAR)!=0);
             SetFocus(input);
-            return true;
+            return;
         }
         const int field = id-500;
-        if (field<firstField() || field>=fieldEnd()) return false;
+        if (field<firstField() || field>=fieldEnd()) return;
         if (notification==EN_CHANGE) {
             if ((!local() || field==errorField || (errorField==2 && field==1)) &&
                 GetWindowTextLengthW(widget(window,feedbackId))) setFeedback(window,-1,L"");
             if (!GetWindowTextLengthW(widget(window,id))) reveal(window,field,false);
         }
-        return false;
     }
 
     // 反馈控件在预留区域之间移动，报错和清除均不重新布局表单。读屏与画面共用文字。

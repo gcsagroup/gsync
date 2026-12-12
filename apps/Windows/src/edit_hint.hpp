@@ -1,5 +1,5 @@
 #pragma once
-// 单行原生编辑框的空值提示。输入、选区、密码遮罩、输入法及辅助功能仍由 EDIT 管理。
+// 原生编辑框的空值提示。输入、选区、密码遮罩、输入法及辅助功能仍由 EDIT 管理。
 #include "window_controls.hpp"
 #include <uxtheme.h>
 
@@ -30,7 +30,10 @@ inline LRESULT CALLBACK editHintProc(HWND edit, UINT msg, WPARAM w, LPARAM l, UI
                                       (contrast.dwFlags & HCF_HIGHCONTRASTON);
             FillRect(target, &client, brush && !highContrast ? brush : GetSysColorBrush(COLOR_WINDOW));
             const auto color = highContrast ? GetSysColor(COLOR_WINDOWTEXT) : RGB(77,96,89);
-            draw(target, hint, content, reinterpret_cast<HFONT>(SendMessageW(edit,WM_GETFONT,0,0)), color);
+            const auto font=reinterpret_cast<HFONT>(SendMessageW(edit,WM_GETFONT,0,0));
+            // 多行框的提示跟随第一行的插入位置，和输入首字后的基线一致。
+            const UINT align=(GetWindowLongPtrW(edit,GWL_STYLE)&ES_MULTILINE) ? DT_TOP : DT_VCENTER;
+            drawTextBlock(target,hint,content,font,color,DT_LEFT|DT_SINGLELINE|align);
             RestoreDC(target,saved);
         }
         if (msg == WM_PAINT) EndPaint(edit, &paint);

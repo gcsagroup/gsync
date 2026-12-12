@@ -49,7 +49,7 @@ def verify_landing(window, recent, screenshots=None):
     buttons = [control(window, i) for i in (122, 130, 117)]
     cards = [rect(button) for button in (buttons[1:] if recent else buttons)]
     assert [window_text(button) for button in buttons] == [
-        "打开" if recent else "打开保险库", "新建保险库", "连接 WebDAV"]
+        "更换文件" if recent else "打开保险库", "新建保险库", "连接 WebDAV"]
     assert all(abs((r-x)-(cards[0][2]-cards[0][0]))<=1 and b-y==cards[0][3]-cards[0][1] for x,y,r,b in cards)
     horizontal = all(y == cards[0][1] for _,y,_,_ in cards)
     for first, second in zip(cards,cards[1:]):
@@ -83,6 +83,8 @@ def window_for(owner, name):
 def verify_start_choices(window, recent=False):
     """实际点击三张原生卡片；取消后应回到原来的首屏并保留当前保险库。"""
     for action, dialog_class in ((122, "#32770"), (130, None), (117, None)):
+        if recent and action==122:
+            type_masked_password(window,131,"draft")
         assert user.PostMessageW(control(window, action), 0x00f5, 0, 0)  # BM_CLICK
         if action==130:
             wait_create_page(window)
@@ -95,8 +97,7 @@ def verify_start_choices(window, recent=False):
             password=control(window,1502)
             assert not send(password,0x000e,0,0) and capture_affinity(window)==0
             type_masked_password(window,1502,"synthetic-secret")
-            command(window,1602)
-            wait("显示连接凭据前保护整窗",lambda: not send(password,0x00d2,0,0) and capture_affinity(window)==0x11)
+            click_password_eye(window,1502,1602,revealed=True)
             send(window,0x0006,0,0)
             assert send(password,0x00d2,0,0) and capture_affinity(window)==0
             command(window,1721)
@@ -108,6 +109,10 @@ def verify_start_choices(window, recent=False):
         command(dialog, 2)
         wait("取消后回到原页面", lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(window))
         assert bool(user.IsWindowVisible(control(window, 131))) == recent
+        if recent:
+            # 取消更换文件时保留当前解锁草稿。
+            assert send(control(window,131),0x000e,0,0)==len("draft")
+            set_text(control(window,131),"")
 
 
 def verify_management(window, *, remote=False):
@@ -220,13 +225,22 @@ def type_masked_password(window, field_id, value):
         assert user.IsWindowVisible(field) and not user.IsIconic(window) and capture_affinity(window) == 0
 
 
+def click_password_eye(window, field_id, eye_id, *, revealed):
+    """实际点击原生按钮，只有对应字段的遮罩改变，整窗可见且可捕获，草稿长度保持。"""
+    field = control(window, field_id)
+    length = send(field, 0x000e, 0, 0)
+    send(control(window, eye_id), 0x00f5, 0, 0)  # BM_CLICK
+    assert (send(field, 0x00d2, 0, 0) == 0) == revealed
+    assert capture_affinity(window) == 0 and send(field, 0x000e, 0, 0) == length
+    assert user.IsWindowVisible(field) and not user.IsIconic(window)
+
+
 def verify_reveal_minimize(window, field_id, eye_id):
-    """显示测试草稿后最小化，再还原核对同一控件恢复遮罩、预览和原有长度。"""
+    """最小化已显示明文的表单，再还原核对同一控件、自动遮罩及草稿。"""
     field = control(window, field_id)
     length = send(field, 0x000e, 0, 0)
     assert length > 0
-    command(window, eye_id)
-    wait("明文已受保护", lambda: not send(field, 0x00d2, 0, 0) and capture_affinity(window) == 0x11)
+    click_password_eye(window,field_id,eye_id,revealed=True)
     send(window, 0x0112, 0xf020, 0)
     wait("主窗最小化", lambda: user.IsIconic(window))
     assert send(field, 0x00d2, 0, 0) and capture_affinity(window) == 0
@@ -236,7 +250,7 @@ def verify_reveal_minimize(window, field_id, eye_id):
 
 
 def verify_unlock_restore(window):
-    """逐字输入遮罩凭据，核对系统最小化还原后的窗口、草稿和明文保护。"""
+    """逐字输入解锁凭据，验证显隐保留选区、失活恢复圆点，最小化还原后可继续输入。"""
     field=control(window,131)
     assert send(field,0x00d2,0,0) and capture_affinity(window)==0
     send(window,0x0028,field,1)  # WM_NEXTDLGCTL
@@ -244,15 +258,14 @@ def verify_unlock_restore(window):
         send(field,0x0102,ord(char),1)
         assert not user.IsIconic(window) and capture_affinity(window)==0
     send(field,0x00b1,1,4)
-    send(window,0x0111,138,control(window,138))
-    assert not send(field,0x00d2,0,0) and window_text(field)=="fixture" and capture_affinity(window)==0x11
+    click_password_eye(window,131,138,revealed=True)
+    assert window_text(field)=="fixture"
     assert send(field,0x00b0,0,0)==(4<<16|1)
-    send(window,0x0006,0,0)  # 失活时立即遮罩，再恢复系统预览。
+    send(window,0x0006,0,0)  # 失活时立即遮罩。
     assert send(field,0x00d2,0,0) and capture_affinity(window)==0
     for reveal_before_minimize in (False,True):
         if reveal_before_minimize:
-            send(window,0x0111,138,control(window,138))
-            assert capture_affinity(window)==0x11
+            click_password_eye(window,131,138,revealed=True)
         send(window,0x0112,0xf020,0)  # SC_MINIMIZE
         wait("主窗已最小化",lambda:user.IsIconic(window))
         send(window,0x0112,0xf120,0)  # SC_RESTORE
@@ -284,9 +297,10 @@ def verify_unlock_hover(window):
 
 
 def verify_create_capture(window, screenshots):
-    """在隔离配置中重放聚焦和首字输入，确认遮罩期间可见，仅实际显示明文才保护整窗。"""
+    """在隔离配置中验证首字输入和两栏独立显隐，主窗始终可见。"""
     wait("空白新建页允许捕获", lambda: capture_affinity(window) == 0)
     first, second = (control(window, i) for i in (501, 502))
+    click_password_eye(window,501,601,revealed=False)
     send(first, 0x0201, 1, 0)  # WM_LBUTTONDOWN / UP
     send(first, 0x0202, 0, 0)
     assert capture_affinity(window) == 0
@@ -303,9 +317,11 @@ def verify_create_capture(window, screenshots):
         frame.save(screenshots / "vault-create.png")
     type_masked_password(window,502,"fixture")
     verify_reveal_minimize(window,502,602)
-    for button, edit, masked in ((601, first, False), (602, second, False), (601, first, True)):
-        command(window, button)
-        wait("显隐与整窗保护一致", lambda: bool(send(edit, 0x00d2, 0, 0)) == masked and capture_affinity(window) == 0x11)
+    click_password_eye(window,501,601,revealed=True)
+    assert send(second,0x00d2,0,0)
+    click_password_eye(window,502,602,revealed=True)
+    click_password_eye(window,501,601,revealed=False)
+    assert not send(second,0x00d2,0,0)
     send(window, 0x0006, 0, 0)  # WM_ACTIVATE / WA_INACTIVE
     assert send(second, 0x00d2, 0, 0) and capture_affinity(window) == 0
     set_text(first, "")
@@ -644,6 +660,12 @@ def verify_home_remote_creation(window, base, default, port):
     connect_empty(base+"fresh/")
     type_masked_password(window,1504,"home-create-test")
     type_masked_password(window,1505,"different")
+    click_password_eye(window,1504,1604,revealed=True)
+    assert send(control(window,1505),0x00d2,0,0)
+    click_password_eye(window,1505,1605,revealed=True)
+    click_password_eye(window,1504,1604,revealed=False)
+    assert not send(control(window,1505),0x00d2,0,0)
+    click_password_eye(window,1505,1605,revealed=False)
     command(window,1720)
     wait("确认密码不符",lambda: "不一致" in window_text(control(window,1719)))
     assert set(fresh.iterdir())==initial
