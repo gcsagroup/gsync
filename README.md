@@ -1,8 +1,10 @@
-# GCSA-PBsync
+# Gsync
 
 个人收藏夹与保险库的跨平台开发项目，包含 macOS、iOS、Android 和 Windows 客户端，以及数据核心、浏览器扩展和本地验证服务。产品范围与原始验收标准见 [文档导航](docs/README.md)。
 
-**当前开发版本为 Ver 5.5。** 四个平台均可批量检查收藏网址并离线保存网页。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。构建入口见 [Android 构建说明](apps/Portable/README.md)和 [Windows 构建说明](apps/Windows/README.md)。
+**当前开发版本为 Ver 6.2。** 四个平台均可批量检查收藏网址并离线保存网页。Apple 客户端使用 Swift／SwiftUI，Android 使用 Java 和原生界面，Windows 使用 C++／Win32，编译器运行库静态链接。构建入口见 [Android 构建说明](apps/Portable/README.md)和 [Windows 构建说明](apps/Windows/README.md)。
+
+macOS、iOS、Android 和 Windows 均提供统一保险库。新建或打开本地加密文件后，一次解锁即可管理收藏和密码。也可连接已有的 WebDAV 保险库，按需读取内容。旧版独立空间与统一保险库使用不同格式，升级时不会自动转换旧数据。[保险库格式、打开方式与验收范围](docs/19-unified-vault-refactor.md)
 
 收藏夹支持目录浏览、移动与排序，密码库提供搜索及条目管理。Android 指纹和 iOS Face ID 已通过模拟器的拒绝、取消、后台锁定及重启后解锁检查。Mac 已使用不依赖开发者账号的 Secure Enclave 方案，通过收藏夹和密码库的真实指纹启用、锁定后解锁，以及 App 重启后仅用指纹解锁与内容回读，见 [Mac 指纹续验记录](reports/2026-11-19-mac-secure-enclave.md)。Windows 11 已核对远程会话中的主密码回退、锁定通知和取消编辑，Hello 成功解锁待交互桌面验收。各平台结果见 [四端生物识别验收记录](reports/2026-11-18-biometric-unlock.md)。此前的 iPhone 流程见 [模拟器验收记录](reports/2026-11-17-iphone-simulator.md)，浏览器实测见 [修复验收记录](reports/2026-11-10-sync-repair.md)。
 
@@ -20,6 +22,16 @@
 
 Mac、iOS 和 Windows 在所选目录中为每批另建文件夹。Android 使用系统文件选择器，多个文件或带配图的 Markdown 打包成 ZIP。实测详情见[四端离线导出记录](reports/2026-12-01-offline-page-export.md)和[网址检测与批处理记录](reports/2026-12-01-bookmark-web-tools.md)。
 
+## AI 整理收藏夹
+
+在 Mac 和 iOS 首屏点击「旧版数据空间」，打开原有收藏夹并解锁，再点「AI 整理」。Android 可从收藏夹的「空间操作」进入，Windows 可从「网页工具…」进入。Mac 和 iOS 也可以从主设置的「AI 模型与 API」配置服务。在 API 地址上方选择「API 兼容格式」，四个选项为 OpenAI、Claude、Gemini 和 Grok。本机 Qwen 及其他 OpenAI 兼容服务选 OpenAI。可以填写服务根地址、版本前缀（例如 `http://127.0.0.1:8000/v1`）或完整接口地址。点「加载模型」从服务获取名单，也可手动填写模型。**选择后点「保存」才会用于整理**。设备分别保留各服务的配置，切回本机服务时可以继续用先前保存的模型。
+
+Mac 和 iOS 的「测试连接」只发送一段固定示例。实际分析会把所选网页的正文发给当前模型服务，分类时还会提交候选目录名。多篇归纳使用各篇读完后保留的正文引文，核验时提交待核对的归纳句与对应原文。使用云端服务前请确认接收方。
+
+选择一条收藏、一个文件夹或全部收藏后开始分析。程序先获取收藏里的所有网址，跟随可识别的同站文章分页，读到末页，再按顺序处理每段正文。登录墙、动态加载后才显示的内容、仅有标题、缺页、超限或不支持的文档会显示「待补读」及原因，可单独重试。目前支持 HTML 和纯文本，每页主文档最多 2 MiB，每个网址最多 16 页。
+
+读完全部正文后，AI 用自己的话写出摘要和要点，每个判断都附有对应的原文。文件夹归纳会说明各篇共同讨论的问题、结论差异和适用范围，可按材料编号查看依据。生成的结论逐条核对后才显示。缺页或正文不完整的收藏标为「待补读」，并从分类和归纳中排除。旧版摘录可通过「阅读全文并分析」重新生成摘要。分类依据可在预览中查看，确认后才移动收藏。摘要和原文依据随加密收藏夹同步，手写备注独立保留。[四端与浏览器验收记录](reports/2026-12-06-bookmark-ai.md)
+
 ## 本机运行
 
 Apple 源码构建需要 Xcode、Swift、XcodeGen、Python 3 与 Node.js。Apple 核心使用系统 CryptoKit、CommonCrypto、Security、LocalAuthentication 和 AuthenticationServices，Safari 书签 ZIP 使用 ZIPFoundation 0.9.20。Mac 文件连接器随构建打包，使用时可直接处理 1PUX 与 KDBX 文件。
@@ -29,7 +41,7 @@ python3 -m venv build/f14-pack-env
 build/f14-pack-env/bin/python -m pip install -r tools/connectors/requirements-build.txt
 python3 scripts/build.py mac
 python3 scripts/package-mac.py
-open build/GCSA-PBsync.app --args --profile "$PWD/build/acceptance"
+open "build/GCSA-PBsync.app" --args --profile "$PWD/build/acceptance"
 ```
 
 每次构建会递增 `BUILD_NUMBER`；Mac App 固定输出到 `build/GCSA-PBsync.app`。默认本机临时签名，用于开发界面与数据流程；系统凭据提供器的真实使用仍需正确开发团队、共享容器授权与真机验收。不要向开发候选放入真实密码。
@@ -63,13 +75,13 @@ python3 scripts/validate.py
 
 ## Windows 浏览器书签接入
 
-解锁收藏夹后，在「同步与连接」中选择 Edge、Chrome 或 Firefox。向导会逐步引导安装随附扩展，并在浏览器完成书签同步后显示结果。已启用扩展的配置可直接重连。Firefox 重启后需重新临时加载扩展。[三个浏览器的安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
+Windows 解锁保险库后可配对 Edge、Chrome 或 Firefox，插件也可直接连接 WebDAV。向导会逐步引导安装随附扩展，并在浏览器完成书签同步后显示结果。已启用扩展的配置可直接重连。Firefox 重启后需重新临时加载扩展。[三个浏览器的安装步骤](apps/Windows/README.md#连接-edgechrome-或-firefox-收藏夹)
 
 ## Mac 书签接入
 
 仅书签扩展 2.1.5 自动协调写回，并携带上次确认的字段，避免排序变更覆盖另一端的新标题或 App 内备注；旧扩展的变更请求会提示升级。对于经实测的浏览器版本、单一且可核对的配置、已有纯网址目录，原生通道可在现有网址前插入或修改标题。删除直接由浏览器书签接口执行，整目录先删子项再删父项；移动、末尾追加、空目录、文件夹操作、混排和无法确认的配置也自动使用扩展。原生写入回执不确定时先核对实际书签；原生新增结果未能唯一识别时暂缓这一轮，避免重复创建。[Edge 和 Aegis 的逐项测试及 iPhone 方案](docs/02-compatibility-and-feasibility.md#edge-和-aegis-自动选路)
 
-在「同步与连接」中仅选择收藏夹，启用「Mac 解锁期间允许此收藏夹后台同步」后生成配对密钥。每个配置首次确认合并后，扩展自动传播本地变动并定期拉取。Mac 会话锁定、睡眠、手动锁库或退出 PBsync 后暂停。
+在「同步与连接」中仅选择收藏夹，启用「Mac 解锁期间允许此收藏夹后台同步」后生成配对密钥。每个配置首次确认合并后，扩展自动传播本地变动并定期拉取。Mac 会话锁定、睡眠、手动锁库或退出 Gsync 后暂停。
 
 本次已恢复日常资料及 Chrome、Firefox 的原配对，实测自动新增、标题修改和删除；结束时原有 332 条书签、目录及顺序与备份一致。Firefox 当前使用临时加载，退出浏览器后需要重新加载。独立 `--profile` 启动会明确标注资料隔离；“仅保存在本机”表示尚未设置设备间同步位置，与本机浏览器同步分别显示。过程与能力缺口见 [日常来源恢复记录](reports/2026-11-19-real-source-sync.md)。
 
@@ -77,7 +89,7 @@ python3 scripts/validate.py
 
 ## 扩展
 
-当前打包版本为 2.1.6。两种 Firefox 包均通过 Mozilla 官方检查，最低版本为 142；ZIP 包内含 MIT 许可及独立的版本、权限和 SHA-256 回执。Firefox 常驻安装仍需 AMO 签名，当前包未签名，不能替代临时加载。具体步骤见 [Firefox 签名准备](distribution/FIREFOX.md)。
+完整扩展为 2.2.0，可通过桌面配对或直连 WebDAV 访问保险库。仅书签扩展为 2.1.7。两种 Firefox 包均要求 Firefox 142 或更高版本。构建会记录 ZIP 的版本、权限和 SHA-256，常驻安装需要 AMO 签名。具体步骤见 [Firefox 签名准备](distribution/FIREFOX.md)。
 
 `build/extensions/chromium` 用于 Chrome／Edge／Aegis 的开发者加载；Firefox 包位于 `build/extensions/firefox`。仅书签版位于 `build/extensions/chromium-bookmarks` 与 `build/extensions/firefox-bookmarks`。每种浏览器都需要单独验收。
 

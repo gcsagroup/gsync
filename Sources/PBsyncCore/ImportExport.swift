@@ -82,7 +82,7 @@ public enum BookmarkHTML {
         var groups: [String: [Item]] = [:]
         let live = state.current
         for item in items { groups[state.effectiveParent(of: item, live:live)?.uuidString ?? "root", default: []].append(item) }
-        var output = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>PBsync 收藏夹</TITLE>\n<H1>PBsync 收藏夹</H1>\n"
+        var output = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Gsync 收藏夹</TITLE>\n<H1>Gsync 收藏夹</H1>\n"
         func emit(_ key: String, depth: Int) throws {
             guard depth <= 64 else { throw PBError.invalid("目录深度超过导出上限。") }
             output += "<DL><p>\n"

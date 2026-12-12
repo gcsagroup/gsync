@@ -12,6 +12,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class LibraryUi {
+    // 标题遵循系统字号缩放，触控区域独立按 dp 排版。
+    static final int TITLE_SP = 23;
     static final int CANVAS = 0xfff5f8f7;
     static final int SURFACE = 0xffffffff;
     static final int INK = 0xff172826;
@@ -19,18 +21,24 @@ final class LibraryUi {
     static final int ACCENT = 0xff006b59;
     static final int TINT = 0xffe0f1ec;
     static final int BORDER = 0xffdbe6e2;
-    static final int QUIET = 0xff6d837d;
 
     enum Icon {
         BOOKMARK(0xe867), VAULT(0xe899), SYNC(0xe627), SEARCH(0xe8b6), CLOSE(0xe5cd),
         FOLDER(0xe2c7), WEBSITE(0xe894), ACCOUNT(0xe853), MORE(0xe5d4),
-        LEFT(0xe5cb), SHIELD(0xe8e8), FILE(0xe873), LOCK(0xe897);
+        LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
         final int code;
         Icon(int code) { this.code = code; }
     }
 
     private final Context context;
     private final Typeface icons;
+
+    android.widget.ImageView brandMark() {
+        android.widget.ImageView logo = new android.widget.ImageView(context);
+        logo.setImageResource(R.drawable.gsync_mark);
+        logo.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return logo;
+    }
 
     LibraryUi(Context context) {
         this.context = context;
@@ -66,6 +74,53 @@ final class LibraryUi {
         view.setGravity(Gravity.CENTER);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return view;
+    }
+
+    // 图标按钮保留原生按钮语义；读屏和悬停共用动作名称。
+    void iconAction(Button button, Icon icon, String label) {
+        button.setTypeface(icons);
+        button.setTextSize(21);
+        labelIcon(button,icon,label);
+        button.setPadding(0,0,0,0);
+        button.setBackground(ripple(SURFACE,10,0));
+    }
+
+    private void labelIcon(Button button,Icon icon,String label) {
+        button.setText(new String(Character.toChars(icon.code)));
+        button.setContentDescription(label);
+        button.setTooltipText(label);
+    }
+
+    /** 仅切换字段回显，保留选区；窗口失焦时重新遮盖口令。 */
+    final class PasswordEye extends Button {
+        private final android.widget.EditText field;
+        private final String subject;
+
+        PasswordEye(android.widget.EditText field,String subject) {
+            super(context);
+            this.field=field;
+            this.subject=subject;
+            setAllCaps(false);
+            setStateListAnimator(null);
+            iconAction(this,Icon.EYE,"显示"+subject);
+            setOnClickListener(v->reveal(field.getTransformationMethod()!=null));
+        }
+
+        private void reveal(boolean visible) {
+            int start=field.getSelectionStart(), end=field.getSelectionEnd();
+            field.setTransformationMethod(visible ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            if (start>=0 && end>=0) field.setSelection(start,end);
+            labelIcon(this,visible ? Icon.EYE_OFF : Icon.EYE,(visible ? "隐藏" : "显示")+subject);
+        }
+
+        void mask() {
+            if (field!=null && field.getTransformationMethod()==null) reveal(false);
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (!focused) mask();
+        }
     }
 
     TextView badge(Icon icon, int size, int color, int fill) {

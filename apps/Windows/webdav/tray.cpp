@@ -62,9 +62,9 @@ bool Tray::update(HWND window, bool running, bool stopping, bool explorerRestart
     // 任务切换器的小图标与通知区域使用同一个句柄，主窗口品牌仍使用类图标。
     if (reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_SMALL, 0)) != data_.hIcon)
         SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(data_.hIcon));
-    wcscpy_s(data_.szTip, stopping  ? L"PBsync WebDAV · 正在停止"
-                          : running ? L"PBsync WebDAV · 运行中"
-                                    : L"PBsync WebDAV · 已停止");
+    wcscpy_s(data_.szTip, stopping  ? L"Gsync WebDAV · 正在停止"
+                          : running ? L"Gsync WebDAV · 运行中"
+                                    : L"Gsync WebDAV · 已停止");
     if (added_ && Shell_NotifyIconW(NIM_MODIFY, &data_)) return true;
     added_ = Shell_NotifyIconW(NIM_ADD, &data_) != FALSE;
     // 延迟或重复的 TaskbarCreated 广播可能到达已恢复的图标，复用其注册。
@@ -83,8 +83,7 @@ void Tray::menu(HWND window, POINT point, bool running, bool stopping) const {
     AppendMenuW(menu, MF_STRING | (running ? MF_GRAYED : 0), startService, L"启动服务");
     AppendMenuW(menu, MF_STRING | (!running || stopping ? MF_GRAYED : 0), stopService, L"停止服务");
     const UINT copy = MF_STRING | (running && !stopping ? 0 : MF_GRAYED);
-    AppendMenuW(menu, copy, copyBookmarks, L"复制收藏夹地址");
-    AppendMenuW(menu, copy, copyVault, L"复制密码库地址");
+    AppendMenuW(menu, copy, copyDefaultAddress, L"复制默认目录地址");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, exitApp, L"退出程序");
     SetMenuDefaultItem(menu, showWindow, FALSE);

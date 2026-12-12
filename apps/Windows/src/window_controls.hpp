@@ -13,11 +13,10 @@ constexpr COLORREF green = RGB(0, 110, 92), greenDark = RGB(0, 84, 71), white = 
 struct Theme {
     HBRUSH canvas = CreateSolidBrush(paper);
     HBRUSH input = CreateSolidBrush(white);
-    HBRUSH outline = CreateSolidBrush(RGB(142, 166, 163));
-    ~Theme() { DeleteObject(canvas); DeleteObject(input); DeleteObject(outline); }
+    ~Theme() { DeleteObject(canvas); DeleteObject(input); }
 };
 
-// 单个自绘控件在其物理像素大小的缓冲区合成背景、字形和焦点框，结束绘制时一次提交。
+// 单个自绘控件在其物理像素大小的缓冲区合成背景和字形，结束绘制时一次提交。
 // 保留原 DC 的逻辑坐标，兼容列表非首行和窗口截图；位图分配失败时仍可直接绘制。
 class ControlPaintBuffer {
     HDC destination_, memory_{};
@@ -66,6 +65,22 @@ inline void drawToggle(HDC dc, RECT r, const Fonts& f, std::wstring_view text, b
     roundBox(dc, track,h,tone,tone);
     const int size=h-2*pad, x=on ? track.right-pad-size : track.left+pad;
     roundBox(dc,{x,y+pad,x+size,y+pad+size},size,white,white);
+}
+
+// 显隐使用一对同尺寸的眼睛图标；斜线表示当前按钮执行隐藏操作。
+inline void drawPasswordEye(HDC dc, RECT bounds, const Fonts& f, bool revealed, COLORREF tone) {
+    Gdiplus::Graphics g(dc);
+    shapes::configure(g);
+    g.TranslateTransform((bounds.left + bounds.right) / 2.f, (bounds.top + bounds.bottom) / 2.f);
+    g.ScaleTransform(f.dpi / 96.f, f.dpi / 96.f);
+    Gdiplus::Pen pen(shapes::color(tone), 1.6f);
+    Gdiplus::GraphicsPath eye;
+    eye.AddBezier(-9.f, 0.f, -4.f, -8.f, 4.f, -8.f, 9.f, 0.f);
+    eye.AddBezier(9.f, 0.f, 4.f, 8.f, -4.f, 8.f, -9.f, 0.f);
+    eye.CloseFigure();
+    g.DrawPath(&pen, &eye);
+    g.DrawEllipse(&pen, -2.5f, -2.5f, 5.f, 5.f);
+    if (revealed) g.DrawLine(&pen, -8.f, -8.f, 8.f, 8.f);
 }
 
 inline std::wstring textOf(HWND control) {

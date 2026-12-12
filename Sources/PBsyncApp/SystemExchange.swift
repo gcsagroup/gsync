@@ -58,7 +58,7 @@ struct ExportPasskey: View {
                                                       email: "", collections: [], items: [entry])
                     try await manager.exportCredentials(.init(accounts: [account], formatVersion: options.formatVersion,
                                                               exporterRelyingPartyIdentifier: "com.gcsa.pbsync",
-                                                              exporterDisplayName: "PBsync", timestamp: now))
+                                                              exporterDisplayName: "Gsync", timestamp: now))
                 } catch { model.report(error) }
             }
         }

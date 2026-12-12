@@ -58,6 +58,11 @@ struct DesktopBookmarkLibrary: View {
                     }.listStyle(.plain)
                 }
                 if let current {
+                    if BookmarkAIRecord.current(in: current) != nil {
+                        Divider()
+                        ScrollView { BookmarkAISummaryView(item: current).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
+                            .frame(maxHeight: 150)
+                    }
                     Divider()
                     HStack(spacing: 14) {
                         actions(current)
@@ -161,7 +166,7 @@ struct DesktopBookmarkLibrary: View {
 }
 
 enum VaultItemSource: String, CaseIterable {
-    case local = "PBsync", csv = "CSV 导入", keepass = "KeePass", onePassword = "1Password"
+    case local = "Gsync", csv = "CSV 导入", keepass = "KeePass", onePassword = "1Password"
 
     init(_ item: Item) {
         if item.sourceData.keys.contains(where: { $0.hasPrefix("keepass:") }) { self = .keepass }
@@ -172,7 +177,7 @@ enum VaultItemSource: String, CaseIterable {
 
     var writeback: String {
         switch self {
-        case .local: return "保存在 PBsync"
+        case .local: return "保存在 Gsync"
         case .csv: return "从文件导入 · 来源写回待接入"
         case .keepass: return "写回仅生成 KDBX 候选文件"
         case .onePassword: return "来源写回待验证"

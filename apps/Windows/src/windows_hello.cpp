@@ -102,7 +102,14 @@ SessionUnlockKey::~SessionUnlockKey() { SecureZeroMemory(protectedKey.data(), pr
 
 std::shared_ptr<Vault> SessionUnlockKey::openAfterVerification(HWND window, const Path& file, bool bookmarks,
                                                             const std::atomic_bool* cancelled) const {
-    if (!verifyWindowsHello(window, L"解锁 PBsync 当前空间", cancelled)) {
+    std::shared_ptr<Vault> result;
+    withVerifiedKey(window, [&](const Bytes& key) { result = Vault::openWithDeviceKey(file, key, bookmarks); }, cancelled);
+    return result;
+}
+
+void SessionUnlockKey::withVerifiedKey(HWND window, const std::function<void(const Bytes&)>& use,
+                                       const std::atomic_bool* cancelled) const {
+    if (!verifyWindowsHello(window, L"解锁 Gsync 当前空间", cancelled)) {
         throw Fault("Windows Hello 未完成，可使用主密码或恢复密钥。");
     }
     auto clear = protectedKey;
@@ -110,6 +117,6 @@ std::shared_ptr<Vault> SessionUnlockKey::openAfterVerification(HWND window, cons
     if (!CryptUnprotectMemory(clear.data(), static_cast<DWORD>(clear.size()), CRYPTPROTECTMEMORY_SAME_PROCESS)) {
         throw Fault("本次运行的解锁密钥不可用，请使用主密码。");
     }
-    return Vault::openWithDeviceKey(file, clear, bookmarks);
+    use(clear);
 }
 }

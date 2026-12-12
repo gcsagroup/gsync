@@ -10,7 +10,7 @@ subprocess.run(['codesign','--verify','--deep','--strict',app],check=True)
 if not os.access(app/'Contents/Resources/pbsync-connector',os.X_OK):
     raise SystemExit('缺少可执行的包内连接器')
 info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
-name = f"PBsync-Mac-{info['CFBundleShortVersionString']}-{info['CFBundleVersion']}"
+name = f"Gsync-Mac-{info['CFBundleShortVersionString']}-{info['CFBundleVersion']}"
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     stage = Path(tmp)/'image'
     stage.mkdir()

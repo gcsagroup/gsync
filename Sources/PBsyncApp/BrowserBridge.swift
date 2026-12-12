@@ -117,7 +117,7 @@ extension AppModel {
     }
     private func dispatchBridge(_ command: String, request: [String: Any]) async throws -> Any {
         if command.hasPrefix("bookmarks.") {
-            guard let id = bridgeActiveBookmarkID, let store = stores[id] else { throw PBError.invalid("请在 App 中授权一个收藏夹空间。") }
+            guard let id = bridgeActiveBookmarkID, let store = websiteStore(id) else { throw PBError.invalid("请在 App 中授权一个收藏夹空间。") }
             let authorization = bridgeAuthorizationEpoch, session = spaceSession(id)
             let state = try await store.snapshot(); guard state.kind == .bookmarks else { throw PBError.unauthorized }
             guard authorization == bridgeAuthorizationEpoch, session == spaceSession(id), states[id] != nil else { throw PBError.locked }
@@ -143,15 +143,21 @@ extension AppModel {
                     if let old = (try await store.snapshot()).current[itemID], !old.deleted { changed += try await store.delete(itemID) }
                 }
                 if changed > 0 {
-                    try await refresh(id, userActivity: false)
-                    status[id] = "已与浏览器合并 · 待同步到其他设备"
-                    requestSync(id)
+                    if unifiedStores[id] == nil {
+                        try await refresh(id, userActivity: false)
+                        status[id] = "已与浏览器合并 · 待同步到其他设备"
+                        requestSync(id)
+                    } else { status[id] = "已保存浏览器收藏" }
                 }
             } else if command != "bookmarks.pull" { throw PBError.unsupported }
             let current = try await store.snapshot()
             guard authorization == bridgeAuthorizationEpoch, session == spaceSession(id), states[id] != nil else { throw PBError.locked }
             lastBookmarkBridgeExchange[id] = .now
-            let items = try JSONSerialization.jsonObject(with: Coding.encode(current.items))
+            let items = try JSONSerialization.jsonObject(with: Coding.encode(current.items.map { item in
+                var visible = item
+                visible.fields.removeValue(forKey: BookmarkAIRecord.field)
+                return visible
+            }))
             let deleted = current.current.values.filter(\.deleted).map { $0.item.id.uuidString.lowercased() }
             return ["items": items, "deleted": deleted, "name": current.name]
         }
@@ -159,9 +165,9 @@ extension AppModel {
             guard let id = bridgeActiveVaultID, states[id] != nil else { throw PBError.locked }
             return ["vaultID": id.uuidString, "pages": bridgeSavePages] as [String: Any]
         }
-        guard let id = bridgeActiveVaultID, let store = stores[id], let page = request["url"] as? String, let origin = CredentialPolicy.origin(page) else { throw PBError.unauthorized }
+        guard let id = bridgeActiveVaultID, let store = websiteStore(id), let page = request["url"] as? String, let origin = CredentialPolicy.origin(page) else { throw PBError.unauthorized }
         let session = spaceSession(id), authorization = bridgeToken
-        let state = try await store.snapshot(); guard state.kind == .vault else { throw PBError.unauthorized }
+        let state = try await store.siteState(origin); guard state.kind == .vault else { throw PBError.unauthorized }
         guard states[id] != nil, spaceSession(id) == session, authorization == bridgeToken else { throw PBError.locked }
         let matching = state.items.filter { CredentialPolicy.matches(item: $0, pageURL: page) }
         if command == "credential.list" {
@@ -198,7 +204,7 @@ extension AppModel {
                 NSApp.yieldActivation(to: previous)
                 _ = previous.activate(options: [])
             }
-            let latest = try await store.snapshot()
+            let latest = try await store.siteState(origin)
             guard spaceSession(id) == session, authorization == bridgeToken, states[id] != nil, let item = latest.items.first(where: { $0.id == uuid }), CredentialPolicy.matches(item: item, pageURL: page) else { throw PBError.unauthorized }
             if command == "credential.prepareFill" {
                 guard let current = latest.current[item.id], current.id == state.current[item.id]?.id else { throw PBError.conflict }
@@ -226,7 +232,7 @@ extension AppModel {
             }
             guard authorization == bridgeToken, session == spaceSession(id), states[id] != nil else { throw PBError.locked }
             let changed = try await store.saveWebsiteLogin(origin: origin, username: username, password: password, expected: expected, automatic: automatic)
-            if changed { try await refresh(id, userActivity: !automatic); requestSync(id) }
+            if changed && unifiedStores[id] == nil { try await refresh(id, userActivity: !automatic); requestSync(id) }
             return ["saved": true, "changed": changed]
         }
         throw PBError.unsupported

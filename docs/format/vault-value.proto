@@ -1,0 +1,19 @@
+// 远端清单、索引和修订共用有类型的 Protobuf 值，整数精度与二进制字段在各平台一致。
+syntax = "proto3";
+// v3 保险库沿用此 Value 线格式；文件及清单的格式版本由各自的头部声明。
+package pbsync.v2;
+message Value {
+  oneof value {
+    string text = 1;
+    uint64 unsigned_integer = 2;
+    sint64 signed_integer = 3;
+    bool boolean = 4;
+    bytes binary = 5;
+    Array array = 6;
+    Object object = 7;
+    bool null_value = 8;
+  }
+}
+message Array { repeated Value elements = 1; }
+message Field { string name = 1; Value value = 2; }
+message Object { repeated Field fields = 1; }

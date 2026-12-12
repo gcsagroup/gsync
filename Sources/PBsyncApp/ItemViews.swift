@@ -150,9 +150,10 @@ struct ItemDetail: View {
                         HStack { Text("验证码").foregroundStyle(.secondary); Text(code).font(.system(.title3, design: .monospaced)).bold(); Button("复制") { model.copy(code) } }
                     }
                 }
-                ForEach(item.fields.keys.filter { !["password", "username", "totp", "importSource", "unsafeURL"].contains($0) }.sorted(), id: \.self) { key in
+                ForEach(item.fields.keys.filter { !["password", "username", "totp", "importSource", "unsafeURL", BookmarkAIRecord.field].contains($0) }.sorted(), id: \.self) { key in
                     valueRow(fieldLabel(key), value: item.fields[key] ?? "", secret: true)
                 }
+                BookmarkAISummaryView(item: item)
                 if !item.notes.isEmpty { Text(item.notes).font(.callout).textSelection(.enabled) }
                 ForEach(item.attachments) { attachment in
                     Button {

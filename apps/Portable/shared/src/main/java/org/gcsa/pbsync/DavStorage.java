@@ -61,13 +61,13 @@ public final class DavStorage {
                     item.getQuery() != null || item.getFragment() != null ||
                     !item.getPath().startsWith(base.getPath())) continue;
             String name = item.getPath().substring(base.getPath().length());
-            if (name.equals("space.pbsync") || SpaceSession.isObjectName(name)) names.add(name);
+            if (name.equals("space.pbsync") || LegacySpaceSession.isObjectName(name)) names.add(name);
         }
         return names;
     }
 
     public byte[] read(String name) throws IOException {
-        return fetch(request(object(name)).get().build(), SpaceSession.MAX_BYTES);
+        return fetch(request(object(name)).get().build(), LegacySpaceSession.MAX_BYTES);
     }
 
     // 版本对象只允许创建，写完后回读验证服务端实际持久化的字节。
@@ -82,12 +82,34 @@ public final class DavStorage {
         return true;
     }
 
+    /** 直连的单次响应保留条件标签和状态。此路径从不安装 OkHttp 磁盘缓存或跟随重定向。 */
+    public record ObjectReply(int code,String tag,byte[] data) {}
+    public ObjectReply objectRequest(String name,byte[] upload,String tag) throws IOException {
+        if(!name.equals("manifest.pbv") && !name.matches("[0-9a-f]{64}\\.pbo")) throw new IOException("保险库对象名无效。");
+        if(tag!=null && !tag.matches("\"[!#-~]{0,2046}\"")) throw new IOException("远端版本标签无效。");
+        Request.Builder op=request(root.newBuilder().addPathSegment(name).build()).header("Cache-Control","no-store");
+        if(upload==null) {
+            op.get();
+            if(tag!=null) op.header("If-None-Match",tag);
+        } else {
+            if(upload.length>2*1024*1024) throw new IOException("远端对象超过上限。");
+            op.put(RequestBody.create(upload,BINARY)).header(tag==null?"If-None-Match":"If-Match",tag==null?"*":tag);
+        }
+        try(Response reply=HTTP.newCall(op.build()).execute()) {
+            String etag=reply.header("ETag");
+            if(etag!=null && !etag.matches("\"[!#-~]{0,2046}\"")) etag=null;
+            byte[] data=upload==null && reply.code()==200 && reply.body()!=null
+                ?SpaceSession.readLimited(reply.body().byteStream(),2*1024*1024):new byte[0];
+            return new ObjectReply(reply.code(),etag,data);
+        }
+    }
+
     private Request.Builder request(HttpUrl url) {
         return new Request.Builder().url(url).header("Authorization", authorization);
     }
 
     private HttpUrl object(String name) throws IOException {
-        if (!name.equals("space.pbsync") && !SpaceSession.isObjectName(name)) {
+        if (!name.equals("space.pbsync") && !LegacySpaceSession.isObjectName(name)) {
             throw new IOException("远端文件名无效。");
         }
         return root.newBuilder().addPathSegment(name).build();

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "version": "2.1.6",
-  "name": "PBsync 书签",
+  "version": "2.1.7",
+  "name": "Gsync 书签",
   "description": "只配对本机收藏夹并保留合并前快照。",
   "permissions": [
     "bookmarks",
@@ -10,10 +10,21 @@
     "nativeMessaging"
   ],
   "action": {
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/gsync-16.png",
+      "32": "icons/gsync-32.png",
+      "48": "icons/gsync-48.png"
+    }
   },
   "background": {
     "service_worker": "background.mjs",
     "type": "module"
+  },
+  "icons": {
+    "16": "icons/gsync-16.png",
+    "32": "icons/gsync-32.png",
+    "48": "icons/gsync-48.png",
+    "128": "icons/gsync-128.png"
   }
 }

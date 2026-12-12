@@ -20,13 +20,13 @@ import java.util.zip.*;
 final class BookmarkWebDialog {
     static final int SAVE = 32;
     private static final String[] FORMATS = {"check", "md", "pdf", "html"};
-    private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML"};
-    private final MainActivity owner;
+    private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML", "AI 分类与总结"};
+    private final BookmarkActivity owner;
     private AlertDialog dialog;
     private Runnable cancel = () -> {};
     private File handoff;
 
-    BookmarkWebDialog(MainActivity owner, android.os.Bundle state) {
+    BookmarkWebDialog(BookmarkActivity owner, android.os.Bundle state) {
         this.owner = owner;
         if (state != null) {
             String name = state.getString("bookmarkExport");
@@ -76,7 +76,14 @@ final class BookmarkWebDialog {
             if (selected.isEmpty()) { toast("请勾选网址"); return; }
             pick.dismiss();
             dialog = new AlertDialog.Builder(owner).setTitle("处理 " + selected.size() + " 个网址")
-                .setItems(ACTIONS, (d, which) -> start(selected, FORMATS[which])).setNegativeButton("取消", null).show();
+                .setItems(ACTIONS, (d, which) -> {
+                    if (which < FORMATS.length) start(selected, FORMATS[which]);
+                    else {
+                        Set<String> ids = new HashSet<>();
+                        for (BookmarkURL page : selected) ids.add(page.id());
+                        owner.analyzeBookmarks(ids, null);
+                    }
+                }).setNegativeButton("取消", null).show();
         });
     }
 
@@ -100,7 +107,7 @@ final class BookmarkWebDialog {
             TextView text = new TextView(owner);
             float d = owner.getResources().getDisplayMetrics().density;
             text.setPadding(Math.round(inset*d), Math.round(10*d), Math.round(16*d), Math.round(10*d));
-            text.setTextSize(16);
+            text.setTextSize(15);
             return text;
         }
         @Override public View getGroupView(int g, boolean open, View old, ViewGroup parent) {
@@ -166,7 +173,7 @@ final class BookmarkWebDialog {
                         Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                         mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
                     } else {
-                        name = "PBsync-网页-" + format + ".zip"; mime = "application/zip";
+                        name = "Gsync-网页-" + format + ".zip"; mime = "application/zip";
                         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
                             for (File file : files) {
                                 zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();

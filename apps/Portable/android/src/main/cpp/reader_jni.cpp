@@ -83,3 +83,31 @@ extern "C" JNIEXPORT void JNICALL PAGES(closeArchive)(JNIEnv *, jclass, jlong p)
 extern "C" JNIEXPORT jstring JNICALL PAGES(httpStatus)(JNIEnv *e, jclass, jint status) {
     return e->NewStringUTF(pb_http_status(status));
 }
+#define AI(name) Java_org_gcsa_pbsync_android_BookmarkAI_##name
+extern "C" JNIEXPORT jbyteArray JNICALL AI(readPage)(JNIEnv *e, jclass, jbyteArray url, jbyteArray body, jboolean html) {
+    auto text = bytes(e, body);
+    std::unique_ptr<char, decltype(&pb_free_page)> data(
+        pb_ai_page(bytes(e, url).c_str(), text.data(), text.size(), html), pb_free_page);
+    return array(e, data.get());
+}
+extern "C" JNIEXPORT jbyteArray JNICALL AI(chunks)(JNIEnv *e, jclass, jbyteArray body) {
+    auto text = bytes(e, body);
+    std::unique_ptr<char, decltype(&pb_free_page)> data(pb_ai_chunks(text.data(), text.size()), pb_free_page);
+    return array(e, data.get());
+}
+extern "C" JNIEXPORT jbyteArray JNICALL AI(prompt)(JNIEnv *e, jclass, jint stage) {
+    return array(e, pb_ai_prompt(stage));
+}
+extern "C" JNIEXPORT jbyteArray JNICALL AI(responseFormat)(JNIEnv *e, jclass, jint stage) {
+    return array(e, pb_ai_response_format(stage));
+}
+extern "C" JNIEXPORT jbyteArray JNICALL AI(renderCommonClaim)(JNIEnv *e, jclass, jbyteArray relation,
+                                                             jbyteArray subject, jbyteArray object, jboolean singleSource) {
+    auto render = singleSource ? pb_ai_common_check : pb_ai_common_claim;
+    std::unique_ptr<char, decltype(&pb_free_page)> result(
+        render(bytes(e, relation).c_str(), bytes(e, subject).c_str(), bytes(e, object).c_str()), pb_free_page);
+    return array(e, result.get());
+}
+extern "C" JNIEXPORT jboolean JNICALL AI(strengthSupported)(JNIEnv *e, jclass, jbyteArray text, jbyteArray evidence) {
+    return pb_ai_strength_supported(bytes(e, text).c_str(), bytes(e, evidence).c_str()) != 0;
+}

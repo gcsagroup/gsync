@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "PBsync 收藏夹与保险库",
-  "version": "2.1.6",
-  "description": "与本机 PBsync 配对，合并收藏夹并向明确的网站提供所选凭据。",
+  "name": "Gsync 收藏夹与保险库",
+  "version": "2.2.0",
+  "description": "连接已配对的 Gsync 或 WebDAV 保险库，合并收藏并向当前网站填充所选凭据。",
   "permissions": [
     "bookmarks",
     "storage",
@@ -13,7 +13,10 @@
     "webNavigation"
   ],
   "optional_host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "http://[::1]/*"
   ],
   "background": {
     "service_worker": "background.mjs",
@@ -21,7 +24,12 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "PBsync"
+    "default_title": "Gsync",
+    "default_icon": {
+      "16": "icons/gsync-16.png",
+      "32": "icons/gsync-32.png",
+      "48": "icons/gsync-48.png"
+    }
   },
   "options_ui": {
     "page": "options.html",
@@ -29,5 +37,11 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'"
+  },
+  "icons": {
+    "16": "icons/gsync-16.png",
+    "32": "icons/gsync-32.png",
+    "48": "icons/gsync-48.png",
+    "128": "icons/gsync-128.png"
   }
 }

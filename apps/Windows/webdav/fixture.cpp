@@ -28,7 +28,11 @@ int runFixture() {
         SecureZeroMemory(rawPassword.data(), rawPassword.size());
         SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
         std::atomic_bool ended{};
-        Server server(url, std::move(root), std::move(auth), [&](ULONG) { ended = true; });
+        // 测试服务也只发布父进程选定的目录，不读取桌面用户的共享设置。
+        DirectoryList folders;
+        if (config.contains("folders")) for (const auto& name : config.at("folders"))
+            appendDirectory(folders,wide(name.get<std::string>()));
+        Server server(url, std::move(root), std::move(auth), [&](ULONG) { ended = true; },folders);
         // 兼容脚本在等待期间保持标准输入开启；管道关闭即失去服务所有者。
         DWORD available{};
         while (!ended && PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr) && !available)

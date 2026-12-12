@@ -104,7 +104,7 @@ def click_caption(hwnd, action, expected_hit, inside=True):
     assert user.PostMessageW(button, 0x0202, 0, local)
 
 
-def verify_form(owner, form, expected_title, body_control=500, single_button=False, dimmed=True):
+def verify_form(owner, form, expected_title, body_control=500, single_button=False):
     """核对真正的首次显示记录、宿主工作区和无边框命中区域，不读取或截取输入内容。"""
     title = c.create_unicode_buffer(64)
     user.GetWindowTextW(form, title, len(title))
@@ -139,17 +139,7 @@ def verify_form(owner, form, expected_title, body_control=500, single_button=Fal
     caption_bottom = rect(control(form, 0xf060))[3]
     assert rect(control(form, body_control))[1] >= caption_bottom + (16*dpi+48)//96
     assert rect(control(form, body_control))[3] < rect(control(form, 1))[1], '正文不可进入底部操作区'
-    # 通过 HWND 核对遮罩范围和透明度，不截取受保护的解锁或编辑窗口。
-    shade = control(owner, 741)
-    if not dimmed:
-        assert not shade, '验证口令时不应创建覆盖宿主的遮罩'
-        return
-    assert shade and user.IsWindowVisible(shade) and rect(shade) == rect(owner), '遮罩应完整覆盖当前宿主'
-    alpha, flags = w.BYTE(), w.DWORD()
-    assert user.GetLayeredWindowAttributes(shade, None, c.byref(alpha), c.byref(flags))
-    assert flags.value & 2 and 0 < alpha.value < 128, '底层内容应可辨认并与弹窗拉开明暗差异'
-    # 即使不在交互桌面，也能确认系统后续擦除会使用与首次合成一致的纯黑底色。
-    assert user.GetClassLongPtrW(shade, -10) == c.windll.gdi32.GetStockObject(4), '遮罩重绘底色应为纯黑'
+    assert not control(owner, 741), '模态表单不应在宿主上创建整窗遮罩'
 
 
 def verify_activation_edges(hwnd):
@@ -291,7 +281,6 @@ def verify_navigation_focus(hwnd):
     dpi = user.GetDpiForWindow(hwnd)
     px = lambda n: (n * dpi + 48) // 96
     face = 210 | (231 << 8) | (218 << 16)
-    green = (110 << 8) | (92 << 16)
 
     def click(button):
         point = screen_point(px(60), px(22))
@@ -302,23 +291,23 @@ def verify_navigation_focus(hwnd):
         for event in (0x0100, 0x0101):
             assert user.PostMessageW(button, event, code, 1)
 
-    def appearance(button, mark):
+    def appearance(button):
         dc = user.GetDC(button)
         try:
             # 顶边采样跨越连续物理像素，虚线的任一相位都会被检出。
-            return (get_pixel(dc, px(5), px(22)) == mark and
+            return (get_pixel(dc, px(5), px(22)) == face and
                     all(get_pixel(dc, x, px(3)) == face for x in range(px(28), px(46))))
         finally:
             user.ReleaseDC(button, dc)
 
     click(books)
-    wait('鼠标选中无边框', lambda: appearance(books, face))
+    wait('鼠标选中无边框', lambda: appearance(books))
     key(books, 9)
     wait('Tab 移到密码库按钮', lambda: send(vault, 0x00f2, 0, 0) & 8)
     key(vault, 32)
-    wait('空格激活后仅有键盘短标', lambda: appearance(vault, green))
+    wait('空格激活后保留相同选中底色', lambda: appearance(vault))
     click(vault)
-    wait('再次点选撤下键盘短标', lambda: appearance(vault, face))
+    wait('再次点选外观稳定', lambda: appearance(vault))
 
 
 def verify_folder_clicks(hwnd):
@@ -392,14 +381,13 @@ def verify_list_icons(hwnd, list_id, icon_x, second_indent=0):
         y = row * height + height // 2
         return icon_ink(listing, x-radius, y-radius, x+radius, y+radius)[0]
 
-    def focus_mark(row, keyboard):
-        # 在标题右边、选中底色的平直上沿检查旧的虚线位置，同时核对左侧短标。
+    def plain_selection(row):
+        # 在标题右边、选中底色的平直上沿检查旧的虚线位置，同时核对左侧底色。
         px = lambda n: (n * dpi + 48) // 96
         selected = 218 | (235 << 8) | (225 << 16)
-        accent = (110 << 8) | (92 << 16)
         dc = user.GetDC(listing)
         try:
-            return (get_pixel(dc, px(5), row * height + height // 2) == (accent if keyboard else selected)
+            return (get_pixel(dc, px(5), row * height + height // 2) == selected
                     and all(get_pixel(dc, x, row * height + px(4)) == selected
                             for x in range(px(29), px(47))))
         finally:
@@ -409,38 +397,38 @@ def verify_list_icons(hwnd, list_id, icon_x, second_indent=0):
     assert user.PostMessageW(listing, 0x0201, 1, point)
     assert user.PostMessageW(listing, 0x0202, 0, point)
     wait('鼠标选中首行', lambda: send(listing, 0x0188, 0, 0) == 0)
-    wait('列表鼠标选中无焦点线', lambda: focus_mark(0, False))
+    wait('列表鼠标选中无焦点线', lambda: plain_selection(0))
     first_filled, second_outline = ink(0), ink(1)
     assert user.PostMessageW(listing, 0x0100, 0x28, 1)  # VK_DOWN
     assert user.PostMessageW(listing, 0x0101, 0x28, 1)
     wait('方向键选中下一行', lambda: send(listing, 0x0188, 0, 0) == 1)
-    wait('列表方向键焦点短标', lambda: focus_mark(1, True))
+    wait('方向键只切换选中底色', lambda: plain_selection(1))
     first_outline, second_filled = ink(0), ink(1)
     for outline, filled in [(first_outline, first_filled), (second_outline, second_filled)]:
         assert 0 < outline < filled / 1.15, ('列表图标未切换实心与线框', list_id, outline, filled)
 
 
-def verify_sync_view(hwnd, connected=None):
-    """每张连接卡可独立操作；检查开关真实勾选状态及空间、浏览器按钮的边界。"""
-    command(hwnd,102)
-    toggle = control(hwnd,121)
-    wait('同步与连接页', lambda:user.IsWindowVisible(toggle))
-    original = send(toggle,0x00f0,0,0)
-    for wanted in (1-original, original):
-        send(toggle,0x00f5,0,0)
-        assert send(toggle,0x00f0,0,0) == wanted
-    bounds = rect(hwnd)
-    # 三个浏览器都有独立原生按钮，可分别通过键盘选中，窗口缩放后也不能重叠。
-    browser_buttons = [control(hwnd, id) for id in (124, 128, 129)]
-    assert all(button and user.IsWindowVisible(button) for button in browser_buttons)
-    actions = [rect(control(hwnd,id)) for id in (117,119,118,120)] + [rect(button) for button in browser_buttons]
-    for i,(x,y,r,b) in enumerate(actions):
-        assert bounds[0] < x < r < bounds[2] and rect(toggle)[3] <= y < b < bounds[3]
-        for ax,ay,ar,ab in actions[:i]:
+def verify_sync_view(hwnd):
+    """解锁后六个操作分别占据自己的区域，未解锁时配对和数据保护入口均不可见。"""
+    command(hwnd, 102)
+    if not user.IsWindowVisible(control(hwnd, 102)):
+        assert not any(user.IsWindowVisible(control(hwnd, i)) for i in (124, 128, 129, 132, 136))
+        return
+    wait('连接与备份页', lambda: user.IsWindowVisible(control(hwnd, 132)))
+    buttons = [control(hwnd, i) for i in (117, 124, 128, 129, 132, 136)]
+    actions = [rect(button) for button in buttons]
+    left, top, right, bottom = rect(hwnd)
+    for index, (x, y, r, b) in enumerate(actions):
+        assert left < x < r < right and top < y < b < bottom
+        for ax, ay, ar, ab in actions[:index]:
             assert r <= ax or ar <= x or b <= ay or ab <= y
-    assert bool(user.IsWindowEnabled(control(hwnd,119))) == (connected == 'bookmarks')
-    assert bool(user.IsWindowEnabled(control(hwnd,120))) == (connected == 'vault')
-
+    connect, edge, chrome, firefox, backup, recovery = actions
+    assert connect[3] < edge[1] < edge[3] < chrome[1] < chrome[3] < firefox[1]
+    assert firefox[3] < backup[1] == recovery[1] and backup[2] < recovery[0]
+    assert all(user.IsWindowVisible(button) for button in buttons)
+    user.GetNextDlgTabItem.argtypes, user.GetNextDlgTabItem.restype = [w.HWND, w.HWND, w.BOOL], w.HWND
+    enabled = [button for button in buttons if user.IsWindowEnabled(button)]
+    assert all(user.GetNextDlgTabItem(hwnd, before, False) == after for before, after in zip(enabled, enabled[1:]))
 
 
 def verify_main_frame(hwnd):
@@ -557,8 +545,8 @@ class PausableHandler(Handler):
             super().do_PUT()
 
 
-def open_password_prompt(owner, pid, button_id, title):
-    """打开、取消并重开口令框，采样宿主底色和可见列表行，避免读取受保护的输入内容。"""
+def open_stable_form(owner, pid, button_id, title, *, require_pixels=False):
+    """实点按钮、按 Esc 取消并重开表单，连续采样弹窗外的宿主底色和列表，不读取输入内容。"""
     left, top, right, bottom = rect(owner)
     points = [(left + 55, bottom - 70), (right - 55, top + 128), (left, (top + bottom) // 2)]
     items = control(owner, 105)
@@ -578,10 +566,15 @@ def open_password_prompt(owner, pid, button_id, title):
 
     def check_transition(baseline):
         deadline = time.monotonic() + .25
+        observed = False
         while baseline and time.monotonic() < deadline:
             for point, original in baseline.items():
                 color = sample(*point)
+                if color is not None:
+                    observed = True
                 assert color is None or color == original, (title, '弹窗外的背景发生变化', point, original, color)
+        if require_pixels:
+            assert observed, '桌面必须显示宿主的采样区域才能验收闪烁'
 
     try:
         baseline = {p: color for p in points if (color := sample(*p)) is not None}
@@ -592,12 +585,12 @@ def open_password_prompt(owner, pid, button_id, title):
             assert user.PostMessageW(button, 0x0202, 0, local)
             check_transition(baseline)
             form = wait(title, lambda: find(pid, 'PBsyncForm'))
-            verify_form(owner, form, title, dimmed=False)
+            verify_form(owner, form, title)
             if not cancel:
                 return form
             assert user.PostMessageW(control(form, 500), 0x0100, 0x1b, 1)
             check_transition(baseline)
-            wait('Esc 关闭口令框并恢复宿主', lambda: not user.IsWindow(form) and user.IsWindowEnabled(owner))
+            wait('Esc 关闭表单并恢复宿主', lambda: not user.IsWindow(form) and user.IsWindowEnabled(owner))
     finally:
         user.ReleaseDC(None, dc)
 
@@ -647,10 +640,8 @@ def verify_trash(pid, hwnd, count, obs, recovery_key):
     send(hwnd, 0x02b1, 7, 0)
     wait('锁定自动关闭确认框', lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(hwnd))
     verify_landing(hwnd, True)
-    unlock = open_password_prompt(hwnd, pid, 106, '解锁保险库')
-    # 一个空间使用主密码，另一个通过复选框使用该合成库的恢复密钥，验证两条解锁路径。
-    if recovery_key:
-        send(control(unlock, 600), 0x00f5, 0, 0)  # BM_CLICK
+    unlock = open_stable_form(hwnd, pid, 106, '解锁保险库')
+    # 同一个凭据框分别接收主密码和合成库的恢复密钥。
     set_text(control(unlock, 500), base64.b64encode(recovery_key).decode() if recovery_key else password)
     command(unlock, 1)
     wait('恢复已解锁列表', lambda: count() > 0 and not obs(3))
@@ -666,7 +657,7 @@ def check(exe, root, service, kind):
         hwnd = wait('主窗口', lambda: find(app.pid, 'PBsyncMainWindow'))
         title = c.create_unicode_buffer(128)
         user.GetWindowTextW(hwnd, title, len(title))
-        assert title.value == 'PBsync'
+        assert title.value == 'Gsync'
         app_icon = user.GetClassLongPtrW(hwnd, -14)
         assert app_icon and app_icon != user.LoadIconW(None, 32512), '系统窗口应使用应用锁图标'
         if kind == 'bookmarks':
@@ -692,7 +683,7 @@ def check(exe, root, service, kind):
         wait('连接合成空间', lambda: count() == 24 and not obs(3))
         # 两个空间都应保留列表、选区和明暗。错误主密码在本地拒绝，不应发起系统身份验证。
         selection = send(items, 0x0188, 0, 0)
-        hello = open_password_prompt(hwnd, app.pid, 125, '启用 Windows Hello')
+        hello = open_stable_form(hwnd, app.pid, 125, '启用 Windows Hello')
         assert not control(hello, 600), '启用 Hello 需要当前空间的主密码'
         set_text(control(hello, 500), 'incorrect-synthetic-master')
         command(hello, 1)
@@ -702,7 +693,7 @@ def check(exe, root, service, kind):
         assert label.value == '启用 Windows Hello' and count() == 24 and send(items, 0x0188, 0, 0) == selection
         if kind == 'bookmarks':
             verify_folder_clicks(hwnd)
-        verify_sync_view(hwnd, kind)
+        verify_sync_view(hwnd)
         cycle = obs(2)
         command(hwnd,119 if kind == 'bookmarks' else 120)
         wait('从对应连接卡同步', lambda: obs(2)>cycle)
@@ -732,7 +723,6 @@ def check(exe, root, service, kind):
             verify_form(hwnd, notice, '操作提示', 710, single_button=True)
             command(notice, 1)
             wait('提示关闭后恢复主窗口', lambda: not user.IsWindow(notice) and user.IsWindowEnabled(hwnd))
-            assert not control(hwnd, 741), '关闭后应完全撤下遮罩'
         else:
             # 只读条目使用同一弹窗；超长标题和备注均须完整保留在可滚动正文中。
             set_text(control(hwnd, 103), 'Example 22')
@@ -766,28 +756,37 @@ def check(exe, root, service, kind):
         # 重复打开后关闭或按 Esc 都应丢弃输入，恢复可操作的列表。
         new_title = '新增收藏' if kind == 'bookmarks' else '新增密码'
         command(hwnd, 106)
-        form = wait(new_title, lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, new_title)
-        set_text(control(form, 500), 'Discarded title')
-        click_caption(form, 0xf060, 20, inside=False)
-        assert send(form, 0x8013, 0, 0) == 0 and not user.IsWindowEnabled(hwnd)
-        click_caption(form, 0xf060, 20)
-        wait('关闭后恢复列表', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
-        assert count() == 24
         if kind == 'bookmarks':
+            form = wait(new_title, lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, new_title)
+            set_text(control(form, 500), 'Discarded title')
+            click_caption(form, 0xf060, 20, inside=False)
+            assert send(form, 0x8013, 0, 0) == 0 and not user.IsWindowEnabled(hwnd)
+            click_caption(form, 0xf060, 20)
+            wait('关闭后恢复列表', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
             command(hwnd, 109)
             form = wait('目录表单', lambda: find(app.pid, 'PBsyncForm'))
             verify_form(hwnd, form, '新建目录')
             assert user.PostMessageW(control(form, 500), 0x0100, 0x1b, 1)
             wait('Esc 取消', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        else:
+            wait('新增密码在详情栏',lambda:user.IsWindowVisible(control(hwnd,180)))
+            set_text(control(hwnd,180),'Discarded title')
+            command(hwnd,187)
+            wait('取消后恢复列表',lambda:not user.IsWindowVisible(control(hwnd,180)))
+        assert count() == 24
         send(items, 0x0186, 8, 0)
         send(hwnd, 0x111, (1 << 16) | 105, items)
         command(hwnd, 110)
-        form = wait('编辑表单', lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, '编辑收藏' if kind == 'bookmarks' else '编辑密码')
-        # Alt+F4 最终进入系统关闭命令，编辑表单也应走取消路径。
-        assert user.PostMessageW(form, 0x0112, 0xf060, 0)
-        wait('系统关闭编辑表单', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        if kind == 'bookmarks':
+            form = wait('编辑表单', lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, '编辑收藏')
+            assert user.PostMessageW(form, 0x0112, 0xf060, 0)
+            wait('系统关闭编辑表单', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        else:
+            wait('编辑密码在详情栏',lambda:user.IsWindowVisible(control(hwnd,180)))
+            command(hwnd,187)
+            wait('关闭密码草稿',lambda:not user.IsWindowVisible(control(hwnd,180)))
         send(items, 0x0197, 5, 0)
         anchor = send(items, 0x018E, 0, 0)
 
@@ -829,11 +828,18 @@ def check(exe, root, service, kind):
         owner = rect(hwnd)
         user.MoveWindow(hwnd, work.right - 280, work.bottom - 200, owner[2]-owner[0], owner[3]-owner[1], True)
         command(hwnd, 106)
-        form = wait('网络等待时打开新增窗口', lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, new_title)
-        set_text(control(form, 500), 'Local edit')
-        set_text(control(form, 501), 'https://local.invalid/')
-        assert user.PostMessageW(control(form, 500), 0x0100, 0x0d, 1), '回车应提交默认保存操作'
+        if kind == 'bookmarks':
+            form = wait('网络等待时打开新增窗口', lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, new_title)
+            first=control(form,500)
+            url=control(form,501)
+        else:
+            wait('网络等待时新增密码',lambda:user.IsWindowVisible(control(hwnd,180)))
+            first=control(hwnd,180)
+            url=control(hwnd,181)
+        set_text(first,'Local edit')
+        set_text(url,'https://local.invalid/')
+        assert user.PostMessageW(first,0x0100,0x0d,1), '回车应提交默认保存操作'
         wait('网络等待时保存条目', lambda: count() == 25 and user.IsWindowEnabled(hwnd))
         service.resume.set()
         wait('上传失败但远端新增已显示', lambda: not obs(3) and count() == 26)

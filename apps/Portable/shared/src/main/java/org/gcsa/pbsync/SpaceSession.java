@@ -7,10 +7,8 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -23,22 +21,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-public final class SpaceSession implements AutoCloseable {
-    static final int MAX_BYTES = 128 * 1024 * 1024;
+/** 持有两个业务视图的解锁会话。修订交给所选后端提交，设备身份保存在独立配置目录。 */
+public final class SpaceSession extends BookmarkAIStore implements AutoCloseable {
     private static final int ATTACHMENT_LIMIT = 10 * 1024 * 1024;
-    private static final Pattern UUID_PATTERN = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
-    private static final SecureRandom RANDOM = new SecureRandom();
+    static final Pattern UUID_PATTERN = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
     private static final String[] VAULT_TYPES = {"login", "totp", "passkey", "recoveryCodes", "card", "identity", "note"};
 
     public record Entry(String id, String title, String kind, String parent, long order,
@@ -47,169 +38,108 @@ public final class SpaceSession implements AutoCloseable {
         @Override public String toString() { return title; }
     }
 
-    public record BookmarkURL(String title, String url) {}
+    public record BookmarkURL(String title, String url, String id) {}
+    public record AIItem(String id, String revision, String title, String parent, List<String> urls) {}
+    public record AIFolder(String id, String name) {}
+    public record AIInput(List<AIItem> items, List<AIFolder> folders) {}
+    public record AIChange(AIItem item, String analysis, AIFolder folder, String newFolder) {}
 
-    public record Changes(int downloaded, int uploaded) {}
-
-    private final Path file;
-    private final JSONObject header;
-    private final String prefix;
     private final String deviceID;
-    private final byte[] key;
-    private JSONObject state;
-    private byte[] knownDigest;
+    private boolean books;
+    private RevisionBackend backend;
+    private long editGeneration;
+    private int editStart;
+    public static final String TOOLBAR = "62b3a4bb-4826-4856-8fb2-cff155b7d801";
+    public static final String OTHER = "62b3a4bb-4826-4856-8fb2-cff155b7d802";
 
-    private SpaceSession(Path file, byte[] knownBytes, byte[] archiveBytes,
-                         char[] secret, boolean recovery) throws Exception {
-        this(file, knownBytes, archiveBytes, secret, recovery, null);
+    /** 绑定统一保险库。设备标识仅位于应用配置目录，后端独自管理保险库的保存位置。 */
+    public SpaceSession(RevisionBackend backend,Path profile,boolean books) throws Exception {
+        this.backend=backend;
+        deviceID=deviceID(profile);
+        this.books=books;
     }
-
-    private SpaceSession(Path file, byte[] knownBytes, byte[] archiveBytes,
-                         char[] secret, boolean recovery, byte[] localKey) throws Exception {
-        this.file = file;
-        // 同一份本地副本始终有稳定的设备 ID。不同安装目录独立生成。
-        this.deviceID = deviceID(file.getParent());
-        JSONObject archive = json(archiveBytes);
-        header = archive.getJSONObject("header");
-        String spaceID = id(header.getString("spaceID"));
-        int epoch = header.getInt("keyEpoch");
-        int iterations = header.getInt("iterations");
-        byte[] salt = bytes(header, "salt");
-        if (header.getInt("format") != 1 || epoch < 1 || iterations < 600_000 || iterations > 2_000_000
-                || salt.length != 32 || bytes(header, "passwordSlot").length != 60
-                || bytes(header, "recoverySlot").length != 60) throw damaged();
-        prefix = "PBsync|1|" + spaceID + "|" + epoch + "|";
-        key = localKey == null ? unwrap(secret, recovery, salt, iterations) : localKey.clone();
-        try {
-            state = decodeState(archive);
-            knownDigest = knownBytes == null ? null : digest(knownBytes);
-        } catch (Exception error) {
-            Arrays.fill(key, (byte) 0);
-            throw error;
+    /** 一个解锁会话同时拥有收藏夹和密码，切换页只改变读写类型。 */
+    public synchronized void select(boolean books) throws IOException {
+        checked();
+        this.books=books;
+    }
+    private RevisionBackend checked() throws IOException {
+        if(backend==null) throw new IOException("请先解锁。");
+        return backend;
+    }
+    private JSONObject editState(String target,String parent,boolean all) throws Exception {
+        checked();
+        editGeneration=backend.generation();
+        JSONArray rows=all?backend.current(books):new JSONArray();
+        if(!all && target!=null) rows.put(backend.revision(books,id(target)));
+        Set<String> seen=new HashSet<>();
+        while(!all && books && parent!=null && seen.add(parent)) {
+            JSONObject ancestor=backend.revision(true,id(parent));
+            rows.put(ancestor); parent=parentID(ancestor.getJSONObject("item"));
         }
+        editStart=rows.length();
+        return new JSONObject().put("kind", books ? "bookmarks" : "vault").put("revisions",rows);
     }
 
-    private byte[] unwrap(char[] secret, boolean recovery, byte[] salt, int iterations) throws Exception {
-        String slot = recovery ? "recovery" : "password";
-        byte[] wrapping;
-        if (recovery) {
-            try {
-                wrapping = Base64.getDecoder().decode(new String(secret).trim());
-                if (wrapping.length != 32) throw new IllegalArgumentException();
-            } catch (IllegalArgumentException error) {
-                throw new IOException("恢复密钥无效。");
-            }
-        } else {
-            if (new String(secret).getBytes(UTF_8).length > 4096) throw new IOException("主密码过长。");
-            PBEKeySpec spec = new PBEKeySpec(secret, salt, iterations, 256);
-            try {
-                wrapping = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-            } finally {
-                spec.clearPassword();
-            }
-        }
-        try {
-            return open(wrapping, bytes(header, slot + "Slot"), prefix + slot);
-        } catch (AEADBadTagException error) {
-            throw new IOException("解锁材料错误，或保险库已损坏。");
-        } finally {
-            Arrays.fill(wrapping, (byte) 0);
-        }
-    }
+    public synchronized byte[] deviceKey() throws Exception { return checked().deviceKey(); }
+    public synchronized String name() throws Exception { return checked().name(); }
+    public synchronized boolean bookmarks() throws Exception { checked(); return books; }
 
-    public static SpaceSession openLocal(Path file, char[] secret, boolean recovery) throws Exception {
-        byte[] data = readFile(file);
-        return new SpaceSession(file, data, data, secret, recovery);
-    }
-
-    public static SpaceSession openWithDeviceKey(Path file, byte[] localKey) throws Exception {
-        if (localKey.length != 32) throw new IOException("本机解锁密钥无效。");
-        byte[] data = readFile(file);
-        return new SpaceSession(file, data, data, null, false, localKey);
-    }
-
-    public synchronized byte[] deviceKey() throws Exception {
-        active();
-        return key.clone();
-    }
-
-    public static SpaceSession restore(Path file, byte[] backup, char[] secret, boolean recovery, boolean bookmarks) throws Exception {
-        SpaceSession session = new SpaceSession(file, null, backup, secret, recovery);
-        try {
-            session.checkKind(bookmarks);
-            session.persist(session.state);
-            return session;
-        } catch (Exception error) {
-            session.close();
-            throw error;
-        }
-    }
-
-    public static SpaceSession connect(Path file, DavStorage dav, char[] password, boolean bookmarks) throws Exception {
-        SpaceSession session = new SpaceSession(file, null, dav.read("space.pbsync"), password, false);
-        try {
-            session.checkKind(bookmarks);
-            session.exchange(dav, false);
-            return session;
-        } catch (Exception error) {
-            session.close();
-            throw error;
-        }
-    }
-
-    private void checkKind(boolean bookmarks) throws Exception {
-        if (bookmarks() != bookmarks) throw new IOException("请选择与此备份类型对应的空间。");
-    }
-
-    public synchronized String name() throws Exception { return active().getString("name"); }
-    public synchronized boolean bookmarks() throws Exception { return active().getString("kind").equals("bookmarks"); }
-
-    // 列表只读取导航字段。密码只在用户打开指定条目时交给界面。
+    /** 列表只读取导航字段，密码通过指定条目的详情接口读取。 */
     public synchronized List<Entry> entries(boolean deleted) throws Exception {
-        Map<String, JSONObject> latest = latest(revisions(active()));
-        List<Entry> rows = new ArrayList<>();
-        for (JSONObject revision : latest.values()) {
-            if (revision.getBoolean("deleted") != deleted) continue;
-            JSONObject item = revision.getJSONObject("item");
-            rows.add(entry(item, effectiveParent(item, latest), deleted, false));
-        }
-        rows.sort(Comparator.comparingLong(Entry::order).thenComparing(Entry::id));
-        return rows;
+        return checked().entries(books,deleted);
     }
 
+    public synchronized List<Entry> directory(String parent,Entry after,int limit) throws Exception {
+        return checked().directory(parent==null?"":parent,after==null?Long.MIN_VALUE:after.order(),after==null?"":after.id(),limit);
+    }
     public synchronized List<BookmarkURL> bookmarkURLs() throws Exception {
         List<BookmarkURL> result = new ArrayList<>();
-        for (JSONObject revision : latest(revisions(active())).values()) {
+        JSONObject snapshot = new JSONObject().put("revisions", checked().current(true));
+        for (JSONObject revision : latest(revisions(snapshot)).values()) {
             JSONObject item = revision.getJSONObject("item");
             if (revision.getBoolean("deleted") || !item.getString("kind").equals("bookmark")) continue;
             JSONArray urls = item.getJSONArray("urls");
-            for (int i = 0; i < urls.length(); i++) result.add(new BookmarkURL(item.getString("title"), urls.getString(i)));
+            for (int i = 0; i < urls.length(); i++) result.add(new BookmarkURL(item.getString("title"), urls.getString(i), id(item.getString("id"))));
         }
         result.sort(Comparator.comparing(BookmarkURL::title).thenComparing(BookmarkURL::url));
         return result;
     }
 
-    public synchronized Entry detail(String itemID) throws Exception {
-        Map<String, JSONObject> latest = latest(revisions(active()));
-        JSONObject revision = latest.get(requireID(itemID));
-        if (revision == null) throw new IOException("条目不存在。");
-        JSONObject item = revision.getJSONObject("item");
-        return entry(item, effectiveParent(item, latest), revision.getBoolean("deleted"), true);
+    /** 编辑表单同时获得条目和版本，两者来自同一次后端读取。 */
+    public record Draft(Entry entry,String version,String analysis) {}
+    public synchronized Draft draft(String itemID) throws Exception {
+        JSONObject row=checked().revision(books,id(itemID)), item=row.getJSONObject("item");
+        String analysis = books && item.getString("kind").equals("bookmark")
+            ? visibleBookmarkAI(item.getJSONObject("fields").optString("bookmarkAI"), item.getJSONArray("urls")) : "";
+        return new Draft(entry(item,parentID(item),row.getBoolean("deleted"),true),row.getString("id"),analysis);
+    }
+    public synchronized Entry detail(String itemID) throws Exception { return draft(itemID).entry(); }
+    public synchronized boolean confirmed(RemoteVault.Pending pending) throws Exception {
+        return backend instanceof RemoteVault remote && remote.confirmed(pending);
     }
 
     public synchronized void save(String itemID, String kind, String title, String url, String username,
                                   String password, String notes, String parent) throws Exception {
-        JSONObject next = copy(writable());
+        save(itemID,kind,title,url,username,password,notes,parent,null);
+    }
+    /** 表单在打开时捕获修订身份。凭据已被其他会话编辑时明确拒绝过期草稿。 */
+    public synchronized void save(String itemID, String kind, String title, String url, String username,
+                                  String password, String notes, String parent,String expected) throws Exception {
+        if(bookmarks() && parent==null) parent=TOOLBAR;
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能编辑。");
+        JSONObject next = editState(itemID,parent,false);
         Map<String, JSONObject> history = revisions(next);
         Map<String, JSONObject> latest = latest(history);
         JSONObject previous = itemID == null ? null : latest.get(id(itemID));
+        if(expected!=null && (previous==null || !expected.equals(previous.getString("id")))) throw changed();
         if (itemID != null && (previous == null || previous.getBoolean("deleted"))) throw changed();
         JSONObject item;
         if (previous == null) {
             item = new JSONObject().put("id", newID()).put("kind", kind).put("fields", new JSONObject())
                 .put("urls", new JSONArray()).put("tags", new JSONArray()).put("sourceData", new JSONObject())
                 .put("attachments", new JSONArray());
-            long order = 0;
+            long order = backend.maxOrder(bookmarks());
             for (JSONObject row : latest.values()) {
                 order = Math.max(order, row.getJSONObject("item").getLong("order"));
             }
@@ -232,7 +162,7 @@ public final class SpaceSession implements AutoCloseable {
         if (bookmarks()) {
             if (parent == null) item.remove("parentID");
             else {
-                item.put("parentID", id(parent).toUpperCase(Locale.ROOT));
+                item.put("parentID", id(parent));
                 if (effectiveParent(item, latest) == null) throw new IOException("目标目录无效。");
             }
         }
@@ -240,8 +170,34 @@ public final class SpaceSession implements AutoCloseable {
         persist(next);
     }
 
+    /** 指定条目附件的独立修订，正文不进入条目版本。 */
+    public synchronized void attach(String itemID,String attachment,String name,byte[] data) throws Exception {
+        JSONObject next=editState(itemID,null,false);
+        Map<String,JSONObject> history=revisions(next);
+        JSONObject prior=latest(history).get(id(itemID));
+        if(prior==null || prior.getBoolean("deleted")) throw changed();
+        JSONObject item=copy(prior.getJSONObject("item"));
+        JSONArray parts=item.getJSONArray("attachments");
+        int pos=0;
+        while(pos<parts.length() && !parts.getJSONObject(pos).getString("id").equals(attachment)) pos++;
+        if(attachment!=null && pos==parts.length() || pos==100) throw new IOException("附件不存在或数量已达上限。");
+        parts.put(pos,AttachmentBlocks.create(backend,attachment==null?newID():attachment,name,data,parts.optJSONObject(pos)));
+        append(next,history,prior,item,false); persist(next);
+    }
+    public synchronized JSONArray attachments(String itemID) throws Exception {
+        return checked().revision(books,itemID).getJSONObject("item").getJSONArray("attachments");
+    }
+    public synchronized byte[] attachment(String itemID,String id) throws Exception {
+        JSONArray parts=attachments(itemID);
+        for(int i=0;i<parts.length();i++) if(parts.getJSONObject(i).getString("id").equals(id))
+            return AttachmentBlocks.read(backend,parts.getJSONObject(i));
+        throw new IOException("附件不存在。");
+    }
+    public synchronized RevisionBackend storage() throws Exception { return checked(); }
     public synchronized void delete(String itemID) throws Exception {
-        JSONObject next = copy(writable());
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能删除。");
+        boolean tree=detail(itemID).kind().equals("folder");
+        JSONObject next = editState(itemID,null,tree);
         Map<String, JSONObject> history = revisions(next);
         Map<String, JSONObject> latest = latest(history);
         JSONObject revision = latest.get(requireID(itemID));
@@ -266,7 +222,7 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     public synchronized void restoreItem(String itemID) throws Exception {
-        JSONObject next = copy(writable());
+        JSONObject next = editState(itemID,null,false);
         Map<String, JSONObject> history = revisions(next);
         JSONObject revision = latest(history).get(requireID(itemID));
         if (revision == null || !revision.getBoolean("deleted")) throw changed();
@@ -275,7 +231,8 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     public synchronized void move(String itemID, int offset) throws Exception {
-        JSONObject next = copy(writable());
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能移动。");
+        JSONObject next = editState(itemID,null,true);
         Map<String, JSONObject> history = revisions(next);
         Map<String, JSONObject> latest = latest(history);
         Entry entry = detail(itemID);
@@ -298,101 +255,7 @@ public final class SpaceSession implements AutoCloseable {
         persist(next);
     }
 
-    public synchronized Changes sync(DavStorage dav) throws Exception { return exchange(dav, true); }
-
-    private Changes exchange(DavStorage dav, boolean push) throws Exception {
-        JSONObject before = writable();
-        JSONObject remote = decodeState(json(dav.read("space.pbsync")));
-        if (remote.getBoolean("retired") || remote.getLong("generation") != before.getLong("generation")
-                || !remote.getString("kind").equals(before.getString("kind"))) throw changed();
-
-        Map<String, JSONObject> incoming = revisions(remote);
-        Set<String> names = dav.list();
-        for (String name : names) {
-            if (!name.endsWith(".pbop")) continue;
-            JSONObject revision = operation(dav.read(name), name);
-            validate(revision, before.getString("kind"));
-            add(incoming, revision);
-        }
-        for (JSONObject revision : incoming.values()) {
-            JSONArray attachments = revision.getJSONObject("item").getJSONArray("attachments");
-            for (int i = 0; i < attachments.length(); i++) {
-                JSONObject attachment = attachments.getJSONObject(i);
-                if (!attachment.isNull("remoteSize") && !names.contains(id(attachment.getString("id")) + ".pbatt")) {
-                    throw new IOException("远端附件缺失。");
-                }
-            }
-        }
-        JSONObject next = copy(before);
-        Map<String, JSONObject> combined = revisions(next);
-        int oldCount = combined.size();
-        for (JSONObject revision : incoming.values()) add(combined, revision);
-        validateChain(combined, before.getString("kind"));
-        next.put("revisions", new JSONArray(combined.values()));
-        int downloaded = combined.size() - oldCount;
-        if (downloaded > 0 || knownDigest == null) persist(next);
-
-        int uploaded = 0;
-        if (push) {
-            List<JSONObject> outgoing = new ArrayList<>();
-            for (Map.Entry<String, JSONObject> row : combined.entrySet()) {
-                if (!incoming.containsKey(row.getKey())) outgoing.add(row.getValue());
-            }
-            outgoing.sort(SpaceSession::compare); // 先提交父版本，网络中断后可重试。
-            for (JSONObject revision : outgoing) {
-                JSONArray attachments = revision.getJSONObject("item").getJSONArray("attachments");
-                for (int i = 0; i < attachments.length(); i++) {
-                    JSONObject attachment = attachments.getJSONObject(i);
-                    if (!attachment.isNull("remoteSize")) validateRemoteAttachment(dav, attachment, names);
-                }
-                String revisionID = id(revision.getString("id"));
-                String name = revisionID + ".pbop";
-                JSONObject encrypted = new JSONObject().put("id", revision.getString("id"))
-                    .put("spaceID", header.getString("spaceID")).put("keyEpoch", header.getInt("keyEpoch"))
-                    .put("sealed", encode(seal(jsonBytes(revision), prefix + "operation:" + revisionID)));
-                if (!dav.create(name, jsonBytes(encrypted)) &&
-                        !sameRevision(revision, operation(dav.read(name), name))) throw damaged();
-                uploaded++;
-            }
-        }
-        return new Changes(downloaded, uploaded);
-    }
-
-    private void validateRemoteAttachment(DavStorage dav, JSONObject attachment, Set<String> names) throws Exception {
-        String attachmentID = id(attachment.getString("id"));
-        String name = attachmentID + ".pbatt";
-        if (!names.contains(name)) throw new IOException("附件只存在于来源空间，当前修改已保存在本机。");
-        byte[] data = open(key, dav.read(name), prefix + name);
-        try {
-            if (data.length != attachment.getInt("remoteSize") ||
-                    !hex(digest(data)).equals(attachment.getString("digest"))) throw damaged();
-        } finally {
-            Arrays.fill(data, (byte) 0);
-        }
-    }
-
-    private JSONObject operation(byte[] data, String name) throws Exception {
-        JSONObject object = json(data);
-        String revisionID = id(object.getString("id"));
-        if (!(revisionID + ".pbop").equals(name) || object.getInt("keyEpoch") != header.getInt("keyEpoch")
-                || !id(object.getString("spaceID")).equals(id(header.getString("spaceID")))) throw damaged();
-        JSONObject revision = json(open(key, bytes(object, "sealed"), prefix + "operation:" + revisionID));
-        if (!id(revision.getString("id")).equals(revisionID)) throw damaged();
-        return revision;
-    }
-
-    private JSONObject decodeState(JSONObject archive) throws Exception {
-        JSONObject remoteHeader = archive.getJSONObject("header");
-        if (!equivalent(header, remoteHeader)) throw new IOException("同步位置的保险库标识或密钥已更改。");
-        JSONObject decoded = json(open(key, bytes(archive, "sealedState"), prefix + "state"));
-        decoded.getString("name");
-        if (decoded.getLong("generation") < 1) throw damaged();
-        decoded.getBoolean("retired");
-        validateChain(revisions(decoded), decoded.getString("kind"));
-        return decoded;
-    }
-
-    private void append(JSONObject next, Map<String, JSONObject> history, JSONObject parent,
+    @Override JSONObject append(JSONObject next, Map<String, JSONObject> history, JSONObject parent,
                         JSONObject item, boolean deleted) throws Exception {
         long time = 0, counter = 0;
         for (JSONObject revision : history.values()) {
@@ -412,9 +275,10 @@ public final class SpaceSession implements AutoCloseable {
         validate(revision, next.getString("kind"));
         next.getJSONArray("revisions").put(revision);
         add(history, revision);
+        return revision;
     }
 
-    private static Map<String, JSONObject> revisions(JSONObject state) throws Exception {
+    static Map<String, JSONObject> revisions(JSONObject state) throws Exception {
         Map<String, JSONObject> revisions = new HashMap<>();
         JSONArray list = state.getJSONArray("revisions");
         for (int i = 0; i < list.length(); i++) add(revisions, list.getJSONObject(i));
@@ -424,29 +288,10 @@ public final class SpaceSession implements AutoCloseable {
     private static void add(Map<String, JSONObject> map, JSONObject revision) throws Exception {
         String key = id(revision.getString("id"));
         JSONObject existing = map.putIfAbsent(key, revision);
-        if (existing != null && !sameRevision(existing, revision)) throw damaged();
+        if (existing != null && !equivalent(existing, revision)) throw damaged();
     }
 
-    private static boolean sameRevision(JSONObject first, JSONObject second) throws Exception {
-        if (equivalent(first, second)) return true;
-        JSONObject projected = copy(second);
-        JSONArray left = first.getJSONObject("item").getJSONArray("attachments");
-        JSONArray right = projected.getJSONObject("item").getJSONArray("attachments");
-        if (left.length() != right.length()) return false;
-        for (int i = 0; i < left.length(); i++) {
-            JSONObject a = left.getJSONObject(i), b = right.getJSONObject(i);
-            if (a.isNull("remoteSize") == b.isNull("remoteSize")) continue;
-            int aSize = a.isNull("remoteSize") ? bytes(a, "data").length : a.getInt("remoteSize");
-            int bSize = b.isNull("remoteSize") ? bytes(b, "data").length : b.getInt("remoteSize");
-            if (aSize != bSize) return false;
-            if (a.isNull("remoteSize")) b.remove("remoteSize");
-            else b.put("remoteSize", aSize);
-            b.put("data", a.getString("data"));
-        }
-        return equivalent(first, projected);
-    }
-
-    private static Map<String, JSONObject> latest(Map<String, JSONObject> history) throws Exception {
+    static Map<String, JSONObject> latest(Map<String, JSONObject> history) throws Exception {
         Map<String, JSONObject> latest = new HashMap<>();
         for (JSONObject revision : history.values()) {
             String item = id(revision.getJSONObject("item").getString("id"));
@@ -457,7 +302,7 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     // 顺序与 Swift 的逻辑时钟、设备 ID、版本 ID 保持一致。
-    private static int compare(JSONObject a, JSONObject b) {
+    static int compare(JSONObject a, JSONObject b) {
         JSONObject left = a.optJSONObject("time"), right = b.optJSONObject("time");
         int result = Long.compare(left.optLong("milliseconds"), right.optLong("milliseconds"));
         if (result == 0) result = Long.compare(left.optLong("counter"), right.optLong("counter"));
@@ -466,28 +311,7 @@ public final class SpaceSession implements AutoCloseable {
         return result;
     }
 
-    private static void validateChain(Map<String, JSONObject> history, String kind) throws Exception {
-        if (!kind.equals("bookmarks") && !kind.equals("vault")) throw damaged();
-        for (JSONObject revision : history.values()) {
-            validate(revision, kind);
-            String item = id(revision.getJSONObject("item").getString("id"));
-            JSONArray parents = revision.getJSONArray("parents");
-            Set<String> seen = new HashSet<>();
-            for (int i = 0; i < parents.length(); i++) {
-                String parentID = id(parents.getString(i));
-                JSONObject parent = history.get(parentID);
-                if (!seen.add(parentID) || parent == null || !id(parent.getJSONObject("item").getString("id")).equals(item)
-                        || compareTime(parent.getJSONObject("time"), revision.getJSONObject("time")) >= 0) throw damaged();
-            }
-        }
-    }
-
-    private static int compareTime(JSONObject a, JSONObject b) throws Exception {
-        int cmp = Long.compare(a.getLong("milliseconds"), b.getLong("milliseconds"));
-        return cmp != 0 ? cmp : Long.compare(a.getLong("counter"), b.getLong("counter"));
-    }
-
-    private static void validate(JSONObject revision, String space) throws Exception {
+    static void validate(JSONObject revision, String space) throws Exception {
         id(revision.getString("id"));
         id(revision.getString("deviceID"));
         revision.getBoolean("deleted");
@@ -531,22 +355,22 @@ public final class SpaceSession implements AutoCloseable {
         for (java.util.Iterator<String> keys = source.keys(); keys.hasNext();) bytes(source, keys.next());
     }
 
-    private static void bounded(String text, int limit) throws IOException {
+    static void bounded(String text, int limit) throws IOException {
         if (text.getBytes(UTF_8).length > limit) throw damaged();
     }
 
-    private static Entry entry(JSONObject item, String parent, boolean deleted, boolean details) throws Exception {
+    static Entry entry(JSONObject item, String parent, boolean deleted, boolean details) throws Exception {
         JSONObject fields = item.getJSONObject("fields");
         return new Entry(id(item.getString("id")), item.getString("title"), item.getString("kind"), parent,
             item.getLong("order"), item.getJSONArray("urls").optString(0, ""), fields.optString("username", ""),
             details ? fields.optString("password", "") : "", details ? item.getString("notes") : "", deleted);
     }
 
-    private static String parentID(JSONObject item) throws Exception {
+    static String parentID(JSONObject item) throws Exception {
         return item.isNull("parentID") ? null : id(item.getString("parentID"));
     }
 
-    private static String effectiveParent(JSONObject item, Map<String, JSONObject> latest) throws Exception {
+    static String effectiveParent(JSONObject item, Map<String, JSONObject> latest) throws Exception {
         String parent = parentID(item);
         String cursor = parent;
         Set<String> seen = new HashSet<>();
@@ -561,7 +385,7 @@ public final class SpaceSession implements AutoCloseable {
         return parent;
     }
 
-    private static boolean equivalent(Object left, Object right) throws Exception {
+    static boolean equivalent(Object left, Object right) throws Exception {
         if (left instanceof JSONObject && right instanceof JSONObject) {
             JSONObject a = (JSONObject) left, b = (JSONObject) right;
             if (a.length() != b.length()) return false;
@@ -580,42 +404,20 @@ public final class SpaceSession implements AutoCloseable {
         return left.equals(right);
     }
 
+    @Override JSONObject readAIState() throws Exception {
+        return new JSONObject().put("revisions", checked().current(true));
+    }
+    @Override JSONObject editAIState() throws Exception { return editState(null, null, true); }
+    @Override String aiRoot() { return TOOLBAR; }
+    @Override void persistAI(JSONObject next, java.util.function.BooleanSupplier cancelled) throws Exception {
+        backend.commit(books, editGeneration, next.getJSONArray("revisions"), editStart, cancelled);
+    }
+
     private void persist(JSONObject next) throws Exception {
-        byte[] encrypted = jsonBytes(new JSONObject().put("header", header)
-            .put("sealedState", encode(seal(jsonBytes(next), prefix + "state"))));
-        if (encrypted.length > MAX_BYTES) throw new IOException("保险库超过本地大小上限。");
-        Path lock = file.resolveSibling(file.getFileName() + ".lock");
-        try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             FileLock ignored = channel.lock()) {
-            if (Files.exists(file) != (knownDigest != null) ||
-                (knownDigest != null && !Arrays.equals(knownDigest, digest(readFile(file))))) throw changed();
-            Path temporary = Files.createTempFile(file.getParent(), ".pbsync-", ".tmp");
-            try {
-                Files.write(temporary, encrypted);
-                try (FileChannel stream = FileChannel.open(temporary, StandardOpenOption.WRITE)) { stream.force(true); }
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-            knownDigest = digest(encrypted);
-            state = next;
-        }
+        backend.commit(books,editGeneration,next.getJSONArray("revisions"),editStart);
     }
-
-    private JSONObject active() throws IOException {
-        if (state == null) throw new IOException("请先解锁。");
-        return state;
-    }
-
-    private JSONObject writable() throws Exception {
-        JSONObject current = active();
-        if (current.getBoolean("retired")) throw new IOException("此同步位置已冻结。");
-        return current;
-    }
-
     @Override public synchronized void close() {
-        Arrays.fill(key, (byte) 0);
-        state = null;
+        if(backend!=null) { backend.close(); backend=null; }
     }
 
     private static String deviceID(Path directory) throws Exception {
@@ -625,12 +427,8 @@ public final class SpaceSession implements AutoCloseable {
         try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              FileLock ignored = channel.lock()) {
             if (!Files.exists(file)) Files.write(file, newID().getBytes(UTF_8), StandardOpenOption.CREATE_NEW);
-            return id(new String(readFile(file), UTF_8)).toUpperCase(Locale.ROOT);
+            try (InputStream in=Files.newInputStream(file)) { return id(new String(readLimited(in,36), UTF_8)); }
         }
-    }
-
-    public static byte[] readFile(Path file) throws IOException {
-        try (InputStream stream = Files.newInputStream(file)) { return readLimited(stream, MAX_BYTES); }
     }
 
     public static byte[] readLimited(InputStream stream, int limit) throws IOException {
@@ -644,58 +442,23 @@ public final class SpaceSession implements AutoCloseable {
         return result.toByteArray();
     }
 
-    private byte[] seal(byte[] clear, String context) throws Exception {
-        try {
-            byte[] nonce = new byte[12];
-            RANDOM.nextBytes(nonce);
-            Cipher cipher = cipher(Cipher.ENCRYPT_MODE, key, nonce, context);
-            byte[] body = cipher.doFinal(clear);
-            byte[] packed = Arrays.copyOf(nonce, nonce.length + body.length);
-            System.arraycopy(body, 0, packed, nonce.length, body.length);
-            return packed;
-        } finally {
-            Arrays.fill(clear, (byte) 0);
-        }
-    }
-
-    private static byte[] open(byte[] key, byte[] input, String context) throws Exception {
-        if (input.length < 28) throw damaged();
-        return cipher(Cipher.DECRYPT_MODE, key, Arrays.copyOf(input, 12), context)
-            .doFinal(input, 12, input.length - 12);
-    }
-
-    private static Cipher cipher(int mode, byte[] key, byte[] nonce, String context) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
-        cipher.updateAAD(context.getBytes(UTF_8));
-        return cipher;
-    }
-
-    private static JSONObject json(byte[] data) throws Exception { return new JSONObject(new String(data, UTF_8)); }
-    private static byte[] jsonBytes(JSONObject json) { return json.toString().getBytes(UTF_8); }
-    private static JSONObject copy(JSONObject json) throws Exception { return new JSONObject(json.toString()); }
-    private static byte[] digest(byte[] input) throws Exception { return MessageDigest.getInstance("SHA-256").digest(input); }
-    private static byte[] bytes(JSONObject json, String key) throws Exception { return Base64.getDecoder().decode(json.getString(key)); }
-    private static String encode(byte[] bytes) { return Base64.getEncoder().encodeToString(bytes); }
-    private static String newID() { return UUID.randomUUID().toString().toUpperCase(Locale.ROOT); }
-    private static String id(String value) throws IOException {
+    static JSONObject copy(JSONObject json) throws Exception { return new JSONObject(json.toString()); }
+    static byte[] digest(byte[] input) throws Exception { return MessageDigest.getInstance("SHA-256").digest(input); }
+    static byte[] bytes(JSONObject json, String key) throws Exception { return Base64.getDecoder().decode(json.getString(key)); }
+    static String newID() { return UUID.randomUUID().toString(); }
+    static String id(String value) throws IOException {
         if (!UUID_PATTERN.matcher(value).matches()) throw damaged();
         return value.toLowerCase(Locale.ROOT);
     }
-    private static String requireID(String value) throws IOException {
+    static String requireID(String value) throws IOException {
         if (value == null) throw new IOException("请选择条目。");
         return id(value);
     }
-    static boolean isObjectName(String name) {
-        return (name.endsWith(".pbop") || name.endsWith(".pbatt")) &&
-            UUID_PATTERN.matcher(name.substring(0, name.lastIndexOf('.'))).matches() &&
-            name.equals(name.toLowerCase(Locale.ROOT));
-    }
-    private static String hex(byte[] bytes) {
+    static String hex(byte[] bytes) {
         StringBuilder text = new StringBuilder(bytes.length * 2);
         for (byte value : bytes) text.append(Character.forDigit((value >>> 4) & 15, 16)).append(Character.forDigit(value & 15, 16));
         return text.toString();
     }
-    private static IOException damaged() { return new IOException("保险库校验失败。"); }
-    private static IOException changed() { return new IOException("保险库或版本已变化，请重新打开。"); }
+    static IOException damaged() { return new IOException("保险库校验失败。"); }
+    static IOException changed() { return new IOException("保险库或版本已变化，请重新打开。"); }
 }

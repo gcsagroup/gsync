@@ -103,7 +103,7 @@ async function main() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('chrome-extension://' + id + '/popup.html');
-    assert.equal(await page.title(), 'PBsync 书签');
+    assert.equal(await page.title(), 'Gsync 书签');
     assert(await page.locator('main').isVisible());
     app('app-seed');
 
