@@ -61,6 +61,12 @@ std::vector<std::wstring> addresses(Mode mode) {
     return orderedAddresses(std::move(result), mode == Mode::https);
 }
 
+std::vector<std::wstring> listenOptions(bool https) {
+    auto result = addresses(https ? Mode::https : Mode::privateHttp);
+    if (!https) result.emplace_back(L"127.0.0.1");
+    return result;
+}
+
 std::wstring endpoint(Mode mode, const std::wstring& address, unsigned port, bool legacyWildcard) {
     if (!port || port > 65535) throw SettingError(Setting::port, "1–65535");
     // 通配地址仅用于旧脚本显式选择的虚拟机入口；窗体始终绑定指定网卡。

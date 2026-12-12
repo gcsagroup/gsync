@@ -1,0 +1,8 @@
+<!-- 两个入口共用字体图标、输入框和生成工具；资源由 Qt 从 EXE 读取。 -->
+<RCC><qresource prefix="/">
+    <file alias="PBsync.ico">../PBsync.ico</file>
+    <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
+    <file>qml/Surface.qml</file><file>qml/GlyphButton.qml</file><file>qml/PasswordField.qml</file>
+    <file>qml/Recovery.qml</file><file>qml/AppIcon.qml</file><file>qml/BookmarkTools.qml</file><file>qml/FluentDialog.qml</file><file>qml/Generator.qml</file><file>qml/Landing.qml</file><file>qml/Workspace.qml</file>
+    <file>qml/Library.qml</file><file>qml/EntryEditor.qml</file><file>qml/SyncPage.qml</file>
+</qresource></RCC>

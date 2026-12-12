@@ -1,0 +1,300 @@
+#include "session.hpp"
+#include "remote_vault.hpp"
+#include "sql_vault.hpp"
+#include "login_actions.hpp"
+#include "recovery_view.hpp"
+#include <QtConcurrent>
+#include <QApplication>
+#include <QDialog>
+#include <QFileInfo>
+
+// 临时密钥材料由工作任务持有，任务销毁时擦除本份字节。
+namespace {
+struct Secret {
+    explicit Secret(const QString &text) : value(text.toStdString()) {}
+    ~Secret() { SecureZeroMemory(value.data(), value.size()); }
+    std::string value;
+};
+} // namespace
+Session::Session(pb::Path profile) : profile_(std::move(profile)) {
+    std::error_code ec;
+    auto last = profile_ / L"last-location";
+    if (std::filesystem::file_size(last, ec) <= 131072 && !ec) {
+        try {
+            auto bytes = pb::readFile(last);
+            location_ = QString::fromUtf8(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        } catch (const std::exception &e) {
+            error_ = QString::fromUtf8(e.what());
+        }
+    }
+    connect(&watcher_, &QFutureWatcher<Done>::finished, this, [this] {
+        busy_ = false;
+        exportProgress_ = -1;
+        auto deliver = watcher_.future().takeResult();
+        if (taskGeneration_ == generation_) {
+            try {
+                deliver();
+            } catch (const std::exception &e) {
+                fail(QString::fromUtf8(e.what()));
+            }
+        }
+        Q_EMIT changed();
+    });
+}
+Session::~Session() {
+    cancelled_ = true;
+    watcher_.waitForFinished();
+}
+void Session::fail(const QString &value) {
+    error_ = value;
+    Q_EMIT changed();
+}
+void Session::clearError() {
+    if (!error_.isEmpty())
+        fail({});
+}
+void Session::run(std::function<Done()> task) {
+    if (busy_)
+        return;
+    busy_ = true;
+    error_.clear();
+    taskGeneration_ = generation_;
+    cancelled_ = false;
+    Q_EMIT changed();
+    watcher_.setFuture(QtConcurrent::run([this, task = std::move(task)]() -> Done {
+        try {
+            return task();
+        } catch (const pb::KeyRejected &) {
+            return [this] { fail(tr("请检查主密码或恢复密钥")); };
+        } catch (const std::exception &e) {
+            auto message = QString::fromUtf8(e.what());
+            return [this, message] { fail(message); };
+        }
+    }));
+}
+void Session::lock() {
+    ++generation_;
+    cancelled_ = true;
+    if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+        dialog->reject();
+    exportProgress_ = -1;
+    grants_.clear();
+    if (setup_)
+        setup_->reset();
+    picker_.reset();
+    guideIndex_ = -1;
+    discardDraft();
+    books_.reset();
+    logins_.reset();
+    access_.reset();
+    address_.clear();
+    error_.clear();
+    Q_EMIT locked();
+    Q_EMIT changed();
+}
+std::shared_ptr<pb::Vault> Session::view(bool bookmarks) const {
+    auto result = bookmarks ? books_ : logins_;
+    if (!result)
+        throw pb::Fault("请先解锁保险库");
+    return result;
+}
+void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &path, bool created,
+                        bool keepHello) {
+    auto books = pb::Vault::view(store, profile_, true);
+    auto passwords = pb::Vault::view(store, profile_, false);
+    if (!keepHello)
+        hello_.reset();
+    if (setup_)
+        setup_->reset();
+    grants_.clear();
+    discardDraft();
+    books_ = std::move(books);
+    logins_ = std::move(passwords);
+    ++generation_;
+    location_ = path;
+    leaveConnection();
+    auto bytes = path.toUtf8();
+    try {
+        std::filesystem::create_directories(profile_);
+        pb::writeAtomic(profile_ / L"last-location", pb::Bytes(bytes.begin(), bytes.end()));
+    } catch (const std::exception &e) {
+        fail(QString::fromUtf8(e.what()));
+    }
+    Q_EMIT changed();
+    Q_EMIT libraryOpened();
+    if (created)
+        showRecovery();
+}
+void Session::openLocal(const QString &file, const QString &pass, bool create) {
+    if (file.isEmpty() || pass.isEmpty()) {
+        fail(tr("请选择文件并输入主密码或恢复密钥"));
+        return;
+    }
+    auto key = std::make_shared<Secret>(pass);
+    run([=, this] {
+        pb::Path path(file.toStdWString());
+        auto store = create ? pb::SqlVault::create(path, key->value) : pb::SqlVault::unlock(path, key->value);
+        return [=, this] { openStore(store, file, create); };
+    });
+}
+void Session::leaveConnection() {
+    address_.clear();
+    access_.reset();
+}
+bool Session::resumeRemote() {
+    if (opened() || busy_ ||
+        !(location_.startsWith("https://", Qt::CaseInsensitive) ||
+          location_.startsWith("http://", Qt::CaseInsensitive)))
+        return false;
+    try {
+        auto saved = pb::rememberedAccess(location_.toStdWString());
+        if (!saved)
+            return false;
+        address_ = location_;
+        access_ = std::move(saved);
+        return true;
+    } catch (const std::exception &e) {
+        fail(QString::fromUtf8(e.what()));
+        return false;
+    }
+}
+void Session::inspect(const QString &address, const QString &user, const QString &pass) {
+    if (busy_)
+        return;
+    leaveConnection();
+    auto access = std::make_shared<pb::DavCredentials>();
+    access->user = user.toStdWString();
+    access->password = pass.toStdWString();
+    const auto url = address.trimmed();
+    const bool home = !opened();
+    run([=, this] {
+        const bool exists = pb::inspectWebDAV(url.toStdWString(), access->user, access->password, home);
+        return [=, this] {
+            if (!exists && !home) {
+                fail(tr("目录为空。可在备份与恢复中将当前库恢复到此目录。"));
+                return;
+            }
+            address_ = url;
+            access_ = access;
+            Q_EMIT connected(exists, url);
+        };
+    });
+}
+void Session::openRemote(const QString &pass, bool create) {
+    if (!access_ || pass.isEmpty()) {
+        fail(tr("请输入保险库主密码或恢复密钥"));
+        return;
+    }
+    auto access = access_;
+    auto url = address_;
+    auto key = std::make_shared<Secret>(pass);
+    run([=, this]() -> Done {
+        try {
+            if (create && pb::inspectWebDAV(url.toStdWString(), access->user, access->password, true))
+                throw pb::RemoteVaultExists();
+            auto store = pb::openRemoteVault(pb::vaultWebDAV(url.toStdWString(), access->user, access->password),
+                                             key->value, create);
+            return [=, this] { openStore(store, url, create); };
+        } catch (const pb::RemoteVaultExists &) {
+            return [=, this] {
+                Q_EMIT connected(true, url);
+                fail(tr("此目录已有保险库，请解锁"));
+            };
+        }
+    });
+}
+void Session::windowsHello(const QString &pass) {
+    if (!owner_ || busy_)
+        return;
+    HWND owner = reinterpret_cast<HWND>(owner_->winId());
+    auto path = location_;
+    auto quick = hello_;
+    if (!opened() && quick) {
+        run([=, this] {
+            std::shared_ptr<pb::SqlVault> store;
+            quick->withVerifiedKey(
+                owner,
+                [&](const pb::Bytes &bytes) {
+                    auto key = pb::base64(bytes);
+                    pb::ui::WipeBuffer wipe{key};
+                    store = pb::SqlVault::open(path.toStdWString(), key, true);
+                },
+                &cancelled_);
+            return [=, this] { openStore(store, path, false, true); };
+        });
+    } else if (opened() && quick) {
+        hello_.reset();
+        Q_EMIT changed();
+    } else if (opened() && !pass.isEmpty() && std::dynamic_pointer_cast<pb::SqlVault>(books_->storage())) {
+        auto secret = std::make_shared<Secret>(pass);
+        run([=, this] {
+            auto store = pb::SqlVault::open(path.toStdWString(), secret->value);
+            if (!pb::verifyWindowsHello(owner, L"启用本次会话的 Windows Hello", &cancelled_))
+                throw pb::Fault("验证已取消");
+            auto key = std::make_shared<pb::SessionUnlockKey>(store->recoveryKey());
+            return [this, key] { hello_ = key; };
+        });
+    }
+}
+void Session::recovery(const QString &pass) {
+    if (!opened())
+        return;
+    auto store = books_->storage();
+    auto key = std::make_shared<Secret>(pass);
+    run([=, this] {
+        store->verifyMasterPassword(key->value);
+        return [this] { showRecovery(); };
+    });
+}
+void Session::showRecovery() {
+    if (!opened())
+        return;
+    auto key = pb::ui::recoveryKeyText(books_->storage()->recoveryKey());
+    pb::ui::WipeBuffer wipe{key};
+    pb::ui::RecoveryKeySource source{pb::wide(books_->storage()->name()), location_.toStdWString(),
+                                     !std::dynamic_pointer_cast<pb::SqlVault>(books_->storage())};
+    RecoveryView dialog(owner_, std::move(source), key);
+    connect(this, &Session::locked, &dialog, &RecoveryView::revoke);
+    dialog.present();
+}
+void Session::backup(const QString &file, const QString &password, bool restore) {
+    if (!opened() || file.isEmpty() || password.isEmpty())
+        return;
+    if (QFileInfo(file) == QFileInfo(location_)) {
+        fail(tr("请选择其他文件，避免覆盖当前保险库"));
+        return;
+    }
+    auto source = books_->storage();
+    auto key = std::make_shared<Secret>(password);
+    // 替换只适用于系统保存选择器已明确确认的已有文件。
+    const bool replace = !restore && QFileInfo::exists(file);
+    run([=, this]() -> Done {
+        pb::SqlVault::backup(*source, file.toStdWString(), key->value, replace);
+        if (restore) {
+            auto store = pb::SqlVault::open(file.toStdWString(), key->value);
+            return [=, this] { openStore(store, file, false); };
+        }
+        return [this] { Q_EMIT notice(tr("备份已保存")); };
+    });
+}
+void Session::restoreRemote(const QString &url, const QString &user, const QString &password,
+                            const QString &master) {
+    if (!opened())
+        return;
+    auto source = std::dynamic_pointer_cast<pb::SqlVault>(books_->storage());
+    if (!source || master.isEmpty()) {
+        fail(tr("请选择本地保险库并设置远端主密码"));
+        return;
+    }
+    auto access = std::make_shared<pb::DavCredentials>();
+    access->user = user.toStdWString();
+    access->password = password.toStdWString();
+    auto key = std::make_shared<Secret>(master);
+    run([=, this] {
+        if (pb::inspectWebDAV(url.toStdWString(), access->user, access->password, true))
+            throw pb::RemoteVaultExists();
+        pb::restoreRemoteVault(pb::vaultWebDAV(url.toStdWString(), access->user, access->password), key->value,
+                               *source);
+        return [this] { Q_EMIT notice(tr("已恢复到 WebDAV")); };
+    });
+}

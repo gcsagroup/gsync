@@ -1,0 +1,260 @@
+// 连接、加密备份与恢复操作均针对当前保险库，目标库密码与服务器口令分别采集。
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ScrollView {
+    id: sync
+    required property var host
+    contentWidth: availableWidth
+    clip: true
+    ColumnLayout {
+        width: sync.availableWidth
+        spacing: 12
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.margins: 24
+            spacing: 14
+            Label {
+                text: qsTr("连接与备份")
+                font.pixelSize: 25
+                font.bold: true
+            }
+            Label {
+                text: vault.location
+                Layout.fillWidth: true
+                elide: Text.ElideMiddle
+            }
+            Label {
+                text: qsTr("连接")
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+            }
+            Button {
+                text: qsTr("连接 WebDAV")
+                onClicked: host.connectPage()
+            }
+            Label {
+                text: qsTr("浏览器收藏夹")
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: ["Edge", "Chrome", "Firefox"]
+                RowLayout {
+                    required property string modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.preferredWidth: 80
+                        text: modelData
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: browserStatus.values[index] || ""
+                    }
+                    Button {
+                        text: qsTr("连接")
+                        onClicked: vault.pairBrowser(index)
+                    }
+                }
+            }
+            QtObject {
+                id: browserStatus
+                property var values: vault.browserStates()
+            }
+            Connections {
+                target: vault
+                function onBrowserChanged() {
+                    browserStatus.values = vault.browserStates();
+                }
+                function onGuideStep(index, step, path) {
+                    guide.browser = ["Edge", "Chrome", "Firefox"][index];
+                    guide.step = step;
+                    guide.path = path;
+                    if (!guide.opened)
+                        guide.open();
+                }
+            }
+            Label {
+                text: qsTr("备份与恢复")
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+            }
+            RowLayout {
+                Button {
+                    text: qsTr("完整备份")
+                    onClicked: action.begin("backup", text)
+                }
+                Button {
+                    text: qsTr("恢复到新文件")
+                    onClicked: action.begin("restoreFile", text)
+                }
+                Button {
+                    visible: !/^https?:/i.test(vault.location)
+                    text: qsTr("恢复到 WebDAV")
+                    onClicked: action.begin("restore", text)
+                }
+            }
+            Button {
+                text: qsTr("保存恢复密钥")
+                onClicked: action.begin("recovery", text)
+            }
+            Label {
+                text: vault.error
+                visible: !!text
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: "#b23d31"
+            }
+        }
+    }
+    FluentDialog {
+        id: guide
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: 460
+        property string step
+        property string path
+        property string browser
+        title: qsTr("连接 ") + browser
+        onClosed: vault.guideAction("close")
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: ({
+                        start: qsTr("在需要同步的浏览器配置中打开扩展管理页。"),
+                        load: guide.browser === "Firefox" ? qsTr("点「临时加载附加组件」，选择下方清单文件。") : qsTr("开启开发者模式，加载下方的已解压扩展目录。"),
+                        wait: qsTr("等待扩展完成首次同步…"),
+                        done: qsTr("书签同步完成"),
+                        expired: qsTr("连接邀请已过期")
+                    })[guide.step] || ""
+            }
+            TextField {
+                Layout.fillWidth: true
+                visible: !!guide.path && (guide.step === "start" || guide.step === "load")
+                text: guide.path
+                readOnly: true
+                selectByMouse: true
+            }
+            RowLayout {
+                Button {
+                    visible: guide.step === "start" || guide.step === "wait"
+                    text: qsTr("打开管理页")
+                    onClicked: vault.guideAction("manager")
+                }
+                Button {
+                    visible: guide.step === "start" || guide.step === "wait"
+                    text: qsTr("直接连接")
+                    onClicked: vault.guideAction("direct")
+                }
+                Button {
+                    visible: guide.step === "load"
+                    text: qsTr("复制路径")
+                    onClicked: systemUi.copy(guide.path)
+                }
+                Button {
+                    visible: guide.step === "load"
+                    text: qsTr("已加载")
+                    onClicked: vault.guideAction("wait")
+                }
+                Button {
+                    visible: guide.step === "expired"
+                    text: qsTr("重新连接")
+                    onClicked: vault.guideAction("renew")
+                }
+                Button {
+                    text: qsTr("关闭")
+                    onClicked: guide.close()
+                }
+            }
+        }
+    }
+    FluentDialog {
+        id: action
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 460
+        modal: true
+        property string operation
+        function begin(op, titleText) {
+            operation = op;
+            title = titleText;
+            warning.text = "";
+            open();
+        }
+        onClosed: {
+            secret.clear();
+            again.clear();
+            server.clear();
+            url.clear();
+            user.clear();
+        }
+        contentItem: ColumnLayout {
+            TextField {
+                id: url
+                visible: action.operation === "restore"
+                Layout.fillWidth: true
+                placeholderText: "https://example.com/dav/"
+            }
+            TextField {
+                id: user
+                visible: url.visible
+                Layout.fillWidth: true
+                placeholderText: qsTr("请输入服务器用户名")
+            }
+            PasswordField {
+                id: server
+                visible: url.visible
+                Layout.fillWidth: true
+                placeholderText: qsTr("请输入服务器密码")
+            }
+            PasswordField {
+                id: secret
+                Layout.fillWidth: true
+                placeholderText: action.operation === "recovery" ? qsTr("请输入当前保险库主密码") : qsTr("请设置目标保险库主密码")
+            }
+            PasswordField {
+                id: again
+                visible: action.operation !== "recovery"
+                Layout.fillWidth: true
+                placeholderText: qsTr("请再次输入主密码")
+            }
+            Label {
+                id: warning
+                visible: !!text
+                color: "#b23d31"
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: qsTr("取消")
+                    onClicked: action.close()
+                }
+                Button {
+                    text: qsTr("继续")
+                    highlighted: true
+                    onClicked: {
+                        if (!secret.text || (again.visible && secret.text !== again.text)) {
+                            warning.text = qsTr("请检查主密码");
+                            return;
+                        }
+                        if (action.operation === "recovery")
+                            vault.recovery(secret.text);
+                        else if (action.operation === "restore")
+                            vault.restoreRemote(url.text, user.text, server.text, secret.text);
+                        else {
+                            let file = systemUi.chooseFile(true, action.title, "PB Sync (*.pbsync)");
+                            if (!file)
+                                return;
+                            vault.backup(file, secret.text, action.operation === "restoreFile");
+                        }
+                        action.close();
+                    }
+                }
+            }
+        }
+    }
+}

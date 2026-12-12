@@ -1,0 +1,88 @@
+"""仅在临时配置中验收发布目录。使用系统 PATH 和包内 Qt 插件，避免误用开发机 SDK。"""
+from pathlib import Path
+import argparse
+import ctypes
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from ctypes import wintypes
+
+
+def check(package, previews, runner):
+    package = package.resolve()
+    runner = runner.resolve()
+    with tempfile.TemporaryDirectory(prefix="pbsync-fluent-") as tmp:
+        env = {k: v for k, v in os.environ.items() if k not in
+               {"QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"}}
+        env.update(LOCALAPPDATA=tmp, APPDATA=tmp, PATH=os.pathsep.join((str(package), str(Path(os.environ["WINDIR"]) / "System32"))),
+                   QML_IMPORT_PATH=str(package / "qml"), QT_PLUGIN_PATH=str(package), QT_QUICK_BACKEND="software",
+                   QT_FORCE_STDERR_LOGGING="1")
+        args = [runner]
+        if previews:
+            previews.mkdir(parents=True, exist_ok=True)
+            args.append(previews.resolve())
+        # 控件测试与发布程序分别启动。检查真实顶层窗口，缺 DLL 和 QML 加载失败均不能蒙混过关。
+        subprocess.run(args, cwd=package, env=env, check=True, timeout=150)
+        # 截图使用软件渲染保持像素稳定；两个正式程序按用户设备默认的图形后端冷启动。
+        env.pop("QT_QUICK_BACKEND")
+        for executable, title, mutex in (("PBsync.exe","PB Sync","Client"),("PBsync-WebDAV.exe","PB Sync WebDAV 服务","WebDAV")):
+            kernel=ctypes.windll.kernel32
+            kernel.OpenMutexW.restype = wintypes.HANDLE
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle=kernel.OpenMutexW(0x100000,False,"Local\\GCSA.PBsync."+mutex+".Instance")
+            if handle:
+                kernel.CloseHandle(handle)
+                raise RuntimeError("正式程序正在使用同一实例锁，无法在隔离桌面做冷启动验收：" + executable)
+            proc=subprocess.Popen([package / executable],env=env,cwd=package)
+            try:
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    hwnd=ctypes.windll.user32.FindWindowW(None,title)
+                    pid=wintypes.DWORD()
+                    if hwnd:
+                        ctypes.windll.user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+                    if pid.value==proc.pid and ctypes.windll.user32.IsWindowVisible(hwnd):
+                        break
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"{executable} exited {proc.returncode}")
+                    time.sleep(.05)
+                else:
+                    raise RuntimeError("未出现发布窗口：" + executable)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+
+def isolated(package, previews, runner):
+    """单独桌面可测试真实 Windows 平台插件，操作系统文件选择和鼠标不占用用户桌面。"""
+    from webdav_clipboard_check import private_desktop
+    with tempfile.TemporaryDirectory(prefix="pbsync-qt-results-") as tmp:
+        log=Path(tmp)/"result.txt"
+        with private_desktop(Path(sys.executable),shell_dialogs=True) as (launch,exited):
+            args=[str(Path(__file__).resolve()),str(package.resolve()),"--runner",str(runner.resolve()),"--log",str(log)]
+            if previews:
+                args.extend(["--previews",str(previews.resolve())])
+            proc=launch(*args)
+            if ctypes.windll.kernel32.WaitForSingleObject(proc.process,200000)!=0:
+                raise RuntimeError("Qt 窗口验收超时")
+            print(log.read_text(encoding="utf-8",errors="replace") if log.exists() else "",flush=True)
+            exited(proc,0)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--runner", type=Path)
+    parser.add_argument("--previews", type=Path)
+    parser.add_argument("--log", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    runner = args.runner or args.package.resolve().parent / "cmake" / "QtWindowsCheck.exe"
+    if args.log:
+        with args.log.open("w",encoding="utf-8") as log:
+            os.dup2(log.fileno(),1)
+            os.dup2(log.fileno(),2)
+            check(args.package,args.previews,runner)
+    else:
+        isolated(args.package,args.previews,runner)

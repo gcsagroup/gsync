@@ -556,8 +556,7 @@ private:
         const HWND combo = control(addressBox);
         const auto previous = textOf(combo);
         const bool https = send(control(enableHttps), BM_GETCHECK) == BST_CHECKED;
-        auto options = addresses(https ? Mode::https : Mode::privateHttp);
-        if (!https) options.emplace_back(L"127.0.0.1");
+        auto options = listenOptions(https);
         send(combo, CB_RESETCONTENT);
         for (const auto& ip : options) send(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ip.c_str()));
         const auto selected = send(combo, CB_FINDSTRINGEXACT, -1, reinterpret_cast<LPARAM>(previous.c_str()));

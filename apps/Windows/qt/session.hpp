@@ -1,0 +1,114 @@
+#pragma once
+// 当前解锁代次独占两个业务视图。后台任务仅使用捕获的快照，完成时须回到原代次才能发布结果。
+#include <QFutureWatcher>
+#include <QObject>
+#include <QVariantMap>
+#include <QWindow>
+#include "vault.hpp"
+#include "dav_credentials.hpp"
+#include "windows_hello.hpp"
+#include "browser_setup.hpp"
+#include "browser_bridge.hpp"
+#include "browser_extension_picker.hpp"
+
+class Session final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool opened READ opened NOTIFY changed)
+    Q_PROPERTY(bool pending READ pending NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool hello READ hello NOTIFY changed)
+    Q_PROPERTY(QString location READ location NOTIFY changed)
+    Q_PROPERTY(QString error READ error NOTIFY changed)
+  public:
+    explicit Session(pb::Path profile);
+    ~Session();
+    bool opened() const { return bool(books_); }
+    bool pending() const { return pending_.has_value(); }
+    bool busy() const { return busy_; }
+    bool hello() const { return bool(hello_); }
+    QString location() const { return location_; }
+    QString error() const { return error_; }
+    // 把浏览器消息接收窗与 Qt 顶层窗绑定，注册只在当前客户端生命周期内有效。
+    void attach(QWindow *owner, HWND receiver);
+    void receiveBrowser();
+    Q_INVOKABLE void clearError();
+    // 锁定会话会撤销自动填充授权、销毁编辑器并丢弃此前后台任务的界面回调。
+    Q_INVOKABLE void lock();
+    // 新建只接受新文件；解锁可使用主密码或现有恢复密钥。
+    Q_INVOKABLE void openLocal(const QString &file, const QString &pass, bool create);
+    // 服务器认证成功后按清单区分新建与解锁，探测本身不写入目录。
+    Q_INVOKABLE void inspect(const QString &address, const QString &user, const QString &pass);
+    // 使用已探测目录和内存中的服务器凭据，另行验证保险库密钥。
+    Q_INVOKABLE void openRemote(const QString &secret, bool create);
+    Q_INVOKABLE void leaveConnection();
+    // 只在最近一次成功连接的同一地址使用旧版已获授权保存的 Windows 凭据。
+    Q_INVOKABLE bool resumeRemote();
+    // 快速解锁材料仅在本进程保留，每次使用前通过系统身份验证。
+    Q_INVOKABLE void windowsHello(const QString &password);
+    Q_INVOKABLE void recovery(const QString &password);
+    // 完整备份和恢复到新文件共用加密快照，恢复后切换到新库。
+    Q_INVOKABLE void backup(const QString &file, const QString &password, bool restore);
+    // 仅向空远端目录恢复本地库，有并发写入时由存储层拒绝覆盖。
+    Q_INVOKABLE void restoreRemote(const QString &address, const QString &user, const QString &serverPassword,
+                                   const QString &master);
+    // 列表与搜索返回条目摘要，明文密码限于选定条目的详情。
+    Q_INVOKABLE QVariantList entries(bool bookmarks, bool trash, const QString &folder, const QString &query);
+    // 目录游标仅限当前目录与存储代次，排序键以字符串往返 QML，避免整数精度损失。
+    Q_INVOKABLE QVariantMap directory(const QString &folder, const QVariantMap &cursor);
+    Q_INVOKABLE QVariantList folders();
+    Q_INVOKABLE QVariantMap detail(bool bookmarks, const QString &id);
+    // 带原始修订号保存草稿；回执丢失时再次保存仅核对同一次提交。
+    Q_INVOKABLE bool save(const QVariantMap &draft);
+    Q_INVOKABLE void discardDraft();
+    Q_INVOKABLE void itemAction(bool bookmarks, const QString &id, const QString &action);
+    Q_INVOKABLE QVariantList attachments(bool bookmarks, const QString &id);
+    // 添加、替换和另存附件使用选择器提供的路径并限制单个附件大小。
+    Q_INVOKABLE void attachment(bool bookmarks, const QString &id, const QString &part, const QString &file,
+                                bool add);
+    // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
+    Q_INVOKABLE QVariantList bookmarkPages();
+    Q_INVOKABLE void exportBookmarks(const QString &folder, const QString &format, const QStringList &urls);
+    Q_INVOKABLE void cancelExport();
+    Q_PROPERTY(int exportProgress READ exportProgress NOTIFY changed)
+    int exportProgress() const { return exportProgress_; }
+    // 每次配对由用户为某一浏览器发起，向导取消和锁定应撤销未领取的邀请。
+    Q_INVOKABLE void pairBrowser(int index);
+    Q_INVOKABLE void guideAction(const QString &action);
+    Q_INVOKABLE QStringList browserStates() const;
+  Q_SIGNALS:
+    void changed();
+    void contentsChanged();
+    void locked();
+    void connected(bool exists, QString address);
+    void libraryOpened();
+    void browserChanged();
+    void guideStep(int index, QString step, QString path);
+    void notice(QString text);
+
+  private:
+    using Done = std::function<void()>;
+    void run(std::function<Done()> task);
+    void openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &location, bool created,
+                   bool keepHello = false);
+    void showRecovery();
+    void fail(const QString &error);
+    std::shared_ptr<pb::Vault> view(bool bookmarks) const;
+    pb::Path profile_;
+    QWindow *owner_{};
+    std::shared_ptr<pb::Vault> books_, logins_;
+    std::shared_ptr<pb::SessionUnlockKey> hello_;
+    std::shared_ptr<pb::DavCredentials> access_;
+    QString location_, address_, error_;
+    bool busy_{}, prompting_{};
+    unsigned generation_{}, taskGeneration_{};
+    int exportProgress_ = -1;
+    std::atomic_bool cancelled_{};
+    QFutureWatcher<Done> watcher_;
+    std::unique_ptr<pb::BrowserBridge> bridge_;
+    std::unique_ptr<pb::BrowserSetup> setup_;
+    int guideIndex_ = -1;
+    pb::BrowserInstallation install_;
+    std::unique_ptr<pb::install_guide::ExtensionPicker> picker_;
+    std::set<std::pair<std::string, std::string>> grants_;
+    std::optional<pb::UnconfirmedCommit> pending_;
+};

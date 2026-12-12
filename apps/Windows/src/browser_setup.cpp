@@ -92,21 +92,28 @@ Path BrowserSetup::directory(size_t index) const {
     return root_ / L"BrowserConnections" / browserTargets.at(index).channel;
 }
 
+BrowserInstallation BrowserSetup::begin(size_t index) {
+    auto exe=application(browserTargets.at(index));
+    auto directory=prepare(index);
+    return {std::move(exe),std::move(directory),slots_[index].extensionOrigin};
+}
+// 关闭任一界面的向导都撤销未领取的邀请，已完成的配对状态继续保留。
+void BrowserSetup::finish(size_t index) {
+    if (progress(index)==BrowserProgress::waiting || progress(index)==BrowserProgress::paired) {
+        clear(index);
+        slots_[index].status=slots_[index].hasSynced ? L"已连接" : L"已关闭向导，可重新连接";
+    }
+}
 void BrowserSetup::start(size_t index, HWND owner) {
     const auto& target = browserTargets.at(index);
     try {
-        const auto exe = application(target);
-        auto extension = prepare(index);
         for (;;) {
-            const auto result = showBrowserInstallGuide(owner, target, exe, extension, slots_[index].extensionOrigin,
+            auto install=begin(index);
+            const auto result = showBrowserInstallGuide(owner, target, install.executable, install.directory, install.origin,
                 [this, index] { expire(); return progress(index); }, [this] { resumeFirefox(); });
             if (result != GuideResult::renew || progress(index) != BrowserProgress::expired) break;
-            extension = prepare(index);
         }
-        if (progress(index) == BrowserProgress::waiting || progress(index) == BrowserProgress::paired) {
-            clear(index);
-            slots_[index].status = slots_[index].hasSynced ? L"已连接" : L"已关闭向导，可重新连接";
-        }
+        finish(index);
     } catch (...) {
         clear(index);
         slots_[index].status = L"连接未完成";

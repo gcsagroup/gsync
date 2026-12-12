@@ -21,6 +21,8 @@ struct SettingError : Fault {
 
 // 窗体只列出本机可用的 IPv4 地址，局域网 HTTP 仅接受私网网卡地址。
 std::vector<std::wstring> addresses(Mode mode);
+// 窗体可选局域网或仅本机；HTTP 的本机选项使用单独的 local 监听模式。
+std::vector<std::wstring> listenOptions(bool https);
 // 只接受对应模式允许的本机地址和端口，历史脚本可以显式申请兼容的通配前缀。
 std::wstring endpoint(Mode mode, const std::wstring& address, unsigned port, bool legacyWildcard = false);
 // 按 UTF-8 编码本次会话的 Basic 凭据，返回值只用于内存中的请求验证。

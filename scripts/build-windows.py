@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用同一 MinGW-w64 工具链构建原生 PB Sync 与 WebDAV 服务，按需另行编译验收工具。"""
+"""构建 Windows Qt 客户端和 WebDAV 服务，可显式选择旧 Win32 构建。"""
 from __future__ import annotations
 
 import argparse
@@ -47,17 +47,17 @@ def rc_path(path: Path) -> str:
     return '"' + path.as_posix().replace('"', '\\"') + '"'
 
 
-def write_resource(exe_name: str, description: str, version: str, number: int) -> Path:
+def write_resource(exe_name: str, description: str, version: str, number: int, target: Path = TARGET) -> Path:
     """同一模板生成两个原生程序的图标、DPI 清单、许可与各自的版本信息。"""
     major, minor = map(int, version.split('.'))
-    resource = TARGET / (Path(exe_name).stem + '.rc')
+    resource = target / (Path(exe_name).stem + '.rc')
     # 实心导航图标仅嵌入客户端，任务栏和文件图标仍使用资源 101。
     navigation = ''
     if exe_name == 'PBsync.exe':
         navigation = '\n'.join(f'{resource_id} ICON {rc_path(SOURCE / "assets" / name)}'
                                for resource_id, name in ((102, 'nav-lock-filled.ico'), (103, 'nav-sync-filled.ico')))
         # 单个 EXE 携带三份独立扩展，复制到另一台 Windows 后仍能从客户端开始安装。
-        for resource_id, package in enumerate(write_browser_resources(TARGET), 310):
+        for resource_id, package in enumerate(write_browser_resources(target), 310):
             navigation += f'\n{resource_id} RCDATA {rc_path(package)}'
         for resource_id, license_name in ((204, 'LICENSE.txt'), (205, 'OpenSSL-LICENSE.txt'), (206, 'zlib-LICENSE.txt')):
             navigation += f'\n{resource_id} RCDATA {rc_path(ROOT / "Sources/SQLCipher" / license_name)}'
@@ -125,8 +125,14 @@ def publish(staged: Path, destination: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--tests', action='store_true', help='另外构建远程机验收工具')
+    parser.add_argument('--legacy', action='store_true', help='构建原 Win32 界面及其历史验收工具')
+    parser.add_argument('--tests', action='store_true', help='运行 Qt 交互验收；旧版模式另外构建其验收工具')
     options = parser.parse_args()
+    if not options.legacy:
+        import sys
+        from windows_qt import build_qt
+        build_qt(sys.modules[__name__], options.tests)
+        return
 
     target = TARGET
     target.mkdir(parents=True, exist_ok=True)

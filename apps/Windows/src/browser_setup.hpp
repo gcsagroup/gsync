@@ -21,6 +21,8 @@ size_t browserIndex(std::string_view channel);
 
 // 一轮邀请的进度独立于历史连接；向导只以本轮领取者的首次同步回执判定完成。
 enum class BrowserProgress { idle, waiting, paired, synced, expired };
+// 展示层只收到受支持浏览器的程序路径、扩展目录和已验证的扩展来源。
+struct BrowserInstallation { Path executable, directory; std::wstring origin; };
 
 // 仅用于当前 Windows 用户的本机书签连接；短期邀请的权威状态属于此实例。
 class BrowserSetup {
@@ -29,6 +31,10 @@ public:
     ~BrowserSetup();
     // 仅在用户点击目标浏览器时注册宿主并打开安装界面。安装目录稳定，浏览器升级可复用。
     void start(size_t index, HWND owner);
+    // 为指定浏览器注册本机宿主并准备有时限的邀请，由调用方显示安装界面。
+    BrowserInstallation begin(size_t index);
+    // 关闭向导时撤销未完成的当前邀请，已同步的状态保留。
+    void finish(size_t index);
     // 准备指定包和当前用户宿主并创建短期邀请，返回浏览器可以加载的目录。
     Path prepare(size_t index, HKEY userRegistry = HKEY_CURRENT_USER);
     // 只为仍在有效期的邀请返回解密材料；通道在调用前已通过固定列表校验。
