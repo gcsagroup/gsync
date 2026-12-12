@@ -490,7 +490,7 @@ void checkLandingLayout(int dpi) {
 void checkVaultSetup(int dpi) {
     Fonts f;
     f.set(dpi);
-    for (auto step : {SetupStep::local,SetupStep::server,SetupStep::empty,SetupStep::remoteCreate,SetupStep::unlock}) {
+    for (auto step : {SetupStep::local,SetupStep::server,SetupStep::remoteCreate,SetupStep::unlock}) {
         VaultSetupPanel panel(step);
         for (int height : {panel.height(), 320}) {
             RECT frame{0,0,f.px(height==320 ? 360 : panel.width()),f.px(height)};

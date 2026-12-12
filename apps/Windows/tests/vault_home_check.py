@@ -94,8 +94,7 @@ def verify_start_choices(window, recent=False):
             wait_dav_page(window)
             password=control(window,1502)
             assert not send(password,0x000e,0,0) and capture_affinity(window)==0
-            set_text(password,"synthetic-secret")
-            assert capture_affinity(window)==0
+            type_masked_password(window,1502,"synthetic-secret")
             command(window,1602)
             wait("显示连接凭据前保护整窗",lambda: not send(password,0x00d2,0,0) and capture_affinity(window)==0x11)
             send(window,0x0006,0,0)
@@ -209,6 +208,63 @@ def capture_affinity(window):
     return affinity.value
 
 
+def type_masked_password(window, field_id, value):
+    """用合成字符替换当前字段，逐键验证遮罩、窗口可见性及捕获策略，不读取密码明文。"""
+    field = control(window, field_id)
+    assert user.IsWindowVisible(field) and user.IsWindowEnabled(field)
+    assert send(field, 0x00d2, 0, 0) and capture_affinity(window) == 0
+    send(field, 0x00b1, 0, -1)  # EM_SETSEL，全选原有的合成草稿。
+    for length, char in enumerate(value, 1):
+        send(field, 0x0102, ord(char), 1)
+        assert send(field, 0x000e, 0, 0) == length and send(field, 0x00d2, 0, 0)
+        assert user.IsWindowVisible(field) and not user.IsIconic(window) and capture_affinity(window) == 0
+
+
+def verify_reveal_minimize(window, field_id, eye_id):
+    """显示测试草稿后最小化，再还原核对同一控件恢复遮罩、预览和原有长度。"""
+    field = control(window, field_id)
+    length = send(field, 0x000e, 0, 0)
+    assert length > 0
+    command(window, eye_id)
+    wait("明文已受保护", lambda: not send(field, 0x00d2, 0, 0) and capture_affinity(window) == 0x11)
+    send(window, 0x0112, 0xf020, 0)
+    wait("主窗最小化", lambda: user.IsIconic(window))
+    assert send(field, 0x00d2, 0, 0) and capture_affinity(window) == 0
+    send(window, 0x0112, 0xf120, 0)
+    wait("原字段已还原", lambda: not user.IsIconic(window) and user.IsWindowVisible(field))
+    assert user.IsWindowEnabled(field) and send(field, 0x000e, 0, 0) == length
+
+
+def verify_unlock_restore(window):
+    """逐字输入遮罩凭据，核对系统最小化还原后的窗口、草稿和明文保护。"""
+    field=control(window,131)
+    assert send(field,0x00d2,0,0) and capture_affinity(window)==0
+    send(window,0x0028,field,1)  # WM_NEXTDLGCTL
+    for char in "fixture":
+        send(field,0x0102,ord(char),1)
+        assert not user.IsIconic(window) and capture_affinity(window)==0
+    send(field,0x00b1,1,4)
+    send(window,0x0111,138,control(window,138))
+    assert not send(field,0x00d2,0,0) and window_text(field)=="fixture" and capture_affinity(window)==0x11
+    assert send(field,0x00b0,0,0)==(4<<16|1)
+    send(window,0x0006,0,0)  # 失活时立即遮罩，再恢复系统预览。
+    assert send(field,0x00d2,0,0) and capture_affinity(window)==0
+    for reveal_before_minimize in (False,True):
+        if reveal_before_minimize:
+            send(window,0x0111,138,control(window,138))
+            assert capture_affinity(window)==0x11
+        send(window,0x0112,0xf020,0)  # SC_MINIMIZE
+        wait("主窗已最小化",lambda:user.IsIconic(window))
+        send(window,0x0112,0xf120,0)  # SC_RESTORE
+        wait("解锁表单恢复可用",lambda:not user.IsIconic(window) and user.IsWindowVisible(field) and user.IsWindowEnabled(field))
+        assert send(field,0x00d2,0,0) and capture_affinity(window)==0
+        assert send(field,0x000e,0,0)==7 and user.GetLastActivePopup(window)==window
+    send(field,0x00b1,7,7)
+    send(field,0x0102,ord("!"),1)
+    assert send(field,0x000e,0,0)==8 and capture_affinity(window)==0
+    set_text(field,"")
+
+
 def verify_unlock_hover(window):
     """在验收客户端中反复穿过凭据框，空值提示、聚焦和已输入三种状态均不能触发宿主重排或补画。"""
     field = control(window, 131)
@@ -245,8 +301,8 @@ def verify_create_capture(window, screenshots):
         assert colors.get((255, 255, 255), 0) > 1000 and colors.get((0, 110, 92), 0) > 100, "未绘制表单或创建按钮"
         screenshots.mkdir(parents=True, exist_ok=True)
         frame.save(screenshots / "vault-create.png")
-    set_text(second, "fixture")
-    assert capture_affinity(window) == 0
+    type_masked_password(window,502,"fixture")
+    verify_reveal_minimize(window,502,602)
     for button, edit, masked in ((601, first, False), (602, second, False), (601, first, True)):
         command(window, button)
         wait("显隐与整窗保护一致", lambda: bool(send(edit, 0x00d2, 0, 0)) == masked and capture_affinity(window) == 0x11)
@@ -387,23 +443,28 @@ def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None
         wait("回到解锁页", lambda: user.IsWindowVisible(control(window, 131)))
         choose_path(window, 122, target)
         wait("所选保险库使用内联凭据", lambda: user.IsWindowVisible(control(window, 131)) and user.IsWindowEnabled(window))
-        # 从主动选定文件的解锁页进入空白新建页时可见，返回后恢复原解锁页的保护。
-        wait("所选文件的解锁保护已生效", lambda: capture_affinity(window) == 0x11)
+        verify_unlock_restore(window)
         command(window, 130)
         wait_create_page(window)
         wait("新建空表单恢复可见", lambda: capture_affinity(window) == 0)
         command(window, 721)
-        wait("返回所选文件的解锁页", lambda: user.IsWindowVisible(control(window, 131)) and capture_affinity(window) == 0x11)
+        wait("返回所选文件的遮罩解锁页", lambda: user.IsWindowVisible(control(window, 131)) and capture_affinity(window) == 0)
         assert not control(window, 135), "主密码和恢复密钥应共用输入框"
         assert send(control(window, 131), 0x000c, 0, ctypes.addressof(key))
         command(window, 106)
         wait("展示的恢复密钥能解锁", lambda: user.IsWindowVisible(control(window, 107)) and user.IsWindowEnabled(window))
+        # 这里只检查应用自己的主密码输入，取消后不会启动系统生物识别。
+        command(window,125)
+        hello=window_for(window,"PBsyncForm")
+        type_masked_password(hello,500,"fixture")
+        command(hello,2)
+        wait("取消启用 Windows Hello",lambda: not user.IsWindow(hello) and user.IsWindowEnabled(window))
         command(window, 102)
         wait("连接页的补存入口", lambda: user.IsWindowVisible(control(window, 136)))
         for password, expected in (("incorrect", "操作提示"), ("creation-fixture", "保存恢复密钥")):
             command(window, 136)
             verify = window_for(window, "PBsyncForm")
-            set_text(control(verify, 500), password)
+            type_masked_password(verify,500,password)
             command(verify, 1)
             wait("主密码确认窗已关闭", lambda: not user.IsWindow(verify))
             result = window_for(window, "PBsyncForm")
@@ -430,6 +491,15 @@ def wait_dav_page(window):
     assert user.IsWindowEnabled(window) and user.GetLastActivePopup(window)==window
 
 
+def wait_remote_create_page(window, address):
+    """连接空目录后直接显示已验证的目标和两个主密码框，无需再次点击新建。"""
+    visible=lambda i: bool(user.IsWindowVisible(control(window,i)))
+    wait("直接进入远端新建页",lambda: visible(1504) and visible(1505))
+    assert visible(1706) and window_text(control(window,1706))==address
+    assert not any(visible(i) for i in (1500,1501,1502,1503))
+    assert window_text(control(window,1720))=="创建保险库" and not window_text(control(window,1719))
+
+
 def verify_remote_recovery_export(window, address, remote, target):
     """真实回环服务验证连接失败后在原地重试、空目录无写入、显式恢复及已有库再解锁。"""
     initial_files = set(remote.iterdir())  # 服务启动时已持有目录写锁，连接动作不可新增数据文件。
@@ -448,10 +518,11 @@ def verify_remote_recovery_export(window, address, remote, target):
     assert visible(1502) and window_text(control(window,1500))==address
     set_text(control(window,1502),"fixture-only")
     command(window,1720)
-    wait("首页提供新建入口",lambda: window_text(control(window,1720))=="新建保险库")
-    assert visible(1500) and not visible(1503) and not visible(1504)
+    wait_remote_create_page(window,address)
     assert set(remote.iterdir())==initial_files
     # 离开首页后从本地库连接同一个空目录，不得沿用首页的新建动作或自动上传数据。
+    command(window,1721)
+    wait_dav_page(window)
     command(window,1721)
     wait("返回本地解锁",lambda: visible(131))
     set_text(control(window,131),"creation-fixture")
@@ -461,7 +532,9 @@ def verify_remote_recovery_export(window, address, remote, target):
     wait("备份入口",lambda: visible(132))
     command(window,117)
     wait_dav_page(window)
-    for field,value in ((1500,address),(1501,"fixture"),(1502,"fixture-only")): set_text(control(window,field),value)
+    for field,value in ((1500,address),(1501,"fixture")): set_text(control(window,field),value)
+    type_masked_password(window,1502,"fixture-only")
+    verify_reveal_minimize(window,1502,1602)
     command(window,1720)
     wait("本地库连接空目录",lambda: window_text(control(window,1719))=="已连接，此目录中没有保险库。")
     assert window_text(control(window,1720))=="连接" and set(remote.iterdir())==initial_files
@@ -471,11 +544,12 @@ def verify_remote_recovery_export(window, address, remote, target):
     backup=window_for(window,"PBsyncForm")
     choice=wait("选择备份操作",lambda: control(backup,500))
     assert send(choice,0x014e,2,0)==2
-    for field in (501,502): set_text(control(backup,field),"remote-export-test")
+    for field in (501,502): type_masked_password(backup,field,"remote-export-test")
     command(backup,1)
     server=wait("远端恢复目标",lambda: (f if (f:=user.GetLastActivePopup(window))!=window and
                                   window_text(f)=="恢复到空 WebDAV 目录" and control(f,502) else None))
-    for field,value in ((500,address),(501,"fixture"),(502,"fixture-only")): set_text(control(server,field),value)
+    for field,value in ((500,address),(501,"fixture")): set_text(control(server,field),value)
+    type_masked_password(server,502,"fixture-only")
     command(server,1)
     wait("远端备份发布",lambda: (remote/"manifest.pbv").exists() and user.IsWindowEnabled(control(window,117)))
     command(window,117)
@@ -483,14 +557,15 @@ def verify_remote_recovery_export(window, address, remote, target):
     for field,value in ((1500,address),(1501,"fixture"),(1502,"fixture-only")): set_text(control(window,field),value)
     command(window,1720)
     wait("进入远端解锁页",lambda: visible(1503))
-    set_text(control(window,1503),"remote-export-test")
+    type_masked_password(window,1503,"remote-export-test")
+    verify_reveal_minimize(window,1503,1603)
     command(window,1720)
     wait("已打开恢复的远端库",lambda: visible(102) and not visible(1503))
     command(window,102)
     wait("补存远端密钥入口",lambda: visible(136))
     command(window,136)
     verify=window_for(window,"PBsyncForm")
-    set_text(control(verify,500),"remote-export-test")
+    type_masked_password(verify,500,"remote-export-test")
     command(verify,1)
     recovery=wait("远端密钥窗口",lambda: (f if (f:=user.GetLastActivePopup(window))!=window and
                                    control(f,612) else None))
@@ -533,7 +608,7 @@ def verify_remote_recovery_export(window, address, remote, target):
 
 
 def verify_home_remote_creation(window, base, default, port):
-    """首页在验证目录后才提供新建。取消、无效输入和并发抢先发布均不能覆盖远端清单。"""
+    """首页连接空目录直接进入新建。取消、无效输入和并发抢先发布均不能覆盖远端清单。"""
     visible=lambda i: bool(user.IsWindowVisible(control(window,i)))
     def enter_home():
         send(window,0x02b1,7,0)
@@ -543,15 +618,10 @@ def verify_home_remote_creation(window, base, default, port):
         set_text(control(window,1501),"fixture")
         set_text(control(window,1502),"fixture-only")
 
-    def offer(address):
+    def connect_empty(address):
         set_text(control(window,1500),address)
         command(window,1720)
-        wait("可新建保险库",lambda: window_text(control(window,1720))=="新建保险库")
-
-    def create_form():
-        command(window,1720)
-        wait("显示新建的双密码框",lambda: visible(1504) and visible(1505))
-        assert not visible(1502) and not visible(1503) and window_text(control(window,1720))=="创建保险库"
+        wait_remote_create_page(window,address)
 
     enter_home()
     set_text(control(window,1500),base)
@@ -560,22 +630,20 @@ def verify_home_remote_creation(window, base, default, port):
     assert window_text(control(window,1720))=="连接"
     fresh=default/"fresh"
     initial=set(fresh.iterdir())
-    offer(base+"fresh/")
-    set_text(control(window,1500),base+"missing/")
-    assert window_text(control(window,1720))=="连接"
-    command(window,1720)
-    wait("不存在的目录不能新建",lambda: "找不到目录" in window_text(control(window,1719)))
-    offer(base+"fresh/")
-    create_form()
+    connect_empty(base+"fresh/")
     set_text(control(window,1504),"discarded-secret")
     command(window,1721)
     wait_dav_page(window)
     assert set(fresh.iterdir())==initial and window_text(control(window,1504))==""
-    offer(base+"fresh/")
-    create_form()
-    assert window_text(control(window,1706))==base+"fresh/"
-    set_text(control(window,1504),"home-create-test")
-    set_text(control(window,1505),"different")
+    # 后续重新连接使用原服务器密码，以认证结果验证凭据保留，避免跨进程读取遮罩字段。
+    assert [window_text(control(window,i)) for i in (1500,1501)]==[base+"fresh/","fixture"]
+    set_text(control(window,1500),base+"missing/")
+    command(window,1720)
+    wait("不存在的目录不能新建",lambda: "找不到目录" in window_text(control(window,1719)))
+    assert visible(1500) and window_text(control(window,1720))=="连接"
+    connect_empty(base+"fresh/")
+    type_masked_password(window,1504,"home-create-test")
+    type_masked_password(window,1505,"different")
     command(window,1720)
     wait("确认密码不符",lambda: "不一致" in window_text(control(window,1719)))
     assert set(fresh.iterdir())==initial
@@ -589,8 +657,7 @@ def verify_home_remote_creation(window, base, default, port):
     wait("新库进入工作区",lambda: not user.IsWindow(recovery) and visible(102))
 
     enter_home()
-    offer(base+"race/")
-    create_form()
+    connect_empty(base+"race/")
     # 模拟另一台设备在用户填写密码期间发布一个可实际解锁的库，通过真实服务写入，清单最后提交。
     for obj in [*fresh.glob("*.pbo"),fresh/MANIFEST]:
         assert request(port,"PUT","race/"+obj.name,obj.read_bytes(),**{"If-None-Match":"*"})[0]==201
@@ -750,15 +817,8 @@ def check(exe, seed, screenshots, webdav_service=None):
                 verify_unlock_hover(window)
             verify_create_return(window,root)
             verify_start_choices(window, recent=True)
-            # 显隐只切换 EDIT 回显，原字段文字与选区保留，窗口失活时恢复遮罩。
+            verify_unlock_restore(window)
             field=control(window,131)
-            set_text(field,"fixture")
-            send(field,0x00b1,1,4)
-            command(window,138)
-            assert not send(field,0x00d2,0,0) and window_text(field)=="fixture"
-            assert send(field,0x00b0,0,0)==(4<<16|1)
-            send(window,0x0006,0,0)
-            assert send(field,0x00d2,0,0) and window_text(control(window,138))=="显示解锁凭据"
             # 错误提示出现和重新键入后，整张表单及三个入口必须保持原屏幕位置。
             def unlock_bounds():
                 return tuple(rect(control(window, n)) for n in (131, 138, 106, 122, 130, 117))

@@ -17,7 +17,6 @@ struct VaultWebDavPage {
         return panel.serverFields() ? L"WebDAV" : L"解锁保险库";
     }
     LPCWSTR action() const {
-        if (panel.step==SetupStep::empty) return L"新建保险库";
         if (panel.step==SetupStep::remoteCreate) return L"创建保险库";
         return panel.step==SetupStep::server ? L"连接" : L"解锁";
     }

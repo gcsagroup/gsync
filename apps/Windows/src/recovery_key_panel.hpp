@@ -89,7 +89,7 @@ public:
 
     // 复制只更新图标；剪贴板占用时显示可重试的原因，不重绘警示、密钥或宿主窗口。
     void copy(HWND window) {
-        showCopyResult(window, copyRecoveryKey(window, key_));
+        showCopyResult(window, copyPrivateText(window, key_));
     }
 
     // 展示一次剪贴板操作的结果。图标复位和失败后重试都只更新发生变化的控件。

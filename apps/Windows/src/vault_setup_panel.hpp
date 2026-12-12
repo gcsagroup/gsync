@@ -4,14 +4,14 @@
 
 namespace pb::ui {
 // 每个步骤只布局实际可操作的字段，服务器认证与保险库凭据各自校验。
-enum class SetupStep { local, server, empty, remoteCreate, unlock };
+enum class SetupStep { local, server, remoteCreate, unlock };
 class VaultSetupPanel {
 public:
     explicit VaultSetupPanel(SetupStep initial) : step(initial) {}
     SetupStep step;
     bool local() const { return step==SetupStep::local; }
     bool creating() const { return local() || step==SetupStep::remoteCreate; }
-    bool serverFields() const { return step==SetupStep::server || step==SetupStep::empty; }
+    bool serverFields() const { return step==SetupStep::server; }
     int firstField() const { return step==SetupStep::remoteCreate ? 4 : step==SetupStep::unlock ? 3 : 0; }
     int fieldEnd() const { return step==SetupStep::remoteCreate ? 6 : step==SetupStep::unlock ? 4 : 3; }
     int width() const { return VaultLanding::maxWidth; }

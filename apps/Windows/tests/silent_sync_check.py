@@ -756,28 +756,37 @@ def check(exe, root, service, kind):
         # 重复打开后关闭或按 Esc 都应丢弃输入，恢复可操作的列表。
         new_title = '新增收藏' if kind == 'bookmarks' else '新增密码'
         command(hwnd, 106)
-        form = wait(new_title, lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, new_title)
-        set_text(control(form, 500), 'Discarded title')
-        click_caption(form, 0xf060, 20, inside=False)
-        assert send(form, 0x8013, 0, 0) == 0 and not user.IsWindowEnabled(hwnd)
-        click_caption(form, 0xf060, 20)
-        wait('关闭后恢复列表', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
-        assert count() == 24
         if kind == 'bookmarks':
+            form = wait(new_title, lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, new_title)
+            set_text(control(form, 500), 'Discarded title')
+            click_caption(form, 0xf060, 20, inside=False)
+            assert send(form, 0x8013, 0, 0) == 0 and not user.IsWindowEnabled(hwnd)
+            click_caption(form, 0xf060, 20)
+            wait('关闭后恢复列表', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
             command(hwnd, 109)
             form = wait('目录表单', lambda: find(app.pid, 'PBsyncForm'))
             verify_form(hwnd, form, '新建目录')
             assert user.PostMessageW(control(form, 500), 0x0100, 0x1b, 1)
             wait('Esc 取消', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        else:
+            wait('新增密码在详情栏',lambda:user.IsWindowVisible(control(hwnd,180)))
+            set_text(control(hwnd,180),'Discarded title')
+            command(hwnd,187)
+            wait('取消后恢复列表',lambda:not user.IsWindowVisible(control(hwnd,180)))
+        assert count() == 24
         send(items, 0x0186, 8, 0)
         send(hwnd, 0x111, (1 << 16) | 105, items)
         command(hwnd, 110)
-        form = wait('编辑表单', lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, '编辑收藏' if kind == 'bookmarks' else '编辑密码')
-        # Alt+F4 最终进入系统关闭命令，编辑表单也应走取消路径。
-        assert user.PostMessageW(form, 0x0112, 0xf060, 0)
-        wait('系统关闭编辑表单', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        if kind == 'bookmarks':
+            form = wait('编辑表单', lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, '编辑收藏')
+            assert user.PostMessageW(form, 0x0112, 0xf060, 0)
+            wait('系统关闭编辑表单', lambda: user.IsWindowEnabled(hwnd) and not user.IsWindow(form))
+        else:
+            wait('编辑密码在详情栏',lambda:user.IsWindowVisible(control(hwnd,180)))
+            command(hwnd,187)
+            wait('关闭密码草稿',lambda:not user.IsWindowVisible(control(hwnd,180)))
         send(items, 0x0197, 5, 0)
         anchor = send(items, 0x018E, 0, 0)
 
@@ -819,11 +828,18 @@ def check(exe, root, service, kind):
         owner = rect(hwnd)
         user.MoveWindow(hwnd, work.right - 280, work.bottom - 200, owner[2]-owner[0], owner[3]-owner[1], True)
         command(hwnd, 106)
-        form = wait('网络等待时打开新增窗口', lambda: find(app.pid, 'PBsyncForm'))
-        verify_form(hwnd, form, new_title)
-        set_text(control(form, 500), 'Local edit')
-        set_text(control(form, 501), 'https://local.invalid/')
-        assert user.PostMessageW(control(form, 500), 0x0100, 0x0d, 1), '回车应提交默认保存操作'
+        if kind == 'bookmarks':
+            form = wait('网络等待时打开新增窗口', lambda: find(app.pid, 'PBsyncForm'))
+            verify_form(hwnd, form, new_title)
+            first=control(form,500)
+            url=control(form,501)
+        else:
+            wait('网络等待时新增密码',lambda:user.IsWindowVisible(control(hwnd,180)))
+            first=control(hwnd,180)
+            url=control(hwnd,181)
+        set_text(first,'Local edit')
+        set_text(url,'https://local.invalid/')
+        assert user.PostMessageW(first,0x0100,0x0d,1), '回车应提交默认保存操作'
         wait('网络等待时保存条目', lambda: count() == 25 and user.IsWindowEnabled(hwnd))
         service.resume.set()
         wait('上传失败但远端新增已显示', lambda: not obs(3) and count() == 26)

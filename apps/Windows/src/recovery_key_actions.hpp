@@ -1,39 +1,13 @@
 #pragma once
 // Windows 恢复材料的显式导出。剪贴板只含原始密钥，明文 TXT 同时标明它对应的保险库。
 #include "vault.hpp"
+#include "private_clipboard.hpp"
 #include <windows.h>
 #include <commdlg.h>
-#include <cstring>
 #include <cwchar>
 #include <optional>
 
 namespace pb::ui {
-// 发布前先标记剪贴板内容禁止进入 Windows 历史或设备同步。系统仅在成功时接管内存。
-inline bool copyRecoveryKey(HWND owner, const std::wstring& key) {
-    const auto exclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
-    if (!exclude || !OpenClipboard(owner)) return false;
-    auto publish = [](UINT format, const void* data, size_t length) {
-        HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, length);
-        if (!block) return false;
-        if (void* out = GlobalLock(block)) {
-            std::memcpy(out, data, length);
-            GlobalUnlock(block);
-            if (SetClipboardData(format, block)) return true;
-            if (void* discarded = GlobalLock(block)) {
-                SecureZeroMemory(discarded, length);
-                GlobalUnlock(block);
-            }
-        }
-        GlobalFree(block);
-        return false;
-    };
-    const DWORD enabled = 1;
-    bool copied = EmptyClipboard() && publish(exclude, &enabled, sizeof(enabled)) &&
-        publish(CF_UNICODETEXT, key.c_str(), (key.size() + 1) * sizeof(wchar_t));
-    CloseClipboard();
-    return copied;
-}
-
 // 来源是打开面板时的快照。WebDAV 位置来自已验证的连接地址，服务器凭据不进入导出接口。
 struct RecoveryKeySource {
     std::wstring name, location;

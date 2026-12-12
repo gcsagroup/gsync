@@ -89,10 +89,12 @@ def private_desktop(exe, *, shell_dialogs=False):
     kernel.CloseHandle.argtypes = [w.HANDLE]
     kernel.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
     children = []
-    def launch(*args):
+    def launch(*args,program=exe):
+        # 同一私有桌面上的测试辅助程序也由该上下文持有，仅回收本次创建的进程。
         info = ProcessInfo()
-        command = c.create_unicode_buffer(subprocess.list2cmdline([str(exe.resolve()), *args]))
-        assert kernel.CreateProcessW(str(exe.resolve()), command, None, None, False, 0, None, None,
+        path=str(program.resolve())
+        command = c.create_unicode_buffer(subprocess.list2cmdline([path, *args]))
+        assert kernel.CreateProcessW(path, command, None, None, False, 0, None, None,
                                      c.byref(startup), c.byref(info)), c.WinError()
         kernel.CloseHandle(info.thread)
         children.append(info)
