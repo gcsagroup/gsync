@@ -1,15 +1,13 @@
 // 密钥缓冲由调用方持有至模态循环退出。普通输入或点眼睛始终不会更改主窗的捕获属性。
 #include "recovery_view.hpp"
+#include "dialog_window.hpp"
 #include "private_clipboard.hpp"
 #include <QQmlContext>
 #include <QEventLoop>
 
 RecoveryView::RecoveryView(QWindow *owner, pb::ui::RecoveryKeySource source, const std::wstring &key)
     : source_(std::move(source)), key_(key) {
-    setFlags(Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
-    setModality(Qt::ApplicationModal);
-    setTransientParent(owner);
-    setTitle(tr("保存恢复密钥"));
+    configureDialogWindow(*this, owner, tr("保存恢复密钥"));
     setResizeMode(QQuickView::SizeRootObjectToView);
     resize(540, 236);
     setMinimumSize(size());

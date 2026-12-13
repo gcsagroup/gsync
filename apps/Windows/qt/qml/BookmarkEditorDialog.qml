@@ -16,7 +16,6 @@ FluentDialog {
     modal: true
     popupType: Popup.Item
     closePolicy: Popup.CloseOnEscape
-    padding: 24
     title: folder ? (editing ? qsTr("编辑文件夹") : qsTr("添加文件夹"))
                   : (editing ? qsTr("编辑书签") : qsTr("添加书签"))
 
@@ -86,7 +85,7 @@ FluentDialog {
                 wrapMode: Text.Wrap
                 color: "#b23d31"
             }
-            ActionButton {
+            DialogAction {
                 id: saveButton
                 objectName: "bookmarkSave"
                 actionIcon: ActionButton.ConfirmIcon

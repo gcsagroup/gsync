@@ -3,23 +3,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-Pane {
-    font.family: "Microsoft YaHei UI"
-    padding: 24
-    palette.accent: "#007665"
-    // 独立窗口使用系统标题栏，键盘退出与点右上角关闭都返回原窗口。
-    Shortcut {
-        sequence: "Escape"
-        onActivated: recoveryView.close()
-    }
-    ColumnLayout {
-        anchors.fill: parent
+DialogPage {
+    contentItem: ColumnLayout {
         spacing: 12
-        Label {
-            text: qsTr("恢复密钥")
-            font.pixelSize: 21
-            font.weight: Font.DemiBold
-        }
         Label {
             text: qsTr("请将恢复密钥保存在安全的位置。")
         }
@@ -43,12 +29,13 @@ Pane {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            ActionButton {
+            DialogAction {
                 actionIcon: ActionButton.CopyIcon
                 text: qsTr("复制密钥")
                 onClicked: status.text = recoveryView.copyKey() ? qsTr("已复制") : qsTr("复制失败，请重试")
             }
-            ActionButton {
+            DialogAction {
+                highlighted: true
                 actionIcon: ActionButton.SaveIcon
                 text: qsTr("保存到文件")
                 onClicked: status.text = recoveryView.saveKey()

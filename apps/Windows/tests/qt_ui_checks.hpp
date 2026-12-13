@@ -61,4 +61,47 @@ inline bool hasDismissAction(QQuickItem *root) {
             return true;
     return false;
 }
+
+// 验证可见文本与系统字形位于按钮内且互不覆盖，避免只设置了读屏名称。
+inline bool showsDialogAction(QQuickItem *button) {
+    auto *glyph = item(button, "dialogActionIcon");
+    auto *label = item(button, "dialogActionLabel");
+    if (!glyph || !label)
+        return false;
+    const auto code = button->property("actionIcon").toUInt();
+    const auto text = button->property("text").toString();
+    const auto iconRect = glyph->mapRectToItem(button, glyph->boundingRect());
+    const auto textRect = label->mapRectToItem(button, label->boundingRect());
+    return code && glyph->property("text").toString() == QString(QChar(char16_t(code)))
+        && glyph->property("font").value<QFont>().family() == "Segoe MDL2 Assets"
+        && !text.isEmpty() && label->property("text") == text && iconRect.left() >= 0
+        && textRect.left() >= iconRect.right() + 4 && textRect.right() <= button->width() + 1;
+}
+// 逐个核对当前步骤实际显示的操作。隐藏的向导步骤、生成器预览工具均不计入。
+inline int dialogActionCount(QQuickItem *part) {
+    if (!part || !part->isVisible())
+        return 0;
+    if (part->property("actionIcon").toInt())
+        return showsDialogAction(part) ? 1 : -1;
+    int count = 0;
+    for (auto *child : part->childItems()) {
+        const int found = dialogActionCount(child);
+        if (found < 0)
+            return -1;
+        count += found;
+    }
+    return count;
+}
+// 弹窗处于真实布局后，检查标题与关闭图标的垂直中心及右上角命中区。
+inline bool showsDialogHeader(QQuickItem *root, const QString &title) {
+    auto *heading = item(root, "dialogHeading");
+    auto *close = item(root, "dialogClose");
+    if (!heading || !close || heading->parentItem() != close->parentItem())
+        return false;
+    auto *bar = close->parentItem();
+    return !title.isEmpty() && heading->property("text") == title
+        && qAbs(heading->y() + heading->height() / 2 - close->y() - close->height() / 2) <= 1
+        && close->width() >= 44 && close->height() >= 32 && close->y() <= 2
+        && bar->width() - close->x() - close->width() <= 2;
+}
 } // namespace qtCheck

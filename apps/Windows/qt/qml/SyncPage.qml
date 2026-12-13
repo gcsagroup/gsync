@@ -149,31 +149,38 @@ ScrollView {
                 selectByMouse: true
             }
             RowLayout {
-                ActionButton {
+                Layout.alignment: Qt.AlignRight
+                DialogAction {
                     visible: guide.step === "start" || guide.step === "wait"
+                    actionIcon: ActionButton.BrowserIcon
                     text: qsTr("打开管理页")
                     onClicked: vault.guideAction("manager")
                 }
-                ActionButton {
+                DialogAction {
                     visible: guide.step === "start" || guide.step === "wait"
+                    actionIcon: ActionButton.LinkIcon
                     text: qsTr("直接连接")
+                    highlighted: true
                     onClicked: vault.guideAction("direct")
                 }
-                ActionButton {
+                DialogAction {
                     visible: guide.step === "load"
                     actionIcon: ActionButton.CopyIcon
                     text: qsTr("复制路径")
                     onClicked: systemUi.copy(guide.path)
                 }
-                ActionButton {
+                DialogAction {
                     visible: guide.step === "load"
                     actionIcon: ActionButton.ConfirmIcon
                     text: qsTr("已加载")
+                    highlighted: true
                     onClicked: vault.guideAction("wait")
                 }
-                ActionButton {
+                DialogAction {
                     visible: guide.step === "expired"
+                    actionIcon: ActionButton.RetryIcon
                     text: qsTr("重新连接")
+                    highlighted: true
                     onClicked: vault.guideAction("renew")
                 }
             }
@@ -236,11 +243,13 @@ ScrollView {
                 visible: !!text
                 color: "#b23d31"
             }
-            ActionButton {
+            DialogAction {
                 Layout.alignment: Qt.AlignRight
                 objectName: "confirmVaultOperation"
-                actionIcon: ActionButton.ConfirmIcon
-                text: qsTr("继续")
+                actionIcon: action.operation === "backup" ? ActionButton.SaveIcon
+                          : action.operation === "recovery" ? ActionButton.KeyIcon : ActionButton.RestoreIcon
+                text: action.operation === "backup" ? qsTr("备份")
+                    : action.operation === "recovery" ? qsTr("查看密钥") : qsTr("恢复")
                 highlighted: true
                 onClicked: {
                     if (!secret.text || (again.visible && secret.text !== again.text)) {

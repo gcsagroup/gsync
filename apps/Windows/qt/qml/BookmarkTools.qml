@@ -14,8 +14,6 @@ FluentDialog {
                      report ? 184 + (report.directory ? 65 : 0) + Math.max(1, report.rows.length) * 80
                             : 308 + Math.min(6, Math.max(2, pages.length)) * 54)
     title: !report ? qsTr("网页工具") : exporting ? qsTr("导出结果") : qsTr("检测结果")
-    padding: 22
-    topPadding: 12
     property var pages: []
     property var report: null
     property bool stopping: false
@@ -142,7 +140,7 @@ FluentDialog {
                       : tools.running ? qsTr("已处理 %1 / %2").arg(vault.exportProgress).arg(picker.selection.size)
                                       : qsTr("已选 %1 项").arg(picker.selection.size)
             }
-            ActionButton {
+            DialogAction {
                 visible: !!tools.report
                 actionIcon: ActionButton.BackIcon
                 text: qsTr("返回选择")
@@ -152,7 +150,7 @@ FluentDialog {
                     tools.refreshPages();
                 }
             }
-            ActionButton {
+            DialogAction {
                 objectName: "webToolCancel"
                 visible: tools.running
                 actionIcon: ActionButton.StopIcon
@@ -163,12 +161,12 @@ FluentDialog {
                     vault.cancelExport();
                 }
             }
-            ActionButton {
+            DialogAction {
                 id: runButton
                 objectName: "webToolRun"
                 visible: !tools.report && !tools.running
                 actionIcon: tools.exporting ? ActionButton.ExportIcon : ActionButton.StartIcon
-                text: tools.exporting ? qsTr("导出 %1…").arg(mode.currentItem.text) : qsTr("开始检测")
+                text: tools.exporting ? qsTr("导出 %1").arg(mode.currentItem.text) : qsTr("开始检测")
                 highlighted: true
                 enabled: !vault.busy && picker.selection.size > 0
                 onClicked: tools.start()

@@ -1,5 +1,6 @@
 // 浏览器消息桥同步等待选择。窗口只接收已规范化的来源和浏览器名称，不能读取保险库。
 #include "credential_prompt.hpp"
+#include "dialog_window.hpp"
 #include "session.hpp"
 #include <QEventLoop>
 #include <QQuickItem>
@@ -9,10 +10,7 @@ bool askWebsiteAccess(const Session &session, QWindow *owner, const QString &bro
     if (!owner || !session.opened())
         return false;
     QQuickView prompt;
-    prompt.setFlags(Qt::Dialog | Qt::WindowTitleHint | Qt::WindowCloseButtonHint);
-    prompt.setModality(Qt::ApplicationModal);
-    prompt.setTransientParent(owner);
-    prompt.setTitle(QObject::tr("授权网站凭据"));
+    configureDialogWindow(prompt, owner, QObject::tr("授权网站凭据"));
     prompt.setInitialProperties({{"browser", browser}, {"origin", origin}});
     prompt.setSource(QUrl("qrc:/qml/CredentialPrompt.qml"));
     if (prompt.status() != QQuickView::Ready)

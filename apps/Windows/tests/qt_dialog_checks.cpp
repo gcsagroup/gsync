@@ -11,7 +11,7 @@
 
 namespace qtCheck {
 namespace {
-QObject *openedDialog(QQuickWindow *window, const QString &name) {
+QObject *openedDialog(QQuickWindow *window, const QString &name, int expectedActions = 1) {
     QObject *dialog = nullptr;
     waitFor([&] {
         for (auto *candidate : window->findChildren<QObject *>(name)) {
@@ -24,12 +24,17 @@ QObject *openedDialog(QQuickWindow *window, const QString &name) {
     }, qPrintable(name));
     auto *header = dialog->property("header").value<QQuickItem *>();
     auto *close = header ? item(header, "dialogClose") : nullptr;
-    require(close && close->isEnabled() && close->y() <= 2
-                && header->width() - close->x() - close->width() <= 2, "missing caption close");
+    require(close && close->isEnabled() && showsDialogHeader(header, dialog->property("title").toString()),
+            "caption text and close button are not aligned");
+    int actions = 0;
     for (const auto name : {"contentItem", "footer"}) {
         auto *part = dialog->property(name).value<QQuickItem *>();
         require(!part || !hasDismissAction(part), "dialog has a second close action");
+        const int found = dialogActionCount(part);
+        require(found >= 0, "dialog action label or icon clipped");
+        actions += found;
     }
+    require(actions == expectedActions, "unexpected visible dialog actions");
     return dialog;
 }
 void dismiss(QQuickWindow *window, QObject *dialog, bool escape = false) {
@@ -57,6 +62,9 @@ void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString
     window->update();
     waitFor([&] { return !rendered.isEmpty(); }, "password edit frame missing");
     click(window, "entryPasswordGenerator");
+    auto *use = visibleItem(window, "useGeneratedPassword");
+    require(showsDialogAction(use) && showsDialogHeader(window->contentItem(), QStringLiteral("密码生成器")),
+            "entry generator caption or action missing");
     require(!visibleItem(window, "generatorPreview")->property("text").toString().isEmpty(), "empty generator preview");
     click(window, "dialogClose");
     waitFor([&] { return !item(window->contentItem(), "generatorPreview"); }, "entry generator did not close");
@@ -82,7 +90,7 @@ void exerciseConnectionDialogs(QQuickWindow *window, Session &vault) {
         auto *secret = visibleItem(window, "vaultOperationSecret");
         require(secret->property("text").toString().isEmpty(), "operation reused previous password");
         secret->setProperty("text", "temporary-input");
-        checkActionIcon(window, "confirmVaultOperation", 0xE73E);
+        require(showsDialogAction(visibleItem(window, "confirmVaultOperation")), "vault action missing visible label");
         dismiss(window, dialog);
         require(!vault.busy() && vault.location() == location && secret->property("text").toString().isEmpty(),
                 "dismissal started an operation or retained a password");
@@ -90,13 +98,15 @@ void exerciseConnectionDialogs(QQuickWindow *window, Session &vault) {
     for (int browser = 0; browser < 3; ++browser) {
         for (const auto step : {"start", "load", "wait", "done", "expired"}) {
             vault.guideStep(browser, step, QStringLiteral("test-extension"));
-            auto *guide = openedDialog(window, "browserGuide");
+            const auto state = QString::fromLatin1(step);
+            const int actions = state == "done" ? 0 : state == "expired" ? 1 : 2;
+            auto *guide = openedDialog(window, "browserGuide", actions);
             require(guide->property("step").toString() == step, "browser wizard displayed wrong step");
             dismiss(window, guide, browser == 2);
         }
     }
     vault.notice(QStringLiteral("测试操作完成"));
-    auto *report = openedDialog(window, "operationReport");
+    auto *report = openedDialog(window, "operationReport", 0);
     dismiss(window, report);
     require(report->property("body").toString().isEmpty(), "dismissed report kept its content");
 }
@@ -113,13 +123,15 @@ void exerciseWebsitePermission(QQuickWindow *window, Session &vault) {
                 return;
             probe.stop();
             auto *button = item(dialog->contentItem(), "allowWebsite");
-            checked = button && !hasDismissAction(dialog->contentItem())
-                      && dialog->flags().testFlag(Qt::WindowCloseButtonHint);
+            checked = button && showsDialogAction(button) && showsDialogHeader(dialog->contentItem(), dialog->title())
+                      && !hasDismissAction(dialog->contentItem());
             // 窗口初始焦点不能让 Enter 误授权；只有主动点击对勾才返回允许。
             QTest::keyClick(dialog, Qt::Key_Return);
             checked = checked && dialog->isVisible();
-            if (!checked || choice == Caption)
+            if (!checked)
                 dialog->close();
+            else if (choice == Caption)
+                click(dialog, "dialogClose");
             else if (choice == Escape)
                 QTest::keyClick(dialog, Qt::Key_Escape);
             else if (choice == Lock)

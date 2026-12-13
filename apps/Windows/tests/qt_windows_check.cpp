@@ -263,7 +263,7 @@ void exerciseBookmarkEdit(QQuickWindow *window, Session &vault, const QString &i
     search->setProperty("text", QStringLiteral("示例"));
     openEditor();
     auto *name = visibleItem(window, "bookmarkName");
-    checkActionIcon(window, "bookmarkSave", 0xE73E);
+    require(showsDialogAction(visibleItem(window, "bookmarkSave")), "bookmark edit action missing label or icon");
     require(name->property("text") == original["title"] &&
                 visibleItem(window, "bookmarkUrl")->property("text") == original["url"], "editor was not prefilled");
     name->setProperty("text", "cancelled");
@@ -386,11 +386,15 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
         const auto *tab = visibleItem(window, tabId);
         auto *run = visibleItem(window, "webToolRun");
         const auto expected = QString::fromLatin1(key) == "check" ? QStringLiteral("开始检测")
-                              : QStringLiteral("导出 %1…").arg(tab->property("text").toString());
+                              : QStringLiteral("导出 %1").arg(tab->property("text").toString());
+        // 标签文字立即改变，但 RowLayout 到下一帧才按新文案分配宽度。
+        waitFor([&] { return showsDialogAction(run); }, "web tool action did not fit its visible icon and label");
         require(tab->property("checked").toBool() && run->property("text") == expected &&
                 run->isEnabled() && filter->property("text") == QStringLiteral("使用手册") &&
                 visibleItem(window, "webToolRow-" + url)->property("checked").toBool(),
                 "tab switch lost the task, filter or selected bookmark");
+        if (QString::fromLatin1(key) == "pdf" && !previews.isEmpty())
+            capture(window, previews + "/web-tools-pdf.png");
     }
     if (!previews.isEmpty())
         capture(window, previews + "/web-tools-tabs.png");
@@ -550,7 +554,7 @@ int main(int argc, char **argv) {
             waitFor([&] { return field->hasActiveFocus(); }, "root folder form not ready");
             require(!item(window->contentItem(), "bookmarkUrl"), "folder form exposed URL");
             auto *submit = visibleItem(window, "bookmarkSave");
-            checkActionIcon(window, "bookmarkSave", 0xE73E);
+            require(showsDialogAction(submit), "bookmark creation action missing visible icon or label");
             require(!submit->isEnabled() && !hasDismissAction(submit->parentItem()), "unexpected folder footer action");
             field->setProperty("text", "草稿");
             require(submit->isEnabled(), "folder confirmation stayed disabled");
@@ -682,7 +686,7 @@ int main(int argc, char **argv) {
         hoverRow(window, childId);
         click(window, "removeBookmark-" + childId);
         waitFor([&] { return dialog->property("opened").toBool(); }, "delete confirmation did not reopen");
-        checkActionIcon(window, "confirmBookmarkRemoval", 0xE74D);
+        require(showsDialogAction(visibleItem(window, "confirmBookmarkRemoval")), "trash action missing visible label");
         click(window, "confirmBookmarkRemoval");
         waitFor([&] { return !dialog->property("visible").toBool(); }, "delete dialog did not close");
         require(vault.entries(true, true, "", "").size() == 1, "bookmark not recycled");
@@ -720,7 +724,12 @@ int main(int argc, char **argv) {
             auto *d = qobject_cast<QQuickWindow *>(QGuiApplication::modalWindow());
             if (!d || d->title() != QStringLiteral("保存恢复密钥") || !d->isExposed())
                 return;
-            const bool singleClose = d->flags().testFlag(Qt::WindowCloseButtonHint) && !hasDismissAction(d->contentItem());
+            // 使用临时测试库验证弹窗装饰不会取消密钥保护，只对当前独立窗口查询系统属性。
+            DWORD affinity = 0;
+            const bool singleClose = showsDialogHeader(d->contentItem(), d->title())
+                    && !hasDismissAction(d->contentItem()) && dialogActionCount(d->contentItem()) == 2
+                    && GetWindowDisplayAffinity(reinterpret_cast<HWND>(d->winId()), &affinity)
+                    && affinity == WDA_EXCLUDEFROMCAPTURE;
             QTest::keyClick(d, Qt::Key_Escape);
             recoveryClosedByEscape = singleClose && !d->isVisible();
             if (d->isVisible())
@@ -759,6 +768,9 @@ int main(int argc, char **argv) {
         click(davWindow, "removeDavDirectory-work");
         auto *removeRoute = davWindow->findChild<QObject *>("removeDavDialog");
         waitFor([&] { return removeRoute && removeRoute->property("opened").toBool(); }, "route confirmation did not open");
+        require(showsDialogHeader(davWindow->contentItem(), removeRoute->property("title").toString())
+                && dialogActionCount(removeRoute->property("footer").value<QQuickItem *>()) == 1,
+                "WebDAV dialog caption or remove action inconsistent");
         click(davWindow, "dialogClose");
         // 等待模态遮罩退场后再点击底层密码框，避免关闭动画截获下一次鼠标事件。
         waitFor([&] { return !removeRoute->property("visible").toBool(); }, "route confirmation did not close");

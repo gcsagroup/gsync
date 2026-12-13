@@ -143,7 +143,8 @@ FluentDialog {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            ActionButton {
+            DialogAction {
+                objectName: "useGeneratedPassword"
                 enabled: !!dialog.candidate
                 highlighted: true
                 actionIcon: dialog.editing || dialog.copied ? ActionButton.ConfirmIcon : ActionButton.CopyIcon

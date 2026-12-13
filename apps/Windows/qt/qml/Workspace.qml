@@ -139,7 +139,7 @@ RowLayout {
         anchors.centerIn: parent
         modal: true
         title: "Windows Hello"
-        confirmText: qsTr("确认")
+        confirmText: qsTr("启用")
         onAccepted: vault.windowsHello(verify.text)
         onClosed: verify.clear()
         PasswordField {

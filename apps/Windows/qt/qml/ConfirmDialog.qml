@@ -7,11 +7,14 @@ FluentDialog {
     property string confirmName: ""
     property string confirmText: qsTr("确认")
     property int confirmIcon: ActionButton.ConfirmIcon
+    width: Math.min(380, parent.width - 32)
     footer: DialogButtonBox {
         alignment: Qt.AlignRight
-        horizontalPadding: 16
-        verticalPadding: 8
-        ActionButton {
+        horizontalPadding: dialog.rightPadding
+        topPadding: 0
+        bottomPadding: dialog.padding
+        background: Item {}
+        DialogAction {
             objectName: dialog.confirmName
             text: dialog.confirmText
             actionIcon: dialog.confirmIcon

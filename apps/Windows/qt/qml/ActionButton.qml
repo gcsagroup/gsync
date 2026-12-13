@@ -6,7 +6,8 @@ Button {
     id: control
     enum Icon { NoIcon = 0, SaveIcon = 0xE74E, CancelIcon = 0xE711, ConfirmIcon = 0xE73E,
                 DeleteIcon = 0xE74D, CopyIcon = 0xE8C8, BackIcon = 0xE72B, RestoreIcon = 0xE7A7,
-                ExportIcon = 0xE896, StartIcon = 0xE768, StopIcon = 0xE71A }
+                ExportIcon = 0xE896, StartIcon = 0xE768, StopIcon = 0xE71A,
+                BrowserIcon = 0xE774, LinkIcon = 0xE71B, RetryIcon = 0xE72C, KeyIcon = 0xE8D7 }
     property int actionIcon: ActionButton.NoIcon
     property bool compact: false
     Accessible.name: text
