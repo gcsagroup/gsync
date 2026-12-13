@@ -87,15 +87,11 @@ FluentDialog {
                 color: "#b23d31"
             }
             ActionButton {
-                actionIcon: ActionButton.CancelIcon
-                text: qsTr("取消")
-                onClicked: dialog.reject()
-            }
-            ActionButton {
                 id: saveButton
                 objectName: "bookmarkSave"
-                actionIcon: vault.pending ? ActionButton.ConfirmIcon : ActionButton.SaveIcon
-                text: vault.pending ? qsTr("核对保存") : qsTr("保存")
+                actionIcon: ActionButton.ConfirmIcon
+                text: vault.pending ? qsTr("核对保存") : dialog.editing ? qsTr("保存修改")
+                                   : dialog.folder ? qsTr("添加文件夹") : qsTr("添加书签")
                 // 旧版允许只记录名称；已有无网址书签仍然可以改名。
                 enabled: !vault.busy && (dialog.folder ? !!nameField.text.trim() : !!address.text.trim()
                                          || (dialog.editing && !dialog.original.url && !!nameField.text.trim()))

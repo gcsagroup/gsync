@@ -2,7 +2,7 @@
 #include "session.hpp"
 #include "browser_credentials.hpp"
 #include "login_actions.hpp"
-#include <QMessageBox>
+#include "credential_prompt.hpp"
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <QProcess>
@@ -126,11 +126,7 @@ void Session::receiveBrowser() {
                         throw pb::Fault("此次解锁尚未授权自动填充");
                     QScopedValueRollback<bool> guard(prompting_, true);
                     const auto epoch = generation_;
-                    if (QMessageBox::question(
-                            nullptr, tr("授权网站凭据"),
-                            tr("允许 %1 在本次解锁期间访问 %2 的账号？")
-                                .arg(QString::fromStdString(std::string(channel)), QString::fromStdString(origin)),
-                            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes ||
+                    if (!askWebsiteAccess(*this, owner_, QString::fromUtf8(channel.data(), channel.size()), QString::fromStdString(origin)) ||
                         epoch != generation_ || !opened())
                         throw pb::Fault("未获网站凭据授权");
                     grants_.insert(grant);

@@ -96,6 +96,7 @@ RowLayout {
                 Layout.fillWidth: true
                 visible: !/^https?:/i.test(vault.location)
                 flat: true
+                objectName: "helloSettings"
                 text: vault.hello ? qsTr("关闭 Windows Hello") : "Windows Hello"
                 onClicked: {
                     if (vault.hello)
@@ -133,6 +134,7 @@ RowLayout {
     }
     ConfirmDialog {
         id: helloPrompt
+        objectName: "helloPrompt"
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -142,6 +144,7 @@ RowLayout {
         onClosed: verify.clear()
         PasswordField {
             id: verify
+            objectName: "helloPassword"
             placeholderText: qsTr("请输入保险库主密码")
         }
     }

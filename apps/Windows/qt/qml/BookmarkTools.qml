@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 FluentDialog {
     id: tools
+    objectName: "bookmarkToolsDialog"
     modal: true
     anchors.centerIn: parent
     width: Math.min(624, parent.width - 40)
@@ -154,7 +155,7 @@ FluentDialog {
             ActionButton {
                 objectName: "webToolCancel"
                 visible: tools.running
-                actionIcon: ActionButton.CancelIcon
+                actionIcon: ActionButton.StopIcon
                 text: tools.stopping ? qsTr("正在取消") : qsTr("取消任务")
                 enabled: !tools.stopping
                 onClicked: {

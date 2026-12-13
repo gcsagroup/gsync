@@ -1,6 +1,8 @@
 // 在临时配置和真正的 Qt Quick 窗口中验证业务入口，生成的预览和密钥均为测试数据。
 #include <winsock2.h>
 #include "session.hpp"
+#include "qt_dialog_checks.hpp"
+#include "qt_ui_checks.hpp"
 #include "service.hpp"
 #include "ui_tools.hpp"
 #include "sql_vault.hpp"
@@ -44,44 +46,7 @@ class TestUiTools final : public UiTools {
 };
 
 namespace {
-void require(bool ok, const char *message) {
-    if (!ok)
-        throw std::runtime_error(message);
-}
-void waitFor(const std::function<bool()> &check, const char *message) {
-    require(QTest::qWaitFor(check, 15000), message);
-}
-QQuickItem *item(QQuickItem *root, const QString &name) {
-    if (root->objectName() == name && root->isVisible())
-        return root;
-    for (auto *child : root->childItems())
-        if (auto result = item(child, name))
-            return result;
-    return nullptr;
-}
-QQuickItem *visibleItem(QQuickWindow *w, const QString &name) {
-    QQuickItem *result{};
-    waitFor(
-        [&] {
-            result = item(w->contentItem(), name);
-            return result != nullptr;
-        },
-        qPrintable(name));
-    return result;
-}
-void click(QQuickWindow *w, const QString &name) {
-    auto control = visibleItem(w, name);
-    QTest::mouseClick(w, Qt::LeftButton, {}, control->mapToScene(control->boundingRect().center()).toPoint());
-}
-// 检查真正渲染的系统图标与保留的动作名称，避免按钮仍绘制文字或只留下空命中区域。
-void checkActionIcon(QQuickWindow *window, const QString &name, char16_t code) {
-    auto *button = visibleItem(window, name);
-    auto *face = button->property("contentItem").value<QQuickItem *>();
-    require(face && face->property("text").toString() == QString(QChar(code))
-                && face->property("font").value<QFont>().family() == "Segoe MDL2 Assets"
-                && !button->property("text").toString().isEmpty()
-                && button->width() >= 36 && button->height() >= 36, "editor action icon or name missing");
-}
+using namespace qtCheck;
 // 通过系统双击事件打开，不能用两次程序化触发绕开鼠标与拖动的竞争。
 void doubleClick(QQuickWindow *window, const QString &name) {
     auto *row = visibleItem(window, name);
@@ -298,7 +263,7 @@ void exerciseBookmarkEdit(QQuickWindow *window, Session &vault, const QString &i
     search->setProperty("text", QStringLiteral("示例"));
     openEditor();
     auto *name = visibleItem(window, "bookmarkName");
-    checkActionIcon(window, "bookmarkSave", 0xE74E);
+    checkActionIcon(window, "bookmarkSave", 0xE73E);
     require(name->property("text") == original["title"] &&
                 visibleItem(window, "bookmarkUrl")->property("text") == original["url"], "editor was not prefilled");
     name->setProperty("text", "cancelled");
@@ -496,6 +461,7 @@ int main(int argc, char **argv) {
         client.rootContext()->setContextProperty("systemUi", &ui);
         auto window = load(client, "Client.qml");
         ui.owner = window;
+        qtCheck::exerciseFilePickers();
         auto directory = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
         auto shot = [&](QQuickWindow *w, QString name) {
             if (!directory.isEmpty())
@@ -547,6 +513,7 @@ int main(int argc, char **argv) {
         click(window, "unlockSubmit");
         waitFor([&] { return vault.opened(); }, "native vault did not unlock");
         click(window, "nav1");
+        qtCheck::exercisePasswordDialogs(window, vault, QString::fromStdString(id));
         require(vault.detail(false, QString::fromStdString(id))["username"] == "design@example.test",
                 "native entry lost");
         require(vault.detail(false, QString::fromStdString(id))["attachments"].toList().value(0).toMap()["name"] == "login.txt",
@@ -582,12 +549,20 @@ int main(int argc, char **argv) {
             auto *field = visibleItem(window, "bookmarkName");
             waitFor([&] { return field->hasActiveFocus(); }, "root folder form not ready");
             require(!item(window->contentItem(), "bookmarkUrl"), "folder form exposed URL");
+            auto *submit = visibleItem(window, "bookmarkSave");
+            checkActionIcon(window, "bookmarkSave", 0xE73E);
+            require(!submit->isEnabled() && !hasDismissAction(submit->parentItem()), "unexpected folder footer action");
+            field->setProperty("text", "草稿");
+            require(submit->isEnabled(), "folder confirmation stayed disabled");
+            if (rootId == node["parent"].toString())
+                shot(window, "add-folder");
             auto *close = visibleItem(window, "dialogClose");
             const auto header = close->parentItem();
             require(close->width() >= 44 && close->height() >= 30 && close->y() <= 2 &&
                     header->width() - close->x() - close->width() <= 2, "close is not in the caption corner");
             click(window, "dialogClose");
             waitFor([&] { return !item(window->contentItem(), "bookmarkName"); }, "root folder dialog still open");
+            require(vault.entries(true, false, rootId, "草稿").isEmpty(), "caption close submitted the folder draft");
         }
         click(window, "folderTree-" + node["parent"].toString());
         doubleClick(window, "bookmarkRow-" + QString::fromStdString(legacyId));
@@ -699,7 +674,9 @@ int main(int argc, char **argv) {
         click(window, "removeBookmark-" + childId);
         auto *dialog = window->findChild<QObject *>("bookmarkRemoveDialog");
         waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "delete confirmation missing");
-        QTest::keyClick(window, Qt::Key_Escape);
+        auto *footer = dialog->property("footer").value<QQuickItem *>();
+        require(footer && footer->property("count").toInt() == 1, "delete confirmation offered a second close");
+        click(window, "dialogClose");
         waitFor([&] { return !dialog->property("visible").toBool(); }, "delete cancel did not close");
         require(vault.detail(true, childId)["parent"] == folderId, "cancel deleted item");
         hoverRow(window, childId);
@@ -719,6 +696,7 @@ int main(int argc, char **argv) {
         vault.clearError();
         click(window, "nav2");
         shot(window, "connections");
+        qtCheck::exerciseConnectionDialogs(window, vault);
         auto backup = QString::fromStdWString((root / L"backup.pbsync").wstring());
         vault.backup(backup, "backup-only", false);
         waitFor([&] { return !vault.busy(); }, "backup did not finish");
@@ -732,18 +710,26 @@ int main(int argc, char **argv) {
                 restoredBooks->attachment(legacyId, attachmentId) == legacyFile,
                 "editing or backing up lost original bookmark data");
         require(pb::Vault::view(restored, root, false)->entries().size() == 3, "backup contents differ");
-        vault.lock();
+        qtCheck::exerciseWebsitePermission(window, vault);
         require(!vault.opened() && vault.detail(false, QString::fromStdString(id)).isEmpty(),
                 "lock retained sensitive entry");
         // 创建路径与口令错误均须显式失败；创建成功后关闭仅属于本测试的恢复密钥窗口。
         QTimer closeRecovery;
-        QObject::connect(&closeRecovery, &QTimer::timeout, [] {
-            if (auto *d = QGuiApplication::modalWindow(); d && d->title() == QStringLiteral("保存恢复密钥"))
+        bool recoveryClosedByEscape = false;
+        QObject::connect(&closeRecovery, &QTimer::timeout, [&] {
+            auto *d = qobject_cast<QQuickWindow *>(QGuiApplication::modalWindow());
+            if (!d || d->title() != QStringLiteral("保存恢复密钥") || !d->isExposed())
+                return;
+            const bool singleClose = d->flags().testFlag(Qt::WindowCloseButtonHint) && !hasDismissAction(d->contentItem());
+            QTest::keyClick(d, Qt::Key_Escape);
+            recoveryClosedByEscape = singleClose && !d->isVisible();
+            if (d->isVisible())
                 d->close();
         });
         closeRecovery.start(40);
         vault.openLocal(QString::fromStdWString((root / L"created.pbsync").wstring()), "created-only", true);
         waitFor([&] { return vault.opened() && !vault.busy(); }, "new vault not created");
+        require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
         vault.lock();
         // 以真实 HTTP.sys 服务检查相对/完整 URL、目录更新、服务器认证和远端新建后再次解锁。
         DavService server(root);
@@ -770,6 +756,13 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "davDirectoryName")->setProperty("text", "work");
         click(davWindow, "confirmDavDirectory");
         require(server.routes().size() == 2 && !server.directory("WORK", true), "directory confirmation or uniqueness failed");
+        click(davWindow, "removeDavDirectory-work");
+        auto *removeRoute = davWindow->findChild<QObject *>("removeDavDialog");
+        waitFor([&] { return removeRoute && removeRoute->property("opened").toBool(); }, "route confirmation did not open");
+        click(davWindow, "dialogClose");
+        // 等待模态遮罩退场后再点击底层密码框，避免关闭动画截获下一次鼠标事件。
+        waitFor([&] { return !removeRoute->property("visible").toBool(); }, "route confirmation did not close");
+        require(server.routes().size() == 2, "closing directory removal deleted a route");
         require(server.routes().last().toMap()["url"] == "/dav/work/", "wrong stopped URL");
         QTcpServer port;
         require(port.listen(QHostAddress::LocalHost, 0), "no test port");

@@ -329,6 +329,7 @@ ApplicationWindow {
     }
     ConfirmDialog {
         id: remove
+        objectName: "removeDavDialog"
         property string name
         title: qsTr("移除连接地址？")
         parent: Overlay.overlay

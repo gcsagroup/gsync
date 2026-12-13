@@ -31,6 +31,7 @@ FormField {
             onClicked: field.revealed = !field.revealed && field.length > 0
         }
         GlyphButton {
+            objectName: field.objectName + "Generator"
             visible: field.generatorEnabled
             dice: true
             label: qsTr("密码生成器")

@@ -83,15 +83,18 @@ ScrollView {
             }
             RowLayout {
                 ActionButton {
+                    objectName: "backupVault"
                     text: qsTr("完整备份")
                     onClicked: action.begin("backup", text)
                 }
                 ActionButton {
+                    objectName: "restoreFileVault"
                     text: qsTr("恢复到新文件")
                     onClicked: action.begin("restoreFile", text)
                 }
                 ActionButton {
                     visible: !/^https?:/i.test(vault.location)
+                    objectName: "restoreRemoteVault"
                     text: qsTr("恢复到 WebDAV")
                     onClicked: action.begin("restore", text)
                 }
@@ -100,6 +103,7 @@ ScrollView {
                 Label { text: qsTr("恢复密钥") }
                 ActionButton {
                     actionIcon: ActionButton.SaveIcon
+                    objectName: "recoveryVault"
                     text: qsTr("保存恢复密钥")
                     onClicked: action.begin("recovery", text)
                 }
@@ -115,6 +119,7 @@ ScrollView {
     }
     FluentDialog {
         id: guide
+        objectName: "browserGuide"
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -176,6 +181,7 @@ ScrollView {
     }
     FluentDialog {
         id: action
+        objectName: "vaultOperation"
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: 460
@@ -215,6 +221,7 @@ ScrollView {
             }
             PasswordField {
                 id: secret
+                objectName: "vaultOperationSecret"
                 Layout.fillWidth: true
                 placeholderText: action.operation === "recovery" ? qsTr("请输入当前保险库主密码") : qsTr("请设置目标保险库主密码")
             }
@@ -229,34 +236,28 @@ ScrollView {
                 visible: !!text
                 color: "#b23d31"
             }
-            RowLayout {
+            ActionButton {
                 Layout.alignment: Qt.AlignRight
-                ActionButton {
-                    actionIcon: ActionButton.CancelIcon
-                    text: qsTr("取消")
-                    onClicked: action.close()
-                }
-                ActionButton {
-                    actionIcon: ActionButton.ConfirmIcon
-                    text: qsTr("继续")
-                    highlighted: true
-                    onClicked: {
-                        if (!secret.text || (again.visible && secret.text !== again.text)) {
-                            warning.text = qsTr("请检查主密码");
-                            return;
-                        }
-                        if (action.operation === "recovery")
-                            vault.recovery(secret.text);
-                        else if (action.operation === "restore")
-                            vault.restoreRemote(url.text, user.text, server.text, secret.text);
-                        else {
-                            let file = systemUi.chooseFile(true, action.title, "PB Sync (*.pbsync)");
-                            if (!file)
-                                return;
-                            vault.backup(file, secret.text, action.operation === "restoreFile");
-                        }
-                        action.close();
+                objectName: "confirmVaultOperation"
+                actionIcon: ActionButton.ConfirmIcon
+                text: qsTr("继续")
+                highlighted: true
+                onClicked: {
+                    if (!secret.text || (again.visible && secret.text !== again.text)) {
+                        warning.text = qsTr("请检查主密码");
+                        return;
                     }
+                    if (action.operation === "recovery")
+                        vault.recovery(secret.text);
+                    else if (action.operation === "restore")
+                        vault.restoreRemote(url.text, user.text, server.text, secret.text);
+                    else {
+                        let file = systemUi.chooseFile(true, action.title, "PB Sync (*.pbsync)");
+                        if (!file)
+                            return;
+                        vault.backup(file, secret.text, action.operation === "restoreFile");
+                    }
+                    action.close();
                 }
             }
         }

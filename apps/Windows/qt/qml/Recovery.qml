@@ -7,6 +7,11 @@ Pane {
     font.family: "Microsoft YaHei UI"
     padding: 24
     palette.accent: "#007665"
+    // 独立窗口使用系统标题栏，键盘退出与点右上角关闭都返回原窗口。
+    Shortcut {
+        sequence: "Escape"
+        onActivated: recoveryView.close()
+    }
     ColumnLayout {
         anchors.fill: parent
         spacing: 12
@@ -47,12 +52,6 @@ Pane {
                 actionIcon: ActionButton.SaveIcon
                 text: qsTr("保存到文件")
                 onClicked: status.text = recoveryView.saveKey()
-            }
-            ActionButton {
-                actionIcon: ActionButton.ConfirmIcon
-                text: qsTr("我已保存")
-                highlighted: true
-                onClicked: recoveryView.close()
             }
         }
     }

@@ -97,6 +97,7 @@ ColumnLayout {
         }
         GlyphButton {
             visible: !pane.editing && !pane.trash
+            objectName: "removeLogin"
             glyph: "\uE74D"
             label: qsTr("移到回收站")
             onClicked: pane.removeRequested()

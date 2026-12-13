@@ -120,11 +120,13 @@ ApplicationWindow {
     }
     FluentDialog {
         id: report
+        objectName: "operationReport"
         parent: Overlay.overlay
         anchors.centerIn: parent
         title: qsTr("操作结果")
         modal: true
         property string body
+        onClosed: body = ""
         width: Math.min(530, root.width - 40)
         contentItem: ScrollView {
             implicitHeight: Math.min(240, info.implicitHeight)

@@ -197,7 +197,11 @@ Item {
             editing: lib.editing
             trash: lib.trash
             onEditRequested: lib.editCurrent()
-            onRemoveRequested: remove.open()
+            onRemoveRequested: {
+                remove.entryId = lib.current.id;
+                remove.entryTitle = lib.current.title;
+                remove.open();
+            }
             onFinished: savedId => {
                 lib.draft = null;
                 lib.reload(savedId || lib.current.id);
@@ -206,12 +210,21 @@ Item {
     }
     ConfirmDialog {
         id: remove
+        objectName: "removeLoginDialog"
+        // 弹窗打开时固定条目，后台刷新选中项后也只能删除用户看到的目标。
+        property string entryId
+        property string entryTitle
         parent: Overlay.overlay
         anchors.centerIn: parent
         title: qsTr("移到回收站？")
         modal: true
         confirmText: qsTr("移到回收站")
         confirmIcon: ActionButton.DeleteIcon
-        onAccepted: vault.itemAction(false, current.id, "remove")
+        Label {
+            text: remove.entryTitle
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+        }
+        onAccepted: vault.itemAction(false, entryId, "remove")
     }
 }
