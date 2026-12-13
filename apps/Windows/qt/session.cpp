@@ -78,6 +78,7 @@ void Session::lock() {
     if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
         dialog->reject();
     exportProgress_ = -1;
+    icons_.clear();
     grants_.clear();
     if (setup_)
         setup_->reset();
@@ -106,6 +107,7 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
         hello_.reset();
     if (setup_)
         setup_->reset();
+    icons_.clear();
     grants_.clear();
     discardDraft();
     books_ = std::move(books);

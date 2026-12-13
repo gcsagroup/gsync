@@ -19,7 +19,6 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("PB Sync WebDAV");
     app.setOrganizationName("GCSA");
-    app.setWindowIcon(QIcon(":/PBsync.ico"));
     auto local = _wgetenv(L"LOCALAPPDATA");
     if (!local || !*local)
         return 1;
@@ -47,9 +46,23 @@ int main(int argc, char **argv) {
     QObject::connect(&menu, &QMenu::aboutToShow,
                      [&] { copy->setEnabled(service.running() && !service.stopping()); });
     menu.addAction(QObject::tr("退出程序"), &app, &QApplication::quit);
-    QSystemTrayIcon tray(app.windowIcon());
+    QSystemTrayIcon tray;
+    QUrl currentIcon;
+    // 标题栏与托盘只在监听状态改变时更新，呼吸动效仅在可见窗口中绘制。
+    auto showStatus = [&] {
+        const auto source = service.statusIcon();
+        if (source == currentIcon)
+            return;
+        currentIcon = source;
+        const QIcon icon(QStringLiteral(":") + source.path());
+        window->setIcon(icon);
+        app.setWindowIcon(icon);
+        tray.setIcon(icon);
+        tray.setToolTip(app.applicationName() + QStringLiteral(" · ") + service.statusText());
+    };
+    QObject::connect(&service, &DavService::changed, &tray, showStatus);
+    showStatus();
     tray.setContextMenu(&menu);
-    tray.setToolTip(app.applicationName());
     QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             host.activate();

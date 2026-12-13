@@ -1,94 +1,176 @@
-// 网页任务只接收当前勾选的网址，进度由后台完成回调更新。
+// 网页工具只提交用户选中的网址，选择、进度和逐页结果在同一弹窗中切换。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
 FluentDialog {
     id: tools
-    title: qsTr("网页工具")
     modal: true
     anchors.centerIn: parent
-    width: Math.min(540, parent.width - 32)
+    width: Math.min(624, parent.width - 40)
+    // 按整批条目数确定高度，过滤或改变勾选时窗口位置保持稳定。
+    height: Math.min(546, parent.height - 40,
+                     report ? 184 + (report.directory ? 65 : 0) + Math.max(1, report.rows.length) * 80
+                            : 308 + Math.min(6, Math.max(2, pages.length)) * 54)
+    title: !report ? qsTr("网页工具") : exporting ? qsTr("导出结果") : qsTr("检测结果")
+    padding: 22
+    topPadding: 12
     property var pages: []
-    property var chosen: []
-    function begin() {
+    property var report: null
+    property bool stopping: false
+    readonly property bool running: vault.exportProgress >= 0
+    readonly property string operation: mode.currentItem?.operation || "check"
+    readonly property bool exporting: operation !== "check"
+    closeEnabled: !running
+    closePolicy: running ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+    function refreshPages() {
         pages = vault.bookmarkPages();
-        chosen = [];
+        picker.selection = new Set(pages.filter(p => picker.selection.has(p.url)).map(p => p.url));
+    }
+    function begin() {
+        vault.clearError();
+        mode.currentIndex = 0;
+        picker.reset();
+        refreshPages();
         open();
+    }
+    function start() {
+        if (!runButton.enabled)
+            return;
+        const folder = exporting ? systemUi.chooseFolder("") : "";
+        if (exporting && !folder)
+            return;
+        stopping = false;
+        vault.exportBookmarks(folder, operation, Array.from(picker.selection));
     }
     onClosed: {
         pages = [];
-        chosen = [];
+        report = null;
+        picker.reset();
+        vault.clearError();
     }
     Connections {
         target: vault
-        function onNotice() {
-            tools.close();
+        function onWebTaskFinished(results, directory, cancelled) {
+            tools.report = {rows: results, directory: directory, cancelled: cancelled};
         }
-        function onLocked() {
-            tools.close();
+        function onContentsChanged() {
+            if (tools.visible && !tools.running && !tools.report)
+                tools.refreshPages();
         }
+        function onLocked() { tools.close(); }
+    }
+    // 每个标签直接携带后端任务名，切换标签沿用同一份筛选和勾选状态。
+    component TaskTab: TabButton {
+        id: tab
+        implicitHeight: 34
+        contentItem: Label {
+            text: tab.text
+            font.weight: tab.checked ? Font.DemiBold : Font.Normal
+            color: tab.checked ? tab.palette.accent : tab.palette.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 5
+            color: tab.checked ? tab.palette.base : Qt.alpha(tab.palette.text, tab.hovered ? 0.05 : 0)
+            border.color: Qt.alpha(tab.palette.text, tab.checked ? 0.13 : 0)
+        }
+        required property string operation
+        objectName: "webToolTab-" + operation
     }
     contentItem: ColumnLayout {
-        ComboBox {
+        spacing: 12
+        TabBar {
             id: mode
-            enabled: !vault.busy
-            model: [qsTr("检测网址"), "HTML", "Markdown", "PDF"]
-        }
-        CheckBox {
-            enabled: !vault.busy && tools.pages.length > 0
-            text: qsTr("全选")
-            checked: tools.pages.length > 0 && tools.chosen.length === tools.pages.length
-            onClicked: tools.chosen = checked ? tools.pages.map(p => p.url) : []
-        }
-        Label {
-            visible: !tools.pages.length
-            text: qsTr("收藏夹中还没有网址")
-        }
-        ListView {
+            padding: 3
+            spacing: 3
+            background: Rectangle { radius: 8; color: Qt.alpha(palette.text, 0.055) }
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(240, contentHeight)
-            clip: true
-            model: tools.pages
-            enabled: !vault.busy
-            delegate: CheckBox {
-                required property var modelData
-                width: ListView.view.width
-                text: modelData.title + " · " + modelData.url
-                checked: tools.chosen.includes(modelData.url)
-                onClicked: tools.chosen = checked ? tools.chosen.concat([modelData.url]) : tools.chosen.filter(url => url !== modelData.url)
-            }
-            ScrollBar.vertical: ScrollBar {}
+            visible: !tools.report
+            enabled: !tools.running
+            TaskTab { text: qsTr("检测网址"); operation: "check" }
+            TaskTab { text: "HTML"; operation: "html" }
+            TaskTab { text: "Markdown"; operation: "md" }
+            TaskTab { text: "PDF"; operation: "pdf" }
+        }
+        BookmarkPicker {
+            id: picker
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !tools.report
+            enabled: !tools.running
+            pages: tools.pages
+        }
+        WebTaskResults {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !!tools.report
+            rows: tools.report?.rows || []
+            directory: tools.report?.directory || ""
         }
         Label {
-            visible: !!vault.error
+            Layout.fillWidth: true
+            visible: !!text
             text: vault.error
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
             color: "#b23d31"
         }
+        ProgressBar {
+            visible: tools.running
+            Layout.fillWidth: true
+            to: Math.max(1, picker.selection.size)
+            value: Math.max(0, vault.exportProgress)
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: Qt.alpha(palette.text, 0.1)
+        }
         RowLayout {
-            Layout.alignment: Qt.AlignRight
+            Layout.fillWidth: true
+            spacing: 8
             Label {
-                visible: vault.exportProgress >= 0
-                text: vault.exportProgress + " / " + tools.chosen.length
+                color: Qt.alpha(palette.text, 0.72)
+                id: count
+                objectName: "webToolCount"
+                Layout.fillWidth: true
+                text: tools.report ? (tools.report.cancelled ? qsTr("已取消 · %1 项") : qsTr("共 %1 项")).arg(tools.report.rows.length)
+                      : tools.running ? qsTr("已处理 %1 / %2").arg(vault.exportProgress).arg(picker.selection.size)
+                                      : qsTr("已选 %1 项").arg(picker.selection.size)
             }
-            Button {
-                text: vault.exportProgress >= 0 ? qsTr("取消任务") : qsTr("关闭")
+            ActionButton {
+                visible: !!tools.report
+                actionIcon: ActionButton.BackIcon
+                text: qsTr("返回选择")
+                objectName: "webToolBack"
                 onClicked: {
-                    if (vault.exportProgress >= 0)
-                        vault.cancelExport();
-                    else
-                        tools.close();
+                    tools.report = null;
+                    tools.refreshPages();
                 }
             }
-            Button {
+            ActionButton {
+                objectName: "webToolCancel"
+                visible: tools.running
+                actionIcon: ActionButton.CancelIcon
+                text: tools.stopping ? qsTr("正在取消") : qsTr("取消任务")
+                enabled: !tools.stopping
+                onClicked: {
+                    tools.stopping = true;
+                    vault.cancelExport();
+                }
+            }
+            ActionButton {
+                id: runButton
+                objectName: "webToolRun"
+                visible: !tools.report && !tools.running
+                actionIcon: tools.exporting ? ActionButton.ExportIcon : ActionButton.StartIcon
+                text: tools.exporting ? qsTr("导出 %1…").arg(mode.currentItem.text) : qsTr("开始检测")
                 highlighted: true
-                text: qsTr("开始")
-                enabled: !vault.busy && tools.chosen.length > 0
-                onClicked: {
-                    let folder = mode.currentIndex ? systemUi.chooseFolder("") : "";
-                    if (!mode.currentIndex || folder)
-                        vault.exportBookmarks(folder, ["check", "html", "md", "pdf"][mode.currentIndex], tools.chosen);
-                }
+                enabled: !vault.busy && picker.selection.size > 0
+                onClicked: tools.start()
             }
         }
     }

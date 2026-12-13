@@ -115,13 +115,15 @@ RowLayout {
         id: panel
         Layout.fillWidth: true
         Layout.fillHeight: true
-        sourceComponent: workspace.page === 2 ? sync : library
+        sourceComponent: workspace.page === 2 ? sync : workspace.page === 0 ? bookmarks : passwords
     }
     Component {
-        id: library
-        Library {
-            bookmarks: workspace.page === 0
-        }
+        id: bookmarks
+        BookmarkPage {}
+    }
+    Component {
+        id: passwords
+        PasswordLibrary {}
     }
     Component {
         id: sync
@@ -129,13 +131,13 @@ RowLayout {
             host: workspace.host
         }
     }
-    FluentDialog {
+    ConfirmDialog {
         id: helloPrompt
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: "Windows Hello"
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        confirmText: qsTr("确认")
         onAccepted: vault.windowsHello(verify.text)
         onClosed: verify.clear()
         PasswordField {

@@ -2,15 +2,38 @@
 #include "session.hpp"
 #include "login_actions.hpp"
 #include "bookmark_web.hpp"
+#include "bookmark_roots.hpp"
 #include <QFileInfo>
+#include <QDir>
 #include <QUuid>
 #include <QSet>
 
 namespace {
 QString q(const std::string &s) { return QString::fromStdString(s); }
 QVariantMap summary(const pb::Entry &e) {
-    return {{"id", q(e.id)},   {"kind", q(e.kind)},         {"title", q(e.title)},     {"parent", q(e.parent)},
-            {"url", q(e.url)}, {"username", q(e.username)}, {"editable", e.editable()}};
+    // 内置目录按稳定身份识别，同名的用户文件夹仍允许移动或删除。
+    const auto *root = pb::bookmarkRoot(e.id);
+    return {{"rootRole", root ? QString::fromLatin1(root->role) : QString{}},
+            {"id", q(e.id)},
+            {"kind", q(e.kind)},
+            {"title", q(e.title)},
+            {"parent", q(e.parent)},
+            {"url", q(e.url)},
+            {"username", q(e.username)},
+            {"editable", e.editable()}};
+}
+// 普通保存和带附件的后台保存使用同一映射，保留进入编辑时的身份与修订。
+void readDraft(const QVariantMap &draft, pb::Entry &e) {
+    auto val = [&](const char *name) { return draft.value(name).toString().toStdString(); };
+    e.kind = val("kind");
+    e.id = val("id");
+    e.parent = val("parent");
+    e.revision = val("revision");
+    e.title = val("title");
+    e.url = val("url");
+    e.username = val("username");
+    e.password = val("password");
+    e.notes = val("notes");
 }
 } // namespace
 QVariantList Session::entries(bool bookmarks, bool trash, const QString &parent, const QString &query) {
@@ -81,9 +104,16 @@ QVariantMap Session::detail(bool bookmarks, const QString &id) {
     if (!opened() || id.isEmpty())
         return {};
     try {
-        auto e = view(bookmarks)->detail(id.toStdString());
+        std::vector<pb::Vault::AttachmentInfo> files;
+        auto e = view(bookmarks)->detail(id.toStdString(), bookmarks ? nullptr : &files);
         pb::ui::WipeBuffer wipe{e.password};
         auto result = summary(e);
+        if (!bookmarks) {
+            QVariantList attachments;
+            for (const auto &file : files)
+                attachments.push_back(QVariantMap{{"id", q(file.id)}, {"name", q(file.name)}});
+            result.insert("attachments", attachments);
+        }
         result.insert("revision", q(e.revision));
         result.insert("password", q(e.password));
         result.insert("notes", q(e.notes));
@@ -103,18 +133,9 @@ bool Session::save(const QVariantMap &draft) {
     if (!opened() || busy())
         return false;
     try {
-        auto val = [&](const char *name) { return draft.value(name).toString().toStdString(); };
         pb::Entry e;
         pb::ui::WipeBuffer wipe{e.password};
-        e.kind = val("kind");
-        e.id = val("id");
-        e.parent = val("parent");
-        e.revision = val("revision");
-        e.title = val("title");
-        e.url = val("url");
-        e.username = val("username");
-        e.password = val("password");
-        e.notes = val("notes");
+        readDraft(draft, e);
         auto v = view(e.kind != "login");
         if (pending_) {
             if (!v->confirmed(*pending_))
@@ -153,43 +174,92 @@ void Session::itemAction(bool bookmarks, const QString &id, const QString &actio
         fail(QString::fromUtf8(e.what()));
     }
 }
-QVariantList Session::attachments(bool bookmarks, const QString &id) {
-    QVariantList result;
-    if (opened())
-        try {
-            for (const auto &part : view(bookmarks)->attachments(id.toStdString()))
-                result.push_back(QVariantMap{{"name", q(part.at("name").get<std::string>())},
-                                             {"id", q(part.at("id").get<std::string>())}});
-        } catch (const std::exception &e) {
-            fail(QString::fromUtf8(e.what()));
-        }
-    return result;
-}
-void Session::attachment(bool bookmarks, const QString &id, const QString &part, const QString &file, bool add) {
-    if (!opened() || file.isEmpty())
+void Session::placeBookmark(QString item, QString oldParent, QString folder, QString anchor, bool after) {
+    if (!opened() || busy())
         return;
-    auto v = view(bookmarks);
-    run([=, this] {
-        pb::Path path(file.toStdWString());
-        if (add) {
-            if (std::filesystem::file_size(path) > 10 * 1024 * 1024)
-                throw pb::Fault("单个附件不能超过 10 MiB");
-            v->attach(id.toStdString(), part.toStdString(), pb::utf8(path.filename().wstring()),
-                      pb::readFile(path));
-        } else
-            pb::writeAtomic(path, v->attachment(id.toStdString(), part.toStdString()));
-        return [this] {
+    run([this, books = books_, item, oldParent, folder, anchor, after]() -> Done {
+        try {
+            books->placeBookmark(item.toStdString(), oldParent.toStdString(), folder.toStdString(), anchor.toStdString(), after);
+        } catch (const pb::UnconfirmedCommit &pending) {
+            if (!books->confirmed(pending))
+                throw;
+        }
+        return [this] { Q_EMIT contentsChanged(); };
+    });
+}
+void Session::saveAttachments(QString id, QString revision, QVariantList changes, QVariantMap draft) {
+    if (!logins_ || busy() || changes.isEmpty())
+        return;
+    auto logins = logins_;
+    run([=, this]() -> Done {
+        std::vector<pb::AttachmentChange> files;
+        for (const auto &value : changes) {
+            const auto file = value.toMap();
+            files.push_back({file.value("id").toString().toStdString(), file.value("source").toString().toStdWString()});
+        }
+        QString savedId = id;
+        try {
+            if (draft.isEmpty())
+                logins->changeAttachments(id.toStdString(), revision.toStdString(), files);
+            else {
+                pb::Entry entry;
+                pb::ui::WipeBuffer wipe{entry.password};
+                readDraft(draft, entry);
+                savedId = q(logins->save(entry, files));
+            }
+        } catch (const pb::UnconfirmedCommit &pending) {
+            // 编辑器沿用核对保存流程。独立附件操作重新读取最新修订，避免误报成功。
+            if (!draft.isEmpty()) {
+                return [this, pending] {
+                    pending_ = pending;
+                    fail(QString::fromUtf8(pending.what()));
+                };
+            }
+            if (!logins->confirmed(pending))
+                return [this, pending] {
+                    Q_EMIT contentsChanged();
+                    fail(QString::fromUtf8(pending.what()));
+                };
+        } catch (const std::exception &error) {
+            if (!draft.isEmpty())
+                throw;
+            // 独立操作失败后重读清单，避免下一次仍对着过期行重试。
+            return [this, message = QString::fromUtf8(error.what())] {
+                Q_EMIT contentsChanged();
+                fail(message);
+            };
+        }
+        return [this, savedId, editing = !draft.isEmpty()] {
             Q_EMIT contentsChanged();
-            Q_EMIT notice(tr("附件已保存"));
+            if (editing)
+                Q_EMIT loginDraftSaved(savedId);
         };
+    });
+}
+void Session::exportAttachment(QString id, QString part, QString file) {
+    if (!logins_ || file.isEmpty())
+        return;
+    auto logins = logins_;
+    run([=]() -> Done {
+        auto data = logins->attachment(id.toStdString(), part.toStdString());
+        pb::ui::WipeBuffer wipe{data};
+        pb::writeAtomic(pb::Path(file.toStdWString()), data);
+        return [] {};
     });
 }
 QVariantList Session::bookmarkPages() {
     QVariantList result;
     if (books_)
         try {
-            for (const auto &page : books_->bookmarkURLs())
-                result.push_back(QVariantMap{{"url", q(page.url)}, {"title", q(page.title)}});
+            // 检测和导出以网址为单位；同一网址在多个文件夹中也只占一个进度项。
+            QSet<QString> seen;
+            for (const auto &page : books_->bookmarkURLs()) {
+                const auto url = q(page.url);
+                if (!url.isEmpty() && !seen.contains(url)) {
+                    seen.insert(url);
+                    result.push_back(QVariantMap{{"url", url}, {"title", q(page.title)}});
+                }
+            }
         } catch (const std::exception &e) {
             fail(QString::fromUtf8(e.what()));
         }
@@ -216,8 +286,8 @@ void Session::exportBookmarks(const QString &folder, const QString &format, cons
         for (const auto &page : books->bookmarkURLs())
             if (selected.remove(q(page.url)))
                 pages.push_back(page);
-        if (pages.empty())
-            throw pb::Fault("所选网址已不存在");
+        if (pages.empty() || !selected.isEmpty())
+            throw pb::Fault("所选网址已变化，请重新选择");
         pb::Path output;
         if (format != "check") {
             // 每批使用独占子目录，防止导出时覆盖用户已有文件或资源。
@@ -237,15 +307,19 @@ void Session::exportBookmarks(const QString &folder, const QString &format, cons
                 },
                 Qt::QueuedConnection);
         });
-        QStringList report;
-        if (!output.empty())
-            report << QString::fromStdWString(output.wstring());
+        QVariantList report;
         for (size_t i = 0; i < results.size(); ++i) {
-            report << q(pages[i].title) + " · " + q(pages[i].url);
-            report << (results[i].status.empty() ? tr("已取消") : QString::fromStdWString(results[i].status));
-            for (const auto &issue : results[i].issues)
-                report << QString::fromStdWString(issue.name + L" · " + issue.url + L" · " + issue.reason);
+            const auto &result = results[i];
+            QStringList issues;
+            for (const auto &issue : result.issues)
+                issues << QString::fromStdWString(issue.name + L" · " + issue.url + L" · " + issue.reason);
+            report.push_back(QVariantMap{{"title", q(pages[i].title)}, {"url", q(pages[i].url)},
+                                         {"status", result.status.empty() ? tr("已取消") : QString::fromStdWString(result.status)},
+                                         {"succeeded", result.succeeded}, {"issues", issues}});
         }
-        return [this, report] { Q_EMIT notice(report.join('\n')); };
+        return [this, report, directory = QDir::toNativeSeparators(QString::fromStdWString(output.wstring())),
+                cancelled = cancelled_.load()] {
+            Q_EMIT webTaskFinished(report, directory, cancelled);
+        };
     });
 }

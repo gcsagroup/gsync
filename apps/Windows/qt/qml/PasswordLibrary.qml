@@ -1,0 +1,217 @@
+// 列表与详情共用选中身份；修改和回收操作始终绑定同一个条目。编辑时禁止切换列表。
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: lib
+    property bool trash: false
+    property var rows: []
+    property var current: ({})
+    property var draft: null
+    property bool editing: draft !== null
+    function select(id) {
+        current = id ? vault.detail(false, id) : ({});
+    }
+    function reload(preferredId = current.id) {
+        if (!search || !vault.opened)
+            return;
+        rows = vault.entries(false, trash, "", search.text);
+        let same = rows.find(row => row.id === preferredId);
+        select(same ? same.id : rows.length ? rows[0].id : "");
+    }
+    function newEntry() {
+        vault.clearError();
+        draft = {
+            kind: "login",
+            parent: "",
+            title: "",
+            url: "",
+            notes: "",
+            password: "",
+            username: ""
+        };
+    }
+    function editCurrent() {
+        if (current.editable && !trash) {
+            vault.clearError();
+            draft = Object.assign({}, current);
+        }
+    }
+    Component.onCompleted: reload()
+    Connections {
+        target: vault
+        function onContentsChanged() {
+            if (!lib.editing)
+                lib.reload();
+        }
+    }
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+        ColumnLayout {
+            Layout.fillHeight: true
+            Layout.preferredWidth: Math.min(295, lib.width * 0.36)
+            Layout.margins: 16
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    text: qsTr("密码库")
+                    font.pixelSize: 24
+                    font.bold: true
+                    Layout.fillWidth: true
+                }
+                GlyphButton {
+                    objectName: "addEntry"
+                    visible: !trash
+                    enabled: !editing && !vault.busy
+                    label: qsTr("新增密码")
+                    glyph: "\uE710"
+                    onClicked: lib.newEntry()
+                }
+            }
+            FormField {
+                id: search
+                Layout.fillWidth: true
+                placeholderText: qsTr("搜索密码库")
+                enabled: !editing
+                onTextChanged: lib.reload()
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: trash ? qsTr("回收站") : qsTr("登录条目")
+                }
+                GlyphButton {
+                    enabled: !editing
+                    label: trash ? qsTr("返回条目") : qsTr("回收站")
+                    glyph: trash ? "\uE72B" : "\uE74D"
+                    onClicked: {
+                        lib.trash = !trash;
+                        lib.reload();
+                    }
+                }
+            }
+            ListView {
+                id: list
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 2
+                model: lib.rows
+                enabled: !lib.editing && !vault.busy
+                delegate: Button {
+                    id: rowButton
+                    flat: true
+                    topPadding: 7
+                    bottomPadding: 7
+                    leftPadding: 12
+                    rightPadding: 10
+                    background: Rectangle {
+                        radius: 5
+                        color: rowButton.highlighted ? Qt.alpha(rowButton.palette.accent, 0.12) : rowButton.hovered ? Qt.alpha(rowButton.palette.text, 0.05) : "transparent"
+                        Rectangle {
+                            visible: rowButton.highlighted
+                            width: 3
+                            height: 16
+                            radius: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: rowButton.palette.accent
+                        }
+                    }
+                    required property var modelData
+                    width: ListView.view.width
+                    highlighted: modelData.id === lib.current.id
+                    contentItem: Column {
+                        spacing: 2
+                        Label {
+                            width: parent.width
+                            text: modelData.title
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            width: parent.width
+                            text: modelData.username || modelData.url
+                            elide: Text.ElideRight
+                            opacity: 0.72
+                            font.pixelSize: 12
+                        }
+                    }
+                    onClicked: lib.select(modelData.id)
+                    onDoubleClicked: {
+                        lib.select(modelData.id);
+                        lib.editCurrent();
+                    }
+                }
+                ScrollBar.vertical: ScrollBar {}
+            }
+        }
+        Rectangle {
+            Layout.fillHeight: true
+            implicitWidth: 1
+            color: Qt.alpha(palette.text, 0.12)
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: 24
+            spacing: 8
+            ScrollView {
+                id: detailScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                Loader {
+                    width: detailScroll.availableWidth
+                    sourceComponent: lib.editing || lib.current.id ? detailComponent : emptyComponent
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!vault.error
+                text: vault.error
+                color: "#b23d31"
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+    Component {
+        id: emptyComponent
+        Label {
+            topPadding: 36
+            horizontalAlignment: Text.AlignHCenter
+            opacity: 0.72
+            text: search.text ? qsTr("没有匹配的条目") : trash ? qsTr("回收站为空") : qsTr("还没有条目")
+        }
+    }
+    Component {
+        id: detailComponent
+        LoginDetail {
+            entry: lib.editing ? lib.draft : lib.current
+            editing: lib.editing
+            trash: lib.trash
+            onEditRequested: lib.editCurrent()
+            onRemoveRequested: remove.open()
+            onFinished: savedId => {
+                lib.draft = null;
+                lib.reload(savedId || lib.current.id);
+            }
+        }
+    }
+    ConfirmDialog {
+        id: remove
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        title: qsTr("移到回收站？")
+        modal: true
+        confirmText: qsTr("移到回收站")
+        confirmIcon: ActionButton.DeleteIcon
+        onAccepted: vault.itemAction(false, current.id, "remove")
+    }
+}

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 FluentDialog {
     id: dialog
+    objectName: "generatorDialog"
     property bool editing: false
     property string candidate
     property bool copied: false
@@ -119,7 +120,7 @@ FluentDialog {
             }
             Repeater {
                 model: ["a–z", "A–Z", "0–9", "@#%"]
-                Button {
+                ActionButton {
                     required property int index
                     required property string modelData
                     Layout.fillWidth: true
@@ -142,13 +143,10 @@ FluentDialog {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            Button {
-                text: qsTr("关闭")
-                onClicked: dialog.close()
-            }
-            Button {
+            ActionButton {
                 enabled: !!dialog.candidate
                 highlighted: true
+                actionIcon: dialog.editing || dialog.copied ? ActionButton.ConfirmIcon : ActionButton.CopyIcon
                 text: dialog.editing ? qsTr("确认使用") : dialog.copied ? qsTr("已复制") : qsTr("复制密码")
                 onClicked: {
                     if (dialog.editing) {

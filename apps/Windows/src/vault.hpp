@@ -23,6 +23,9 @@ bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstri
 
 struct BookmarkURL { std::string title, url; };
 
+// 源文件只在提交时读取。空身份表示新增，已有身份配空路径表示解除引用。
+struct AttachmentChange { std::string id; Path source; };
+
 struct SyncResult { size_t downloaded{}, uploaded{}; };
 
 class Vault {
@@ -44,17 +47,25 @@ public:
     std::vector<Entry> directory(std::string_view parent, const PageAfter& after, size_t limit) const;
     std::vector<Entry> folders() const;
     std::vector<BookmarkURL> bookmarkURLs() const;
-    Entry detail(std::string_view id) const;
-    std::string save(const Entry& draft);
+    // 需要附件时从同一条修订提取身份与名称，显示列表无需读取正文或再次查询远端。
+    struct AttachmentInfo { std::string id, name; };
+    Entry detail(std::string_view id, std::vector<AttachmentInfo>* files = nullptr) const;
+    // 字段与暂存附件共同生成一条修订，保存失败不会发布部分草稿。
+    std::string save(const Entry& draft, std::span<const AttachmentChange> files = {});
     // 附件替换保留旧修订，复用未改变的块。只有清单或本地事务提交后才返回成功。
     Json attachments(std::string_view item) const;
     void attach(std::string_view item,std::string_view attachment,std::string name,const Bytes& data);
+    // 详情页直接操作附件时核对看到的条目版本，同时保留历史修订引用的内容块。
+    void changeAttachments(std::string_view item, std::string_view revision, std::span<const AttachmentChange> files);
     Bytes attachment(std::string_view item,std::string_view attachment) const;
     std::shared_ptr<RevisionStore> storage() const { return store_; }
     bool confirmed(const UnconfirmedCommit& pending) const;
     void remove(std::string_view id);
     void recover(std::string_view id);
     void move(std::string_view id, int offset);
+    // 拖动仅修改父目录和排序。锚点为空时追加，过期的位置和循环目录在提交前拒绝。
+    void placeBookmark(std::string_view item, std::string_view oldParent, std::string_view folder,
+                       std::string_view anchor, bool after);
     // 网络收发不占用本机状态锁。下载按落盘时的最新修订合并，允许同步期间继续编辑。
     SyncResult sync(Storage& storage);
     // 即使后续上传失败，调用方也能获知本轮已持久化的下载和已经确认的上传数。

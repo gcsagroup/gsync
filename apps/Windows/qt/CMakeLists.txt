@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Concurrent)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Concurrent Network)
 set(win "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(repo "${win}/../..")
 set(store "${repo}/Sources/UnifiedVault")
@@ -34,17 +34,18 @@ foreach(app IN ITEMS PBsync PBsync-WebDAV)
         wtsapi32 comdlg32 shell32 dwmapi comctl32 gdiplus winhttp)
     set_target_properties(${app} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PACKAGE_DIR}")
 endforeach()
-target_sources(PBsync PRIVATE client_main.cpp session.cpp recovery_view.cpp library.cpp integrations.cpp)
-target_link_libraries(PBsync PRIVATE vault_core)
+target_sources(PBsync PRIVATE site_icons.cpp client_main.cpp session.cpp recovery_view.cpp library.cpp integrations.cpp)
+target_include_directories(PBsync PRIVATE "${reader}/gumbo")
+target_link_libraries(PBsync PRIVATE vault_core Qt6::Network)
 target_sources(PBsync-WebDAV PRIVATE service_main.cpp service.cpp)
 target_link_libraries(PBsync-WebDAV PRIVATE dav_core)
 
 # 图形契约验收使用真实界面和临时加密库；测试程序单独构建，不随发布目录分发。
 if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
-    qt_add_executable(QtWindowsCheck ../tests/qt_windows_check.cpp session.cpp recovery_view.cpp integrations.cpp library.cpp
+    qt_add_executable(QtWindowsCheck site_icons.cpp ../tests/qt_windows_check.cpp session.cpp recovery_view.cpp integrations.cpp library.cpp
         service.cpp ui_tools.cpp ui.qrc)
-    target_include_directories(QtWindowsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_include_directories(QtWindowsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader}/gumbo")
     target_link_libraries(QtWindowsCheck PRIVATE Qt6::Test Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network
         Qt6::Concurrent vault_core dav_core comdlg32)
     add_custom_command(TARGET QtWindowsCheck POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

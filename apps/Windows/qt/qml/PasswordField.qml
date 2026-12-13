@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 
-TextField {
+FormField {
     id: field
     property bool revealed: false
     property bool generatorEnabled: false

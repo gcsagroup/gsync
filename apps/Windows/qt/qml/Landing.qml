@@ -17,7 +17,7 @@ Item {
     }
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(780, parent.width - 72)
+        width: Math.min(664, parent.width - 64)
         spacing: 14
         Label {
             text: ({
@@ -35,14 +35,19 @@ Item {
         }
         RowLayout {
             visible: host.route === "unlock"
-            Button {
+            spacing: 12
+            VaultAction {
                 objectName: "homeCreate"
+                glyph: "\uE710"
+                Layout.preferredWidth: 1
                 Layout.fillWidth: true
                 text: qsTr("新建保险库")
                 onClicked: landing.createLocal()
             }
-            Button {
+            VaultAction {
                 objectName: "homeConnect"
+                glyph: "\uE774"
+                Layout.preferredWidth: 1
                 Layout.fillWidth: true
                 text: qsTr("连接 WebDAV")
                 onClicked: host.connectPage()
@@ -55,27 +60,13 @@ Item {
             spacing: 12
             Repeater {
                 model: [qsTr("打开保险库"), qsTr("新建保险库"), qsTr("连接 WebDAV")]
-                Button {
+                VaultAction {
                     required property int index
                     required property string modelData
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
-                    implicitHeight: 110
-                    contentItem: Column {
-                        spacing: 8
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: ["\uE8E5", "\uE710", "\uE774"][index]
-                            font.family: "Segoe MDL2 Assets"
-                            font.pixelSize: 22
-                            color: palette.accent
-                        }
-                        Label {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData
-                            font.bold: true
-                        }
-                    }
+                    glyph: ["\uE8E5", "\uE710", "\uE774"][index]
+                    text: modelData
                     onClicked: {
                         if (index === 0)
                             host.pick();
@@ -97,28 +88,60 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 24
                 spacing: 10
-                Label {
-                    text: landing.isUrl(host.file) ? "WebDAV" : systemUi.fileName(host.file)
-                    font.pixelSize: 20
-                    font.bold: true
-                }
                 RowLayout {
-                    Label {
-                        Layout.fillWidth: true
-                        text: host.file
-                        elide: Text.ElideMiddle
+                    spacing: 12
+                    Rectangle {
+                        implicitWidth: 44
+                        implicitHeight: 44
+                        radius: 10
+                        color: Qt.tint(palette.base, Qt.alpha(palette.accent, 0.12))
+                        Text {
+                            anchors.centerIn: parent
+                            text: landing.isUrl(host.file) ? "\uE774" : "\uE8B7"
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 21
+                            color: palette.accent
+                        }
                     }
-                    Button {
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Label {
+                            Layout.fillWidth: true
+                            text: landing.isUrl(host.file) ? "WebDAV" : systemUi.fileName(host.file)
+                            textFormat: Text.PlainText
+                            font.pixelSize: 18
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: host.file
+                            textFormat: Text.PlainText
+                            color: Qt.alpha(palette.text, 0.65)
+                            elide: Text.ElideMiddle
+                        }
+                    }
+                    ActionButton {
+                        compact: true
                         text: qsTr("更换文件")
                         enabled: !vault.busy
                         onClicked: host.pick()
                     }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 5
+                    Layout.bottomMargin: 3
+                    implicitHeight: 1
+                    color: Qt.alpha(palette.text, 0.1)
                 }
                 Label {
                     text: vault.error || qsTr("解锁凭据")
                     color: vault.error ? "#b23d31" : palette.text
                 }
                 RowLayout {
+                    spacing: 10
                     PasswordField {
                         id: credential
                         objectName: "unlockPassword"
@@ -126,7 +149,7 @@ Item {
                         placeholderText: qsTr("请输入主密码或恢复密钥")
                         onAccepted: enter.clicked()
                     }
-                    Button {
+                    ActionButton {
                         id: enter
                         objectName: "unlockSubmit"
                         highlighted: true
@@ -149,7 +172,7 @@ Item {
                                 vault.openLocal(host.file, credential.text, false);
                         }
                     }
-                    Button {
+                    ActionButton {
                         visible: vault.hello && !host.remote && host.file === vault.location
                         text: "Windows Hello"
                         onClicked: vault.windowsHello("")
@@ -178,7 +201,7 @@ Item {
                         elide: Text.ElideMiddle
                         text: host.file || qsTr("选择 .pbsync 文件的保存位置")
                     }
-                    Button {
+                    ActionButton {
                         visible: !host.remote
                         text: qsTr("浏览…")
                         onClicked: {
@@ -226,13 +249,14 @@ Item {
                 }
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
-                    Button {
+                    ActionButton {
                         objectName: "formBack"
+                        actionIcon: ActionButton.BackIcon
                         text: qsTr("返回")
                         enabled: !vault.busy
                         onClicked: host.home()
                     }
-                    Button {
+                    ActionButton {
                         id: submit
                         highlighted: true
                         text: qsTr("创建保险库")
@@ -265,7 +289,7 @@ Item {
                     text: qsTr("地址")
                     font.bold: true
                 }
-                TextField {
+                FormField {
                     id: url
                     Layout.fillWidth: true
                     placeholderText: "https://example.com/dav/"
@@ -277,7 +301,7 @@ Item {
                         Label {
                             text: qsTr("用户名")
                         }
-                        TextField {
+                        FormField {
                             id: user
                             Layout.fillWidth: true
                             placeholderText: qsTr("请输入用户名")
@@ -305,13 +329,14 @@ Item {
                 }
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
-                    Button {
+                    ActionButton {
                         objectName: "formBack"
+                        actionIcon: ActionButton.BackIcon
                         text: qsTr("返回")
                         enabled: !vault.busy
                         onClicked: host.home()
                     }
-                    Button {
+                    ActionButton {
                         id: connectButton
                         text: qsTr("连接")
                         highlighted: true

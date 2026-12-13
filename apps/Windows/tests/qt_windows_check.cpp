@@ -11,11 +11,37 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QBuffer>
+#include <QPainter>
+#include <QDirIterator>
 #include <QDialog>
 #include <QTimer>
+#include <QDesktopServices>
+#include <QUrl>
+
+// 验证真实列表点击交给系统的完整网址，测试期间将 HTTPS 接收到内存，避免启动外部浏览器。
+class BookmarkOpener final : public QObject {
+    Q_OBJECT
+  public:
+    QUrl opened;
+    int count{};
+  public Q_SLOTS:
+    void capture(const QUrl &url) { opened = url; ++count; }
+};
+
+// 文件选择返回临时路径；真实窗口、附件操作及导出写入仍走发布程序的业务代码。
+class TestUiTools final : public UiTools {
+  public:
+    QString chosenDirectory;
+    QString chosenFile;
+    QString chooseFile(bool, const QString &, const QString &, const QString &) override { return chosenFile; }
+    QString chooseFolder(const QString &) override { return chosenDirectory; }
+};
 
 namespace {
 void require(bool ok, const char *message) {
@@ -46,6 +72,40 @@ QQuickItem *visibleItem(QQuickWindow *w, const QString &name) {
 void click(QQuickWindow *w, const QString &name) {
     auto control = visibleItem(w, name);
     QTest::mouseClick(w, Qt::LeftButton, {}, control->mapToScene(control->boundingRect().center()).toPoint());
+}
+// 检查真正渲染的系统图标与保留的动作名称，避免按钮仍绘制文字或只留下空命中区域。
+void checkActionIcon(QQuickWindow *window, const QString &name, char16_t code) {
+    auto *button = visibleItem(window, name);
+    auto *face = button->property("contentItem").value<QQuickItem *>();
+    require(face && face->property("text").toString() == QString(QChar(code))
+                && face->property("font").value<QFont>().family() == "Segoe MDL2 Assets"
+                && !button->property("text").toString().isEmpty()
+                && button->width() >= 36 && button->height() >= 36, "editor action icon or name missing");
+}
+// 通过系统双击事件打开，不能用两次程序化触发绕开鼠标与拖动的竞争。
+void doubleClick(QQuickWindow *window, const QString &name) {
+    auto *row = visibleItem(window, name);
+    QTest::mouseDClick(window, Qt::LeftButton, {}, row->mapToScene(row->boundingRect().center()).toPoint());
+}
+// 鼠标进入整行才显示操作，悬停与点击分别经过 Qt 窗口的命中测试。
+void hoverRow(QQuickWindow *window, const QString &id) {
+    auto *row = visibleItem(window, "bookmarkRow-" + id);
+    QTest::mouseMove(window, row->mapToScene(row->boundingRect().center()).toPoint());
+    auto *action = visibleItem(window, "removeBookmark-" + id);
+    waitFor([&] { return action->opacity() == 1; }, "hover did not reveal delete");
+}
+
+// 完整按下、越过拖动阈值、移动、松开，覆盖列表与独立目录树之间的抓取。
+void dragRow(QQuickWindow *window, const QString &from, const QString &to, double vertical = 0.5) {
+    auto *src = visibleItem(window, from);
+    auto *dst = visibleItem(window, to);
+    const QPoint start = src->mapToScene(src->boundingRect().center()).toPoint();
+    const QPoint end = dst->mapToScene({dst->width() * 0.5, dst->height() * vertical}).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, {}, start);
+    QTest::mouseMove(window, start + QPoint(14, 0), 10);
+    QTest::mouseMove(window, (start + end) / 2, 10);
+    QTest::mouseMove(window, end, 10);
+    QTest::mouseRelease(window, Qt::LeftButton, {}, end);
 }
 // 眼睛只改变显示状态；在真实 Qt 顶层窗输入后，最小化还原应保留输入内容。
 void exercisePassword(QQuickWindow *window, const QString &name, bool minimize = false) {
@@ -84,6 +144,316 @@ void capture(QQuickWindow *window, const QString &path) {
     QTest::qWait(150);
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
+// 密码编辑须保留详情面板和字段位置；多行备注对齐首行，取消或保存冲突不能覆盖库中记录。
+void exerciseInlineLogin(QQuickWindow *window, Session &vault, const QString &id, const QString &directory) {
+    auto control = [&](const QString &name) { return visibleItem(window, name); };
+    auto *pane = control("loginDetail");
+    auto *caption = control("loginCaption-notes");
+    const auto origin = caption->mapToScene({});
+    auto firstLine = [](QQuickItem *item) { return item->mapToScene({0, item->baselineOffset()}).y(); };
+    require(qAbs(firstLine(caption) - firstLine(control("loginValue-notes"))) <= 1,
+            "notes caption not aligned to first line");
+    require(!item(pane, "copyLogin-notes") && item(pane, "copyLogin-url") && item(pane, "copyLogin-username")
+                && item(pane, "copyLogin-password"), "incorrect field copy actions");
+    const auto original = vault.detail(false, id);
+    click(window, "editLogin");
+    auto *title = control("entryTitle");
+    waitFor([&] { return title->hasActiveFocus(); }, "title editor did not receive focus");
+    checkActionIcon(window, "entrySave", 0xE74E);
+    checkActionIcon(window, "entryCancel", 0xE711);
+    require(control("loginDetail") == pane && control("loginCaption-notes") == caption
+                && caption->mapToScene({}) == origin, "editing moved detail rows");
+    auto *note = control("entry-notes");
+    note->setProperty("cursorPosition", 0);
+    if (!directory.isEmpty())
+        capture(window, directory + "/password-edit-inline.png");
+    // 用首字符光标矩形核对多行输入的实际排版。
+    waitFor([&] {
+        auto top = note->mapToScene(note->property("cursorRectangle").toRectF().topLeft()).y();
+        return qAbs(top - caption->mapToScene({0, caption->property("topPadding").toReal()}).y()) <= 2;
+    }, "editable notes not aligned to first line");
+    control("entry-notes")->setProperty("text", "discard this draft");
+    control("entryCancel")->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Space);
+    require(vault.detail(false, id) == original && !item(pane, "entryPassword"), "cancel changed saved login");
+
+    click(window, "editLogin");
+    control("entryTitle")->setProperty("text", "本地草稿");
+    auto remote = original;
+    remote["notes"] = "同步更新";
+    require(vault.save(remote), "concurrent login save failed");
+    click(window, "entrySave");
+    require(!vault.error().isEmpty() && control("entryTitle")->property("text") == "本地草稿"
+                && vault.detail(false, id)["notes"] == remote["notes"], "edit overwrote a newer login");
+    click(window, "entryCancel");
+
+    click(window, "editLogin");
+    control("entryTitle")->setProperty("text", "团队账号");
+    control("entry-url")->setProperty("text", "");
+    control("entry-username")->setProperty("text", "editor");
+    control("entryPassword")->setProperty("text", "updated-secret");
+    control("entry-notes")->setProperty("text", "第一行\n第二行");
+    click(window, "entrySave");
+    auto updated = vault.detail(false, id);
+    require(updated["title"] == "团队账号" && updated["url"].toString().isEmpty() && updated["username"] == "editor"
+                && updated["notes"] == "第一行\n第二行" && updated["password"] == "updated-secret"
+                && updated["revision"] != original["revision"], "inline field changes were not saved");
+    require(!item(pane, "entryPassword") && !item(pane, "copyLogin-url")
+                && control("loginValue-password")->property("text").toString() == QStringLiteral("••••••••"),
+            "read mode retained a password editor or exposed an empty action");
+}
+// 直接操作按行身份写入；编辑与新建的附件在保存前只存在于草稿，文件读取失败可修复后重试。
+void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools &ui, const QString &id,
+                             const QString &directory) {
+    auto control = [&](const QString &name) { return visibleItem(window, name); };
+    auto files = [&] { return vault.detail(false, id)["attachments"].toList(); };
+    auto idle = [&] { waitFor([&] { return !vault.busy(); }, "attachment operation did not finish"); };
+    auto write = [](const QString &path, const QByteArray &data) {
+        QFile file(path);
+        require(file.open(QIODevice::WriteOnly) && file.write(data) == data.size(), "attachment fixture failed");
+    };
+    auto *section = control("loginAttachments");
+    auto *notes = control("loginValue-notes");
+    require(section->mapToScene({}).y() >= notes->mapToScene({0, notes->height()}).y()
+                && control("attachmentName-0")->property("text") == "login.txt", "missing inline attachment list");
+    ui.chosenFile.clear();
+    click(window, "addLoginAttachment");
+    require(files().size() == 1, "cancelled picker modified login");
+    const auto first = directory + "/first.txt", second = directory + "/second.txt";
+    write(first, "one");
+    write(second, "two");
+    ui.chosenFile = first;
+    click(window, "addLoginAttachment");
+    idle();
+    auto list = files();
+    require(list.size() == 2 && list[1].toMap()["name"] == "first.txt", "direct add failed");
+    // 用旧修订删除必须失败，即使目标身份仍存在也不能误删已更新的文件。
+    vault.saveAttachments(id, "old-revision", {QVariantMap{{"id", list[1].toMap()["id"]}, {"source", ""}}}, {});
+    idle();
+    require(!vault.error().isEmpty() && files() == list, "stale attachment operation changed the list");
+    ui.chosenFile = second;
+    click(window, "replaceAttachment-1");
+    idle();
+    require(files()[1].toMap()["id"] == list[1].toMap()["id"] && files()[1].toMap()["name"] == "second.txt",
+            "replace changed attachment identity");
+    ui.chosenFile = directory + "/export.txt";
+    click(window, "exportAttachment-1");
+    idle();
+    QFile exported(ui.chosenFile);
+    require(exported.open(QIODevice::ReadOnly) && exported.readAll() == "two", "export did not match selected row");
+    click(window, "removeAttachment-1");
+    click(window, "cancelRemoveAttachment");
+    const auto afterCancel = files();
+    require(afterCancel.size() == 2, qPrintable(QString("cancel changed attachment count to %1: %2").arg(afterCancel.size()).arg(vault.error())));
+    click(window, "removeAttachment-1");
+    click(window, "confirmRemoveAttachment");
+    idle();
+    require(files().size() == 1 && files().first() == list.first(), "delete affected the wrong attachment");
+
+    click(window, "editLogin");
+    click(window, "removeAttachment-0");
+    require(!item(section, "attachmentName-0") && files().size() == 1, "draft removed persisted attachment");
+    click(window, "entryCancel");
+    require(control("attachmentName-0")->property("text") == "login.txt", "cancel lost original attachment");
+    click(window, "editLogin");
+    ui.chosenFile = first;
+    click(window, "replaceAttachment-0");
+    control("entry-username")->setProperty("text", "saved-with-attachment");
+    click(window, "entrySave");
+    idle();
+    require(files().first().toMap()["id"] == list.first().toMap()["id"]
+                && files().first().toMap()["name"] == "first.txt"
+                && vault.detail(false, id)["username"] == "saved-with-attachment", "combined save lost fields or file");
+
+    click(window, "addEntry");
+    control("entryTitle")->setProperty("text", "带附件的新条目");
+    ui.chosenFile = directory + "/unavailable.txt";
+    click(window, "addLoginAttachment");
+    click(window, "entrySave");
+    idle();
+    require(!vault.error().isEmpty() && item(section, "attachmentName-0") && item(window->contentItem(), "entryTitle")
+                && vault.entries(false, false, "", "带附件的新条目").isEmpty(), "failed attachment published partial login");
+    write(ui.chosenFile, "now available");
+    click(window, "entrySave");
+    idle();
+    const auto saved = vault.entries(false, false, "", "带附件的新条目");
+    require(saved.size() == 1 && section->property("entryId") == saved.first().toMap()["id"]
+                && control("attachmentName-0")->property("text") == "unavailable.txt", "retry did not select saved login");
+    ui.chosenFile.clear();
+}
+// 添加、编辑共用表单；搜索上下文、隐藏字段和原修订在取消、保存和冲突时都应保留。
+void exerciseBookmarkEdit(QQuickWindow *window, Session &vault, const QString &id, const QString &directory) {
+    auto *dialog = window->findChild<QObject *>("bookmarkEditorDialog");
+    require(dialog, "bookmark editor not found");
+    auto openEditor = [&] {
+        hoverRow(window, id);
+        auto *edit = visibleItem(window, "editBookmark-" + id);
+        const auto point = edit->mapToScene(edit->boundingRect().center()).toPoint();
+        QTest::mouseMove(window, point, 15);
+        QTest::mouseClick(window, Qt::LeftButton, {}, point);
+        waitFor([&] { return dialog->property("opened").toBool(); }, "inline edit did not open");
+    };
+    auto original = vault.detail(true, id);
+    auto *search = visibleItem(window, "bookmarkSearch");
+    search->setProperty("text", QStringLiteral("示例"));
+    openEditor();
+    auto *name = visibleItem(window, "bookmarkName");
+    checkActionIcon(window, "bookmarkSave", 0xE74E);
+    require(name->property("text") == original["title"] &&
+                visibleItem(window, "bookmarkUrl")->property("text") == original["url"], "editor was not prefilled");
+    name->setProperty("text", "cancelled");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !dialog->property("visible").toBool(); }, "editor did not cancel");
+    require(vault.detail(true, id)["revision"] == original["revision"], "cancel changed revision");
+    openEditor();
+    original["notes"] = QStringLiteral("同步后的备注");
+    require(vault.save(original), "fixture revision update failed");
+    click(window, "bookmarkSave");
+    require(!vault.error().isEmpty() && visibleItem(window, "bookmarkName"), "stale edit overwrote newer revision");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !dialog->property("visible").toBool(); }, "conflict dialog did not close");
+    openEditor();
+    visibleItem(window, "bookmarkName")->setProperty("text", QStringLiteral("项目示例"));
+    visibleItem(window, "bookmarkUrl")->setProperty("text", "https://example.test/updated");
+    if (!directory.isEmpty())
+        capture(window, directory + "/edit-bookmark.png");
+    click(window, "bookmarkSave");
+    waitFor([&] { return !item(window->contentItem(), "bookmarkName"); }, "edit did not save");
+    const auto updated = vault.detail(true, id);
+    require(updated["title"] == QStringLiteral("项目示例") && updated["url"] == "https://example.test/updated" &&
+            updated["parent"] == original["parent"] && updated["notes"] == original["notes"] &&
+            search->property("text") == QStringLiteral("示例"), "edit lost data or search context");
+    search->setProperty("text", "");
+}
+// 使用回环网页验证筛选全选、实际 HTTP 检测和 Markdown 导出；测试不向外部站点发起请求。
+void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, const QString &location,
+                      const QString &previews) {
+    QTcpServer web;
+    bool delayResponse = false;
+    QList<QByteArray> requests;
+    QImage testIcon(24, 24, QImage::Format_ARGB32);
+    testIcon.fill(Qt::transparent);
+    {
+        QPainter pen(&testIcon);
+        pen.setRenderHint(QPainter::Antialiasing);
+        pen.setPen(Qt::NoPen);
+        pen.setBrush(QColor("#087766"));
+        pen.drawRoundedRect(QRectF(0, 0, 24, 24), 6, 6);
+        pen.setBrush(Qt::white);
+        pen.drawPolygon(QPolygonF{{7, 5}, {17, 5}, {17, 19}, {12, 16}, {7, 19}});
+    }
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    require(testIcon.save(&buffer, "PNG"), "icon fixture encoding failed");
+    require(web.listen(QHostAddress::LocalHost, 0), "web fixture failed to listen");
+    QObject::connect(&web, &QTcpServer::newConnection, &web, [&] {
+        auto *socket = web.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &delayResponse, &requests, &png] {
+            const auto request = socket->readAll();
+            const auto path = request.split(' ').value(1);
+            requests.append(path);
+            if (path == "/favicon.ico") {
+                socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+                return;
+            }
+            if (path == "/" || path == "/brand.png") {
+                const QByteArray body = path == "/" ? QByteArray("<head><link href='brand.png' rel='shortcut icon'></head>") : png;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: " + QByteArray(path == "/" ? "text/html" : "image/png") +
+                    "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+                return;
+            }
+            QTimer::singleShot(delayResponse ? 500 : 0, socket, [socket, request] {
+                const QByteArray body = "PB Sync test page";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                              QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
+                if (!request.startsWith("HEAD "))
+                    socket->write(body);
+                socket->disconnectFromHost();
+            });
+        });
+    });
+    const QString url = QStringLiteral("http://127.0.0.1:%1/guide").arg(web.serverPort());
+    require(vault.save({{"kind","bookmark"},{"title",QStringLiteral("使用手册")},{"url",url}}), "web fixture bookmark failed");
+    click(window, "openWebTools");
+    auto *filter = visibleItem(window, "webToolSearch");
+    // 在真正的选择列表中验证首页声明的图标。站内两条路径复用缓存，读取图标从未请求收藏正文。
+    const QUrl site = vault.siteIcons()->origin(url);
+    waitFor([&] { return vault.siteIcons()->lookup(site).startsWith("data:image/png;base64,"); }, "declared site icon not loaded");
+    auto *iconRow = visibleItem(window, "webToolRow-" + url);
+    auto *icon = iconRow->findChild<QObject *>("siteIcon");
+    require(icon && !icon->property("thumbnail").toString().isEmpty() && requests.count("/brand.png") == 1 &&
+            requests.count("/favicon.ico") == 1 && !requests.contains("/guide") &&
+            vault.siteIcons()->origin(url + "?token=test") == site &&
+            vault.siteIcons()->origin("file:///C:/secret").isEmpty(), "favicon scope or row rendering incorrect");
+    if (!previews.isEmpty()) capture(window, previews + "/web-tools-overview.png");
+    require(!visibleItem(window, "webToolRun")->isEnabled(), "empty selection enabled the task");
+    filter->setProperty("text", QStringLiteral("使用手册"));
+    click(window, "webToolSelectAll");
+    require(visibleItem(window,"webToolCount")->property("text").toString().contains("1"), "filtered selection is wrong");
+    filter->setProperty("text", "no-match");
+    require(!visibleItem(window, "webToolSelectAll")->isEnabled() && visibleItem(window,"webToolRun")->isEnabled(),
+            "filter discarded selection");
+    filter->setProperty("text", "");
+    if (!previews.isEmpty())
+        capture(window, previews + "/web-tools.png");
+    click(window, "webToolRun");
+    auto *status = visibleItem(window, "webResultStatus-" + url);
+    require(status->property("text").toString().contains("HTTP 200"), "web check result missing");
+    click(window, "webToolBack");
+    // 运行中按 Esc 保持任务可见；显式取消后在原窗口返回选择，保留同一组选项。
+    delayResponse = true;
+    click(window, "webToolRun");
+    QTest::keyClick(window, Qt::Key_Escape);
+    require(!visibleItem(window, "dialogClose")->isEnabled(), "running task can be dismissed");
+    click(window, "webToolCancel");
+    waitFor([&] { return visibleItem(window, "webToolCount")->property("text").toString().contains(QStringLiteral("已取消")); },
+            "web task did not acknowledge cancellation");
+    click(window, "webToolBack");
+    delayResponse = false;
+    // 各操作单击标签即可到达；来回切换保留搜索词与勾选的网址。
+    filter->setProperty("text", QStringLiteral("使用手册"));
+    for (const auto &key : {"html", "pdf", "check", "md"}) {
+        const auto tabId = QStringLiteral("webToolTab-") + key;
+        click(window, tabId);
+        const auto *tab = visibleItem(window, tabId);
+        auto *run = visibleItem(window, "webToolRun");
+        const auto expected = QString::fromLatin1(key) == "check" ? QStringLiteral("开始检测")
+                              : QStringLiteral("导出 %1…").arg(tab->property("text").toString());
+        require(tab->property("checked").toBool() && run->property("text") == expected &&
+                run->isEnabled() && filter->property("text") == QStringLiteral("使用手册") &&
+                visibleItem(window, "webToolRow-" + url)->property("checked").toBool(),
+                "tab switch lost the task, filter or selected bookmark");
+    }
+    if (!previews.isEmpty())
+        capture(window, previews + "/web-tools-tabs.png");
+    // 取消挑选目录保留选择；选定后只在本次临时目录中落盘。
+    click(window, "webToolRun");
+    require(!vault.busy() && visibleItem(window, "webToolRun")->isEnabled(), "cancelled folder started export");
+    ui.chosenDirectory = location;
+    click(window, "webToolRun");
+    ui.chosenDirectory.clear();
+    auto *result = visibleItem(window, "webResultStatus-" + url);
+    require(result->property("text").toString().contains(".md"), "Markdown export did not finish");
+    QDirIterator files(location, {"*.md"}, QDir::Files, QDirIterator::Subdirectories);
+    require(files.hasNext(), "no Markdown file produced");
+    // 结果出现时弹窗会按条目数调整高度，等新布局提交一帧后再按屏幕坐标点击。
+    QSignalSpy frame(window, &QQuickWindow::frameSwapped);
+    window->update();
+    waitFor([&] { return !frame.isEmpty(); }, "result layout was not rendered");
+    BookmarkOpener opener;
+    QDesktopServices::setUrlHandler("file", &opener, "capture");
+    click(window, "webOpenDirectory");
+    QDesktopServices::unsetUrlHandler("file");
+    require(QFileInfo(opener.opened.toLocalFile()).canonicalFilePath() == QFileInfo(files.next()).canonicalPath(),
+            "open directory pointed outside the exported batch");
+    if (!previews.isEmpty())
+        capture(window, previews + "/web-results.png");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !item(window->contentItem(), "webToolBack"); }, "web tools did not close");
+}
 } // namespace
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -100,15 +470,27 @@ int main(int argc, char **argv) {
         entry.username = "design@example.test";
         entry.url = "https://mail.example.test";
         entry.password = "example-only";
-        entry.notes = "用于接收项目通知。";
+        entry.notes = "用于接收项目通知。\n备用邮箱由团队管理。\n\n换行后仍与标签首行对齐。";
         auto old = pb::Vault::view(seed, root, false);
         auto id = old->save(entry);
+        const pb::Bytes legacyFile{'P', 'B'};
+        old->attach(id, "", "login.txt", legacyFile);
         old.reset();
+        // 模拟旧客户端创建的无网址收藏。编辑与备份须保留界面已移除的备注和附件。
+        auto books = pb::Vault::view(seed, root, true);
+        pb::Entry legacy;
+        legacy.kind = "bookmark";
+        legacy.title = "旧收藏";
+        legacy.notes = "旧备注";
+        const auto legacyId = books->save(legacy);
+        books->attach(legacyId, "", "legacy.txt", legacyFile);
+        const auto attachmentId = books->attachments(legacyId).at(0).at("id").get<std::string>();
+        books.reset();
         seed.reset();
         auto where = QString::fromStdWString(file.wstring()).toUtf8();
         pb::writeAtomic(root / L"last-location", pb::Bytes(where.begin(), where.end()));
         Session vault(root);
-        UiTools ui;
+        TestUiTools ui;
         QQmlApplicationEngine client;
         client.rootContext()->setContextProperty("vault", &vault);
         client.rootContext()->setContextProperty("systemUi", &ui);
@@ -119,6 +501,11 @@ int main(int argc, char **argv) {
             if (!directory.isEmpty())
                 capture(w, directory + "/" + name + ".png");
         };
+        // 凭据和提交按钮共享一条基线，校验错误占用原标签位置，不能推动表单。
+        auto *credential = visibleItem(window, "unlockPassword");
+        auto *unlockButton = visibleItem(window, "unlockSubmit");
+        require(credential->height() >= 40 && credential->height() == unlockButton->height(),
+                "unlock controls have inconsistent hit areas");
         shot(window, "unlock");
         click(window, "homeGenerator");
         auto slider = visibleItem(window, "lengthSlider");
@@ -131,15 +518,19 @@ int main(int argc, char **argv) {
         require(visibleItem(window, "generatorPreview")->property("text").toString().size() ==
                     slider->property("value").toInt(),
                 "preview length differs from slider");
+        auto *generator = window->findChild<QObject *>("generatorDialog");
+        waitFor([&] { return generator && generator->property("opened").toBool(); }, "generator did not finish opening");
         shot(window, "generator");
         QTest::keyClick(window, Qt::Key_Escape);
         waitFor([&] { return !item(window->contentItem(), "lengthSlider"); }, "generator did not close on Escape");
         exercisePassword(window, "unlockPassword", true);
         click(window, "homeCreate");
+        shot(window, "create");
         exercisePassword(window, "createPassword");
         exercisePassword(window, "createConfirm");
         click(window, "formBack");
         click(window, "homeConnect");
+        shot(window, "connect");
         exercisePassword(window, "davPassword");
         click(window, "formBack");
         // 系统锁定即使发生在解锁页也必须清空旧凭据。
@@ -147,16 +538,22 @@ int main(int argc, char **argv) {
         vault.lock();
         auto field = visibleItem(window, "unlockPassword");
         require(field->property("text").toString().isEmpty(), "lock retained unsubmitted password");
+        const auto formPosition = field->mapToScene({});
         field->setProperty("text", "incorrect");
         click(window, "unlockSubmit");
         waitFor([&] { return !vault.busy() && !vault.error().isEmpty(); }, "incorrect secret not rejected");
+        require(field->mapToScene({}) == formPosition, "unlock error shifted the form");
         field->setProperty("text", "example-only");
         click(window, "unlockSubmit");
         waitFor([&] { return vault.opened(); }, "native vault did not unlock");
         click(window, "nav1");
         require(vault.detail(false, QString::fromStdString(id))["username"] == "design@example.test",
                 "native entry lost");
+        require(vault.detail(false, QString::fromStdString(id))["attachments"].toList().value(0).toMap()["name"] == "login.txt",
+                "password attachments unavailable");
         shot(window, "passwords");
+        exerciseInlineLogin(window, vault, QString::fromStdString(id), directory);
+        exerciseLoginAttachments(window, vault, ui, QString::fromStdString(id), tmp.path());
         click(window, "addEntry");
         auto title = visibleItem(window, "entryTitle");
         title->setProperty("text", "Qt 登录");
@@ -169,21 +566,153 @@ int main(int argc, char **argv) {
             click(window, "nav2");
             click(window, "nav1");
         }
-        require(vault.save({{"kind", "folder"}, {"title", "Qt bookmarks"}}), "folder not created");
+        require(vault.save({{"kind", "folder"}, {"title", "团队资料"}}), "folder not created");
         auto top = vault.directory("", {});
         require(!top.value("rows").toList().isEmpty(), "bookmark directory not loaded");
-        auto node = vault.entries(true, false, "", "Qt bookmarks").first().toMap();
-        require(vault.save({{"kind", "bookmark"},
-                            {"parent", node["id"]},
-                            {"title", "示例"},
-                            {"url", "https://example.test/"}}),
-                "bookmark save failed");
-        auto child = vault.directory(node["id"].toString(), {}).value("rows").toList();
+        auto node = vault.entries(true, false, "", "团队资料").first().toMap();
+        // 浏览树的折叠只影响导航，搜索命中文件夹时重定位树，双击才打开列表条目。
+        click(window, "nav0");
+        // 两个内置根和普通目录都直接提供创建按钮，标题及目标与当前目录一致。
+        for (const auto &value : top.value("rows").toList()) {
+            const auto rootId = value.toMap().value("id").toString();
+            click(window, "folderTree-" + rootId);
+            require(visibleItem(window, "newFolderHere")->property("text") == QStringLiteral("添加文件夹") &&
+                    visibleItem(window, "bookmarkNew")->property("text") == QStringLiteral("添加书签"), "root actions missing");
+            click(window, "newFolderHere");
+            auto *field = visibleItem(window, "bookmarkName");
+            waitFor([&] { return field->hasActiveFocus(); }, "root folder form not ready");
+            require(!item(window->contentItem(), "bookmarkUrl"), "folder form exposed URL");
+            auto *close = visibleItem(window, "dialogClose");
+            const auto header = close->parentItem();
+            require(close->width() >= 44 && close->height() >= 30 && close->y() <= 2 &&
+                    header->width() - close->x() - close->width() <= 2, "close is not in the caption corner");
+            click(window, "dialogClose");
+            waitFor([&] { return !item(window->contentItem(), "bookmarkName"); }, "root folder dialog still open");
+        }
+        click(window, "folderTree-" + node["parent"].toString());
+        doubleClick(window, "bookmarkRow-" + QString::fromStdString(legacyId));
+        auto *legacyName = visibleItem(window, "bookmarkName");
+        waitFor([&] { return legacyName->hasActiveFocus(); }, "legacy bookmark editor not ready");
+        legacyName->setProperty("text", QStringLiteral("旧收藏改名"));
+        click(window, "bookmarkSave");
+        waitFor([&] { return !item(window->contentItem(), "bookmarkName"); }, "legacy bookmark did not save");
+        const QString folderId = node["id"].toString(), toolbar = node["parent"].toString();
+        auto location = [&] { return visibleItem(window, "bookmarkLocation")->property("text").toString(); };
+        click(window, "folderTree-" + folderId);
+        require(location() == QStringLiteral("团队资料"), "folder selection did not list its contents");
+        // 一次点击进入当前文件夹的书签表单；取消丢弃草稿，键盘提交只写入一条。
+        click(window, "bookmarkNew");
+        auto *nameField = visibleItem(window, "bookmarkName");
+        waitFor([&] { return nameField->hasActiveFocus(); }, "bookmark name did not receive focus");
+        require(!visibleItem(window, "bookmarkSave")->isEnabled(), "empty bookmark can be saved");
+        nameField->setProperty("text", "discard");
+        QTest::keyClick(window, Qt::Key_Escape);
+        waitFor([&] { return !item(window->contentItem(), "bookmarkName"); }, "bookmark dialog did not close");
+        require(vault.directory(folderId, {}).value("rows").toList().isEmpty(), "cancelled draft was saved");
+        click(window, "bookmarkNew");
+        nameField = visibleItem(window, "bookmarkName");
+        waitFor([&] { return nameField->hasActiveFocus(); }, "reopened bookmark dialog did not receive focus");
+        require(nameField->property("text").toString().isEmpty(), "old bookmark draft survived cancel");
+        nameField->setProperty("text", QStringLiteral("示例"));
+        QTest::keyClick(window, Qt::Key_Return);
+        auto *urlField = visibleItem(window, "bookmarkUrl");
+        require(urlField->hasActiveFocus(), "Enter did not advance to bookmark address");
+        urlField->setProperty("text", "https://example.test/");
+        shot(window, "add-bookmark");
+        QTest::keyClick(window, Qt::Key_Return);
+        waitFor([&] { return !item(window->contentItem(), "bookmarkUrl"); }, "bookmark dialog did not submit");
+        auto child = vault.directory(folderId, {}).value("rows").toList();
         require(child.size() == 1 && !vault.bookmarkPages().isEmpty(), "nested bookmark or web tools missing");
         auto childId = child.first().toMap()["id"].toString();
-        vault.itemAction(true, childId, "remove");
+        // 指针离开时不保留按钮，进入行后两个动作可直接使用。
+        QTest::mouseMove(window, QPoint(8, 10));
+        waitFor([&] { return visibleItem(window, "removeBookmark-" + childId)->opacity() == 0; }, "delete visible outside the row");
+        hoverRow(window, childId);
+        require(visibleItem(window, "editBookmark-" + childId), "missing inline edit");
+        shot(window, "bookmark-actions");
+        click(window, "folderToggle-" + toolbar);
+        waitFor([&] { return !item(window->contentItem(), "folderTree-" + folderId); }, "folder did not collapse");
+        require(location() == QStringLiteral("团队资料"), "collapse changed displayed folder");
+        auto *search = visibleItem(window, "bookmarkSearch");
+        search->setProperty("text", QStringLiteral("团队资料"));
+        waitFor([&] { return item(window->contentItem(), "bookmarkRow-" + folderId) != nullptr; },
+                "folder absent from search results");
+        click(window, "bookmarkRow-" + folderId);
+        require(!search->property("text").toString().isEmpty(), "single click opened a folder");
+        doubleClick(window, "bookmarkRow-" + folderId);
+        require(search->property("text").toString().isEmpty() && visibleItem(window, "folderTree-" + folderId),
+                "search did not reveal folder ancestry");
+        BookmarkOpener opener;
+        QDesktopServices::setUrlHandler("https", &opener, "capture");
+        waitFor([&] { return item(window->contentItem(), "bookmarkRow-" + childId) != nullptr; },
+                "opening a search result did not restore folder contents");
+        click(window, "bookmarkRow-" + childId);
+        require(opener.count == 0 && visibleItem(window, "bookmarkList")->property("selectedId") == childId,
+                "single click did not only select");
+        doubleClick(window, "bookmarkRow-" + childId);
+        require(opener.count == 1, "double click must open one website");
+        QTest::keyClick(window, Qt::Key_Return);
+        require(opener.count == 2, "Enter must open the focused bookmark");
+        QDesktopServices::unsetUrlHandler("https");
+        require(opener.opened == QUrl("https://example.test/"), "did not open the bookmarked URL");
+        exerciseBookmarkEdit(window, vault, childId, directory);
+        click(window, "newFolderHere");
+        require(!item(window->contentItem(), "bookmarkUrl"), "folder dialog exposed an address field");
+        visibleItem(window, "bookmarkName")->setProperty("text", QStringLiteral("项目文档"));
+        click(window, "bookmarkSave");
+        waitFor([&] { return !item(window->contentItem(), "bookmarkName"); },
+                "folder dialog still intercepts list clicks");
+        waitFor([&] { return vault.directory(folderId, {}).value("rows").toList().size() == 2; },
+                "folder was not created in selected directory");
+        const QString newFolder = vault.entries(true, false, "", "项目文档").first().toMap()["id"].toString();
+        auto sorted = [&] { return vault.directory(folderId, {}).value("rows").toList(); };
+        // 两行之间改变顺序；落在文件夹中央改变父目录。拖动期间不能误开网址。
+        BookmarkOpener dragOpener;
+        QDesktopServices::setUrlHandler("https", &dragOpener, "capture");
+        dragRow(window, "bookmarkRow-" + newFolder, "bookmarkRow-" + childId, 0.05);
+        waitFor([&] { return !vault.busy() && sorted().first().toMap()["id"] == newFolder; }, "drag before did not reorder");
+        dragRow(window, "bookmarkRow-" + newFolder, "bookmarkRow-" + childId, 0.95);
+        waitFor([&] { return !vault.busy() && sorted().last().toMap()["id"] == newFolder; }, "drag after did not reorder");
+        dragRow(window, "bookmarkRow-" + childId, "bookmarkRow-" + newFolder);
+        waitFor([&] { return !vault.busy() && vault.detail(true, childId)["parent"] == newFolder; }, "drop into list folder failed");
+        doubleClick(window, "bookmarkRow-" + newFolder);
+        dragRow(window, "bookmarkRow-" + childId, "folderTree-" + folderId);
+        waitFor([&] { return !vault.busy() && vault.detail(true, childId)["parent"] == folderId; }, "drop into navigation tree failed");
+        dragRow(window, "folderTree-" + folderId, "folderTree-" + newFolder);
+        require(!vault.busy() && vault.detail(true, folderId)["parent"] == toolbar, "folder entered its descendant");
+        require(dragOpener.opened.isEmpty(), "drag opened a website");
+        QDesktopServices::unsetUrlHandler("https");
+        click(window, "folderTree-" + folderId);
+        shot(window, "bookmarks");
+        // 由存储层复核循环、内置根及失效的父目录；不能依赖界面拦截。
+        auto reject = [&](const QString &id, const QString &prior, const QString &target) {
+            vault.placeBookmark(id, prior, target, "", false);
+            waitFor([&] { return !vault.busy(); }, "invalid move did not finish");
+            require(!vault.error().isEmpty(), "invalid move accepted");
+            vault.clearError();
+        };
+        reject(folderId, toolbar, newFolder);
+        reject(toolbar, "", newFolder);
+        reject(childId, newFolder, toolbar);
+        // 通过可见的垃圾桶取消或确认删除，确认后可在回收站恢复。
+        hoverRow(window, childId);
+        click(window, "removeBookmark-" + childId);
+        auto *dialog = window->findChild<QObject *>("bookmarkRemoveDialog");
+        waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "delete confirmation missing");
+        QTest::keyClick(window, Qt::Key_Escape);
+        waitFor([&] { return !dialog->property("visible").toBool(); }, "delete cancel did not close");
+        require(vault.detail(true, childId)["parent"] == folderId, "cancel deleted item");
+        hoverRow(window, childId);
+        click(window, "removeBookmark-" + childId);
+        waitFor([&] { return dialog->property("opened").toBool(); }, "delete confirmation did not reopen");
+        checkActionIcon(window, "confirmBookmarkRemoval", 0xE74D);
+        click(window, "confirmBookmarkRemoval");
+        waitFor([&] { return !dialog->property("visible").toBool(); }, "delete dialog did not close");
         require(vault.entries(true, true, "", "").size() == 1, "bookmark not recycled");
-        vault.itemAction(true, childId, "recover");
+        click(window, "bookmarkTrash");
+        click(window, "restoreBookmark-" + childId);
+        waitFor([&] { return vault.entries(true, true, "", "").isEmpty(); }, "recycle restore failed");
+        exerciseWebTools(window, vault, ui, tmp.path(), directory);
         vault.exportBookmarks("", "check", {"https://unlisted.example.test/"});
         waitFor([&] { return !vault.busy(); }, "invalid export did not finish");
         require(!vault.error().isEmpty() && vault.exportProgress() < 0, "export accepted an unlisted URL");
@@ -194,7 +723,15 @@ int main(int argc, char **argv) {
         vault.backup(backup, "backup-only", false);
         waitFor([&] { return !vault.busy(); }, "backup did not finish");
         auto restored = pb::SqlVault::unlock(backup.toStdWString(), "backup-only");
-        require(pb::Vault::view(restored, root, false)->entries().size() == 2, "backup contents differ");
+        auto restoredBooks = pb::Vault::view(restored, root, true);
+        const auto restoredOrder = restoredBooks->directory(folderId.toStdString(), {}, 64);
+        require(restoredOrder.size() == 2 && restoredOrder.front().id == newFolder.toStdString() &&
+                restoredOrder.back().id == childId.toStdString(), "backup lost drag destination or order");
+        const auto restoredLegacy = restoredBooks->detail(legacyId);
+        require(restoredLegacy.title == "旧收藏改名" && restoredLegacy.notes == legacy.notes &&
+                restoredBooks->attachment(legacyId, attachmentId) == legacyFile,
+                "editing or backing up lost original bookmark data");
+        require(pb::Vault::view(restored, root, false)->entries().size() == 3, "backup contents differ");
         vault.lock();
         require(!vault.opened() && vault.detail(false, QString::fromStdString(id)).isEmpty(),
                 "lock retained sensitive entry");
@@ -215,7 +752,24 @@ int main(int argc, char **argv) {
         serviceUi.rootContext()->setContextProperty("systemUi", &ui);
         serviceUi.rootContext()->setContextProperty("trayAvailable", false);
         auto davWindow = load(serviceUi, "WebDav.qml");
-        require(server.directory("work", true) && !server.directory("WORK", true), "duplicate directory accepted");
+        auto *status = visibleItem(davWindow, "serviceStatus");
+        auto *statusIcon = visibleItem(davWindow, "serviceStatusIcon");
+        auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
+        const auto stoppedIcon = server.statusIcon();
+        require(pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
+                statusIcon->property("source").toUrl() == stoppedIcon, "wrong idle indicator");
+        shot(davWindow, "webdav-stopped");
+        // 服务端目录行与客户端使用同一组确认与取消图标；取消输入不能创建目录。
+        click(davWindow, "addDavDirectory");
+        checkActionIcon(davWindow, "cancelDavDirectory", 0xE711);
+        checkActionIcon(davWindow, "confirmDavDirectory", 0xE73E);
+        visibleItem(davWindow, "davDirectoryName")->setProperty("text", "draft");
+        click(davWindow, "cancelDavDirectory");
+        require(server.routes().size() == 1, "cancel persisted a directory");
+        click(davWindow, "addDavDirectory");
+        visibleItem(davWindow, "davDirectoryName")->setProperty("text", "work");
+        click(davWindow, "confirmDavDirectory");
+        require(server.routes().size() == 2 && !server.directory("WORK", true), "directory confirmation or uniqueness failed");
         require(server.routes().last().toMap()["url"] == "/dav/work/", "wrong stopped URL");
         QTcpServer port;
         require(port.listen(QHostAddress::LocalHost, 0), "no test port");
@@ -235,6 +789,21 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "servicePassword")->setProperty("text", "test-server");
         click(davWindow, "toggleService");
         require(server.running(), qPrintable(server.error()));
+        require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon &&
+                statusIcon->property("source").toUrl() == server.statusIcon(), "running icon did not change");
+        // 系统启用动效时，只有可见窗口的运行态外环应移动；服务本身继续监听。
+        if (pulse->isVisible()) {
+            const auto phase = pulse->property("phase").toReal();
+            waitFor([&] { return pulse->property("phase").toReal() != phase; }, "running halo did not animate");
+            davWindow->showMinimized();
+            waitFor([&] { return !pulse->isVisible(); }, "animation continued while minimized");
+            davWindow->showNormal();
+            waitFor([&] { return pulse->isVisible(); }, "animation did not resume");
+        }
+        QUrl stoppingIcon;
+        QObject::connect(&server, &DavService::changed, davWindow, [&] {
+            if (server.stopping()) stoppingIcon = server.statusIcon();
+        });
         const QString address = server.routes().last().toMap()["url"].toString();
         require(address.startsWith("http://127.0.0.1:"), "server URL is not reachable");
         shot(davWindow, "webdav");
@@ -257,6 +826,9 @@ int main(int argc, char **argv) {
         vault.lock();
         click(davWindow, "toggleService");
         waitFor([&] { return !server.running(); }, "server did not stop");
+        require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible() &&
+                statusIcon->property("source").toUrl() == stoppedIcon && status->property("text") == QStringLiteral("已停止"),
+                "stop did not restore idle indicator");
         require(server.directory("work", false), "remove route failed");
         puts("Qt Fluent vault, generator, editor, backup, WebDAV and lock checks passed");
         return 0;
@@ -265,3 +837,5 @@ int main(int argc, char **argv) {
         return 1;
     }
 }
+
+#include "qt_windows_check.moc"

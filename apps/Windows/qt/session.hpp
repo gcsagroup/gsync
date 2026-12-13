@@ -5,6 +5,7 @@
 #include <QVariantMap>
 #include <QWindow>
 #include "vault.hpp"
+#include "site_icons.hpp"
 #include "dav_credentials.hpp"
 #include "windows_hello.hpp"
 #include "browser_setup.hpp"
@@ -20,6 +21,9 @@ class Session final : public QObject {
     Q_PROPERTY(QString location READ location NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
   public:
+    Q_PROPERTY(SiteIcons *siteIcons READ siteIcons CONSTANT)
+    // 站点图标共享当前会话的内存缓存。
+    SiteIcons *siteIcons() { return &icons_; }
     explicit Session(pb::Path profile);
     ~Session();
     bool opened() const { return bool(books_); }
@@ -61,10 +65,12 @@ class Session final : public QObject {
     Q_INVOKABLE bool save(const QVariantMap &draft);
     Q_INVOKABLE void discardDraft();
     Q_INVOKABLE void itemAction(bool bookmarks, const QString &id, const QString &action);
-    Q_INVOKABLE QVariantList attachments(bool bookmarks, const QString &id);
-    // 添加、替换和另存附件使用选择器提供的路径并限制单个附件大小。
-    Q_INVOKABLE void attachment(bool bookmarks, const QString &id, const QString &part, const QString &file,
-                                bool add);
+    // 按松开鼠标时的目标提交一次移动，列表刷新只通知发起操作的解锁会话。
+    Q_INVOKABLE void placeBookmark(QString item, QString oldParent, QString folder, QString anchor, bool after);
+    // Windows 界面仅管理密码库条目的附件，路径由文件选择器提供。
+    // 空草稿直接提交附件操作，有草稿则将字段及附件一起保存；过期界面不能写入另一条记录。
+    Q_INVOKABLE void saveAttachments(QString id, QString revision, QVariantList changes, QVariantMap draft);
+    Q_INVOKABLE void exportAttachment(QString id, QString part, QString file);
     // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
     Q_INVOKABLE QVariantList bookmarkPages();
     Q_INVOKABLE void exportBookmarks(const QString &folder, const QString &format, const QStringList &urls);
@@ -78,12 +84,16 @@ class Session final : public QObject {
   Q_SIGNALS:
     void changed();
     void contentsChanged();
+    // 带附件的草稿提交成功后，详情才退出编辑；文件读取或版本冲突时保留输入。
+    void loginDraftSaved(QString id);
     void locked();
     void connected(bool exists, QString address);
     void libraryOpened();
     void browserChanged();
     void guideStep(int index, QString step, QString path);
     void notice(QString text);
+    // 仅在发起任务的解锁会话发布逐页结果，目录为空表示本次只检测网址。
+    void webTaskFinished(QVariantList results, QString directory, bool cancelled);
 
   private:
     using Done = std::function<void()>;
@@ -93,6 +103,7 @@ class Session final : public QObject {
     void showRecovery();
     void fail(const QString &error);
     std::shared_ptr<pb::Vault> view(bool bookmarks) const;
+    SiteIcons icons_;
     pb::Path profile_;
     QWindow *owner_{};
     std::shared_ptr<pb::Vault> books_, logins_;

@@ -30,7 +30,7 @@ ScrollView {
                 font.pixelSize: 18
                 font.weight: Font.DemiBold
             }
-            Button {
+            ActionButton {
                 text: qsTr("连接 WebDAV")
                 onClicked: host.connectPage()
             }
@@ -53,7 +53,7 @@ ScrollView {
                         Layout.fillWidth: true
                         text: browserStatus.values[index] || ""
                     }
-                    Button {
+                    ActionButton {
                         text: qsTr("连接")
                         onClicked: vault.pairBrowser(index)
                     }
@@ -82,23 +82,27 @@ ScrollView {
                 font.weight: Font.DemiBold
             }
             RowLayout {
-                Button {
+                ActionButton {
                     text: qsTr("完整备份")
                     onClicked: action.begin("backup", text)
                 }
-                Button {
+                ActionButton {
                     text: qsTr("恢复到新文件")
                     onClicked: action.begin("restoreFile", text)
                 }
-                Button {
+                ActionButton {
                     visible: !/^https?:/i.test(vault.location)
                     text: qsTr("恢复到 WebDAV")
                     onClicked: action.begin("restore", text)
                 }
             }
-            Button {
-                text: qsTr("保存恢复密钥")
-                onClicked: action.begin("recovery", text)
+            RowLayout {
+                Label { text: qsTr("恢复密钥") }
+                ActionButton {
+                    actionIcon: ActionButton.SaveIcon
+                    text: qsTr("保存恢复密钥")
+                    onClicked: action.begin("recovery", text)
+                }
             }
             Label {
                 text: vault.error
@@ -132,7 +136,7 @@ ScrollView {
                         expired: qsTr("连接邀请已过期")
                     })[guide.step] || ""
             }
-            TextField {
+            FormField {
                 Layout.fillWidth: true
                 visible: !!guide.path && (guide.step === "start" || guide.step === "load")
                 text: guide.path
@@ -140,34 +144,32 @@ ScrollView {
                 selectByMouse: true
             }
             RowLayout {
-                Button {
+                ActionButton {
                     visible: guide.step === "start" || guide.step === "wait"
                     text: qsTr("打开管理页")
                     onClicked: vault.guideAction("manager")
                 }
-                Button {
+                ActionButton {
                     visible: guide.step === "start" || guide.step === "wait"
                     text: qsTr("直接连接")
                     onClicked: vault.guideAction("direct")
                 }
-                Button {
+                ActionButton {
                     visible: guide.step === "load"
+                    actionIcon: ActionButton.CopyIcon
                     text: qsTr("复制路径")
                     onClicked: systemUi.copy(guide.path)
                 }
-                Button {
+                ActionButton {
                     visible: guide.step === "load"
+                    actionIcon: ActionButton.ConfirmIcon
                     text: qsTr("已加载")
                     onClicked: vault.guideAction("wait")
                 }
-                Button {
+                ActionButton {
                     visible: guide.step === "expired"
                     text: qsTr("重新连接")
                     onClicked: vault.guideAction("renew")
-                }
-                Button {
-                    text: qsTr("关闭")
-                    onClicked: guide.close()
                 }
             }
         }
@@ -193,13 +195,13 @@ ScrollView {
             user.clear();
         }
         contentItem: ColumnLayout {
-            TextField {
+            FormField {
                 id: url
                 visible: action.operation === "restore"
                 Layout.fillWidth: true
                 placeholderText: "https://example.com/dav/"
             }
-            TextField {
+            FormField {
                 id: user
                 visible: url.visible
                 Layout.fillWidth: true
@@ -229,11 +231,13 @@ ScrollView {
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                Button {
+                ActionButton {
+                    actionIcon: ActionButton.CancelIcon
                     text: qsTr("取消")
                     onClicked: action.close()
                 }
-                Button {
+                ActionButton {
+                    actionIcon: ActionButton.ConfirmIcon
                     text: qsTr("继续")
                     highlighted: true
                     onClicked: {

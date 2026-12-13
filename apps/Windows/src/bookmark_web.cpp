@@ -325,7 +325,8 @@ WebPageResult page(const BookmarkURL &entry, size_t index, const std::string &fo
                   const std::atomic_bool &cancelled) {
     auto result = fetch(wide(entry.url), format == "check", maxPage, cancelled);
     if (format == "check" || result.code < 200 || result.code >= 300)
-        return {wide(pb_http_status(result.code)) + L" · HTTP " + std::to_wstring(result.code), {}};
+        return {wide(pb_http_status(result.code)) + L" · HTTP " + std::to_wstring(result.code), {},
+                result.code >= 200 && result.code < 300};
     auto mime = result.type.substr(0, result.type.find_first_of(L"; \t"));
     bool html = mime == L"text/html" || mime == L"application/xhtml+xml";
     bool nativePDF = mime == L"application/pdf" && format == "pdf";
@@ -425,6 +426,7 @@ WebPageResult page(const BookmarkURL &entry, size_t index, const std::string &fo
     auto missing = report.issues.size();
     auto warning = missing ? L"（页面使用的资源有 " + std::to_wstring(missing) + L" 项未能保存）" : L"";
     report.status = L"已保存 · " + name + warning + (usageChecked ? L"" : L"（未能核对样式资源）");
+    report.succeeded = true;
     return report;
 }
 } // namespace

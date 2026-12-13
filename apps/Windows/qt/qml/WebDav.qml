@@ -45,10 +45,63 @@ ApplicationWindow {
                         font.pixelSize: 24
                         font.bold: true
                     }
-                    Label {
-                        objectName: "serviceStatus"
-                        text: service.stopping ? qsTr("正在停止") : service.running ? qsTr("运行中") : qsTr("已停止")
-                        color: service.running ? palette.accent : palette.text
+                    Rectangle {
+                        id: badge
+                        readonly property bool activeService: service.running && !service.stopping
+                        readonly property bool animate: activeService && root.visible && root.visibility !== Window.Minimized
+                            && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
+                        implicitWidth: statusRow.implicitWidth + 24
+                        implicitHeight: 32
+                        radius: height / 2
+                        color: Qt.alpha(activeService ? palette.accent : palette.text, activeService ? 0.10 : 0.055)
+                        Row {
+                            id: statusRow
+                            anchors.centerIn: parent
+                            spacing: 7
+                            Item {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 20
+                                height: 20
+                                Rectangle {
+                                    id: halo
+                                    objectName: "servicePulse"
+                                    anchors.centerIn: parent
+                                    width: 16
+                                    height: 16
+                                    radius: width / 2
+                                    color: badge.palette.accent
+                                    visible: badge.animate
+                                    // 单个外环缓慢扩散，中心图形和文字保持稳定。
+                                    property real phase: 0
+                                    scale: 1 + phase * 0.55
+                                    opacity: 0.32 * (1 - phase)
+                                    NumberAnimation on phase {
+                                        from: 0
+                                        to: 1
+                                        duration: 1850
+                                        loops: Animation.Infinite
+                                        running: badge.animate
+                                        easing.type: Easing.OutSine
+                                    }
+                                }
+                                Image {
+                                    anchors.centerIn: parent
+                                    objectName: "serviceStatusIcon"
+                                    source: service.statusIcon
+                                    width: 16
+                                    height: 16
+                                    sourceSize: Qt.size(32, 32)
+                                    smooth: true
+                                }
+                            }
+                            Label {
+                                objectName: "serviceStatus"
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: service.statusText
+                                font.weight: Font.DemiBold
+                                color: badge.activeService ? palette.accent : palette.text
+                            }
+                        }
                     }
                 }
                 Surface {
@@ -84,11 +137,12 @@ ApplicationWindow {
                         ComboBox {
                             id: address
                             objectName: "listenAddress"
+                            Layout.preferredHeight: port.implicitHeight
                             Layout.fillWidth: true
                             enabled: !service.running
                             model: service.addresses(https.checked)
                         }
-                        TextField {
+                        FormField {
                             id: port
                             objectName: "listenPort"
                             Layout.fillWidth: true
@@ -105,14 +159,14 @@ ApplicationWindow {
                             text: qsTr("数据目录")
                             Layout.columnSpan: 2
                         }
-                        TextField {
+                        FormField {
                             id: folder
                             Layout.fillWidth: true
                             enabled: !service.running
                             text: service.root
                             placeholderText: qsTr("请选择数据目录")
                         }
-                        Button {
+                        ActionButton {
                             text: qsTr("浏览…")
                             Layout.fillWidth: true
                             Layout.preferredWidth: 132
@@ -133,7 +187,7 @@ ApplicationWindow {
                                 Label {
                                     text: qsTr("用户名")
                                 }
-                                TextField {
+                                FormField {
                                     id: user
                                     objectName: "serviceUser"
                                     Layout.fillWidth: true
@@ -154,7 +208,7 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        Button {
+                        ActionButton {
                             objectName: "toggleService"
                             text: service.running ? qsTr("停止服务") : qsTr("启动服务")
                             highlighted: true
@@ -166,7 +220,7 @@ ApplicationWindow {
                                     service.start(https.checked, address.currentText, Number(port.text), folder.text, user.text, pass.text);
                             }
                         }
-                        Button {
+                        ActionButton {
                             text: qsTr("退出程序")
                             Layout.alignment: Qt.AlignRight
                             Layout.maximumWidth: 132
@@ -197,7 +251,7 @@ ApplicationWindow {
                                     text: modelData.name || qsTr("默认目录")
                                     elide: Text.ElideRight
                                 }
-                                TextField {
+                                FormField {
                                     Layout.fillWidth: true
                                     readOnly: true
                                     selectByMouse: true
@@ -212,6 +266,7 @@ ApplicationWindow {
                                 }
                                 GlyphButton {
                                     enabled: !service.stopping
+                                    objectName: modelData.name ? "removeDavDirectory-" + modelData.name : "addDavDirectory"
                                     glyph: modelData.name ? "\uE711" : "\uE710"
                                     label: modelData.name ? qsTr("移除目录") : qsTr("添加目录")
                                     onClicked: {
@@ -230,24 +285,28 @@ ApplicationWindow {
                             id: addRow
                             visible: false
                             Layout.fillWidth: true
-                            TextField {
+                            FormField {
                                 id: name
+                                objectName: "davDirectoryName"
                                 Layout.fillWidth: true
                                 placeholderText: qsTr("请输入目录名")
                                 onAccepted: add.clicked()
                             }
-                            GlyphButton {
-                                label: qsTr("取消")
-                                glyph: "\uE711"
+                            ActionButton {
+                                objectName: "cancelDavDirectory"
+                                text: qsTr("取消")
+                                actionIcon: ActionButton.CancelIcon
                                 onClicked: {
                                     name.clear();
                                     addRow.visible = false;
                                 }
                             }
-                            GlyphButton {
+                            ActionButton {
                                 id: add
-                                label: qsTr("确认添加")
-                                glyph: "\uE73E"
+                                objectName: "confirmDavDirectory"
+                                text: qsTr("确认添加")
+                                actionIcon: ActionButton.ConfirmIcon
+                                highlighted: true
                                 onClicked: {
                                     if (service.directory(name.text, true)) {
                                         name.clear();
@@ -268,14 +327,15 @@ ApplicationWindow {
             }
         }
     }
-    FluentDialog {
+    ConfirmDialog {
         id: remove
         property string name
         title: qsTr("移除连接地址？")
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        confirmText: qsTr("移除目录")
+        confirmIcon: ActionButton.DeleteIcon
         Label {
             text: remove.name
         }

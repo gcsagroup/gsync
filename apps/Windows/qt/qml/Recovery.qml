@@ -38,15 +38,18 @@ Pane {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            Button {
+            ActionButton {
+                actionIcon: ActionButton.CopyIcon
                 text: qsTr("复制密钥")
                 onClicked: status.text = recoveryView.copyKey() ? qsTr("已复制") : qsTr("复制失败，请重试")
             }
-            Button {
+            ActionButton {
+                actionIcon: ActionButton.SaveIcon
                 text: qsTr("保存到文件")
                 onClicked: status.text = recoveryView.saveKey()
             }
-            Button {
+            ActionButton {
+                actionIcon: ActionButton.ConfirmIcon
                 text: qsTr("我已保存")
                 highlighted: true
                 onClicked: recoveryView.close()

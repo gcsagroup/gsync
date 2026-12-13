@@ -12,6 +12,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <tuple>
 
 namespace pb {
@@ -674,17 +675,25 @@ std::vector<BookmarkURL> Vault::bookmarkURLs() const {
     return result;
 }
 
-Entry Vault::detail(std::string_view identity) const {
+Entry Vault::detail(std::string_view identity, std::vector<AttachmentInfo>* files) const {
     std::lock_guard guard(stateMutex_);
+    auto fromRevision = [&](const Json& row, const Current& current) {
+        if (files) {
+            files->clear();
+            for (const auto& part : row.at("item").at("attachments"))
+                files->push_back({str(part, "id"), str(part, "name")});
+        }
+        return entry(row, current, true);
+    };
     if (store_) {
         const bool bookmarks = state_.at("kind") == "bookmarks";
         auto row = store_->revision(bookmarks, identity);
         Json view{{"revisions", Json::array()}};
         if (bookmarks) addAncestors(view, *store_, parentID(row.at("item")));
-        return entry(row, latest(view), true);
+        return fromRevision(row, latest(view));
     }
     const auto current = latest(state_);
-    return entry(*currentRevision(current, identity), current, true);
+    return fromRevision(*currentRevision(current, identity), current);
 }
 
 bool Vault::confirmed(const UnconfirmedCommit& pending) const {
@@ -710,7 +719,40 @@ std::string Vault::append(Json& target, const Json& item, const Json* parent, bo
     return revisionID;
 }
 
-std::string Vault::save(const Entry& draft) {
+// 对元数据副本逐项应用修改。不可变块可复用，只有提交新修订才会改变可见的附件列表。
+static void putAttachment(RevisionStore& store, Json& parts, std::string_view id, const std::string& name, const Bytes& data) {
+    auto part = std::find_if(parts.begin(), parts.end(), [&](const Json& file) { return file.at("id") == id; });
+    if (id.empty()) {
+        require(parts.size() < 100, "附件数量已达上限。");
+        parts.push_back(attachmentBlocks::create(store, newID(), name, data, {}));
+    } else {
+        require(part != parts.end(), "附件不存在。");
+        *part = attachmentBlocks::create(store, std::string(id), name, data, *part);
+    }
+}
+
+static void applyAttachmentChanges(RevisionStore& store, Json& parts, std::span<const AttachmentChange> files) {
+    for (const auto& file : files) {
+        if (file.source.empty()) {
+            auto part = std::find_if(parts.begin(), parts.end(), [&](const Json& p) { return p.at("id") == file.id; });
+            require(!file.id.empty() && part != parts.end(), "附件不存在。");
+            parts.erase(part);
+            continue;
+        }
+        // 在同一个句柄上检查大小并读取，路径指向的文件可能在选择后被替换。
+        std::ifstream in(file.source, std::ios::binary | std::ios::ate);
+        require(bool(in), "无法打开所选附件。");
+        const auto size = in.tellg();
+        require(size >= 0 && size <= static_cast<std::streamoff>(attachmentBlocks::maximum), "单个附件不能超过 10 MiB。");
+        Bytes data(static_cast<size_t>(size));
+        Wipe clear{data};
+        in.seekg(0);
+        require(bool(in.read(reinterpret_cast<char*>(data.data()), size)), "读取所选附件失败。");
+        putAttachment(store, parts, file.id, utf8(file.source.filename().wstring()), data);
+    }
+}
+
+std::string Vault::save(const Entry& draft, std::span<const AttachmentChange> files) {
     std::lock_guard guard(stateMutex_);
     writable();
     require(draft.title.find_first_not_of(" \r\n\t") != std::string::npos, "请输入条目标题。");
@@ -750,6 +792,10 @@ std::string Vault::save(const Entry& draft) {
         item["parentID"] = draft.parent.empty() ? bookmarkToolbar : id(draft.parent);
         require(!visibleParent(item, current).empty(), "目标目录无效。");
     }
+    if (!files.empty()) {
+        require(store_ && !bookmarks, "请选择统一密码库。");
+        applyAttachmentChanges(*store_, item.at("attachments"), files);
+    }
     append(next, item, previous, false);
     commitChanges(std::move(next), base.at("revisions").size(), generation);
     return id(str(item, "id"));
@@ -772,14 +818,25 @@ void Vault::attach(std::string_view id,std::string_view attachment,std::string n
     auto prior=store_->revision(books,id);
     require(!prior.at("deleted").get<bool>(),"请先恢复已删除条目。");
     auto item=prior.at("item");
-    auto& parts=item.at("attachments");
-    auto it=std::find_if(parts.begin(),parts.end(),[&](const auto& v){return v.at("id")==attachment;});
-    require(attachment.empty()?parts.size()<100:it!=parts.end(),"附件不存在或数量已达上限。");
-    auto next=attachmentBlocks::create(*store_,attachment.empty()?newID():std::string(attachment),name,data,it==parts.end()?Json{}:*it);
-    if(it==parts.end()) parts.push_back(std::move(next)); else *it=std::move(next);
+    putAttachment(*store_,item.at("attachments"),attachment,name,data);
     auto state=state_; append(state,item,&prior,false);
     const auto& rev=state.at("revisions").back();
     store_->commit(books,base,std::span(&rev,1));
+}
+
+void Vault::changeAttachments(std::string_view itemID, std::string_view revision, std::span<const AttachmentChange> files) {
+    std::lock_guard guard(stateMutex_);
+    writable();
+    require(store_ && state_.at("kind") != "bookmarks" && !files.empty(), "请选择密码条目和附件。");
+    const auto generation = store_->generation();
+    const auto prior = store_->revision(false, itemID);
+    require(!prior.at("deleted").get<bool>(), "请先恢复已删除条目。");
+    require(prior.at("id") == revision, "条目已变化，请核对最新附件。");
+    auto item = prior.at("item");
+    applyAttachmentChanges(*store_, item.at("attachments"), files);
+    auto next = state_;
+    append(next, item, &prior, false);
+    commitChanges(std::move(next), state_.at("revisions").size(), generation);
 }
 
 void Vault::remove(std::string_view itemID) {
@@ -863,6 +920,67 @@ void Vault::move(std::string_view itemID, int offset) {
         }
         ++order;
     }
+    commitChanges(std::move(next), base.at("revisions").size(), generation);
+}
+
+void Vault::placeBookmark(std::string_view itemID, std::string_view oldParent, std::string_view folder,
+                          std::string_view anchor, bool after) {
+    std::lock_guard guard(stateMutex_);
+    writable();
+    require(state_.at("kind") == "bookmarks" && !folder.empty() && !bookmarkRoot(itemID), "此项目不能移动。");
+    const auto generation = store_ ? store_->generation() : 0;
+    const auto base = snapshot();
+    const auto current = latest(base);
+    const auto source = entry(*currentRevision(current, itemID), current, false);
+    require(!source.deleted && (source.kind == "bookmark" || source.kind == "folder") && source.parent == oldParent,
+            "项目位置已变化，请重新拖动。");
+    auto moved = current.at(source.id)->at("item");
+    moved["parentID"] = std::string(folder);
+    require(visibleParent(moved, current) == folder, "不能移入此文件夹。");
+
+    auto rows = sortedEntries(current, false);
+    std::erase_if(rows, [&](const Entry& row) { return row.parent != folder || row.id == source.id; });
+    auto position = rows.end();
+    if (!anchor.empty()) {
+        position = std::find_if(rows.begin(), rows.end(), [&](const Entry& row) { return row.id == anchor; });
+        require(position != rows.end(), "目标位置已变化，请重新拖动。");
+        if (after) ++position;
+    }
+    // 已在落点时无需写修订，即使目录已有稀疏或重复排序值也保留原样。
+    auto less = [](const Entry& a, const Entry& b) { return std::tie(a.order,a.id) < std::tie(b.order,b.id); };
+    if (source.parent == folder && (position == rows.begin() || less(*std::prev(position),source)) &&
+        (position == rows.end() || less(source,*position))) return;
+    auto next = base;
+    // 追加、置顶或落在稀疏排序区间时只写源条目；没有整数空位时才重排目标目录。
+    std::optional<int64_t> available;
+    if (rows.empty()) {
+        available = 0;
+    } else if (position == rows.end()) {
+        if (rows.back().order < INT64_MAX) available = rows.back().order + 1;
+    } else if (position == rows.begin()) {
+        if (position->order > INT64_MIN) available = position->order - 1;
+    } else {
+        const auto before = std::prev(position)->order;
+        const auto middle = std::midpoint(before, position->order);
+        if (middle > before) available = middle;
+    }
+    if (available) {
+        moved["order"] = *available;
+        append(next, moved, current.at(source.id), false);
+    } else {
+        rows.insert(position, source);
+        int64_t order = 0;
+        for (const auto& row : rows) {
+            if (row.order != order || row.parent != folder) {
+                const auto* previous = current.at(row.id);
+                auto item = row.id == source.id ? moved : previous->at("item");
+                item["order"] = order;
+                append(next, item, previous, false);
+            }
+            ++order;
+        }
+    }
+    // 本地库与远端共用一次带代次的提交，父目录和兄弟顺序一起生效。
     commitChanges(std::move(next), base.at("revisions").size(), generation);
 }
 

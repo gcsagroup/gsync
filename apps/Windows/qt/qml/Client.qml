@@ -64,8 +64,9 @@ ApplicationWindow {
             Item {
                 Layout.fillWidth: true
             }
-            ToolButton {
+            ActionButton {
                 objectName: "homeGenerator"
+                compact: true
                 text: qsTr("密码生成器")
                 onClicked: generator.begin(false)
             }
@@ -125,7 +126,6 @@ ApplicationWindow {
         modal: true
         property string body
         width: Math.min(530, root.width - 40)
-        standardButtons: Dialog.Ok
         contentItem: ScrollView {
             implicitHeight: Math.min(240, info.implicitHeight)
             TextArea {

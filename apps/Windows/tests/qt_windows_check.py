@@ -10,7 +10,7 @@ import time
 from ctypes import wintypes
 
 
-def check(package, previews, runner):
+def check(package, previews, runner, client_only):
     package = package.resolve()
     runner = runner.resolve()
     with tempfile.TemporaryDirectory(prefix="pbsync-fluent-") as tmp:
@@ -27,7 +27,11 @@ def check(package, previews, runner):
         subprocess.run(args, cwd=package, env=env, check=True, timeout=150)
         # 截图使用软件渲染保持像素稳定；两个正式程序按用户设备默认的图形后端冷启动。
         env.pop("QT_QUICK_BACKEND")
-        for executable, title, mutex in (("PBsync.exe","PB Sync","Client"),("PBsync-WebDAV.exe","PB Sync WebDAV 服务","WebDAV")):
+        # 仅更新客户端时保留现有托盘服务；全量构建仍验证两个发布程序。
+        programs = [("PBsync.exe","PB Sync","Client")]
+        if not client_only:
+            programs.append(("PBsync-WebDAV.exe","PB Sync WebDAV 服务","WebDAV"))
+        for executable, title, mutex in programs:
             kernel=ctypes.windll.kernel32
             kernel.OpenMutexW.restype = wintypes.HANDLE
             kernel.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -55,13 +59,15 @@ def check(package, previews, runner):
                 proc.wait(timeout=10)
 
 
-def isolated(package, previews, runner):
+def isolated(package, previews, runner, client_only):
     """单独桌面可测试真实 Windows 平台插件，操作系统文件选择和鼠标不占用用户桌面。"""
     from webdav_clipboard_check import private_desktop
     with tempfile.TemporaryDirectory(prefix="pbsync-qt-results-") as tmp:
         log=Path(tmp)/"result.txt"
         with private_desktop(Path(sys.executable),shell_dialogs=True) as (launch,exited):
             args=[str(Path(__file__).resolve()),str(package.resolve()),"--runner",str(runner.resolve()),"--log",str(log)]
+            if client_only:
+                args.append("--client-only")
             if previews:
                 args.extend(["--previews",str(previews.resolve())])
             proc=launch(*args)
@@ -74,6 +80,7 @@ def isolated(package, previews, runner):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
+    parser.add_argument("--client-only", action="store_true", help="只验证客户端发布程序的冷启动，保留全部控件测试")
     parser.add_argument("--runner", type=Path)
     parser.add_argument("--previews", type=Path)
     parser.add_argument("--log", type=Path, help=argparse.SUPPRESS)
@@ -83,6 +90,6 @@ if __name__ == "__main__":
         with args.log.open("w",encoding="utf-8") as log:
             os.dup2(log.fileno(),1)
             os.dup2(log.fileno(),2)
-            check(args.package,args.previews,runner)
+            check(args.package,args.previews,runner,args.client_only)
     else:
-        isolated(args.package,args.previews,runner)
+        isolated(args.package,args.previews,runner,args.client_only)

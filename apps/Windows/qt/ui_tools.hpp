@@ -10,11 +10,14 @@ class UiTools : public QObject {
     // 两个入口和界面验收共享简体中文标准按钮及 Fluent 主题。
     static void configure(QApplication &app);
     QWindow *owner{};
-    Q_INVOKABLE QString chooseFile(bool save, const QString &title, const QString &filter,
+    Q_INVOKABLE virtual QString chooseFile(bool save, const QString &title, const QString &filter,
                                    const QString &suggested = {});
-    Q_INVOKABLE QString chooseFolder(const QString &current);
+    // 用户取消时返回空路径，调用方仅在选定目录后提交操作；验收时可提供隔离目录。
+    Q_INVOKABLE virtual QString chooseFolder(const QString &current);
     Q_INVOKABLE QString fileName(const QString &path) const;
     Q_INVOKABLE bool copy(const QString &text);
     Q_INVOKABLE bool openWeb(const QString &address);
+    // 将用户选择的导出目录作为文件 URL 交给系统，只打开已存在的目录。
+    Q_INVOKABLE bool openFolder(const QString &directory);
     Q_INVOKABLE QString password(int length, int groups);
 };

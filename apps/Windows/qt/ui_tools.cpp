@@ -34,6 +34,10 @@ bool UiTools::openWeb(const QString &address) {
     const auto safe = pb::ui::loginWebsite(address.toStdString());
     return !safe.empty() && QDesktopServices::openUrl(QUrl(QString::fromStdWString(safe)));
 }
+bool UiTools::openFolder(const QString &directory) {
+    const QFileInfo folder(directory);
+    return folder.isAbsolute() && folder.isDir() && QDesktopServices::openUrl(QUrl::fromLocalFile(folder.absoluteFilePath()));
+}
 QString UiTools::password(int length, int groups) {
     try {
         auto value = pb::ui::generateLoginPassword(length, groups);

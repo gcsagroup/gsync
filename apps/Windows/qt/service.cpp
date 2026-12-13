@@ -16,6 +16,15 @@ DavService::~DavService() {
         server_.reset();
     }
 }
+QUrl DavService::statusIcon() const {
+    if (stopping_)
+        return QUrl(QStringLiteral("qrc:/icons/service-stopping.svg"));
+    return running() ? QUrl(QStringLiteral("qrc:/icons/service-running.svg"))
+                     : QUrl(QStringLiteral("qrc:/icons/service-stopped.svg"));
+}
+QString DavService::statusText() const {
+    return stopping_ ? tr("正在停止") : running() ? tr("运行中") : tr("已停止");
+}
 QStringList DavService::addresses(bool https) {
     QStringList result;
     try {
