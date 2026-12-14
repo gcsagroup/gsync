@@ -42,7 +42,7 @@ int wmain(int argc, wchar_t** argv) {
         std::setlocale(LC_CTYPE, previousLocale.c_str());
         const Path root = argv[2];
         std::filesystem::create_directories(root);
-        const auto file = root / L"bookmarks.pbsync";
+        const auto file = root / L"bookmarks.gsync";
         auto vault = Vault::view(SqlVault::create(file, "ai-fixture-only"), root, true);
         Entry folder;
         folder.kind = "folder";

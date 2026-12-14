@@ -42,7 +42,7 @@ void reply(HANDLE queue, HTTP_REQUEST_ID id, USHORT status, HTTP_DATA_CHUNK* bod
         response.Headers.KnownHeaders[HttpHeaderEtag] = {static_cast<USHORT>(etag.size()), etag.data()};
     if (status == 401) {
         // realm 会直接显示在客户端的登录框，按字节数填写 HTTP.sys 的响应头长度。
-        constexpr std::string_view challenge = "Basic realm=\"PB Sync\"";
+        constexpr std::string_view challenge = "Basic realm=\"Gsync\"";
         response.Headers.KnownHeaders[HttpHeaderWwwAuthenticate] = {static_cast<USHORT>(challenge.size()), challenge.data()};
     }
     ULONG sent{};

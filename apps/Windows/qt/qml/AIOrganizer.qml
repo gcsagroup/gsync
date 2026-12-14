@@ -76,7 +76,7 @@ ColumnLayout {
         visible: !organizer.report
         Layout.fillWidth: true
         Label { Layout.fillWidth: true; text: qsTr("读取范围"); font.pixelSize: 16; font.weight: Font.DemiBold }
-        ComboBox {
+        BoundedComboBox {
             id: scope
             objectName: "aiScope"
             Layout.preferredWidth: Math.min(272, organizer.width / 2)
@@ -99,6 +99,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !organizer.report && scope.currentIndex !== 0
         ListView {
+            boundsBehavior: Flickable.StopAtBounds
             id: scopedList
             anchors.fill: parent
             anchors.margins: 6

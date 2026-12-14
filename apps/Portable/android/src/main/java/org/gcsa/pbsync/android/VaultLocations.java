@@ -32,7 +32,18 @@ final class VaultLocations {
         this.context = context;
         preferences = context.getSharedPreferences("vault-locations-v2", Context.MODE_PRIVATE);
     }
-    String recent() { return preferences.getString("recent", ""); }
+    String recent() {
+        String value=preferences.getString("recent", "");
+        if (remote(value)) return value;
+        if (value.startsWith("content://")) {
+            // 单文件 URI 可为不含真实文件名的提供方标识，在 resolve 打开授权描述符后验证。
+            String child=Uri.parse(value).getQueryParameter("pbsyncLocalName");
+            return child==null || hasVaultSuffix(child) ? value : "";
+        }
+        return hasVaultSuffix(value) ? value : "";
+    }
+    /** 本地库名和备份名共用后缀规则，接受其他平台写入的大写后缀。 */
+    static boolean hasVaultSuffix(String name) { return name.toLowerCase(java.util.Locale.ROOT).endsWith(".gsync"); }
     static boolean remote(String value) {
         return value.startsWith("https://") || value.startsWith("http://");
     }
@@ -42,7 +53,7 @@ final class VaultLocations {
         name = name.trim();
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\"))
             throw new IOException("请输入单个保险库文件名。");
-        if (!name.endsWith(".pbsync")) name += ".pbsync";
+        if (!hasVaultSuffix(name)) name += ".gsync";
         return name;
     }
     String newLocation(String tree,String name) throws IOException {
@@ -58,12 +69,14 @@ final class VaultLocations {
     Path resolve(String value) throws Exception {
         if (!value.startsWith("content://")) {
             Path file = java.nio.file.Paths.get(value).toAbsolutePath().normalize();
-            if (!directory().equals(file.getParent())) throw new IOException("保险库位置无效。");
+            if (!directory().equals(file.getParent()) || !hasVaultSuffix(file.getFileName().toString()))
+                throw new IOException("请选择本地 .gsync 保险库文件。");
             return file;
         }
         Uri grantedUri=Uri.parse(value);
         String child=grantedUri.getQueryParameter("pbsyncLocalName");
         if (child!=null) {
+            if (!hasVaultSuffix(child)) throw new IOException("请选择 .gsync 保险库文件。");
             child=filename(child);
             Uri tree=grantedUri.buildUpon().clearQuery().build();
             grantedUri=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
@@ -76,13 +89,18 @@ final class VaultLocations {
                     StructStat granted = Os.fstat(fd.getFileDescriptor());
                     StructStat named = Os.stat(path.toString());
                     if (granted.st_dev == named.st_dev && granted.st_ino == named.st_ino) {
-                        if (child==null) return path;
+                        if (child==null) {
+                            if (hasVaultSuffix(path.getFileName().toString())) return path;
+                            throw new IOException("请选择 .gsync 保险库文件。");
+                        }
                         Path file=path.resolve(child);
                         if (Files.isSymbolicLink(file)) throw new IOException("保险库路径不能是符号链接。");
                         return file;
                     }
                 }
             }
+        } catch (IOException unavailable) {
+            throw unavailable;
         } catch (Exception unavailable) {
             throw new IOException("该文件位置不支持原地事务读写，请选择可写的本地目录。", unavailable);
         }

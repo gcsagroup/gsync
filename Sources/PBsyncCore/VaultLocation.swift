@@ -8,7 +8,9 @@ public struct VaultLocation: Codable, Sendable {
     public init(display:String,permission:Data?,child:String?=nil){ self.display=display; self.permission=permission; self.child=child }
     public static var recent: Self? {
         let defaults=UserDefaults(suiteName:AppPaths.group) ?? .standard
-        return defaults.data(forKey:"vault.recent.v3").flatMap { try? JSONDecoder().decode(Self.self,from:$0) }
+        guard let data=defaults.data(forKey:"vault.recent.v3"), let location=try? JSONDecoder().decode(Self.self,from:data),
+              location.remote || location.display.lowercased().hasSuffix(".gsync") else { return nil }
+        return location
     }
     public func remember() throws {
         let defaults=UserDefaults(suiteName:AppPaths.group) ?? .standard

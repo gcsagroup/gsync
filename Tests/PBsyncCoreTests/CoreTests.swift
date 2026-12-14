@@ -10,7 +10,7 @@ final class CoreTests: XCTestCase {
         try SafeFile.privateDirectory(url); addTeardownBlock { try? FileManager.default.removeItem(at: url) }; return url
     }
     func makeStore(_ directory: URL, name: String = "space", kind: SpaceKind = .vault) async throws -> (VaultStore,String) {
-        let (store, recovery) = try VaultStore.create(fileURL: directory.appendingPathComponent(name + ".pbsync"), name: name, kind: kind, password: password, deviceID: UUID())
+        let (store, recovery) = try VaultStore.create(fileURL: directory.appendingPathComponent(name + ".gsync"), name: name, kind: kind, password: password, deviceID: UUID())
         try await store.unlock(password: password); return (store,recovery)
     }
     func login(id: UUID = UUID(), title: String = "合成账号", value: String = "SYNTHETIC-SECRET") -> Item {
@@ -165,7 +165,7 @@ final class CoreTests: XCTestCase {
     }
     func testTwoInstancesDoNotLoseConcurrentLocalEdits() async throws {
         let root=try temporary(),(first,_)=try await makeStore(root)
-        let second=try VaultStore(fileURL:root.appendingPathComponent("space.pbsync"),deviceID:UUID());try await second.unlock(password:password)
+        let second=try VaultStore(fileURL:root.appendingPathComponent("space.gsync"),deviceID:UUID());try await second.unlock(password:password)
         async let a=first.save(login(title:"A"));async let b=second.save(login(title:"B"));_ = try await(a,b)
         let state=try await first.snapshot();XCTAssertEqual(state.items.count,2)
     }
@@ -173,7 +173,7 @@ final class CoreTests: XCTestCase {
         let root=try temporary(),(first,recovery)=try await makeStore(root,name:"first")
         let remote=root.appendingPathComponent("remote");try SafeFile.privateDirectory(remote);let storage=FolderStorage(directory:remote)
         _ = try await first.save(login(title:"initial"));_ = try await first.synchronize(with:storage)
-        let second=try await VaultStore.connect(storage:storage,fileURL:root.appendingPathComponent("second.pbsync"),password:password,deviceID:UUID())
+        let second=try await VaultStore.connect(storage:storage,fileURL:root.appendingPathComponent("second.gsync"),password:password,deviceID:UUID())
         _ = try await first.save(login(title:"offline-A"));_ = try await second.save(login(title:"offline-B"))
         _ = try await second.synchronize(with:storage);_ = try await first.synchronize(with:storage);_ = try await second.synchronize(with:storage)
         let a=try await first.snapshot(),b=try await second.snapshot();XCTAssertEqual(a,b);XCTAssertEqual(a.items.count,3)
@@ -193,7 +193,7 @@ final class CoreTests: XCTestCase {
         let after=try await store.snapshot();XCTAssertEqual(before,after)
     }
     func testFolderConditionalWritesAndPathTraversal() async throws {
-        let root=try temporary(),storage=FolderStorage(directory:root),name="space.pbsync"
+        let root=try temporary(),storage=FolderStorage(directory:root),name="space.gsync"
         try await storage.create(name,data:Data("first".utf8))
         do{try await storage.create(name,data:Data());XCTFail()}catch{XCTAssertEqual(error as? PBError,.conflict)}
         do{try await storage.replace(name,data:Data(),version:"wrong");XCTFail()}catch{XCTAssertEqual(error as? PBError,.conflict)}
@@ -224,12 +224,12 @@ final class CoreTests: XCTestCase {
         try SafeFile.privateDirectory(oldURL);try SafeFile.privateDirectory(newURL)
         let old=FolderStorage(directory:oldURL),new=FolderStorage(directory:newURL)
         _ = try await store.save(login());_ = try await store.synchronize(with:old)
-        let oldDevice=try await VaultStore.connect(storage:old,fileURL:root.appendingPathComponent("old-device.pbsync"),password:password,deviceID:UUID())
+        let oldDevice=try await VaultStore.connect(storage:old,fileURL:root.appendingPathComponent("old-device.gsync"),password:password,deviceID:UUID())
         let recovery=try await store.migrate(from:old,to:new,newPassword:"new-migrated-password")
         let state=try await store.snapshot();XCTAssertEqual(state.items.count,1);XCTAssertEqual(state.generation,2)
-        let connected=try await VaultStore.connect(storage:new,fileURL:root.appendingPathComponent("new-device.pbsync"),password:"new-migrated-password",deviceID:UUID())
+        let connected=try await VaultStore.connect(storage:new,fileURL:root.appendingPathComponent("new-device.gsync"),password:"new-migrated-password",deviceID:UUID())
         let newState=try await connected.snapshot();XCTAssertEqual(newState,state)
-        let archive=try Coding.decode(Archive.self,from:await new.read("space.pbsync").data)
+        let archive=try Coding.decode(Archive.self,from:await new.read("space.gsync").data)
         XCTAssertNoThrow(try Crypto.recover(archive.header,recovery:recovery))
         do{_ = try await oldDevice.synchronize(with:old);XCTFail()}catch{}
     }
@@ -261,7 +261,7 @@ final class CoreTests: XCTestCase {
         let storage=try WebDAVStorage(url:url,username:"test-user",password:"synthetic-dav-secret-2026")
         let root=try temporary(),(store,_)=try await makeStore(root)
         _ = try await store.save(login());_ = try await store.synchronize(with:storage)
-        let second=try await VaultStore.connect(storage:storage,fileURL:root.appendingPathComponent("other.pbsync"),password:password,deviceID:UUID())
+        let second=try await VaultStore.connect(storage:storage,fileURL:root.appendingPathComponent("other.gsync"),password:password,deviceID:UUID())
         let state=try await second.snapshot();XCTAssertEqual(state.items.count,1)
     }
 }

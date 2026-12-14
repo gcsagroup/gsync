@@ -41,7 +41,7 @@ def interrupt(*args):
     finally:p.kill();p.wait();release.set()
 result={}
 with tempfile.TemporaryDirectory(prefix='pbsync-faults-') as tmp:
-    base=Path(tmp); a=base/'a/local.pbsync';b=base/'b/local.pbsync';src=base/'input.csv'
+    base=Path(tmp); a=base/'a/local.gsync';b=base/'b/local.gsync';src=base/'input.csv'
     server=start(base/'remote');port=server.server_port
     args=['--url',f'http://127.0.0.1:{port}/dav/qa/','--username','qa']
     try:
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='pbsync-faults-') as tmp:
         interrupt('migrate','--file',a,*args,'--destination-folder',dest,'--recovery-out',base/'new-key')
         mode='normal'
         result['oldAfterInterruptedMigration']=run('sync','--file',a,*args)
-        result['candidateAfterInterruptedMigration']=run('connect','--file',base/'c/local.pbsync','--folder',dest,password=env['PBSYNC_NEW_PASSWORD'])
+        result['candidateAfterInterruptedMigration']=run('connect','--file',base/'c/local.gsync','--folder',dest,password=env['PBSYNC_NEW_PASSWORD'])
         assert result['candidateAfterInterruptedMigration']==dict(items=1,revisions=1)
         run('migrate','--file',a,*args,'--destination-folder',base/'finished','--recovery-out',base/'new-key')
         result['retiredSource']=run('sync','--file',b,*args,want=False)

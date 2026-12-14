@@ -47,12 +47,24 @@ class BuildReceiptTests(unittest.TestCase):
 class WindowsPublishTests(unittest.TestCase):
     """Windows 构建始终使用固定入口，替换失败也不能产生易混淆的版本副本。"""
 
+    def test_branded_executable_resources(self):
+        # 改名后 EXE 元数据必须跟随发布入口，浏览器扩展资源仍由客户端携带。
+        windows = importlib.import_module('build-windows')
+        with tempfile.TemporaryDirectory() as tmp:
+            for filename, description in [('Gsync.exe', 'Gsync Windows'), ('Gsync-WebDAV.exe', 'Gsync WebDAV')]:
+                with self.subTest(filename=filename):
+                    resource = windows.write_resource(filename, description, '5.5', 1, Path(tmp))
+                    text = resource.read_text(encoding='utf-8')
+                    self.assertEqual(resource.stem, Path(filename).stem)
+                    self.assertIn(f'VALUE "OriginalFilename", "{filename}"', text)
+                    self.assertEqual('310 RCDATA' in text, filename == 'Gsync.exe')
+
     @unittest.skipUnless(os.name == 'nt', '需要 Windows 文件占用语义')
     def test_retry_after_closing_in_use_executable(self):
         windows = importlib.import_module('build-windows')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            current = root / 'PBsync.exe'
+            current = root / 'Gsync.exe'
             current.write_bytes(b'old')
             with tempfile.TemporaryDirectory(dir=root) as staging:
                 candidate = Path(staging) / current.name

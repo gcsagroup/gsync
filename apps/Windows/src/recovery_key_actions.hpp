@@ -41,12 +41,12 @@ inline void writeRecoveryDocument(const Path& path, const RecoveryKeySource& sou
         for (auto& ch : value) if (ch < L' ') ch = L' ';
         return value;
     };
-    const auto heading = utf8(L"PB Sync 保险库恢复信息\r\n\r\n保险库名称：" + singleLine(source.name) +
+    const auto heading = utf8(L"Gsync 保险库恢复信息\r\n\r\n保险库名称：" + singleLine(source.name) +
         (source.remote ? L"\r\nWebDAV 地址：" : L"\r\n保险库文件位置：") + singleLine(source.location) +
         L"\r\n导出时间（UTC）：" + stamp + L"\r\n\r\n恢复密钥\r\n");
     const std::string_view instructions = source.remote
         ? "\r\n\r\n使用方法：连接上述 WebDAV 地址，输入服务器访问凭据，再将上方完整密钥粘贴到保险库解锁框。"
-        : "\r\n\r\n使用方法：在 PB Sync 中打开上述保险库文件，将上方完整密钥粘贴到解锁框。";
+        : "\r\n\r\n使用方法：在 Gsync 中打开上述保险库文件，将上方完整密钥粘贴到解锁框。";
     constexpr std::string_view warning = "\r\n请勿分享此明文文件，请将它与保险库分开保管。\r\n";
     Bytes text;
     text.reserve(heading.size() + key.size() + instructions.size() + warning.size());
@@ -67,7 +67,7 @@ struct RecoveryFileResult {
 // 选择器内部也会派发锁屏消息，返回时须再次确认表单仍有效，然后才编码和写盘。
 inline std::optional<RecoveryFileResult> saveRecoveryKey(HWND owner, const RecoveryKeySource& source,
                                                          const std::wstring& key, const bool& closed) {
-    wchar_t filename[32768] = L"PB Sync 恢复密钥.txt";
+    wchar_t filename[32768] = L"Gsync 恢复密钥.txt";
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = owner;

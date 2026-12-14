@@ -1,5 +1,6 @@
 #include "service.hpp"
 #include "login_actions.hpp"
+#include <QPainter>
 
 using namespace pb::davhost;
 DavService::DavService(pb::Path profile) : profile_(std::move(profile)) {
@@ -24,6 +25,23 @@ QUrl DavService::statusIcon() const {
 }
 QString DavService::statusText() const {
     return stopping_ ? tr("正在停止") : running() ? tr("运行中") : tr("已停止");
+}
+QIcon DavService::trayIcon() const {
+    const QIcon brand(QStringLiteral(":/Gsync.ico"));
+    const QIcon status(QStringLiteral(":") + statusIcon().path());
+    QIcon result;
+    for (int size : {16, 20, 24, 32, 40, 48, 64, 128, 256}) {
+        QPixmap layer(size, size);
+        layer.fill(Qt::transparent);
+        const int badge = qRound(size * 0.48);
+        {
+            QPainter painter(&layer);
+            brand.paint(&painter, layer.rect());
+            status.paint(&painter, QRect(size - badge, size - badge, badge, badge));
+        }
+        result.addPixmap(layer);
+    }
+    return result;
 }
 QStringList DavService::addresses(bool https) {
     QStringList result;

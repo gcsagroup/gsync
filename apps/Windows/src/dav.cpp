@@ -91,7 +91,7 @@ bool strongTag(std::string_view tag) {
 class Dav final : public Storage, public VaultTransport {
 public:
     Dav(std::wstring_view address, std::wstring_view user, std::wstring_view password)
-        : address_(parseURL(trim(address))), session_(WinHttpOpen(L"PBsync/5 Windows",
+        : address_(parseURL(trim(address))), session_(WinHttpOpen(L"Gsync/5 Windows",
             address_.secure ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY : WINHTTP_ACCESS_TYPE_NO_PROXY,
             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)),
           server_(WinHttpConnect(session_.value, address_.host.c_str(), address_.port, 0)) {

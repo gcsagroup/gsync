@@ -78,7 +78,7 @@ FluentDialog {
             // 收录过分析的收藏才展示依据。长引文只在本区滚动，操作按钮始终可见。
             visible: !!dialog.original.analysis
             Layout.fillWidth: true
-            ScrollView {
+            BoundedScrollView {
                 id: evidenceScroll
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(158, evidence.implicitHeight)

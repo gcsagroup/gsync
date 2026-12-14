@@ -40,7 +40,7 @@ def check(exe, root):
     with private_desktop(exe) as (launch, exited):
         def start():
             proc = launch()
-            hwnd = wait("服务窗体", lambda: window(proc.pid, "PBsyncWebDavWindow"))
+            hwnd = wait("服务窗体", lambda: window(proc.pid, "GsyncWebDavWindow"))
             user.ShowWindow(hwnd, 5)
             wait("地址列表已就绪", lambda: read(hwnd, 1000) == "默认目录" and read(hwnd, 313) == "启动服务")
             # 首次打开和重启都先显示真实资源路径，启动后再带上本次监听的主机与端口。

@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from xml.sax.saxutils import escape
 
 MAX_OBJECT = 128 * 1024 * 1024
-OBJECT = re.compile(r'(?:space\.pbsync|[0-9a-f-]{36}\.(?:pbop|pbatt))\Z')
+OBJECT = re.compile(r'(?:space\.gsync|[0-9a-f-]{36}\.(?:pbop|pbatt))\Z')
 LOCK = threading.RLock()
 
 def digest(value):

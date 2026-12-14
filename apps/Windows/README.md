@@ -1,6 +1,6 @@
-# PB Sync Windows
+# Gsync Windows
 
-Windows 客户端和 WebDAV 服务端使用 Qt 6、C++ 与 Qt Quick Controls 的 FluentWinUI3 样式。已有本地 `.pbsync` 文件、WebDAV 目录、浏览器配对和目录配置沿用原格式。
+Windows 客户端和 WebDAV 服务端使用 Qt 6、C++ 与 Qt Quick Controls 的 FluentWinUI3 样式。两个主窗口共用无边框标题栏。新建、打开及备份本地保险库统一使用 `.gsync`，WebDAV 仍通过目录地址连接。
 
 ## 构建和运行
 
@@ -10,9 +10,11 @@ Windows 客户端和 WebDAV 服务端使用 Qt 6、C++ 与 Qt Quick Controls 的
 python -B scripts/build-windows.py --tests
 ```
 
-脚本从 `C:/Qt` 查找套件。自定义安装可设置 `PBSYNC_QT` 指向套件目录，`PBSYNC_MINGW_BIN` 指向同版本编译器的 `bin` 目录，`PBSYNC_MINGW_OPENSSL` 指向包含 `include` 和 `lib/libcrypto.a` 的目录。构建完成后，将整个 `build/windows-qt/app/` 目录复制到目标机器。客户端入口为 `PBsync.exe`，服务端入口为 `PBsync-WebDAV.exe`，二者共用随包的 Qt DLL、平台插件及 QML 模块。
+脚本从 `C:/Qt` 查找套件。自定义安装可设置 `PBSYNC_QT` 指向套件目录，`PBSYNC_MINGW_BIN` 指向同版本编译器的 `bin` 目录，`PBSYNC_MINGW_OPENSSL` 指向包含 `include` 和 `lib/libcrypto.a` 的目录。构建完成后，将整个 `build/windows-qt/app/` 目录复制到目标机器。客户端入口为 `Gsync.exe`，服务端入口为 `Gsync-WebDAV.exe`，二者共用随包的 Qt DLL、平台插件及 QML 模块。
 
-`--tests` 在隔离的 Windows 桌面使用临时保险库、临时配置和回环服务，验证 Qt 界面、库格式兼容和发布目录冷启动。截图输出到 `build/windows-qt/previews/`。两套正式程序沿用原来的单实例锁，冷启动验收需要本会话中的 PB Sync 客户端与服务端均已退出。
+从旧文件名升级时，将自建快捷方式指向对应的新 EXE。如果浏览器扩展仍指向旧程序，可在「连接与备份」中重新连接该浏览器，更新本机宿主路径。
+
+`--tests` 在隔离的 Windows 桌面使用临时保险库、临时配置和回环服务，验证 Qt 界面、库格式兼容和发布目录冷启动。截图输出到 `build/windows-qt/previews/`。Gsync 和旧 PBsync 可在同一 Windows 登录会话中分别启动。客户端和 WebDAV 服务端各有自己的 Gsync 单实例锁；再次打开同一个 Gsync 程序会唤起它的现有窗口。冷启动验收只需退出本会话中对应的 Gsync 程序。
 
 ## 打开保险库
 
@@ -38,7 +40,7 @@ python -B scripts/build-windows.py --tests
 
 ### Windows WebDAV 服务窗体
 
-在 `PBsync-WebDAV.exe` 中选择监听地址、端口和数据目录，填写用户名及密码后启动服务。HTTPS 使用本机 HTTP.sys 的证书绑定。默认目录和自定义目录可同时连接，停止时显示 `/dav/`、`/dav/work/` 等相对路径，启动后可选中或复制完整地址。默认行的加号添加目录名，自定义行的移除操作只撤销地址。运行时显示绿色播放图标和轻微的呼吸动画，已停止时显示灰色方块。窗口与托盘同步显示服务状态。系统托盘可用时，关闭窗口继续提供服务，「退出程序」结束服务进程。
+在 `Gsync-WebDAV.exe` 中选择监听地址、端口和数据目录，填写用户名及密码后启动服务。HTTPS 使用本机 HTTP.sys 的证书绑定。默认目录和自定义目录可同时连接，停止时显示 `/dav/`、`/dav/work/` 等相对路径，启动后可选中或复制完整地址。默认行的加号添加目录名，自定义行的移除操作只撤销地址。运行时显示绿色播放图标和轻微的呼吸动画，已停止时显示灰色方块。窗口与托盘同步显示服务状态。系统托盘可用时，关闭窗口继续提供服务，「退出程序」结束服务进程。
 
 ## 源码与兼容构建
 

@@ -23,9 +23,9 @@ def client(exe, profile_root):
     """只操作使用临时配置启动的本次窗口，退出后才能重新模拟冷启动。"""
     app = subprocess.Popen([exe], env={**os.environ, "LOCALAPPDATA": str(profile_root)})
     try:
-        yield wait("打开保险库首屏", lambda: find(app.pid, "PBsyncMainWindow"))
+        yield wait("打开保险库首屏", lambda: find(app.pid, "GsyncMainWindow"))
     finally:
-        window = find(app.pid, "PBsyncMainWindow")
+        window = find(app.pid, "GsyncMainWindow")
         if window:
             user.PostMessageW(window, 0x0010, 0, 0)
         try:
@@ -164,7 +164,7 @@ def choose_path(owner, button, path, before_save=None):
 def verify_recovery_document(path, key, location, *, remote=False):
     """从实际 TXT 分离完整密钥，并核对同一份恢复说明中的来源、UTC 时间和保管提示。"""
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "PB Sync 保险库恢复信息"
+    assert lines[0] == "Gsync 保险库恢复信息"
     if remote:
         assert any(line.startswith("保险库名称：") and line.removeprefix("保险库名称：") for line in lines)
         assert "WebDAV 地址：" + location in lines
@@ -336,7 +336,7 @@ def verify_create_return(window, root):
     folder.mkdir()
     command(window,130)
     wait_create_page(window)
-    choose_path(window,500,folder/"未创建.pbsync")
+    choose_path(window,500,folder/"未创建.gsync")
     folder.rename(root/"已移动的目录")
     for i in (501,502):
         set_text(control(window,i),"test-draft")
@@ -362,7 +362,7 @@ def verify_create_return(window, root):
 
 def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None):
     """验证新建页 TXT 的实际内容、取消和重试，以及用同一密钥重开原库。"""
-    target = root / "新建恢复测试.pbsync"
+    target = root / "新建恢复测试.gsync"
     command(window, 130)
     wait_create_page(window)
     verify_create_capture(window, screenshots)
@@ -412,7 +412,7 @@ def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None
     assert target.read_bytes()==b"existing file" and (last.read_bytes() if last.exists() else None)==remembered
     assert not user.IsWindowVisible(control(form,131))
     assert all(send(control(form,i),0x000e,0,0)==len("creation-fixture") for i in (501,502))
-    target=root/"改名后的保险库.pbsync"
+    target=root/"改名后的保险库.gsync"
     choose_path(form,500,target)
     wait("重新选址清除冲突",lambda: not window_text(control(form,719)))
     command(form,720)
@@ -440,10 +440,10 @@ def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None
         command(picker, 2)
         wait("取消保存后返回密钥页", lambda: not user.IsWindow(picker) and user.IsWindowEnabled(key_dialog))
         assert window_text(control(key_dialog, 700)) == "恢复密钥"
-        rejected = root / "不应覆盖.pbsync"
+        rejected = root / "不应覆盖.gsync"
         choose_path(key_dialog, 612, rejected)
         # 部分系统选择器会主动补上 .txt；若按原名返回，客户端必须拒绝保险库扩展名。
-        suffixed = rejected.with_suffix(".pbsync.txt")
+        suffixed = rejected.with_suffix(".gsync.txt")
         wait("导出不能覆盖保险库", lambda: ".txt" in window_text(control(key_dialog, 711)) or suffixed.exists())
         assert not rejected.exists()
         if suffixed.exists():
@@ -721,11 +721,11 @@ def verify_private_copy(exe, seed):
         profile = root / "PBsync"
         profile.mkdir()
         subprocess.run([seed, root], check=True, timeout=30)
-        (profile / "last-location").write_text(str(root / "中文保险库.pbsync"), encoding="utf-8")
+        (profile / "last-location").write_text(str(root / "中文保险库.gsync"), encoding="utf-8")
         os.environ["LOCALAPPDATA"] = tmp
         with private_desktop(exe) as (launch, exited):
             proc = launch()
-            window = wait("隔离客户端", lambda: find(proc.pid, "PBsyncMainWindow"))
+            window = wait("隔离客户端", lambda: find(proc.pid, "GsyncMainWindow"))
             # 私有窗口站没有桌面外壳，需要显式显示并为窗口分配工作区。
             user.ShowWindow(window, 5)
             user.MoveWindow(window, 0, 0, 1160, 742, True)
@@ -801,7 +801,7 @@ def check_recovery_desktop(exe, webdav_service):
         os.environ["LOCALAPPDATA"] = tmp
         with private_desktop(exe, shell_dialogs=True) as (launch, exited):
             proc = launch()
-            window = wait("隔离的恢复密钥测试窗口", lambda: find(proc.pid, "PBsyncMainWindow"))
+            window = wait("隔离的恢复密钥测试窗口", lambda: find(proc.pid, "GsyncMainWindow"))
             verify_creation(window, Path(tmp), measure_copy_paints=True)
             if webdav_service:
                 check_remote_export(window, webdav_service, Path(tmp))
@@ -810,7 +810,7 @@ def check_recovery_desktop(exe, webdav_service):
 
 
 def check(exe, seed, screenshots, webdav_service=None):
-    if user.FindWindowW("PBsyncMainWindow", None):
+    if user.FindWindowW("GsyncMainWindow", None):
         raise RuntimeError("此测试需要空闲的 PBsync 客户端会话")
     with tempfile.TemporaryDirectory(prefix="pbsync-home-") as tmp:
         root = Path(tmp)
@@ -830,7 +830,7 @@ def check(exe, seed, screenshots, webdav_service=None):
         # 用实际长路径打开同一合成库，验证展示省略后仍能读写原文件。
         nested = root / "个人资料" / "项目归档" / "用于验证中间省略的长目录名称" / "收藏夹与密码"
         nested.mkdir(parents=True)
-        vault = (root / "中文保险库.pbsync").rename(nested / "中文保险库.pbsync")
+        vault = (root / "中文保险库.gsync").rename(nested / "中文保险库.gsync")
         (profile / "last-location").write_text(str(vault), encoding="utf-8")
         with client(exe, root) as window:
             visible = lambda i: user.IsWindowVisible(control(window, i))
@@ -898,7 +898,7 @@ def check(exe, seed, screenshots, webdav_service=None):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe",type=Path,default=Path("build/windows/PBsync.exe"))
+    parser.add_argument("--exe",type=Path,default=Path("build/windows/Gsync.exe"))
     parser.add_argument("--seed",type=Path,default=Path("build/windows/UnifiedVaultCheck.exe"))
     parser.add_argument("--screenshots", type=Path, help="保存使用合成数据的首次和最近位置首屏")
     parser.add_argument("--webdav-service", type=Path, help="同时核对真实 WebDAV 地址的恢复文件")

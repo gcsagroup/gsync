@@ -1,4 +1,4 @@
-// 使用远程机实际安装的 Edge、独立 profile、原版扩展及已解锁的 PBsync.exe。
+// 使用远程机实际安装的 Edge、独立 profile、原版扩展及已解锁的 Gsync.exe。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +9,7 @@ const { webcrypto, randomUUID, pbkdf2Sync, createDecipheriv, createHmac } = requ
 const root = process.env.PBSYNC_QA_ROOT;
 const processId = Number(process.env.PBSYNC_QA_APP_ID);
 // 仅用合成备份计算测试密钥。Windows 服务会话无法把桌面剪贴板交给测试驱动。
-const { header } = JSON.parse(fs.readFileSync(path.join(root, 'bookmarks.pbsync')));
+const { header } = JSON.parse(fs.readFileSync(path.join(root, 'bookmarks.gsync')));
 const master = fs.readFileSync(path.join(root, 'bookmark-master'), 'utf8').trim();
 const local = path.join(process.env.LOCALAPPDATA, 'PBsync');
 const contextPrefix = 'PBsync|1|' + header.spaceID.toLowerCase() + '|' + header.keyEpoch + '|';
@@ -95,7 +95,7 @@ async function main() {
     let launch = await browser();
     context = launch.context;
     const id = launch.extensionId;
-    const registration = '-Browser Edge -Exe ' + quote(path.join(root, 'PBsync.exe')) + ' -ExtensionId ' + id;
+    const registration = '-Browser Edge -Exe ' + quote(path.join(root, 'Gsync.exe')) + ' -ExtensionId ' + id;
     powershell('install-native-host-windows.ps1', registration);
     installed = true;
 
@@ -103,7 +103,7 @@ async function main() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('chrome-extension://' + id + '/popup.html');
-    assert.equal(await page.title(), 'PB Sync 书签');
+    assert.equal(await page.title(), 'Gsync 书签');
     assert(await page.locator('main').isVisible());
     app('app-seed');
 

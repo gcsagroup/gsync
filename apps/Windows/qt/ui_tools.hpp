@@ -9,6 +9,8 @@ class UiTools : public QObject {
     using QObject::QObject;
     // 两个入口和界面验收共享简体中文标准按钮及 Fluent 主题。
     static void configure(QApplication &app);
+    // 首次显示前安装共享的原生窗口边界，系统文件选择器与模态窗口继续管理自己的外框。
+    Q_INVOKABLE void prepareDesktopWindow(QWindow *window);
     QWindow *owner{};
     Q_INVOKABLE virtual QString chooseFile(bool save, const QString &title, const QString &filter,
                                    const QString &suggested = {});

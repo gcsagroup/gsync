@@ -1,6 +1,6 @@
 # Qt 客户端与服务端分别链接现有业务库。密文格式、网络协议和浏览器宿主沿用原实现。
 cmake_minimum_required(VERSION 3.24)
-project(PBsyncQt LANGUAGES C CXX RC)
+project(GsyncQt LANGUAGES C CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -28,23 +28,23 @@ target_link_libraries(vault_core PUBLIC comctl32 gdiplus dwmapi uxtheme)
 add_library(dav_core STATIC "${win}/webdav/server.cpp" "${win}/webdav/requests.cpp"
     "${win}/webdav/shared_directories.cpp" "${win}/webdav/fixture.cpp")
 target_link_libraries(dav_core PUBLIC platform httpapi iphlpapi ws2_32)
-foreach(app IN ITEMS PBsync PBsync-WebDAV)
-    qt_add_executable(${app} WIN32 native_host.cpp ui_tools.cpp ui.qrc "${RESOURCE_DIR}/${app}.rc")
+foreach(app IN ITEMS Gsync Gsync-WebDAV)
+    qt_add_executable(${app} WIN32 native_host.cpp ui_tools.cpp desktop_frame.cpp ui.qrc "${RESOURCE_DIR}/${app}.rc")
     target_link_libraries(${app} PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Qml Qt6::Concurrent
         wtsapi32 comdlg32 shell32 dwmapi comctl32 gdiplus winhttp)
     set_target_properties(${app} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PACKAGE_DIR}")
 endforeach()
-target_sources(PBsync PRIVATE site_icons.cpp image_thumbnail.cpp attachment_preview.cpp client_main.cpp session.cpp recovery_view.cpp credential_prompt.cpp library.cpp integrations.cpp bookmark_ai.cpp)
-target_include_directories(PBsync PRIVATE "${reader}/gumbo")
-target_link_libraries(PBsync PRIVATE vault_core Qt6::Network)
-target_sources(PBsync-WebDAV PRIVATE service_main.cpp service.cpp)
-target_link_libraries(PBsync-WebDAV PRIVATE dav_core)
+target_sources(Gsync PRIVATE site_icons.cpp image_thumbnail.cpp attachment_preview.cpp client_main.cpp session.cpp recovery_view.cpp credential_prompt.cpp library.cpp integrations.cpp bookmark_ai.cpp)
+target_include_directories(Gsync PRIVATE "${reader}/gumbo")
+target_link_libraries(Gsync PRIVATE vault_core Qt6::Network)
+target_sources(Gsync-WebDAV PRIVATE service_main.cpp service.cpp)
+target_link_libraries(Gsync-WebDAV PRIVATE dav_core)
 
 # 图形契约验收使用真实界面和临时加密库；测试程序单独构建，不随发布目录分发。
 if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
     qt_add_executable(QtWindowsCheck site_icons.cpp image_thumbnail.cpp attachment_preview.cpp ../tests/qt_windows_check.cpp ../tests/qt_dialog_checks.cpp ../tests/qt_ai_checks.cpp session.cpp recovery_view.cpp credential_prompt.cpp integrations.cpp library.cpp bookmark_ai.cpp
-        service.cpp ui_tools.cpp ui.qrc)
+        service.cpp ui_tools.cpp desktop_frame.cpp ui.qrc)
     target_include_directories(QtWindowsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader}/gumbo")
     target_link_libraries(QtWindowsCheck PRIVATE Qt6::Test Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network
         Qt6::Concurrent vault_core dav_core comdlg32)

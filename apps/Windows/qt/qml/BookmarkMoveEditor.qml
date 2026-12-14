@@ -24,7 +24,7 @@ ColumnLayout {
     Label {
         text: qsTr("所属目录")
     }
-    ComboBox {
+    BoundedComboBox {
         id: parentFolder
         objectName: "entryParent"
         enabled: !vault.pending

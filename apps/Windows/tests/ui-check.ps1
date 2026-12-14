@@ -28,7 +28,7 @@ public static class PBsyncUi {
         EnumWindows(delegate(IntPtr window, IntPtr unused) {
             int owner;
             GetWindowThreadProcessId(window, out owner);
-            if (owner != process || (className != "PBsyncMainWindow" && !IsWindowVisible(window))) return true;
+            if (owner != process || (className != "GsyncMainWindow" && !IsWindowVisible(window))) return true;
             var name = new StringBuilder(256);
             GetClassName(window, name, name.Capacity);
             if (name.ToString() != className) return true;
@@ -94,7 +94,7 @@ $env:LOCALAPPDATA = Join-Path $Root ('ui-' + [Guid]::NewGuid().ToString('N'))
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $books = 9
 $passwords = 12
-$executable = 'PBsync.exe'
+$executable = 'Gsync.exe'
 if ($CaptureOnly) {
     $books = 10
     $passwords = 13
@@ -103,8 +103,8 @@ if ($CaptureOnly) {
 }
 $app = Start-Process (Join-Path $Root $executable) -PassThru
 try {
-    Wait-Until 'Win32 process window' { [PBsyncUi]::Find($app.Id, 'PBsyncMainWindow') -ne [IntPtr]::Zero }
-    $window = [PBsyncUi]::Find($app.Id, 'PBsyncMainWindow')
+    Wait-Until 'Win32 process window' { [PBsyncUi]::Find($app.Id, 'GsyncMainWindow') -ne [IntPtr]::Zero }
+    $window = [PBsyncUi]::Find($app.Id, 'GsyncMainWindow')
     [void][PBsyncUi]::ShowWindow($window, 5)
     [void][PBsyncUi]::MoveWindow($window, 8, 8, 1176, 746, $true)
     Wait-Until 'visible native main window' { [PBsyncUi]::IsWindowVisible([PBsyncUi]::GetDlgItem($window, 102)) }

@@ -9,7 +9,7 @@ final class MacBiometricUnlockTests: XCTestCase {
     private func fixture() throws -> (URL, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("pbsync-enclave-tests-" + UUID().uuidString)
         try SafeFile.privateDirectory(root)
-        return (root, root.appendingPathComponent("synthetic.pbsync"))
+        return (root, root.appendingPathComponent("synthetic.gsync"))
     }
 
     // 仅用于解析与文件防护测试的元数据，不表示可通过硬件验证的密钥。
@@ -23,7 +23,7 @@ final class MacBiometricUnlockTests: XCTestCase {
         let (root, file) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         var envelope = metadata(for: file)
         try envelope.validate(for: file)
-        XCTAssertThrowsError(try envelope.validate(for: root.appendingPathComponent("other.pbsync")))
+        XCTAssertThrowsError(try envelope.validate(for: root.appendingPathComponent("other.gsync")))
         envelope.version = 2
         XCTAssertThrowsError(try envelope.validate(for: file))
     }
@@ -54,7 +54,7 @@ final class MacBiometricUnlockTests: XCTestCase {
 
     func testDisableOnlyRemovesCurrentSpaceRecord() throws {
         let (root, file) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
-        let other = root.appendingPathComponent("other.pbsync")
+        let other = root.appendingPathComponent("other.gsync")
         for item in [file, other] {
             try SafeFile.write(JSONEncoder().encode(metadata(for: item)), to: MacBiometricUnlock.storageURL(item))
         }

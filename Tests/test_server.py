@@ -1,4 +1,5 @@
 import base64,concurrent.futures,importlib.util,json,tempfile,threading,unittest,urllib.request,urllib.error
+from contextlib import closing
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('server',ROOT/'services/local/server.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -11,17 +12,19 @@ class ServerTests(unittest.TestCase):
         self.base=f'http://127.0.0.1:{self.server.server_port}'
         self.auth='Basic '+base64.b64encode(b'test-user:synthetic-dav-secret-2026').decode()
     def tearDown(self):self.server.shutdown();self.server.server_close();self.thread.join();self.tmp.cleanup()
-    def request(self,method,path='/dav/test/space.pbsync',data=None,headers=None,auth=None):
+    def request(self,method,path='/dav/test/space.gsync',data=None,headers=None,auth=None):
         request=urllib.request.Request(self.base+path,data=data,method=method,headers={'Authorization':self.auth if auth is None else auth,**(headers or {})})
         try:
             with urllib.request.urlopen(request,timeout=5) as response:return response.status,response.read(),dict(response.headers)
         except urllib.error.HTTPError as error:return error.code,error.read(),dict(error.headers)
     def test_authorization_and_cloud_separation(self):
         self.assertEqual(self.request('GET',auth='invalid')[0],401)
-        self.assertEqual(self.request('PUT','/cloud/test/space.pbsync',b'cipher',{'If-None-Match':'*'})[0],401)
-        result=self.request('PUT','/cloud/test/space.pbsync',b'cipher',{'If-None-Match':'*'},'Bearer synthetic-cloud-token-2026')
+        self.assertEqual(self.request('PUT','/cloud/test/space.gsync',b'cipher',{'If-None-Match':'*'})[0],401)
+        result=self.request('PUT','/cloud/test/space.gsync',b'cipher',{'If-None-Match':'*'},'Bearer synthetic-cloud-token-2026')
         self.assertEqual(result[0],201)
     def test_conditional_create_update_and_readback(self):
+        # 只允许新后缀的保险库对象，旧名称即使通过鉴权也不能写入。
+        self.assertEqual(self.request('PUT','/dav/test/space.pbsync',b'first',{'If-None-Match':'*'})[0],400)
         self.assertEqual(self.request('PUT',data=b'first')[0],428)
         created=self.request('PUT',data=b'cipher-1',headers={'If-None-Match':'*'});self.assertEqual(created[0],201)
         self.assertEqual(self.request('PUT',data=b'overwritten',headers={'If-None-Match':'*'})[0],412)
@@ -54,7 +57,7 @@ class ServerTests(unittest.TestCase):
         rc,login=post('login',credentials);self.assertEqual(rc,200)
         self.assertEqual(post('register',credentials)[0],409)
         device=post('approve',{'space':'space_a'},owner['token'])[1]
-        path='/account/space_a/space.pbsync'
+        path='/account/space_a/space.gsync'
         def access(method,path,token,data=None):
             return self.request(method,path,data,{'If-None-Match':'*'},'Bearer '+token)[:2]
         self.assertEqual(access('PUT',path,device['token'],b'first-copy')[0],201)
@@ -77,7 +80,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(post('login',credentials)[0],401)
         expiring=post('approve',{'space':'other'},reset['token'])[1]
         import sqlite3
-        with sqlite3.connect(self.server.accounts) as db:
+        # 事务提交后立即释放文件句柄，Windows 随后才能删除临时目录。
+        with closing(sqlite3.connect(self.server.accounts)) as db, db:
             db.execute('UPDATE sessions SET expiry=0 WHERE device=?',(expiring['device'],))
         self.assertEqual(access('GET',path.replace('space_a','other'),expiring['token'])[0],401)
         self.assertEqual(post('logout',{},reset['token'])[0],200)

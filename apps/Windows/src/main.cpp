@@ -48,12 +48,11 @@ using namespace pb;
 using namespace pb::ui;
 
 namespace {
-constexpr wchar_t clientWindowClass[] = L"PBsyncMainWindow";
 #ifdef PBSYNC_UI_CAPTURE
 // 窗口站隔离了测试剪贴板，但同一登录会话仍共享命名互斥锁。验收版独立持锁，避免唤起日常客户端。
-constexpr wchar_t clientInstanceMutex[] = L"Local\\GCSA.PBsync.WindowCheck.Instance";
+constexpr InstanceIdentity launchIdentity{L"Local\\GCSA.Gsync.WindowCheck.Instance", clientIdentity.windowClass};
 #else
-constexpr wchar_t clientInstanceMutex[] = L"Local\\GCSA.PBsync.Client.Instance";
+constexpr auto launchIdentity = clientIdentity;
 #endif
 
 // 只唤起可见的客户端；启动和安全退出阶段的隐藏窗口由实例锁等待。已有编辑或解锁弹窗继续接收输入。
@@ -583,6 +582,7 @@ public:
             try {
                 auto bytes = readFile(last);
                 recent = wide(std::string(bytes.begin(), bytes.end()));
+                if (!isRemoteLocation() && !SqlVault::hasFileSuffix(recent)) recent.clear();
             } catch (const Fault&) { recent.clear(); }
         }
         try {
@@ -899,7 +899,7 @@ public:
     // 所有主窗口页面共用左上角品牌标识，切换解锁状态时保持位置一致。
     void drawBrand(HDC dc) const {
         DrawIconEx(dc, px(19), px(19), brandIcon.get(), px(38), px(38), 0, nullptr, DI_NORMAL);
-        draw(dc, L"PB Sync", {px(65), px(17), px(185), px(59)}, fonts.brand, ink);
+        draw(dc, L"Gsync", {px(65), px(17), px(185), px(59)}, fonts.brand, ink);
     }
 
     void drawPage(HDC dc) {
@@ -1545,7 +1545,7 @@ public:
         bool changed = false, applied = false;
         browser->receive([&](std::string_view channel, bool enroll) {
             if (closing || !spaces[0].vault || locking) throw Fault("请先解锁保险库。");
-            if (busy || modal || davPage.active) throw Fault("PB Sync 正在处理，请稍后再试。");
+            if (busy || modal || davPage.active) throw Fault("Gsync 正在处理，请稍后再试。");
             if (enroll) return browserSetup->invitation(browserIndex(channel));
             return spaces[0].vault->browserPairingKey(false, channel);
         }, [&](std::string_view channel, bool enroll, const Json& request) {
@@ -1775,7 +1775,7 @@ public:
             form(L"操作提示", L"确定", std::span(&detail, 1), FormKind::acknowledge);
         } catch (const std::exception&) {
             // 自绘窗口资源无法建立时，仍允许用户读取错误并关闭系统提示。
-            MessageBoxW(window, spaces[dataIndex()].status.c_str(), L"PB Sync", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, spaces[dataIndex()].status.c_str(), L"Gsync", MB_OK | MB_ICONERROR);
         }
     }
 
@@ -2072,7 +2072,7 @@ private:
             if (!valid || generation != lockGeneration) return;
             GUID id{}; wchar_t guid[40]{};
             if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, guid, 40)) throw Fault("无法创建导出目录");
-            folder = Path(path) / (L"PB Sync-" + std::wstring(guid + 1, 8));
+            folder = Path(path) / (L"Gsync-" + std::wstring(guid + 1, 8));
             if (!std::filesystem::create_directory(folder)) throw Fault("无法创建导出目录");
         }
         webRunning = true; webDone = 0; webTotal = selectedPages.size();
@@ -2096,8 +2096,8 @@ private:
         wchar_t path[32768]{};
         OPENFILENAMEW dialog{}; dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=window;
         dialog.lpstrFile=path; dialog.nMaxFile=static_cast<DWORD>(std::size(path));
-        dialog.lpstrFilter=vault?L"PB Sync 保险库 (*.pbsync)\0*.pbsync\0":L"所有文件\0*.*\0";
-        dialog.lpstrDefExt=vault?L"pbsync":nullptr;
+        dialog.lpstrFilter=vault?L"Gsync 保险库 (*.gsync)\0*.gsync\0":L"所有文件\0*.*\0";
+        dialog.lpstrDefExt=vault?L"gsync":nullptr;
         dialog.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|(save?(overwrite?OFN_OVERWRITEPROMPT:0):OFN_FILEMUSTEXIST);
         const auto epoch=lockGeneration;
         modal=true;
@@ -2198,8 +2198,8 @@ private:
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = window;
-        dialog.lpstrFilter = L"PB Sync 保险库 (*.pbsync)\0*.pbsync\0";
-        dialog.lpstrDefExt = L"pbsync";
+        dialog.lpstrFilter = L"Gsync 保险库 (*.gsync)\0*.gsync\0";
+        dialog.lpstrDefExt = L"gsync";
         dialog.lpstrFile = selectedFile;
         dialog.nMaxFile = static_cast<DWORD>(std::size(selectedFile));
         dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
@@ -2292,7 +2292,7 @@ private:
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, secret] {
             auto vault = SqlVault::open(file, secret->value);
-            if (!verifyWindowsHello(owner, L"为本次 PB Sync 运行启用 Windows Hello 解锁", &operationCancelled)) {
+            if (!verifyWindowsHello(owner, L"为本次 Gsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
                 throw Fault("Windows Hello 不可用或验证已取消。请检查 Windows 11 的登录选项。");
             }
             auto key = std::make_shared<SessionUnlockKey>(vault->recoveryKey());
@@ -2749,7 +2749,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         }
     } catch (const Fault& error) {
         if (message == WM_CREATE) {
-            MessageBoxW(window, wide(error.what()).c_str(), L"PB Sync", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, wide(error.what()).c_str(), L"Gsync", MB_OK | MB_ICONERROR);
             return -1;
         }
         app->error(wide(error.what()));
@@ -2769,7 +2769,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     // 浏览器宿主使用独立的标准输入输出通道。仅桌面启动在访问保险库、注册连接和创建窗口前竞争实例。
     InstanceLock instanceLock;
-    switch (instanceLock.enter(clientInstanceMutex, clientWindowClass, true, activateClient)) {
+    switch (instanceLock.enter(launchIdentity, true, activateClient)) {
     case LaunchResult::primary: break;
     case LaunchResult::activated: return 0;
     case LaunchResult::busy: return ERROR_ALREADY_EXISTS;
@@ -2786,13 +2786,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     cls.hInstance = instance;
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
-    cls.lpszClassName = clientWindowClass;
+    cls.lpszClassName = launchIdentity.windowClass;
     if (!RegisterClassW(&cls)) return 1;
 
     App app;
     // 主窗与原生子控件在同一帧合成，切页时不会先看到空白背景或孤立输入框。
     auto window = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT | WS_EX_COMPOSITED,
-        cls.lpszClassName, L"PB Sync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        cls.lpszClassName, L"Gsync", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1160, 742, nullptr, nullptr, instance, &app);
     if (!window || !prepareMainFrame(window)) return 1;
     // 允许不同完整性级别的重复启动显示窗口；此消息只处理前台激活。

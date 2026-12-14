@@ -108,7 +108,7 @@ def check(exe):
         process = subprocess.Popen([exe], env={**os.environ, 'LOCALAPPDATA': tmp})
         hwnd = None
         try:
-            hwnd = wait('本次 WebDAV 窗体', lambda: window(process.pid, 'PBsyncWebDavWindow'))
+            hwnd = wait('本次 WebDAV 窗体', lambda: window(process.pid, 'GsyncWebDavWindow'))
             wait('设置页已显示', lambda: user.IsWindowVisible(hwnd) and control(hwnd, 307))
             assert read(hwnd, 309) == '已停止'
             write(hwnd, 305, tmp)
@@ -131,5 +131,5 @@ def check(exe):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=ROOT/'build/windows/PBsync-WebDAV.exe')
+    parser.add_argument('--exe', type=Path, default=ROOT/'build/windows/Gsync-WebDAV.exe')
     check(parser.parse_args().exe.resolve())

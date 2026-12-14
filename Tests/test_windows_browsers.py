@@ -25,8 +25,12 @@ class WindowsBrowsers(unittest.TestCase):
                     manifest = json.loads(package['files']['manifest.json'])
                     # 检查真正写入内置包的清单与弹窗，各浏览器显示同一品牌且仍可辨别渠道。
                     title = {'edge':'Edge','chrome':'Chrome','firefox':'Firefox'}[channel]
-                    self.assertEqual(manifest['name'], f'PB Sync 保险库 · {title}')
-                    self.assertIn('<title>PB Sync 保险库</title>', package['files']['popup.html'])
+                    self.assertEqual(manifest['name'], f'Gsync 保险库 · {title}')
+                    self.assertIn('<title>Gsync 保险库</title>', package['files']['popup.html'])
+                    # 清单和图像字节都来自同一套品牌资源，浏览器按实际尺寸选用图层。
+                    self.assertEqual(manifest['action']['default_icon'], manifest['icons'])
+                    self.assertEqual(set(manifest['icons']), {'16', '32', '48', '128'})
+                    self.assertTrue(set(manifest['icons'].values()) <= package['files'].keys())
                     if channel == 'firefox':
                         identity = manifest['browser_specific_settings']['gecko']['id']
                         self.assertEqual(manifest['background']['scripts'], ['background.mjs'])
@@ -45,7 +49,12 @@ class WindowsBrowsers(unittest.TestCase):
                     directory = root / channel
                     directory.mkdir()
                     for name, content in package['files'].items():
-                        (directory / name).write_text(content, encoding='utf-8')
+                        if name in manifest['icons'].values():
+                            data = base64.b64decode(content, validate=True)
+                            self.assertEqual(data, (ROOT/'extensions/browser/icons'/name).read_bytes())
+                            (directory/name).write_bytes(data)
+                        else:
+                            (directory / name).write_text(content, encoding='utf-8')
                     subprocess.run(['node', str(ROOT / 'apps/Windows/tests/browser_connection_check.mjs'),
                                     str(directory), channel], check=True, timeout=20)
                     subprocess.run(['node', str(ROOT / 'apps/Windows/tests/browser_credentials_check.mjs'),

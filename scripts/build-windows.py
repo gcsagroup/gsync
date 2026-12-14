@@ -53,7 +53,7 @@ def write_resource(exe_name: str, description: str, version: str, number: int, t
     resource = target / (Path(exe_name).stem + '.rc')
     # 实心导航图标仅嵌入客户端，任务栏和文件图标仍使用资源 101。
     navigation = ''
-    if exe_name == 'PBsync.exe':
+    if exe_name == 'Gsync.exe':
         navigation = '\n'.join(f'{resource_id} ICON {rc_path(SOURCE / "assets" / name)}'
                                for resource_id, name in ((102, 'nav-lock-filled.ico'), (103, 'nav-sync-filled.ico')))
         # 单个 EXE 携带三份独立扩展，复制到另一台 Windows 后仍能从客户端开始安装。
@@ -63,7 +63,7 @@ def write_resource(exe_name: str, description: str, version: str, number: int, t
             navigation += f'\n{resource_id} RCDATA {rc_path(ROOT / "Sources/SQLCipher" / license_name)}'
     resource.write_text(f'''
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
-101 ICON {rc_path(SOURCE / 'PBsync.ico')}
+101 ICON {rc_path(SOURCE / 'Gsync.ico')}
 {navigation}
 201 RCDATA {rc_path(SOURCE / 'JSON-LICENSE.txt')}
 202 RCDATA {rc_path(ROOT / 'distribution/licenses/Gumbo-Apache-2.0.txt')}
@@ -82,7 +82,7 @@ BEGIN
    VALUE "CompanyName", "GCSA"
    VALUE "FileDescription", "{description}"
    VALUE "FileVersion", "{version}.{number}"
-   VALUE "ProductName", "PB Sync"
+   VALUE "ProductName", "Gsync"
    VALUE "ProductVersion", "{version}.{number}"
    VALUE "OriginalFilename", "{exe_name}"
   END
@@ -143,7 +143,7 @@ def main() -> None:
 
 def build(target: Path, staging: Path, with_tests: bool) -> None:
     """在同卷临时目录链接客户端和服务；完成导入检查与可选测试工具编译后发布。"""
-    exe_name = 'PBsync.exe'
+    exe_name = 'Gsync.exe'
     prefix = 'x86_64-w64-mingw32-'
     compiler_version = select_mingw(prefix)
     # 原生 MinGW 的二进制工具常用无前缀文件名；交叉编译仍只用目标工具链。
@@ -158,7 +158,7 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
     logs = target / 'logs'
     logs.mkdir(exist_ok=True)
     (logs / f'toolchain-{number}.log').write_text(compiler_version + '\n' + str(shutil.which(prefix+'g++')) + '\n', encoding='utf-8')
-    resource = write_resource(exe_name, 'PB Sync Windows', version, number)
+    resource = write_resource(exe_name, 'Gsync Windows', version, number)
     run([windres, '--input', str(resource), '--output', str(target / 'resource.o')], logs / f'resource-{number}.log')
     flags = ['-std=c++20', '-municode', '-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-D_WIN32_WINNT=0x0A00',
              '-O2', '-Wall', '-Wextra', '-Werror', '-finput-charset=UTF-8',
@@ -192,8 +192,8 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
          *libraries, '-o', str(staged)], logs / f'link-{number}.log')
 
     imports = verify_imports(objdump, staged, set())
-    dav_name = 'PBsync-WebDAV.exe'
-    dav_resource = write_resource(dav_name, 'PB Sync WebDAV', version, number)
+    dav_name = 'Gsync-WebDAV.exe'
+    dav_resource = write_resource(dav_name, 'Gsync WebDAV', version, number)
     dav_res_obj = target / 'webdav-resource.o'
     run([windres, '--input', str(dav_resource), '--output', str(dav_res_obj)], logs / f'webdav-resource-{number}.log')
     dav_objects = []

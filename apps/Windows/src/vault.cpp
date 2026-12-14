@@ -520,7 +520,7 @@ Bytes decryptAuthenticated(const Bytes& key, Bytes sealed, std::string_view cont
 }
 
 bool objectName(std::string_view value) {
-    if (value == "space.pbsync") return true;
+    if (value == "space.gsync") return true;
     if (value.size() != 41 && value.size() != 42) return false;
     if (!value.ends_with(".pbop") && !value.ends_with(".pbatt")) return false;
     try { return id(value.substr(0, 36)) == value.substr(0, 36); }
@@ -539,7 +539,7 @@ Vault::Vault(Path file, const Bytes& data, bool local, std::string_view secret, 
     auto recoverySlot = binary(header_, "recoverySlot");
     require(header_.at("format").is_number_integer() && header_["format"] == 1 && epoch > 0 &&
         epoch <= INT64_MAX && count >= 600000 && count <= 2000000 && salt.size() == 32 &&
-        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 PB Sync 备份格式。");
+        passwordSlot.size() == 60 && recoverySlot.size() == 60, "不支持此 Gsync 备份格式。");
     context_ = "PBsync|1|" + id(str(header_, "spaceID")) + "|" + std::to_string(epoch) + "|";
     if (localKey) {
         require(localKey->size() == 32, "本机解锁密钥无效。");
@@ -625,7 +625,7 @@ std::shared_ptr<Vault> Vault::restore(const Path& file, const Bytes& data, std::
     return vault;
 }
 std::shared_ptr<Vault> Vault::connect(const Path& file, Storage& storage, std::string_view secret, bool bookmarks) {
-    auto vault = std::shared_ptr<Vault>(new Vault(file, storage.read("space.pbsync"), false, secret, false, bookmarks));
+    auto vault = std::shared_ptr<Vault>(new Vault(file, storage.read("space.gsync"), false, secret, false, bookmarks));
     SyncResult committed{};
     vault->exchange(storage, false, committed);
     return vault;
@@ -1207,7 +1207,7 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 PB Sync 的「连接与备份」页连接此浏览器。");
+            "请在 Gsync 的「连接与备份」页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
     return localPurposeKey("browser-pairing" + scope);
@@ -1327,7 +1327,7 @@ void Vault::sync(Storage& storage, SyncResult& committed) { exchange(storage, tr
 void Vault::exchange(Storage& storage, bool upload, SyncResult& committed) {
     require(!store_, "请在首屏单独打开 WebDAV 保险库。");
     committed = {};
-    auto remote = state(storage.read("space.pbsync"));
+    auto remote = state(storage.read("space.gsync"));
     const bool bookmarks = remote["kind"] == "bookmarks";
     {
         std::lock_guard guard(stateMutex_);

@@ -6,7 +6,7 @@ using System.Text.Json;
 string folder = args[0];
 using var expectedFile = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "expected.json")));
 var expected = expectedFile.RootElement;
-using var archiveFile = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "synthetic-v1.pbsync")));
+using var archiveFile = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "synthetic-v1.gsync")));
 var archive = archiveFile.RootElement;
 var head = archive.GetProperty("header");
 string prefix = $"PBsync|{head.GetProperty("format")}|{head.GetProperty("spaceID").GetString()!.ToLowerInvariant()}|{head.GetProperty("keyEpoch")}|";

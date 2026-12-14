@@ -238,7 +238,7 @@ public actor VaultStore {
         let epoch = lockEpoch, current = try snapshot()
         let candidate = try Crypto.rewrap(header, key: key, newPassword: password)
         if let storage {
-            let remote = try await storage.read("space.pbsync")
+            let remote = try await storage.read("space.gsync")
             let archive = try Coding.decode(Archive.self, from: remote.data)
             guard archive.header == header, let version = remote.version else { throw PBError.conflict }
             _ = try Crypto.restore(archive, key: key)
@@ -246,7 +246,7 @@ public actor VaultStore {
             try await uploadAttachments(current.revisions,to:storage,names:&names)
             guard epoch == lockEpoch else { throw PBError.locked }
             let data = try Coding.encode(Crypto.archive(current, header: candidate, key: key))
-            try await storage.replace("space.pbsync", data: data, version: version)
+            try await storage.replace("space.gsync", data: data, version: version)
         }
         try SafeFile.withLock(at: fileURL.appendingPathExtension("lock")) {
             let latest = try Crypto.restore(readArchive(), key: key)
@@ -260,13 +260,13 @@ public actor VaultStore {
         syncing = true; defer { syncing = false }
         let before = try snapshot()
         var names = try await storage.list()
-        if !names.contains("space.pbsync") {
+        if !names.contains("space.gsync") {
             guard names.allSatisfy({ $0.hasSuffix(".pbatt") }) else { throw PBError.invalid("远端缺少空间文件，未创建空库覆盖现有内容。") }
             try await uploadAttachments(before.revisions, to:storage, names:&names)
-            do { try await storage.create("space.pbsync", data: Coding.encode(Crypto.archive(before,header:header,key:key))) }
+            do { try await storage.create("space.gsync", data: Coding.encode(Crypto.archive(before,header:header,key:key))) }
             catch PBError.conflict { /* 另一设备已创建，随后读取并校验。 */ }
         }
-        let remote = try Coding.decode(Archive.self, from: await storage.read("space.pbsync").data)
+        let remote = try Coding.decode(Archive.self, from: await storage.read("space.gsync").data)
         guard remote.header == header else { throw PBError.invalid("远端密钥保护或空间身份已变更，请重新解锁／连接。") }
         let remoteState = try Crypto.restore(remote, key: key)
         guard !remoteState.retired else { throw PBError.invalid("此同步位置已冻结，请从新位置重新连接；本机未上传修改仍保留。") }
@@ -326,14 +326,14 @@ public actor VaultStore {
         names = known.sorted()
     }
     public static func connect(storage: any ObjectStorage, fileURL: URL, password: String, deviceID: UUID) async throws -> VaultStore {
-        let data = try await storage.read("space.pbsync").data
+        let data = try await storage.read("space.gsync").data
         let archive = try Coding.decode(Archive.self, from: data)
         let key = try Crypto.unlock(archive.header, password: password)
         guard !(try Crypto.restore(archive, key: key)).retired else { throw PBError.invalid("此位置已冻结，请使用新的主要存储位置。") }
         let scratch = fileURL.deletingLastPathComponent().appendingPathComponent(".connect-" + UUID().uuidString)
         try SafeFile.privateDirectory(scratch)
         defer { try? FileManager.default.removeItem(at:scratch) }
-        let candidate = scratch.appendingPathComponent("candidate.pbsync")
+        let candidate = scratch.appendingPathComponent("candidate.gsync")
         try SafeFile.write(data,to:candidate)
         let staged = try VaultStore(fileURL:candidate,deviceID:deviceID)
         try await staged.unlock(password:password); _ = try await staged.synchronize(with:storage)
@@ -354,7 +354,7 @@ public actor VaultStore {
         let epoch = lockEpoch, oldHeader = header
         let localArchive = try readArchive()
         var next = try await completeState(Crypto.restore(localArchive, key: oldKey),storage:source)
-        let remote = try await source.read("space.pbsync")
+        let remote = try await source.read("space.gsync")
         let remoteArchive = try Coding.decode(Archive.self, from: remote.data)
         guard remoteArchive.header == oldHeader, let version = remote.version else { throw PBError.conflict }
         let oldNames = try await source.list()
@@ -363,14 +363,14 @@ public actor VaultStore {
         next.generation += 1
         let created = try Crypto.create(password: newPassword, spaceID: oldHeader.spaceID, epoch: oldHeader.keyEpoch + 1)
         let newArchive = try Crypto.archive(next, header: created.header, key: created.key)
-        try await destination.create("space.pbsync", data: Coding.encode(newArchive))
-        let readback = try Coding.decode(Archive.self, from: await destination.read("space.pbsync").data)
+        try await destination.create("space.gsync", data: Coding.encode(newArchive))
+        let readback = try Coding.decode(Archive.self, from: await destination.read("space.gsync").data)
         guard try Crypto.restore(readback, key: created.key) == next else { throw PBError.damaged }
         // 并发新上传出现时不冻结旧位置；目标仅作为待处理候选保留。
         guard try await source.list() == oldNames, try readArchive() == localArchive else { throw PBError.conflict }
         guard epoch == lockEpoch, self.key != nil else { throw PBError.locked }
         var retired = next; retired.retired = true
-        try await source.replace("space.pbsync", data: Coding.encode(Crypto.archive(retired, header: oldHeader, key: oldKey)), version: version)
+        try await source.replace("space.gsync", data: Coding.encode(Crypto.archive(retired, header: oldHeader, key: oldKey)), version: version)
         guard epoch == lockEpoch, self.key != nil else { throw PBError.locked }
         try SafeFile.withLock(at: fileURL.appendingPathExtension("lock")) {
             guard try readArchive() == localArchive else { throw PBError.conflict }

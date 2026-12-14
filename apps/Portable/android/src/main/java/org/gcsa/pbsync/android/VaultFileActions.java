@@ -102,7 +102,7 @@ final class VaultFileActions {
     }
     private void backupForm(SpaceSession session,Uri tree,boolean backup) {
         LinearLayout form=app.fields();
-        EditText name=app.input("文件名",backup?"保险库备份.pbsync":"恢复的保险库.pbsync",false);
+        EditText name=app.input("文件名",backup?"保险库备份.gsync":"恢复的保险库.gsync",false);
         EditText pass=app.input("目标主密码","",true), repeat=app.input("确认主密码","",true);
         app.addField(form,name,"文件名"); app.addField(form,pass,"目标主密码"); app.addField(form,repeat,"确认主密码");
         AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新保险库").setView(form)

@@ -11,7 +11,7 @@ from silent_sync_check import Fixture, ROOT, command, control, find, password, s
 
 def make_tree(profile):
     """在示例目录下建立三级路径，并加入可独立折叠的兄弟分支。"""
-    fixture = Fixture(profile / 'PBsync/bookmarks.pbsync', 'bookmarks')
+    fixture = Fixture(profile / 'PBsync/bookmarks.gsync', 'bookmarks')
     parent = next(row['item'] for row in fixture.revisions if row['item']['kind'] == 'folder')
     parent['title'] = '一级目录'
     child = fixture.add('二级目录')['item']
@@ -119,7 +119,7 @@ def check(exe, profile):
     make_tree(profile)
     app = subprocess.Popen([exe], env=dict(os.environ, LOCALAPPDATA=str(profile)))
     try:
-        hwnd = wait('测试主窗口', lambda: find(app.pid, 'PBsyncMainWindow'))
+        hwnd = wait('测试主窗口', lambda: find(app.pid, 'GsyncMainWindow'))
         command(hwnd, 106)
         dialog = wait('解锁临时收藏库', lambda: find(app.pid, 'PBsyncForm'))
         set_text(control(dialog, 500), password)
@@ -127,7 +127,7 @@ def check(exe, profile):
         wait('显示收藏目录', lambda: user.IsWindowVisible(control(hwnd, 104)) and user.IsWindowEnabled(control(hwnd, 104)))
         check_tree(hwnd, app.pid)
     finally:
-        if hwnd := find(app.pid, 'PBsyncMainWindow'):
+        if hwnd := find(app.pid, 'GsyncMainWindow'):
             user.PostMessageW(hwnd, 0x0010, 0, 0)
         try:
             app.wait(3)
@@ -138,5 +138,5 @@ def check(exe, profile):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as directory:
-        check(ROOT / 'build/windows/PBsync.exe', Path(directory))
+        check(ROOT / 'build/windows/Gsync.exe', Path(directory))
     print('收藏目录分支、方向键、搜索定位与编辑目标检查通过')

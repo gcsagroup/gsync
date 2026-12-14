@@ -242,7 +242,7 @@ Item {
                     onStep: (row, upward) => vault.itemAction(true, row.id, upward ? "up" : "down")
                     onLoadMore: page.readPage(page.cursor)
                 }
-                ScrollView {
+                BoundedScrollView {
                     id: editorScroll
                     Layout.fillHeight: true
                     Layout.fillWidth: true

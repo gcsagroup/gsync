@@ -126,7 +126,7 @@ int wmain(int argc, wchar_t** argv) {
         try { openRemoteVault(link,"wrong-password",false); } catch(const Fault&) { refused=true; }
         check(refused,"错误主密码获准访问");
         // 备份仅写入用户明确指定的独立目录，直连客户端配置目录仍应只有设备标识。
-        auto backup=std::filesystem::temp_directory_path()/("pbsync-check-"+store->identity()+".pbsync");
+        auto backup=std::filesystem::temp_directory_path()/("pbsync-check-"+store->identity()+".gsync");
         struct Cleanup { Path path; ~Cleanup(){std::error_code ec; std::filesystem::remove(path,ec);} } cleanup{backup};
         featureTest::verify(store,argv[2],backup);
         // 已发布内容在备份期间丢块：整件摘要无法验证，旧备份与已打开的保险库都应保持可用。

@@ -150,7 +150,7 @@ struct BackupImportView: View {
         NavigationStack {
             Form {
                 Section("完整加密备份") {
-                    Button(url?.lastPathComponent ?? "选择 .pbsync 备份文件…") { picker = true }
+                    Button(url?.lastPathComponent ?? "选择 .gsync 备份文件…") { picker = true }
                     Toggle("使用恢复密钥", isOn: $recovery)
                     SecureField(recovery ? "恢复密钥" : "主密码", text: $secret)
                     Text("先校验全部密文和历史，再创建本机空间。不会覆盖现有空间或删除来源备份。").font(.caption).foregroundStyle(.secondary)
@@ -163,7 +163,7 @@ struct BackupImportView: View {
                     }.disabled(url == nil || secret.isEmpty || model.busy) }
                 }
         }.frame(minWidth: 360, idealWidth: 480, minHeight: 300)
-            .fileImporter(isPresented: $picker, allowedContentTypes: [.data, .item]) { result in
+            .fileImporter(isPresented: $picker, allowedContentTypes: [UTType(filenameExtension: "gsync", conformingTo: .data) ?? .data]) { result in
                 if case .success(let selected) = result { url = selected }
                 else if case .failure(let error) = result { model.report(error) }
             }

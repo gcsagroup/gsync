@@ -36,7 +36,7 @@ template<typename F> void rejected(F action) {
 inline void check(const Path& root) {
     TestRegistry registry;
     BrowserSetup setup(root);
-    auto vault = Vault::restore(root / L"bookmarks.pbsync", readFile(root / L"seed" / L"space.pbsync"),
+    auto vault = Vault::restore(root / L"bookmarks.gsync", readFile(root / L"seed" / L"space.gsync"),
                                 "synthetic-window-test", false, true);
     std::set<std::string> identities;
     std::set<Bytes> invitations, tokens;

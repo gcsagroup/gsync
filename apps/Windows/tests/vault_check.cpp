@@ -55,8 +55,8 @@ void verifyDavPolicy() {
 void verifyVault(const Path& fixture, const Path& profile, std::wstring_view endpoint) {
     const auto password = readSecret(fixture / L"vault-master");
     const auto recovery = readSecret(fixture / L"vault-recovery");
-    const auto data = readFile(fixture / L"seed" / L"vault" / L"space.pbsync");
-    auto file = profile / L"vault.pbsync";
+    const auto data = readFile(fixture / L"seed" / L"vault" / L"space.gsync");
+    auto file = profile / L"vault.gsync";
     std::filesystem::create_directories(profile);
 
     bool rejected = false;
@@ -103,7 +103,7 @@ void verifyVault(const Path& fixture, const Path& profile, std::wstring_view end
     item.password = "SYNTHETIC-native-password";
     auto id = vault->save(item);
     check(vault->sync(*remote).uploaded == 1, "publish one login revision");
-    auto other = Vault::connect(profile / L"other-vault.pbsync", *remote, password, false);
+    auto other = Vault::connect(profile / L"other-vault.gsync", *remote, password, false);
     check(other->detail(id).password == item.password && other->entries().size() >= 13, "read back encrypted login");
     item.id = id;
     item.password = "SYNTHETIC-edited-password";
@@ -115,9 +115,9 @@ void verifyVault(const Path& fixture, const Path& profile, std::wstring_view end
 void verifyBookmarks(const Path& fixture, const Path& profile, std::wstring_view endpoint) {
     const auto password = readSecret(fixture / L"bookmark-master");
     auto remote = webdav(std::wstring(endpoint) + L"bookmarks/", L"qa", L"SYNTHETIC-webdav-secret");
-    auto file = profile / L"bookmarks.pbsync";
+    auto file = profile / L"bookmarks.gsync";
     auto bookmarks = Vault::connect(file, *remote, password, true);
-    auto other = Vault::connect(profile / L"other-bookmarks.pbsync", *remote, password, true);
+    auto other = Vault::connect(profile / L"other-bookmarks.gsync", *remote, password, true);
     // 两个独立客户端从旧库接入，产生完全相同的迁移修订，重连后没有重复上传。
     bookmarks->sync(*remote);
     auto converged = other->sync(*remote);

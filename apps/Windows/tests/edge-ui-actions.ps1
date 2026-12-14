@@ -23,8 +23,8 @@ function Rows([int]$Id) {
     $count=[PBsyncUi]::Count($window,$Id)
     for($i=0;$i -lt $count;++$i){ [PBsyncUi]::Row($window,$Id,$i) }
 }
-$window=[PBsyncUi]::Find($ProcessId,'PBsyncMainWindow')
-if($window -eq [IntPtr]::Zero){throw 'PBsync.exe window unavailable'}
+$window=[PBsyncUi]::Find($ProcessId,'GsyncMainWindow')
+if($window -eq [IntPtr]::Zero){throw 'Gsync.exe window unavailable'}
 [PBsyncUi]::Command($window,100)
 Wait-State { [PBsyncUi]::IsWindowVisible([PBsyncUi]::GetDlgItem($window,104)) }
 if($Action -eq 'app-seed'){

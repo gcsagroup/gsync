@@ -650,11 +650,11 @@ def verify_trash(pid, hwnd, count, obs, recovery_key):
 
 
 def check(exe, root, service, kind):
-    fixture = Fixture(root / 'remote/dav' / kind / 'space.pbsync', kind)
+    fixture = Fixture(root / 'remote/dav' / kind / 'space.gsync', kind)
     env = dict(os.environ, LOCALAPPDATA=str(root / kind))
     app = subprocess.Popen([exe], env=env)
     try:
-        hwnd = wait('主窗口', lambda: find(app.pid, 'PBsyncMainWindow'))
+        hwnd = wait('主窗口', lambda: find(app.pid, 'GsyncMainWindow'))
         title = c.create_unicode_buffer(128)
         user.GetWindowTextW(hwnd, title, len(title))
         assert title.value == 'PBsync'
@@ -860,7 +860,7 @@ def check(exe, root, service, kind):
     finally:
         service.resume.set()
         service.reject_upload.clear()
-        if hwnd := find(app.pid, 'PBsyncMainWindow'):
+        if hwnd := find(app.pid, 'GsyncMainWindow'):
             user.PostMessageW(hwnd, 0x0010, 0, 0)
         try:
             app.wait(3)

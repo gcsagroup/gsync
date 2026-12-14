@@ -41,14 +41,21 @@ def check(package, previews, runner, client_only):
         # 截图使用软件渲染保持像素稳定；两个正式程序按用户设备默认的图形后端冷启动。
         env.pop("QT_QUICK_BACKEND")
         # 仅更新客户端时保留现有托盘服务；全量构建仍验证两个发布程序。
-        programs = [("PBsync.exe","PB Sync","Client")]
+        programs = [("Gsync.exe", "Gsync", "Client", "GsyncMainWindow")]
         if not client_only:
-            programs.append(("PBsync-WebDAV.exe","PB Sync WebDAV 服务","WebDAV"))
-        for executable, title, mutex in programs:
+            programs.append(("Gsync-WebDAV.exe", "Gsync WebDAV 服务", "WebDAV", "GsyncWebDavWindow"))
+        user = ctypes.windll.user32
+        user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user.FindWindowW.restype = wintypes.HWND
+        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user.IsWindowVisible.argtypes = [wintypes.HWND]
+        user.IsIconic.argtypes = [wintypes.HWND]
+        user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        for executable, title, mutex, window_class in programs:
             kernel=ctypes.windll.kernel32
             kernel.OpenMutexW.restype = wintypes.HANDLE
             kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-            handle=kernel.OpenMutexW(0x100000,False,"Local\\GCSA.PBsync."+mutex+".Instance")
+            handle=kernel.OpenMutexW(0x100000,False,"Local\\GCSA.Gsync."+mutex+".Instance")
             if handle:
                 kernel.CloseHandle(handle)
                 raise RuntimeError("正式程序正在使用同一实例锁，无法在隔离桌面做冷启动验收：" + executable)
@@ -67,6 +74,21 @@ def check(package, previews, runner, client_only):
                     time.sleep(.05)
                 else:
                     raise RuntimeError("未出现发布窗口：" + executable)
+                # 隐藏的唤起接收窗必须属于刚启动的 Gsync。再次启动应还原本窗口并退出第二个进程。
+                receiver = user.FindWindowW(window_class, None)
+                owner = wintypes.DWORD()
+                if receiver:
+                    user.GetWindowThreadProcessId(receiver, ctypes.byref(owner))
+                if owner.value != proc.pid:
+                    raise RuntimeError("单实例接收窗口身份有误：" + executable)
+                user.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                subprocess.run([package / executable], env=env, cwd=package, timeout=10, check=True)
+                deadline = time.monotonic() + 5
+                while user.IsIconic(hwnd) and time.monotonic() < deadline:
+                    time.sleep(.05)
+                if proc.poll() is not None or user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):
+                    raise RuntimeError("重复启动未还原已有 Gsync 窗口：" + executable)
+                print(executable, "cold start and same-instance activation passed", flush=True)
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)

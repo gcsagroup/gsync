@@ -52,12 +52,12 @@ $app = $null
 try {
     $vaults = New-Item -Path (Join-Path $profile 'PBsync') -ItemType Directory -Force
     foreach ($kind in 'bookmarks', 'vault') {
-        Copy-Item -LiteralPath (Join-Path $Fixture "$kind/space.pbsync") -Destination (Join-Path $vaults.FullName "$kind.pbsync")
+        Copy-Item -LiteralPath (Join-Path $Fixture "$kind/space.gsync") -Destination (Join-Path $vaults.FullName "$kind.gsync")
     }
     $env:LOCALAPPDATA = $profile
     $app = Start-Process -FilePath (Resolve-Path $Executable).Path -PassThru -WindowStyle Hidden
-    Wait-State 'isolated client window' { [PBsyncUi]::Find($app.Id, 'PBsyncMainWindow') -ne [IntPtr]::Zero }
-    $window = [PBsyncUi]::Find($app.Id, 'PBsyncMainWindow')
+    Wait-State 'isolated client window' { [PBsyncUi]::Find($app.Id, 'GsyncMainWindow') -ne [IntPtr]::Zero }
+    $window = [PBsyncUi]::Find($app.Id, 'GsyncMainWindow')
     [void][PBsyncUi]::ShowWindow($window, 5)
     foreach ($kind in 'bookmarks', 'vault') {
         $books = $kind -eq 'bookmarks'

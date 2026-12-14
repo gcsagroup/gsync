@@ -24,6 +24,10 @@ Session::Session(pb::Path profile) : profile_(std::move(profile)) {
         try {
             auto bytes = pb::readFile(last);
             location_ = QString::fromUtf8(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+            // 最近记录可能来自其他版本。只展示本版可打开的本地文件或 WebDAV 地址。
+            if (!location_.startsWith("https://", Qt::CaseInsensitive) && !location_.startsWith("http://", Qt::CaseInsensitive)
+                && !pb::SqlVault::hasFileSuffix(location_.toStdWString()))
+                location_.clear();
         } catch (const std::exception &e) {
             error_ = QString::fromUtf8(e.what());
         }

@@ -347,7 +347,7 @@ struct ExportDocument: FileDocument {
         let epoch = sensitivePresentationID
         busy = true; defer { busy = false }
         do {
-            let id = UUID(), filename = id.uuidString.lowercased() + ".pbsync"
+            let id = UUID(), filename = id.uuidString.lowercased() + ".gsync"
             let (store, secret) = try VaultStore.create(fileURL: root.appendingPathComponent(filename), name: name.isEmpty ? (kind == .bookmarks ? "我的收藏夹" : "个人保险库") : name, kind: kind, password: password, deviceID: deviceID)
             let entry = CatalogEntry(id: id, filename: filename, kind: kind)
             try Catalog.add(entry, at: root); entries.append(entry); stores[id] = store; selectSpace(id)
@@ -430,6 +430,7 @@ struct ExportDocument: FileDocument {
         } catch { report(error) }
     }
     func importBackup(url: URL, secret: String, recovery: Bool) async {
+        guard url.pathExtension.lowercased() == "gsync" else { report(PBError.invalid("请选择 .gsync 备份文件。")); return }
         let epoch = sensitivePresentationID
         busy = true; defer { busy = false }
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -441,7 +442,7 @@ struct ExportDocument: FileDocument {
                 if await store.spaceHeader().spaceID == archive.header.spaceID { throw PBError.invalid("此空间已在当前设备中，请使用原空间的恢复入口，避免重复连接。") }
             }
             guard epoch == sensitivePresentationID else { throw PBError.locked }
-            let id = UUID(), filename = id.uuidString.lowercased() + ".pbsync", file = root.appendingPathComponent(filename)
+            let id = UUID(), filename = id.uuidString.lowercased() + ".gsync", file = root.appendingPathComponent(filename)
             try SafeFile.write(data, to: file)
             let entry = CatalogEntry(id: id, filename: filename, kind: state.kind), store = try VaultStore(fileURL: file, deviceID: deviceID)
             try Catalog.add(entry, at: root); entries.append(entry); stores[id] = store; selectSpace(id)
@@ -487,7 +488,7 @@ struct ExportDocument: FileDocument {
         let epoch = sensitivePresentationID, config = settings
         busy = true; defer { busy = false }
         do {
-            let id = UUID(), filename = id.uuidString.lowercased() + ".pbsync"
+            let id = UUID(), filename = id.uuidString.lowercased() + ".gsync"
             let store = try await VaultStore.connect(storage: config.storage(), fileURL: root.appendingPathComponent(filename), password: password, deviceID: deviceID)
             var catalogued = false
             defer {
@@ -517,7 +518,7 @@ struct ExportDocument: FileDocument {
         case "safari-zip": return (try SafariBookmarks.export(current), "Safari-收藏夹.zip")
         case "html": return (try BookmarkHTML.export(current), "PB Sync-收藏夹.html")
         case "csv": return (try PasswordCSV.export(current), "PB Sync-登录账号-明文.csv")
-        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "PB Sync-加密备份.pbsync")
+        default: return (try await selectedStore().exportArchive(storage: configuredStorage()), "PB Sync-加密备份.gsync")
         }
     }
     func changePassword(_ password: String) async {

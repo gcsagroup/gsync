@@ -18,7 +18,7 @@ import PBsyncCore
         defer { try? Keychain.remove(account: a.settingsAccount(aid)) }
         await a.setFolder(shared)
         await a.saveSettings()
-        try await wait { fm.fileExists(atPath: shared.appendingPathComponent("space.pbsync").path) }
+        try await wait { fm.fileExists(atPath: shared.appendingPathComponent("space.gsync").path) }
         await b.setFolder(shared)
         await b.connectRemote(password: master)
         let bid = try XCTUnwrap(b.selectedID)
@@ -82,7 +82,7 @@ import PBsyncCore
         try await wait { b.states[bid]?.items.isEmpty == true }
         let listed = try await request(["command": "credential.list", "url": origin])
         XCTAssertEqual((listed["payload"] as? [[String: String]])?.count, 0)
-        let ciphertext = try Data(contentsOf: shared.appendingPathComponent("space.pbsync"))
+        let ciphertext = try Data(contentsOf: shared.appendingPathComponent("space.gsync"))
         for secret in [master, "Synthetic-First-Only", "Synthetic-Updated-Only", "Synthetic-Peer-Updated-Only"] {
             XCTAssertNil(ciphertext.range(of: Data(secret.utf8)))
         }

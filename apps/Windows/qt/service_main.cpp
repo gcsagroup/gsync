@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     if (fixture)
         return pb::davhost::runFixture();
     QApplication app(argc, argv);
-    app.setApplicationName("PB Sync WebDAV");
+    app.setApplicationName("Gsync WebDAV");
     app.setOrganizationName("GCSA");
     auto local = _wgetenv(L"LOCALAPPDATA");
     if (!local || !*local)
@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
         if (source == currentIcon)
             return;
         currentIcon = source;
-        const QIcon icon(QStringLiteral(":") + source.path());
+        const QIcon icon = service.trayIcon();
         window->setIcon(icon);
         app.setWindowIcon(icon);
         tray.setIcon(icon);

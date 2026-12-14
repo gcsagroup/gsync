@@ -63,7 +63,7 @@ FluentDialog {
     }
     contentItem: ColumnLayout {
         spacing: 12
-        ScrollView {
+        BoundedScrollView {
             id: scroll
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -164,6 +164,7 @@ FluentDialog {
                             }
                             function choose(name) { model.text = name; close(); model.forceActiveFocus() }
                             contentItem: ListView {
+                                boundsBehavior: Flickable.StopAtBounds
                                 id: modelList
                                 clip: true
                                 model: dialog.models

@@ -18,26 +18,6 @@ RowLayout {
             anchors.fill: parent
             anchors.margins: 12
             spacing: 5
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.bottomMargin: 22
-                Layout.topMargin: 8
-                AppIcon {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                }
-                Label {
-                    text: "PB Sync"
-                    font.pixelSize: 18
-                    font.bold: true
-                    Layout.fillWidth: true
-                }
-                GlyphButton {
-                    glyph: "\uE72E"
-                    label: qsTr("锁定")
-                    onClicked: vault.lock()
-                }
-            }
             Repeater {
                 model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("连接与备份")]
                 Button {

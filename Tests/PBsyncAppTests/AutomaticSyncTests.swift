@@ -83,8 +83,8 @@ import PBsyncCore
         defer { try? Keychain.remove(account: model.settingsAccount(id)) }
         await model.setFolder(folder)
         await model.saveSettings()
-        try await until { fm.fileExists(atPath: folder.appendingPathComponent("space.pbsync").path) }
-        let peer = try await VaultStore.connect(storage: FolderStorage(directory: folder), fileURL: root.appendingPathComponent("B.pbsync"), password: password, deviceID: UUID())
+        try await until { fm.fileExists(atPath: folder.appendingPathComponent("space.gsync").path) }
+        let peer = try await VaultStore.connect(storage: FolderStorage(directory: folder), fileURL: root.appendingPathComponent("B.gsync"), password: password, deviceID: UUID())
         let offline = Item(kind:.bookmark,title:"停机前",urls:["https://example.test/a"])
         await model.save(offline)
         await model.lockAll() // 阻止本次防抖任务执行，模拟退出后的待传。
@@ -128,7 +128,7 @@ import PBsyncCore
         try await until { model.status[id]?.contains("重试") == true }
         try fm.removeItem(at:offline)
         try await until { model.status[id]?.contains("已同步到存储") == true }
-        let peer = try await VaultStore.connect(storage:model.settings.storage(),fileURL:root.appendingPathComponent("B.pbsync"),password:"Synthetic-DAV-Password",deviceID:UUID())
+        let peer = try await VaultStore.connect(storage:model.settings.storage(),fileURL:root.appendingPathComponent("B.gsync"),password:"Synthetic-DAV-Password",deviceID:UUID())
         let copied = try await peer.snapshot()
         XCTAssertEqual(copied.items,[item])
         await model.lockAll()

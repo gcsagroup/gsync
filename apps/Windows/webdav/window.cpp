@@ -1,4 +1,4 @@
-// PB Sync WebDAV 的 Win32 窗体。只有显式退出或系统结束会话才释放服务，关闭和最小化均收起到托盘。
+// Gsync WebDAV 的 Win32 窗体。只有显式退出或系统结束会话才释放服务，关闭和最小化均收起到托盘。
 #include "server.hpp"
 #include "edit_hint.hpp"
 #include "tray.hpp"
@@ -19,7 +19,6 @@
 namespace pb::davhost {
 namespace {
 using namespace pb::ui;
-constexpr wchar_t webDavWindowClass[] = L"PBsyncWebDavWindow";
 enum FieldId {
     enableHttps = 300,
     addressBox = 303,
@@ -207,7 +206,7 @@ public:
         const int left = view_.settings.left, heading = px(frameContentTop);
         auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd, GCLP_HICON));
         DrawIconEx(dc, left, heading + px(2), headingIcon_.get(icon), px(38), px(38), 0, nullptr, DI_NORMAL);
-        draw(dc, L"PB Sync WebDAV 服务", {left + px(50), heading, view_.status.left-px(12), heading + px(40)}, fonts.title, ink);
+        draw(dc, L"Gsync WebDAV 服务", {left + px(50), heading, view_.status.left-px(12), heading + px(40)}, fonts.title, ink);
         for (const RECT& card : {view_.settings, view_.links}) roundBox(dc, card, px(26), white, border);
         draw(dc, L"服务设置", view_.settingsTitle, fonts.bodyBold, ink);
         draw(dc,L"连接地址",view_.linksTitle,fonts.bodyBold,ink);
@@ -798,7 +797,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     const bool fixture = std::wstring_view(args) == L"--fixture";
     InstanceLock instanceLock;
     // 旧版服务的托盘菜单已支持“打开窗口”；无窗口测试与 GUI 继续争用同一把服务锁。
-    switch (instanceLock.enter(L"Local\\GCSA.PBsync.WebDAV.Instance", webDavWindowClass, !fixture,
+    switch (instanceLock.enter(webDavIdentity, !fixture,
                                [](HWND old) { return PostMessageW(old, WM_COMMAND, showWindow, 0) != FALSE; })) {
     case LaunchResult::primary: break;
     case LaunchResult::activated: return 0;
@@ -817,12 +816,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     cls.style = CS_DBLCLKS;
     cls.lpfnWndProc = procedure;
     cls.hInstance = instance;
-    cls.lpszClassName = webDavWindowClass;
+    cls.lpszClassName = webDavIdentity.windowClass;
     cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&cls)) return 1;
     // 在系统选定初始显示器后按其 DPI 调整客户区，首次显示时输入框和托盘操作均可见。
-    HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, cls.lpszClassName, L"PB Sync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, cls.lpszClassName, L"Gsync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 844, 650, nullptr, nullptr, instance, &app);
     if (!hwnd || !pb::prepareMainFrame(hwnd)) return 1;
     // 低完整性级别的再次启动也可请求显示窗口；不开放配置、剪贴板或服务控制消息。

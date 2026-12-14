@@ -44,7 +44,7 @@
 
 ## F15　可给下一平台复用的验算输入
 
-Swift 生成一个 v1 合成加密保险库。预期文件固定了归档 SHA-256、合成口令、恢复材料、解密后正文 SHA-256 和条目数。Python 独立打开整个 JSON，按源 CSV 比对 12 个账号及密码，并检查错误口令、错误用途和篡改。JVM 对从同一归档提取的字段验算，.NET 直接解析同一归档。四种实现共用同一份输入。[固定样本](../fixtures/format-v1/synthetic-v1.pbsync) · [预期结果](../fixtures/format-v1/expected.json)
+Swift 生成一个 v1 合成加密保险库。预期文件固定了归档 SHA-256、合成口令、恢复材料、解密后正文 SHA-256 和条目数。Python 独立打开整个 JSON，按源 CSV 比对 12 个账号及密码，并检查错误口令、错误用途和篡改。JVM 对从同一归档提取的字段验算，.NET 直接解析同一归档。四种实现共用同一份输入。[固定样本](../fixtures/format-v1/synthetic-v1.gsync) · [预期结果](../fixtures/format-v1/expected.json)
 
 本机实测 OpenJDK 25 和 .NET 10 均从主密码和恢复材料解出同一数据密钥，正文摘要与 Swift 样本一致，篡改标签时拒绝。首次用默认 .NET 7 运行时，macOS 上的 AesGcm 报平台不支持，改用机器上已有的 .NET 10 完成复验。该结果覆盖主机运行时的格式兼容。Windows 原生凭据存储、Android Autofill、iPadOS 布局及设备性能仍按原计划逐平台验收。[跨运行时脚本](../scripts/platform-vectors.py) · [运行日志](../build/f13-f15/platforms.log)
 

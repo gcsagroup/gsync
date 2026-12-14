@@ -38,7 +38,7 @@ public enum Catalog {
         let path = root.appendingPathComponent("catalog.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return [] }
         let entries = try Coding.decode([CatalogEntry].self, from: Data(contentsOf: path))
-        guard entries.allSatisfy({ $0.filename == $0.id.uuidString.lowercased() + ".pbsync" }), Set(entries.map(\.id)).count == entries.count else { throw PBError.damaged }
+        guard entries.allSatisfy({ $0.filename == $0.id.uuidString.lowercased() + ".gsync" }), Set(entries.map(\.id)).count == entries.count else { throw PBError.damaged }
         return entries
     }
     public static func add(_ entry: CatalogEntry, at root: URL) throws {

@@ -4,17 +4,14 @@ import QtQuick.Controls
 import QtQuick.Controls.FluentWinUI3 as Fluent
 import QtQuick.Layouts
 
-ApplicationWindow {
+DesktopWindow {
     id: root
-    font.family: "Microsoft YaHei UI"
     objectName: "clientWindow"
     width: 1160
     height: 742
     minimumWidth: 880
     minimumHeight: 570
-    visible: true
-    title: "PB Sync"
-    palette.accent: "#007665"
+    title: "Gsync"
     property string route: "start"
     Component.onCompleted: home()
     property string file: vault.location
@@ -35,7 +32,7 @@ ApplicationWindow {
         route = "connect";
     }
     function pick() {
-        let selected = systemUi.chooseFile(false, qsTr("打开保险库"), "PB Sync (*.pbsync)");
+        let selected = systemUi.chooseFile(false, qsTr("打开保险库"), qsTr("Gsync 保险库 (*.gsync)"));
         if (selected) {
             vault.clearError();
             vault.leaveConnection();
@@ -46,29 +43,21 @@ ApplicationWindow {
             pages.active = true;
         }
     }
-    header: ToolBar {
-        visible: root.route !== "workspace"
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 24
-            anchors.rightMargin: 18
-            AppIcon {
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-            }
-            Label {
-                text: "PB Sync"
-                font.pixelSize: 18
-                font.bold: true
-            }
-            Item {
-                Layout.fillWidth: true
-            }
+    captionAction: Component {
+        Row {
+            rightPadding: 8
             ActionButton {
                 objectName: "homeGenerator"
+                visible: root.route !== "workspace"
                 compact: true
                 text: qsTr("密码生成器")
                 onClicked: generator.begin(false)
+            }
+            GlyphButton {
+                visible: root.route === "workspace"
+                glyph: "\uE72E"
+                label: qsTr("锁定")
+                onClicked: vault.lock()
             }
         }
     }
@@ -128,7 +117,7 @@ ApplicationWindow {
         property string body
         onClosed: body = ""
         width: Math.min(530, root.width - 40)
-        contentItem: ScrollView {
+        contentItem: BoundedScrollView {
             implicitHeight: Math.min(240, info.implicitHeight)
             TextArea {
                 id: info

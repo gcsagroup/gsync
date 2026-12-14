@@ -198,13 +198,13 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
-                        text: host.file || qsTr("选择 .pbsync 文件的保存位置")
+                        text: host.file || qsTr("选择 .gsync 文件的保存位置")
                     }
                     ActionButton {
                         visible: !host.remote
                         text: qsTr("浏览…")
                         onClicked: {
-                            let file = systemUi.chooseFile(true, qsTr("新建保险库"), "PB Sync (*.pbsync)");
+                            let file = systemUi.chooseFile(true, qsTr("新建保险库"), qsTr("Gsync 保险库 (*.gsync)"));
                             if (file)
                                 host.file = file;
                         }

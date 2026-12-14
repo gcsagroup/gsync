@@ -26,13 +26,13 @@ def verify(options):
             raise RuntimeError(result.stdout)
 
     # 进程内使用私有 cache 文件；不通过共享存储中转口令或修改用户的保险库目录。
-    filename = "cache/windows-fixture.pbsync"
+    filename = "cache/windows-fixture.gsync"
     call([*adb, "shell", "run-as", PACKAGE, "mkdir", "-p", "cache"])
     with tempfile.TemporaryDirectory(prefix="pbsync-android-") as root:
         folder = Path(root)
         call([options.local, root])
-        original = folder / "中文保险库.pbsync"
-        updated = folder / "android.pbsync"
+        original = folder / "中文保险库.gsync"
+        updated = folder / "android.gsync"
         transfer = "/data/local/tmp/pbsync-" + uuid.uuid4().hex
         try:
             # Windows 版 adb shell 的 stdin 可被控制字节截断。push 使用 ADB 的二进制文件传输协议。
@@ -87,5 +87,5 @@ if __name__ == "__main__":
     parser.add_argument("--adb", required=True, type=Path)
     parser.add_argument("--local", type=Path, default=Path("build/windows/UnifiedVaultCheck.exe"))
     parser.add_argument("--remote", type=Path, default=Path("build/windows/RemoteVaultCheck.exe"))
-    parser.add_argument("--service", type=Path, default=Path("build/windows/PBsync-WebDAV.exe"))
+    parser.add_argument("--service", type=Path, default=Path("build/windows/Gsync-WebDAV.exe"))
     verify(parser.parse_args())

@@ -12,7 +12,7 @@ struct MainView: View {
     @State private var editing: Item?
     @State private var selection: UUID?
     @State private var exportDocument = ExportDocument(data: Data())
-    @State private var exportName = "PB Sync-加密备份.pbsync"
+    @State private var exportName = "PB Sync-加密备份.gsync"
     @State private var showExport = false
     @State private var confirmPlaintext = false
     @State private var deleteCandidate: Item?

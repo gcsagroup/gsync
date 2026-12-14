@@ -19,7 +19,7 @@ public protocol ObjectStorage: Sendable {
 
 public enum SafeFile {
     public static func validName(_ name: String) -> Bool {
-        name == "space.pbsync" || (name.hasSuffix(".pbatt") && UUID(uuidString: String(name.dropLast(6))) != nil) || (name.hasSuffix(".pbop") && UUID(uuidString: String(name.dropLast(5))) != nil)
+        name == "space.gsync" || (name.hasSuffix(".pbatt") && UUID(uuidString: String(name.dropLast(6))) != nil) || (name.hasSuffix(".pbop") && UUID(uuidString: String(name.dropLast(5))) != nil)
     }
     public static func privateDirectory(_ directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

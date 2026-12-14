@@ -65,6 +65,7 @@ ColumnLayout {
             color: Qt.alpha(palette.text, 0.1)
         }
         ListView {
+            boundsBehavior: Flickable.StopAtBounds
             id: list
             anchors.fill: parent
             anchors.margins: 5

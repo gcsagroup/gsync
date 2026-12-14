@@ -153,6 +153,13 @@ void SqlVault::verifyMasterPassword(std::string_view password) const {
     verifyDerivedKey(passwordKey(password,salt_),key_);
 }
 
+bool SqlVault::hasFileSuffix(const Path& file) {
+    auto ext = file.extension().u8string();
+    for (auto &c : ext)
+        if (c >= u8'A' && c <= u8'Z') c += u8'a' - u8'A';
+    return ext == u8".gsync";
+}
+
 std::shared_ptr<SqlVault> SqlVault::unlock(const Path& file, std::string_view credential) {
     if (recoveryCandidate(credential)) {
         try { return open(file, credential, true); }
@@ -162,6 +169,11 @@ std::shared_ptr<SqlVault> SqlVault::unlock(const Path& file, std::string_view cr
 }
 
 std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view password, bool recovery) {
+    requireSql(hasFileSuffix(file), "请选择 .gsync 保险库文件。");
+    return openFile(file, password, recovery);
+}
+
+std::shared_ptr<SqlVault> SqlVault::openFile(const Path& file, std::string_view password, bool recovery) {
     Bytes salt(saltSize);
     std::ifstream input(file, std::ios::binary);
     requireSql(bool(input.read(reinterpret_cast<char*>(salt.data()), salt.size())), "保险库文件不存在或不完整。");
@@ -178,6 +190,11 @@ std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view pass
 }
 
 std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view password) {
+    requireSql(hasFileSuffix(file), "请使用 .gsync 保险库后缀。");
+    return createFile(file, password);
+}
+
+std::shared_ptr<SqlVault> SqlVault::createFile(const Path& file, std::string_view password) {
     auto salt = randomBytes(saltSize);
     auto key = passwordKey(password, salt);
     Clean wipe{key};
@@ -223,7 +240,7 @@ std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view pa
     }
     auto material = base64(key);
     Clean wipeMaterial{material};
-    return open(file, material, true);
+    return openFile(file, material, true);
 }
 
 Json SqlVault::current(bool bookmarks) const {
@@ -331,11 +348,12 @@ void SqlVault::visitHistory(const Visit& visit) const {
 }
 
 void SqlVault::backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace) {
+    requireSql(hasFileSuffix(file), "请使用 .gsync 备份文件后缀。");
     if(auto local=dynamic_cast<const SqlVault*>(&source); local && std::filesystem::exists(file) &&
        std::filesystem::equivalent(local->file_,file)) throw Fault("备份目标与已打开的保险库相同。");
     const auto temp=file.parent_path()/(".pbsync-backup-"+hexBytes(randomBytes(16))+".tmp");
     // create 使用独占创建。所有中间结果均已加密，目标路径直到完整回读验证后才可改变。
-    auto stage=create(temp,password);
+    auto stage=createFile(temp,password);
     try {
         execute(stage->db_,"BEGIN IMMEDIATE; PRAGMA defer_foreign_keys=ON; DELETE FROM items; DELETE FROM versions;");
         std::map<std::string,std::string> needed;
@@ -358,7 +376,7 @@ void SqlVault::backup(const RevisionStore& source,const Path& file,std::string_v
         execute(stage->db_,"COMMIT");
         stage.reset();
         {
-            auto verified=open(temp,password);
+            auto verified=openFile(temp,password,false);
             Statement integrity(verified->db_,"PRAGMA integrity_check");
             requireSql(integrity.row() && integrity.text(0)=="ok" && !integrity.row(),"备份数据库完整性检查失败。");
             Statement dangling(verified->db_,"SELECT 1 FROM versions v LEFT JOIN items i ON i.id=v.item WHERE i.id IS NULL LIMIT 1");

@@ -37,7 +37,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (argc != 2) return 2;
         const Path folder(argv[1]);
-        const Path file = folder / L"中文保险库.pbsync";
+        const Path file = folder / L"中文保险库.gsync";
         auto storage = SqlVault::create(file, "测试口令");
         rejected([&] { SqlVault::create(file, "other"); });
         // 凭据验证失败只引导核对密码或密钥，文件状态不能由解密失败推断。
@@ -85,7 +85,7 @@ int wmain(int argc, wchar_t** argv) {
         auto encoded = base64(storage->recoveryKey());
         auto recovered = SqlVault::unlock(file, encoded);
         rejected([&] { storage->verifyMasterPassword(encoded); });
-        auto ambiguous = folder / "same-shape.pbsync";
+        auto ambiguous = folder / "same-shape.gsync";
         auto otherVault = SqlVault::create(ambiguous, base64(Bytes(32, 7)));
         check(SqlVault::unlock(ambiguous,base64(Bytes(32, 7)))->identity()==otherVault->identity(),
               "同形主密码无法解锁");
@@ -93,7 +93,7 @@ int wmain(int argc, wchar_t** argv) {
         auto reopened = Vault::view(recovered, folder / "profile", false);
         check(reopened->detail(account).password == login.password, "统一文件重新打开后密码不符");
         check(books->detail(book).title == edit.title, "恢复后标题不符");
-        featureTest::verify(storage,folder/"profile",folder/"backup.pbsync");
+        featureTest::verify(storage,folder/"profile",folder/"backup.gsync");
         std::cout << "SQLCipher vault checks passed, unchanged 4 KiB pages: " << identical << "\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

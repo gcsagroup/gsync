@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 ListView {
+    boundsBehavior: Flickable.StopAtBounds
     id: list
     required property bool hasMore
     required property string emptyText

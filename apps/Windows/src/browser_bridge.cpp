@@ -30,7 +30,8 @@ std::wstring pipeName(const Path& profile) {
     auto location = profile.lexically_normal().wstring();
     CharLowerBuffW(location.data(), static_cast<DWORD>(location.size()));
     auto hash = sha256(packBytes(utf8(location)));
-    std::wstring pipe = LR"(\\.\pipe\GCSA.PBsync.Bookmarks.)";
+    // 产品前缀决定宿主连接哪个运行中的客户端；下方协议认证上下文仍与已配对扩展兼容。
+    std::wstring pipe = LR"(\\.\pipe\GCSA.Gsync.Bookmarks.)";
     for (auto byte : hash) {
         pipe += L"0123456789abcdef"[byte >> 4];
         pipe += L"0123456789abcdef"[byte & 15];
@@ -145,7 +146,7 @@ struct BrowserBridge::Impl {
           pipe(CreateNamedPipeW(pipeName(profile).c_str(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 65536, 65536, 0, nullptr)) {
-        if (!stop.valid() || !pipe.valid()) throw Fault("无法启动浏览器连接，请检查是否已有 PB Sync 窗口。");
+        if (!stop.valid() || !pipe.valid()) throw Fault("无法启动浏览器连接，请检查是否已有 Gsync 窗口。");
         worker = std::thread([this] { accept(); });
     }
 
@@ -198,7 +199,7 @@ struct BrowserBridge::Impl {
         bool replied = sent && WaitForMultipleObjects(2, tokens, FALSE, ioTimeout) == WAIT_OBJECT_0;
         std::scoped_lock guard(mutex);
         if (pending == job) pending.reset();
-        return replied ? std::move(job->response) : report("PB Sync 正在处理，请稍后再试。");
+        return replied ? std::move(job->response) : report("Gsync 正在处理，请稍后再试。");
     }
 
     Bytes answer(const Bytes& request, const KeyProvider& pairingKey, const RequestHandler& action) {
@@ -211,7 +212,7 @@ struct BrowserBridge::Impl {
             Bytes secret;
             try { secret = pairingKey(channel, enroll); }
             catch (const Fault& error) { return report(error.what()); }
-            if (secret.size() != 32) return report("请在 PB Sync 同步页连接此浏览器。");
+            if (secret.size() != 32) return report("请在 Gsync 同步页连接此浏览器。");
             KeyWipe clearKey{secret};
             auto id = nonce(wire.at("id").get<std::string>());
             if (!wire.at("issuedAt").is_number_integer()) return report("浏览器请求时间无效。");
@@ -242,7 +243,7 @@ struct BrowserBridge::Impl {
                 response = pack(Json{{"ok", false}, {"error", "收藏夹超过浏览器单次响应上限。"}});
             }
             return response;
-        } catch (...) { return report("浏览器授权无效，请在 PB Sync 中重新连接。"); }
+        } catch (...) { return report("浏览器授权无效，请在 Gsync 中重新连接。"); }
     }
 };
 
@@ -289,15 +290,15 @@ int runBrowserHost(const Path& profile) {
             auto value = wireJSON(request);
             if (value.contains("nativeBookmarkRoute")) response = packBytes(Json{{"outcome", "unsupported"}}.dump());
             else {
-                if (!WaitNamedPipeW(address.c_str(), 2000)) throw Fault("请先打开并解锁 Windows PB Sync。");
+                if (!WaitNamedPipeW(address.c_str(), 2000)) throw Fault("请先打开并解锁 Windows Gsync。");
                 WinHandle pipe(CreateFileW(address.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                     OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
-                if (!pipe.valid() || !sendFrame(pipe.handle, request, requestLimit, true)) throw Fault("PB Sync 正在处理，请稍后再试。");
+                if (!pipe.valid() || !sendFrame(pipe.handle, request, requestLimit, true)) throw Fault("Gsync 正在处理，请稍后再试。");
                 response = receiveFrame(pipe.handle, browserResponseLimit, true);
             }
         } catch (const Fault& error) { response = report(error.what()); }
         catch (...) { response = report("浏览器请求无效。"); }
-        if (response.empty()) response = report("没有收到 PB Sync 的响应。");
+        if (response.empty()) response = report("没有收到 Gsync 的响应。");
         if (!sendFrame(out, response, browserResponseLimit, false)) return 1;
     }
     return 0;

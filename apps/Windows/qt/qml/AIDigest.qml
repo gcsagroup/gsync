@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-ScrollView {
+BoundedScrollView {
     id: digest
     objectName: "aiDigestBody"
     required property var report

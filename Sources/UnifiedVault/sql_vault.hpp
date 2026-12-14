@@ -1,5 +1,5 @@
 #pragma once
-// 新版 .pbsync 本地存储。一个连接承载两个视图，历史版本和当前索引随同一事务提交。
+// 新版 .gsync 本地存储。一个连接承载两个视图，历史版本和当前索引随同一事务提交。
 #include "vault_store.hpp"
 #include <span>
 
@@ -7,6 +7,8 @@ struct sqlite3;
 namespace pb {
 class SqlVault final : public RevisionStore {
 public:
+    // 用户可选择的本地库和备份统一使用 .gsync，大小写不影响识别。
+    static bool hasFileSuffix(const Path& file);
     // 仅在新路径发布已完整初始化的保险库。打开已有文件时先验证密钥、应用标识和格式版本。
     static std::shared_ptr<SqlVault> create(const Path& file, std::string_view password);
     // 用户解锁接受主密码或恢复密钥；后台复验仍使用指定凭据类型。
@@ -37,6 +39,9 @@ public:
     // 每个新版本携带它所替代的父版本。过期写入回滚整批，避免覆盖另一进程刚保存的条目。
     void commit(bool bookmarks, int64_t generation, std::span<const Json> revisions) override;
 private:
+    // 备份的私有暂存文件也需要完整创建和回读，内部路径由本实现生成。
+    static std::shared_ptr<SqlVault> createFile(const Path& file, std::string_view password);
+    static std::shared_ptr<SqlVault> openFile(const Path& file, std::string_view password, bool recovery);
     SqlVault() = default;
     void connect(const Path& file, const Bytes& key, const Bytes& salt, bool create);
     sqlite3* db_{};

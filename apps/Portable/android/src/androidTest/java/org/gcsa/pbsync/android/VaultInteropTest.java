@@ -51,7 +51,7 @@ public final class VaultInteropTest extends Instrumentation {
         ViewGroup header=(ViewGroup)title.getParent();
         View mark=header.getChildAt(0);
         Button browse=ui.button("打开保险库",false,()->{});
-        String path="/data/fixture.pbsync";
+        String path="/data/fixture.gsync";
         card.location(path,browse);
         View value=find(card,TextView.class,path);
         EditText field=new EditText(screen);
@@ -397,7 +397,7 @@ public final class VaultInteropTest extends Instrumentation {
         var after=session.attachments(id).getJSONObject(parts.length()-1);
         check(part.getJSONArray("chunks").getJSONObject(1).getString("ref").equals(
             after.getJSONArray("chunks").getJSONObject(1).getString("ref")),"Android 重写了未变化的块");
-        Path backup=run.resolve("export.pbsync");
+        Path backup=run.resolve("export.gsync");
         try {
             SqlVault.backup(context,store,backup,"android-backup".toCharArray(),false);
             try(var restored=new SpaceSession(SqlVault.open(backup,"android-backup".toCharArray(),null),run,false)) {
@@ -438,7 +438,7 @@ public final class VaultInteropTest extends Instrumentation {
             if(options.containsKey("restoreServer")) {
                 String address=options.getString("restoreServer");
                 // 由 Android 产生完整历史并发布到空服务目录，再交给独立 Windows 客户端解密。
-                Path local=run.resolve("source.pbsync");
+                Path local=run.resolve("source.gsync");
                 try(var source=new SpaceSession(SqlVault.create(app,local,"restore-fixture".toCharArray()),run,false)) {
                     checkFeatures(app,source,run,false);
                     source.save(null,"login","Android remote","https://android.example.test/","android","device-test","",null);
@@ -480,9 +480,9 @@ public final class VaultInteropTest extends Instrumentation {
                     check(files.allMatch(p -> p.getFileName().toString().matches("device-id(\\.lock)?")), "发现远端副本");
                 }
             } else {
-                Path original = root.resolve("windows-fixture.pbsync");
+                Path original = root.resolve("windows-fixture.gsync");
                 boolean windows = Files.exists(original);
-                Path file = windows ? original : run.resolve("test.pbsync");
+                Path file = windows ? original : run.resolve("test.gsync");
                 char[] password = (windows ? "测试口令" : java.util.Base64.getEncoder().encodeToString(new byte[32])).toCharArray();
                 if (!windows) {
                     try (var created = SqlVault.create(app, file, password)) { check(created != null, "未能创建文件"); }

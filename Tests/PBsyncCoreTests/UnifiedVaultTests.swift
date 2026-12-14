@@ -7,7 +7,7 @@ final class UnifiedVaultTests: XCTestCase {
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:dir) }
-        let file=dir.appendingPathComponent("shared.pbsync"), backup=dir.appendingPathComponent("backup.pbsync")
+        let file=dir.appendingPathComponent("shared.gsync"), backup=dir.appendingPathComponent("backup.gsync")
         let session=try UnifiedVaultSession(file:file,scopeURL:dir,password:"swift-fixture",create:true)
         func call(_ op:String,_ request:[String:Any],on vault:UnifiedVaultSession) async throws -> Data {
             try await vault.perform(op,request:JSONSerialization.data(withJSONObject:request))

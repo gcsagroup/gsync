@@ -56,7 +56,7 @@ Session open(const Path& file,int create,const char* key) {
 int wmain(int argc,wchar_t** argv) {
     if(argc!=2 && argc!=3) return 2;
     try {
-        Path root=argv[1], file=root/"apple.pbsync", backup=root/"restored.pbsync";
+        Path root=argv[1], file=root/"apple.gsync", backup=root/"restored.gsync";
         auto vault=open(file,true,"abi-fixture"); auto v=vault.get();
         // 创建后可直接领取一次；已有库先复验主密码。用户保存的材料须能重新打开该文件。
         auto material=pb_take_recovery_key(v);

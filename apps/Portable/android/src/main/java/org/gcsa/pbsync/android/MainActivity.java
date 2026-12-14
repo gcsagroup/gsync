@@ -640,7 +640,7 @@ public final class MainActivity extends Activity {
 
     private void chooseLocal() {
         if (busy) return;
-        java.io.File[] files = locations.directory().toFile().listFiles(f -> f.isFile() && f.getName().endsWith(".pbsync"));
+        java.io.File[] files = locations.directory().toFile().listFiles(f -> f.isFile() && VaultLocations.hasVaultSuffix(f.getName()));
         if (files == null || files.length == 0) { pick(); return; }
         Arrays.sort(files);
         String[] names = new String[files.length + 1];

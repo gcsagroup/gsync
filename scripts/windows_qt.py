@@ -45,7 +45,7 @@ def build_qt(native, with_tests):
     work.mkdir(exist_ok=True)
     source = ROOT / "apps/Windows/qt"
     version, number = bump("windows-qt")
-    for name, description in (("PBsync", "PB Sync Windows"), ("PBsync-WebDAV", "PB Sync WebDAV")):
+    for name, description in (("Gsync", "Gsync Windows"), ("Gsync-WebDAV", "Gsync WebDAV")):
         native.write_resource(name + ".exe", description, version, number, target)
     include, libs = build_sqlcipher(target, str(gcc), target / "sqlcipher.log")
     subprocess.run([cmake, "--fresh", "-S", source, "-B", work, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -59,10 +59,10 @@ def build_qt(native, with_tests):
     with tempfile.TemporaryDirectory(prefix="fluent-", dir=target) as tmp:
         staged = Path(tmp) / "app"
         staged.mkdir()
-        for filename in ("PBsync.exe", "PBsync-WebDAV.exe", "qt.conf"):
+        for filename in ("Gsync.exe", "Gsync-WebDAV.exe", "qt.conf"):
             shutil.copy2(binaries / filename, staged / filename)
         subprocess.run([sdk / "bin/windeployqt.exe", "--release", "--qmldir", source / "qml",
-                        "--dir", staged, staged / "PBsync.exe", staged / "PBsync-WebDAV.exe"], check=True)
+                        "--dir", staged, staged / "Gsync.exe", staged / "Gsync-WebDAV.exe"], check=True)
         if with_tests:
             subprocess.run([sys.executable, ROOT / "apps/Windows/tests/qt_windows_check.py", staged,
                             "--runner", work / "QtWindowsCheck.exe", "--previews", target / "previews"], check=True)
@@ -80,4 +80,4 @@ def build_qt(native, with_tests):
                 shutil.rmtree(previous)
             except PermissionError:
                 print(f"之前的运行目录仍在使用：{previous}", file=sys.stderr)
-    print(f"PB Sync Qt {version}.{number}  {package}")
+    print(f"Gsync Qt {version}.{number}  {package}")

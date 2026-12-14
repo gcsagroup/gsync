@@ -3,8 +3,9 @@
     <file>icons/service-running.svg</file><file>icons/service-stopped.svg</file><file>icons/service-stopping.svg</file>
     <file>icons/recycle-view.svg</file><file>icons/folder-add.svg</file><file>icons/bookmark-add.svg</file>
     <file>icons/folder.svg</file><file>icons/external-link.svg</file>
-    <file alias="PBsync.ico">../PBsync.ico</file>
+    <file alias="Gsync.ico">../Gsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
+    <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
     <file>qml/FormField.qml</file><file>qml/ActionButton.qml</file><file>qml/VaultAction.qml</file>
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>

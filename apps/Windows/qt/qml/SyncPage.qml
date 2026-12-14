@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-ScrollView {
+BoundedScrollView {
     id: sync
     required property var host
     contentWidth: availableWidth
@@ -281,7 +281,7 @@ ScrollView {
                     else if (action.operation === "restore")
                         vault.restoreRemote(url.text, user.text, server.text, secret.text);
                     else {
-                        let file = systemUi.chooseFile(true, action.title, "PB Sync (*.pbsync)");
+                        let file = systemUi.chooseFile(true, action.title, qsTr("Gsync 保险库 (*.gsync)"));
                         if (!file)
                             return;
                         vault.backup(file, secret.text, action.operation === "restoreFile");

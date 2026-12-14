@@ -20,9 +20,9 @@ int main(int argc, char **argv) {
         }
     }
     QApplication app(argc, argv);
-    app.setApplicationName("PB Sync");
+    app.setApplicationName("Gsync");
     app.setOrganizationName("GCSA");
-    app.setWindowIcon(QIcon(":/PBsync.ico"));
+    app.setWindowIcon(QIcon(":/Gsync.ico"));
     NativeHost host;
     if (int result = host.acquire(false, true); result != -1)
         return result;

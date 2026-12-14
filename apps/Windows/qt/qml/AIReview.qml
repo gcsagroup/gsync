@@ -54,6 +54,7 @@ ColumnLayout {
             color: Qt.alpha(palette.text, 0.035)
             radius: 8
             ListView {
+                boundsBehavior: Flickable.StopAtBounds
                 id: list
                 anchors.fill: parent
                 anchors.margins: 6
@@ -121,7 +122,7 @@ ColumnLayout {
                 }
             }
         }
-        ScrollView {
+        BoundedScrollView {
             id: detail
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -177,7 +178,7 @@ ColumnLayout {
                     Label { text: qsTr("移至文件夹"); font.weight: Font.DemiBold }
                     RowLayout {
                         Layout.fillWidth: true
-                        ComboBox {
+                        BoundedComboBox {
                             objectName: "aiDestination"
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1

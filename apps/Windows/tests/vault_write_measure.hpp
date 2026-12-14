@@ -21,7 +21,7 @@ inline IO_COUNTERS counters() {
     return io;
 }
 inline void run(const Path& directory, unsigned total) {
-    auto file=directory / (std::to_string(total)+".pbsync");
+    auto file=directory / (std::to_string(total)+".gsync");
     auto store=SqlVault::create(file,"measure-fixture");
     const std::string origin="https://measurement.example.test";
     auto passwords=Vault::view(store,directory,false);

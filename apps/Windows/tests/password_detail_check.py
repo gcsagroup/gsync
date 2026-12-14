@@ -303,7 +303,7 @@ def detail_client(exe,root,open_link=False):
                                 "about:blank",program=browser)
                     browser_window=wait("隔离浏览器就绪",lambda:find(proc.pid,"Chrome_WidgetWin_1"))
             proc=launch()
-            window=wait("隔离详情窗口",lambda:find(proc.pid,"PBsyncMainWindow"))
+            window=wait("隔离详情窗口",lambda:find(proc.pid,"GsyncMainWindow"))
             try:
                 yield window
             finally:
@@ -312,7 +312,7 @@ def detail_client(exe,root,open_link=False):
                     user.PostMessageW(browser_window,0x0010,0,0)
                 exited(proc,0)
         return
-    if user.FindWindowW("PBsyncMainWindow", None):
+    if user.FindWindowW("GsyncMainWindow", None):
         raise RuntimeError("此验收需要空闲的客户端会话。")
     with client(exe,root) as window:
         yield window
@@ -365,7 +365,7 @@ def check(exe, preview,open_link=False):
         command(window,130)
         wait("主窗口新建页",lambda: visible(720))
         form = window
-        choose_path(form,500,Path(tmp) / "示例保险库.pbsync")
+        choose_path(form,500,Path(tmp) / "示例保险库.gsync")
         for i in (501, 502):
             set_text(control(form, i), "detail-test-only")
         command(form, 720)
@@ -514,11 +514,11 @@ def check_private_actions(exe,seed):
         subprocess.run([seed,root],check=True,stdout=subprocess.DEVNULL)
         profile=root/"PBsync"
         profile.mkdir(exist_ok=True)
-        (profile/"last-location").write_text(str(root/"中文保险库.pbsync"),encoding="utf-8")
+        (profile/"last-location").write_text(str(root/"中文保险库.gsync"),encoding="utf-8")
         os.environ["LOCALAPPDATA"]=tmp
         with private_desktop(exe) as (launch,exited):
             proc=launch()
-            window=wait("密码库测试窗口",lambda:find(proc.pid,"PBsyncMainWindow"))
+            window=wait("密码库测试窗口",lambda:find(proc.pid,"GsyncMainWindow"))
             user.ShowWindow(window,5)
             user.MoveWindow(window,0,0,980,590,True)
             # 私有窗口站不连接用户桌面，通过控件自身的 WS_VISIBLE 核对实际布置的字段。
@@ -616,7 +616,7 @@ def check_private_actions(exe,seed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=Path, default=Path("build/windows/PBsync.exe"))
+    parser.add_argument("--exe", type=Path, default=Path("build/windows/Gsync.exe"))
     parser.add_argument("--preview", type=Path)
     parser.add_argument("--private-actions",action="store_true",help="在隔离窗口站验证登录条目操作")
     parser.add_argument("--open-link",action="store_true",help="用默认浏览器访问一次本机测试网页")

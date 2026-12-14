@@ -1,8 +1,8 @@
-# PB Sync Windows（Win32 维护版）
+# Gsync Windows（Win32 维护版）
 
-Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程库静态链接，发布物是一个 `PBsync.exe`。程序使用 Windows 自带的 WinHTTP、CNG、系统控件和 Universal CRT API，用户可以直接启动 EXE。收藏夹导出 PDF 时会调用已安装的 Microsoft Edge 或 Google Chrome，在单独的临时浏览器配置中排版离线网页。
+Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程库静态链接，发布物是一个 `Gsync.exe`。程序使用 Windows 自带的 WinHTTP、CNG、系统控件和 Universal CRT API，用户可以直接启动 EXE。收藏夹导出 PDF 时会调用已安装的 Microsoft Edge 或 Google Chrome，在单独的临时浏览器配置中排版离线网页。
 
-同一 Windows 登录会话只打开一个 PB Sync 客户端。再次双击 EXE 或启动改名后的副本，都会唤起已有窗口。窗口已最小化时会还原，正在编辑或解锁时会回到当前表单并保留输入。WebDAV 服务可以同时运行，浏览器扩展也能独立启动所需的后台宿主。
+同一 Windows 登录会话只打开一个 Gsync 客户端。再次双击 EXE 或启动改名后的副本，都会唤起已有窗口。窗口已最小化时会还原，正在编辑或解锁时会回到当前表单并保留输入。WebDAV 服务可以同时运行，浏览器扩展也能独立启动所需的后台宿主。
 
 客户端、应用弹窗、浏览器连接向导和 WebDAV 服务窗共用 Windows 的原生圆角。桌面合成器绘制窗口外沿，最大化或全屏时使用直角，还原后恢复系统外观。在不支持原生圆角的桌面上沿用系统边框。拖动侧栏锁标识或顶部空白区可以移动主窗口，双击可最大化或还原，拖动边缘可调整大小。侧栏、收藏目录和条目列表都用实心图标标识选中项，其余图标使用线框。
 
@@ -36,7 +36,7 @@ Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程�
 
 主窗口、应用内弹窗和 WebDAV 窗体共用居中的关闭叉，笔画随窗口 DPI 缩放，悬停和按下时显示为红底白叉。主窗口和 WebDAV 窗体在顶部窗口控制区下方预留 16 个逻辑像素。打开编辑、确认、提示或文件选择窗口时，弹窗接管输入，背景页面保持原有亮度。应用内弹窗共用浅绿色标题区、独立轮廓和底部操作区，可用回车确认、Esc 取消。双击密码条目后取消编辑，可继续操作原条目详情。
 
-本地保险库的收藏夹和密码共用一次 Windows Hello 授权。点侧栏的「启用」，先输入当前库的主密码，再在 Windows 安全窗口完成本人验证。启用后点应用内的「锁定」，即可用 Windows Hello 再次打开该库。授权保留到退出 PB Sync，取消系统验证时仍可使用主密码。
+本地保险库的收藏夹和密码共用一次 Windows Hello 授权。点侧栏的「启用」，先输入当前库的主密码，再在 Windows 安全窗口完成本人验证。启用后点应用内的「锁定」，即可用 Windows Hello 再次打开该库。授权保留到退出 Gsync，取消系统验证时仍可使用主密码。
 
 新增和编辑密码都在右侧详情栏完成。备注默认显示两行，随内容和窗口宽度自动调整，超过可见高度时可滚动。备注下方是「取消」和「保存」。收藏的新增、编辑以及移到回收站的确认使用居中的无边框弹窗，点关闭或按 Esc 可以取消。移入回收站的收藏和密码均可恢复。
 
@@ -54,9 +54,9 @@ Windows x64 客户端使用 C++ 和 Win32。编译器的 C++ 标准库与线程�
 python3 -B scripts/build-windows.py --legacy --tests
 ```
 
-客户端固定输出到 `build/windows/PBsync.exe`，WebDAV 服务固定输出到 `build/windows/PBsync-WebDAV.exe`。若 Windows 阻止替换正在使用的文件，脚本会报告该路径，关闭对应程序后可重新构建。构建号沿用仓库版本登记。编译用 JSON 头文件版本和摘要固定，MIT 许可作为资源随 EXE 保存。`build/windows/imports.txt` 记录 DLL 导入检查。交叉编译输出需在 Windows x64 上实测。
+客户端固定输出到 `build/windows/Gsync.exe`，WebDAV 服务固定输出到 `build/windows/Gsync-WebDAV.exe`。若 Windows 阻止替换正在使用的文件，脚本会报告该路径，关闭对应程序后可重新构建。构建号沿用仓库版本登记。编译用 JSON 头文件版本和摘要固定，MIT 许可作为资源随 EXE 保存。`build/windows/imports.txt` 记录 DLL 导入检查。交叉编译输出需在 Windows x64 上实测。
 
-测试选项还会生成 `VaultCheck.exe`、`WindowCheck.exe`、`BookmarkWebCheck.exe` 和 `WebDavAddressCheck.exe`，都位于 `build/windows`。`WindowCheck.exe` 可在无桌面会话中绘制截图。`BookmarkWebCheck.exe` 使用测试网页验证并发检测、三种格式导出和 PDF 回读。`tests/ui-check.ps1` 驱动 Windows 实际控件，`tests/fixture-dav.ps1` 在回环地址提供隔离样本服务。`PBsync.exe` 可单独复制和启动。
+测试选项还会生成 `VaultCheck.exe`、`WindowCheck.exe`、`BookmarkWebCheck.exe` 和 `WebDavAddressCheck.exe`，都位于 `build/windows`。`WindowCheck.exe` 可在无桌面会话中绘制截图。`BookmarkWebCheck.exe` 使用测试网页验证并发检测、三种格式导出和 PDF 回读。`tests/ui-check.ps1` 驱动 Windows 实际控件，`tests/fixture-dav.ps1` 在回环地址提供隔离样本服务。`Gsync.exe` 可单独复制和启动。
 
 运行 `UnifiedVaultCheck.exe <空测试目录>` 可检查两个视图共享同一份 SQLCipher 文件、错误解锁、事务冲突、删除恢复和无关密文页保持原样。加 `--measure` 可生成 1 万条和 10 万条合成账号，报告 21 次解锁、站点查询和标题编辑的中位数、P95 及进程写入字节数。直连互通测试同时启动临时服务、原生客户端和 Node.js，命令见下节。
 
@@ -71,7 +71,7 @@ python3 -B scripts/build-windows.py --legacy --tests
 在 Windows 上从仓库根目录运行以下命令，可验证恢复密钥的复制、图标反馈、固定内容重绘次数，以及本地库和 WebDAV 库的实际导出。测试使用临时保险库，复制操作使用独立剪贴板。
 
 ```powershell
-python -B apps/Windows/tests/vault_home_check.py --recovery-only --exe build/windows/WindowCheck.exe --webdav-service build/windows/PBsync-WebDAV.exe
+python -B apps/Windows/tests/vault_home_check.py --recovery-only --exe build/windows/WindowCheck.exe --webdav-service build/windows/Gsync-WebDAV.exe
 ```
 
 运行 `python -B apps/Windows/tests/client_instance_check.py` 可用临时数据验证并发启动、最小化还原、保留弹窗输入和异常退出后的重新启动。可传入客户端 EXE 路径，并用 `--legacy` 指定旧版来验证升级时的窗口唤起。
@@ -80,9 +80,9 @@ python -B apps/Windows/tests/vault_home_check.py --recovery-only --exe build/win
 
 ### Windows WebDAV 服务窗体
 
-双击 `build/windows/PBsync-WebDAV.exe`，选择数据目录、监听地址并填写端口和 WebDAV 凭据，按需启用 HTTPS。监听地址弹层与输入框等宽，勾号标识已选地址。可用方向键选择，回车确认，Esc 收起。「连接地址」逐行列出默认目录和已添加的目录。未启动时显示相对路径，如 `/dav/` 和 `/dav/work/`。启动后，各行显示可同时使用的完整连接地址。点默认目录行末的加号，列表会定位到末尾的添加行。输入目录名后，右侧会预览连接路径。点勾号或按 Enter 添加，点叉号或按 Esc 取消。例如输入 `work` 后，地址为 `/dav/work/`，数据存放在当前数据目录的 `work` 子目录，服务启动时或运行中确认后自动创建。默认地址仍是 `/dav/`。点自定义目录行末的叉号图标可移除该地址。原库文件保留，重新添加同名目录即可继续使用。旧版已共享的文件夹保留原地址和存储位置。每行都可以选取或复制自己的完整连接地址；托盘中的「复制默认目录地址」始终复制默认地址。服务只接收密文对象和版本清单，保险库主密码由客户端处理。
+双击 `build/windows/Gsync-WebDAV.exe`，选择数据目录、监听地址并填写端口和 WebDAV 凭据，按需启用 HTTPS。监听地址弹层与输入框等宽，勾号标识已选地址。可用方向键选择，回车确认，Esc 收起。「连接地址」逐行列出默认目录和已添加的目录。未启动时显示相对路径，如 `/dav/` 和 `/dav/work/`。启动后，各行显示可同时使用的完整连接地址。点默认目录行末的加号，列表会定位到末尾的添加行。输入目录名后，右侧会预览连接路径。点勾号或按 Enter 添加，点叉号或按 Esc 取消。例如输入 `work` 后，地址为 `/dav/work/`，数据存放在当前数据目录的 `work` 子目录，服务启动时或运行中确认后自动创建。默认地址仍是 `/dav/`。点自定义目录行末的叉号图标可移除该地址。原库文件保留，重新添加同名目录即可继续使用。旧版已共享的文件夹保留原地址和存储位置。每行都可以选取或复制自己的完整连接地址；托盘中的「复制默认目录地址」始终复制默认地址。服务只接收密文对象和版本清单，保险库主密码由客户端处理。
 
-所有共享目录使用同一组 WebDAV 账号和密码。每个目录独立存放一个远端保险库，连接哪个目录就读写哪个库。各库使用各自的主密码或恢复密钥解锁。已有本地 `.pbsync` 文件可通过「备份与恢复」恢复到空的共享目录。
+所有共享目录使用同一组 WebDAV 账号和密码。每个目录独立存放一个远端保险库，连接哪个目录就读写哪个库。各库使用各自的主密码或恢复密钥解锁。已有本地 `.gsync` 文件可通过「备份与恢复」恢复到空的共享目录。
 
 该目录的 `manifest.pbv` 为版本清单，以密文 SHA-256 的十六进制摘要命名的 `.pbo` 文件为不可变对象，每个对象上限 2 MiB。创建使用 `If-None-Match: *`，清单更新使用读取时的强 ETag 和 `If-Match`。过期提交返回 412，缺少条件返回 428。服务独占数据目录，完整接收并刷盘后才发布新版本。
 
@@ -96,15 +96,15 @@ python -B apps/Windows/tests/vault_home_check.py --recovery-only --exe build/win
 
 虚拟机访问时选择宿主机网卡地址。勾选 HTTPS 后默认端口为 49177，需要为所选端口配置下节所述的 HTTP.sys 证书绑定和客户端信任。取消勾选并选择私网地址时，局域网 HTTP 默认端口为 49178。监听权限和防火墙须允许所选地址及端口。
 
-WebDAV 窗体和服务均由 C++ / Win32 实现，复用 PB Sync 的标题栏、字体、配色与 MinGW-w64 构建。运行 `python -B scripts/build-windows.py --legacy` 可同时生成两个独立 EXE。服务在本进程调用 Windows HTTP Server API，运行时无需 PowerShell、.NET 或 Python。
+WebDAV 窗体和服务均由 C++ / Win32 实现，复用 Gsync 的标题栏、字体、配色与 MinGW-w64 构建。运行 `python -B scripts/build-windows.py --legacy` 可同时生成两个独立 EXE。服务在本进程调用 Windows HTTP Server API，运行时无需 PowerShell、.NET 或 Python。
 
-运行 `python -B apps/Windows/tests/webdav_vault_check.py build/windows/PBsync-WebDAV.exe --client build/windows/RemoteVaultCheck.exe --node <node路径>` 验证浏览器和原生客户端交叉读写、统一入口、条件提交、并发竞争及服务重启。运行 `python -B apps/Windows/tests/webdav_window_check.py`，使用临时目录和回环端口验证窗体、托盘菜单、认证读写和上传中断后的重试。加 `--lan` 可用临时凭据在本机私网网卡上验证自定义端口。加 `--screenshot <PNG 路径>` 可保存初始窗体并检查输入框样式和运行状态动画。`WebDavAddressCheck.exe` 可离线验证多网卡优先级和回环回退。下节的 PowerShell 脚本仅为已有命令提供兼容入口，通过匿名管道传入测试配置，使用同一个原生服务。
+运行 `python -B apps/Windows/tests/webdav_vault_check.py build/windows/Gsync-WebDAV.exe --client build/windows/RemoteVaultCheck.exe --node <node路径>` 验证浏览器和原生客户端交叉读写、统一入口、条件提交、并发竞争及服务重启。运行 `python -B apps/Windows/tests/webdav_window_check.py`，使用临时目录和回环端口验证窗体、托盘菜单、认证读写和上传中断后的重试。加 `--lan` 可用临时凭据在本机私网网卡上验证自定义端口。加 `--screenshot <PNG 路径>` 可保存初始窗体并检查输入框样式和运行状态动画。`WebDavAddressCheck.exe` 可离线验证多网卡优先级和回环回退。下节的 PowerShell 脚本仅为已有命令提供兼容入口，通过匿名管道传入测试配置，使用同一个原生服务。
 
 运行 `python -B apps/Windows/tests/webdav_clipboard_check.py` 可验证并发启动、实例退出后的恢复，以及保险库复制按钮的实际剪贴板内容。该测试使用独立窗口站和临时数据目录，保留用户原有的剪贴板。
 
 ### 从虚拟机测试 WebDAV
 
-实体机和虚拟机使用同一个 `build/windows/PBsync.exe`。测试服务的 `-Seed` 指向测试数据目录，可从已打开的本地测试库执行「备份与恢复」，将示例数据恢复到该空目录。
+实体机和虚拟机使用同一个 `build/windows/Gsync.exe`。测试服务的 `-Seed` 指向测试数据目录，可从已打开的本地测试库执行「备份与恢复」，将示例数据恢复到该空目录。
 
 在宿主机为测试端口配置 HTTP.sys 服务器证书绑定，证书的主题备用名称须包含虚拟机实际访问的宿主机 IP。将公钥证书或签发它的测试根证书导入测试虚拟机的受信任根证书存储，并为虚拟机所在网段放行该 TCP 端口。用运行服务的 Windows 用户执行以下命令，目录和端口应与测试环境一致。
 
@@ -126,11 +126,11 @@ Get-Credential | Export-Clixml -LiteralPath .\build\webdav-demo\vm-http-credenti
 .\apps\Windows\tests\fixture-dav.ps1 -Seed (Resolve-Path .\build\webdav-demo) -Port 49178 -VmHttpCredentialFile .\build\webdav-demo\vm-http-credential.xml
 ```
 
-将 `PBsync.exe` 复制到虚拟机，从首屏连接 `http://宿主机IP:49178/dav/`。
+将 `Gsync.exe` 复制到虚拟机，从首屏连接 `http://宿主机IP:49178/dav/`。
 
 ## 打开保险库
 
-本地模式在所选路径读写同一 `.pbsync` 文件，收藏夹与密码共用事务和解锁会话。WebDAV 模式只在内存处理保险库内容。条目和索引以不可变密文对象保存到远端，清单的条件更新成功后才确认保存。新连接的服务器凭据仅在本次操作中使用。旧版已保存在 Windows 凭据管理器中的账号仍可用于最近库解锁。
+本地模式在所选路径读写同一 `.gsync` 文件，收藏夹与密码共用事务和解锁会话。WebDAV 模式只在内存处理保险库内容。条目和索引以不可变密文对象保存到远端，清单的条件更新成功后才确认保存。新连接的服务器凭据仅在本次操作中使用。旧版已保存在 Windows 凭据管理器中的账号仍可用于最近库解锁。
 
 ## 连接与备份
 
@@ -158,10 +158,10 @@ Get-Credential | Export-Clixml -LiteralPath .\build\webdav-demo\vm-http-credenti
 
 1. 点 Firefox 行的「连接…」，再点「复制地址并打开 Firefox」。需要时在地址栏粘贴 `about:debugging#/runtime/this-firefox` 并回车。
 2. 在「此 Firefox」点「临时加载附加组件」。向导会选择随附扩展的 `manifest.json`。若选择框仍打开，点「复制清单路径」，粘贴到「文件名」并点「打开」。
-3. 等待「已连接 Firefox，书签同步完成」。扩展仍在运行时，可用「已安装，直接连接」等待上次配对的配置自动同步。要立即同步或选择另一配置，可在该配置的 PB Sync 扩展中点「立即同步」。重启 Firefox 后需重复临时加载步骤。[Mozilla 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+3. 等待「已连接 Firefox，书签同步完成」。扩展仍在运行时，可用「已安装，直接连接」等待上次配对的配置自动同步。要立即同步或选择另一配置，可在该配置的 Gsync 扩展中点「立即同步」。重启 Firefox 后需重复临时加载步骤。[Mozilla 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 扩展会保存首次合并前的浏览器书签快照，再合并双方书签。邀请有效期为十分钟，过期可在向导内重新连接。提前关闭向导会结束本轮邀请。
 
-后续通过书签事件和定时任务同步。PB Sync 运行且收藏夹已解锁时可后台同步。各浏览器独立授权，无需复制扩展 ID 或配对密钥。
+后续通过书签事件和定时任务同步。Gsync 运行且收藏夹已解锁时可后台同步。各浏览器独立授权，无需复制扩展 ID 或配对密钥。
 
 插件弹窗可手动查询、填充及保存当前 HTTPS 网站的账号。勾选「本次解锁期间在此网站自动填充所选账号」后，插件会请求该主机权限，仅在活动页面的来源和表单提交目标匹配时填充。锁定或切换保险库后须重新授权。

@@ -264,16 +264,16 @@ void checkFormText(HDC dc, int dpi) {
         require(GetRValue(c) == GetGValue(c) && GetGValue(c) == GetBValue(c), "field label grayscale");
 
     // 展示省略不改变原路径；文件名优先且 UTF-16 辅助平面字符不得截成半个。
-    for (std::wstring original : {L"C:\\documents\\很长的资料目录\\备份文件.pbsync",
-                                  L"https://vault.example/long-folder/备份文件.pbsync"}) {
+    for (std::wstring original : {L"C:\\documents\\很长的资料目录\\备份文件.gsync",
+                                  L"https://vault.example/long-folder/备份文件.gsync"}) {
         const auto shortPath=pb::compactLocation(dc,original,px(160),f.small);
-        require(shortPath.starts_with(original.substr(0,3)) && shortPath.ends_with(L"备份文件.pbsync")
+        require(shortPath.starts_with(original.substr(0,3)) && shortPath.ends_with(L"备份文件.gsync")
                 && shortPath.find(L'…')!=shortPath.npos, "middle ellipsis preserves location");
         require(measureText(dc,shortPath,0,f.small).cx<=px(160), "shortened path fits");
         require(pb::compactLocation(dc,original,measureText(dc,original,0,f.small).cx,f.small)==original,
                 "exact fit preserves full path");
     }
-    const std::wstring emojiPath=L"C:\\📁📁📁📁📁📁📁📁📁📁📁📁.pbsync";
+    const std::wstring emojiPath=L"C:\\📁📁📁📁📁📁📁📁📁📁📁📁.gsync";
     for (int width : {1, 28, 60, 98, 128}) {
         auto value=pb::compactLocation(dc,emojiPath,px(width),f.small);
         for (size_t i=0;i<value.size();++i) {
@@ -452,9 +452,9 @@ void checkLandingLayout(int dpi) {
     Fonts f;
     f.set(dpi);
     pb::VaultLanding card;
-    require(card.vaultName(LR"(C:\工作\资料.pbsync)", false) == L"资料" &&
-            card.vaultName(L"资料.pbsync", false) == L"资料" &&
-            card.vaultName(L"工作.去年.PBSYNC",false)==L"工作.去年" && card.vaultName(L".hidden",false)==L".hidden" &&
+    require(card.vaultName(LR"(C:\工作\资料.gsync)", false) == L"资料" &&
+            card.vaultName(L"资料.gsync", false) == L"资料" &&
+            card.vaultName(L"工作.去年.GSYNC",false)==L"工作.去年" && card.vaultName(L".hidden",false)==L".hidden" &&
             card.vaultName(L"工作",false)==L"工作" && card.vaultName(L"https://example.test/vault/", true) == L"WebDAV 保险库", "local and remote identity");
     for (SIZE size : {SIZE{1160,742}, SIZE{980,590}, SIZE{631,460}, SIZE{480,360}}) {
         const RECT frame{0,0,f.px(size.cx),f.px(size.cy)};

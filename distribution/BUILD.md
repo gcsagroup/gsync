@@ -16,7 +16,7 @@ python3 scripts/build.py cli
 python3 scripts/validate.py
 ```
 
-Mac 固定路径是 `build/PB Sync.app`。以 `open -n "build/PB Sync.app" --args --profile "$PWD/build/clean-acceptance"` 启动空配置，需选用尚未使用的目录。在新 iPhone 模拟器安装 `build/apple/Build/Products/Debug-iphonesimulator/PB Sync.app`。将 `fixtures/format-v1/synthetic-v1.pbsync` 放在该模拟器可浏览的文件夹，通过「从备份连接」选取文件。合成样本的口令与恢复密钥位于同目录的 `expected.json`。预期读到 12 项。真实备份应单独保管解密材料。
+Mac 固定路径是 `build/PB Sync.app`。以 `open -n "build/PB Sync.app" --args --profile "$PWD/build/clean-acceptance"` 启动空配置，需选用尚未使用的目录。在新 iPhone 模拟器安装 `build/apple/Build/Products/Debug-iphonesimulator/PB Sync.app`。将 `fixtures/format-v1/synthetic-v1.gsync` 放在该模拟器可浏览的文件夹，通过「从备份连接」选取文件。合成样本的口令与恢复密钥位于同目录的 `expected.json`。预期读到 12 项。真实备份应单独保管解密材料。
 
 `python3 scripts/validate.py --release-check --ui-receipt <实操回执.json>` 运行相同套件并检查发布条件。本地测试错误返回 1，发布条件未齐返回 2。未提供界面回执会标为待实操。回执记录实操现象及本次包内主程序和扩展的 CDHash。新包须重做界面检查。详见 `scripts/candidate_checks.py` 中的必测操作及 `distribution/open-gates.json` 中的逐项待办。
 

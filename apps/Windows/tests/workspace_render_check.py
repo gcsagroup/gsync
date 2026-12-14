@@ -238,7 +238,7 @@ def check(exe, seed, round_trips, diagnostics, checks, pointer="system"):
     with tempfile.TemporaryDirectory(prefix="pbsync-workspace-render-") as tmp:
         root = Path(tmp)
         subprocess.run([seed, root], capture_output=True, check=True)
-        vault = root / "中文保险库.pbsync"
+        vault = root / "中文保险库.gsync"
         assert vault.is_file()
         profile = root / "PBsync"
         profile.mkdir(exist_ok=True)

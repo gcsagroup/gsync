@@ -66,8 +66,8 @@ def verify(executable):
         reserved.close()
         create = {"If-None-Match": "*"}
         with serve(executable, folder, port):
-            assert request(port, "GET", "bookmarks/space.pbsync")[0] == 404
-            assert request(port, "GET", "vault/space.pbsync")[0] == 404
+            assert request(port, "GET", "bookmarks/space.gsync")[0] == 404
+            assert request(port, "GET", "vault/space.gsync")[0] == 404
             assert not (Path(folder) / "bookmarks").exists() and not (Path(folder) / "vault").exists()
             payload = b"synthetic sealed record"
             name = hashlib.sha256(payload).hexdigest() + ".pbo"
@@ -146,7 +146,7 @@ def verify_client(executable, client, node=None):
         with tempfile.TemporaryDirectory() as restored, tempfile.TemporaryDirectory() as source:
             subprocess.run([client.with_name("UnifiedVaultCheck.exe"), source],check=True,timeout=60)
             with serve(executable, restored, port):
-                subprocess.run([client,base,Path(source)/"backup.pbsync","--restore-backup"],check=True,timeout=90)
+                subprocess.run([client,base,Path(source)/"backup.gsync","--restore-backup"],check=True,timeout=90)
         with tempfile.TemporaryDirectory() as apple, tempfile.TemporaryDirectory() as remote:
             with serve(executable,remote,port):
                 subprocess.run([client.with_name("AppleAbiCheck.exe"),apple,base],check=True,timeout=60)

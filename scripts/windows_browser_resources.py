@@ -17,13 +17,17 @@ def write_browser_resources(output: Path) -> list[Path]:
     for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css','remote-vault.mjs','remote-lookup.mjs','remote-bookmarks.mjs','vault-wire.mjs'):
         files[name] = (SHARED / name).read_text(encoding='utf-8')
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
+    # 平铺包内的 PNG 以 Base64 保存，安装向导还原原始字节。
+    icons = {str(size): f'gsync-{size}.png' for size in (16, 32, 48, 128)}
+    for name in icons.values():
+        files[name] = base64.b64encode((SHARED / 'icons' / name).read_bytes()).decode('ascii')
     result = []
     for browser, title in [('edge', 'Edge'), ('chrome', 'Chrome'), ('firefox', 'Firefox')]:
-        manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'PB Sync 保险库 · {title}',
+        manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'Gsync 保险库 · {title}',
                     'description': '通过本机配对或 WebDAV 读写收藏夹与网站凭据。',
                     'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging','activeTab','scripting'],
                     'optional_host_permissions':['https://*/*','http://*/*'],
-                    'action': {'default_popup': 'popup.html'}}
+                    'icons': icons, 'action': {'default_popup': 'popup.html', 'default_title': 'Gsync 保险库', 'default_icon': icons}}
         if browser == 'firefox':
             identity = 'pbsync-firefox-bookmarks@gcsa.local'
             manifest['browser_specific_settings'] = {'gecko': {'id': identity, 'strict_min_version': '142.0',

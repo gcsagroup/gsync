@@ -12,7 +12,7 @@ struct VaultCreatePage {
     bool active{}, picking{};
     static constexpr std::array ids{500,701,501,601,702,502,602,VaultSetupPanel::feedbackId,
                                     VaultSetupPanel::createBack,VaultSetupPanel::createSubmit};
-    static constexpr auto pathHint = L"选择 .pbsync 文件的保存位置";
+    static constexpr auto pathHint = L"选择 .gsync 文件的保存位置";
 
     // 所有字段都是主窗口子控件，按画面顺序创建，沿用主窗口的 Tab、缩放和焦点处理。
     void install(HWND window,const Fonts& f) {
@@ -45,13 +45,13 @@ struct VaultCreatePage {
     // 系统对话框只负责选址，取消保留草稿。锁屏在嵌套消息循环内作废页面后丢弃选址结果。
     std::optional<std::wstring> chooseLocation(HWND window) {
         std::array<wchar_t,32768> file{};
-        lstrcpynW(file.data(), path.empty() ? L"我的保险库.pbsync" : path.c_str(), int(file.size()));
+        lstrcpynW(file.data(), path.empty() ? L"我的保险库.gsync" : path.c_str(), int(file.size()));
         OPENFILENAMEW picker{};
         picker.lStructSize = sizeof(picker);
         picker.hwndOwner = window;
         picker.lpstrTitle = L"选择保险库保存位置";
-        picker.lpstrFilter = L"PB Sync 保险库 (*.pbsync)\0*.pbsync\0";
-        picker.lpstrDefExt = L"pbsync";
+        picker.lpstrFilter = L"Gsync 保险库 (*.gsync)\0*.gsync\0";
+        picker.lpstrDefExt = L"gsync";
         picker.lpstrFile = file.data();
         picker.nMaxFile = DWORD(file.size());
         picker.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;

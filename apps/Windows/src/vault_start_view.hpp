@@ -8,7 +8,7 @@ struct VaultStartView {
     enum class CardStyle { tile, row, shortcut };
     struct Choice { const wchar_t* icon; const wchar_t* detail; };
     static constexpr std::array<Choice, 3> choices{{
-        {L"\uE8E5", L"选择本地 .pbsync 文件"},
+        {L"\uE8E5", L"选择本地 .gsync 文件"},
         {L"\uE710", L"创建本地加密文件"},
         {L"\uE774", L"访问服务器上的保险库"}
     }};

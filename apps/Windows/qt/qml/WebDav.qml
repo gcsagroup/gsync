@@ -4,25 +4,81 @@ import QtQuick.Controls
 import QtQuick.Controls.FluentWinUI3 as Fluent
 import QtQuick.Layouts
 
-ApplicationWindow {
+DesktopWindow {
     id: root
-    font.family: "Microsoft YaHei UI"
     objectName: "serviceWindow"
-    title: qsTr("PB Sync WebDAV 服务")
+    title: qsTr("Gsync WebDAV 服务")
     width: 850
     height: 660
     minimumWidth: 660
     minimumHeight: 520
-    visible: true
-    palette.accent: "#007665"
     onClosing: close => {
         if (trayAvailable) {
             close.accepted = false;
             root.hide();
         }
     }
-    ScrollView {
+    captionAction: Rectangle {
+        id: badge
+        readonly property bool activeService: service.running && !service.stopping
+        readonly property bool animate: activeService && root.visible && root.visibility !== Window.Minimized
+            && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
+        implicitWidth: statusRow.implicitWidth + 24
+        implicitHeight: 32
+        radius: height / 2
+        color: Qt.alpha(activeService ? palette.accent : palette.text, activeService ? 0.10 : 0.055)
+        Row {
+            id: statusRow
+            anchors.centerIn: parent
+            spacing: 7
+            Item {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                height: 20
+                Rectangle {
+                    id: halo
+                    objectName: "servicePulse"
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    radius: width / 2
+                    color: badge.palette.accent
+                    visible: badge.animate
+                    // 单个外环缓慢扩散，中心图形和文字保持稳定。
+                    property real phase: 0
+                    scale: 1 + phase * 0.55
+                    opacity: 0.32 * (1 - phase)
+                    NumberAnimation on phase {
+                        from: 0
+                        to: 1
+                        duration: 1850
+                        loops: Animation.Infinite
+                        running: badge.animate
+                        easing.type: Easing.OutSine
+                    }
+                }
+                Image {
+                    anchors.centerIn: parent
+                    objectName: "serviceStatusIcon"
+                    source: service.statusIcon
+                    width: UiGlyph.Action
+                    height: width
+                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                    smooth: true
+                }
+            }
+            Label {
+                objectName: "serviceStatus"
+                anchors.verticalCenter: parent.verticalCenter
+                text: service.statusText
+                font.weight: Font.DemiBold
+                color: badge.activeService ? palette.accent : palette.text
+            }
+        }
+    }
+    BoundedScrollView {
         id: scroll
+        objectName: "serviceScroll"
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -33,77 +89,6 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.margins: 24
                 spacing: 14
-                RowLayout {
-                    Layout.fillWidth: true
-                    AppIcon {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: root.title
-                        font.pixelSize: 24
-                        font.bold: true
-                    }
-                    Rectangle {
-                        id: badge
-                        readonly property bool activeService: service.running && !service.stopping
-                        readonly property bool animate: activeService && root.visible && root.visibility !== Window.Minimized
-                            && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
-                        implicitWidth: statusRow.implicitWidth + 24
-                        implicitHeight: 32
-                        radius: height / 2
-                        color: Qt.alpha(activeService ? palette.accent : palette.text, activeService ? 0.10 : 0.055)
-                        Row {
-                            id: statusRow
-                            anchors.centerIn: parent
-                            spacing: 7
-                            Item {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 20
-                                height: 20
-                                Rectangle {
-                                    id: halo
-                                    objectName: "servicePulse"
-                                    anchors.centerIn: parent
-                                    width: 16
-                                    height: 16
-                                    radius: width / 2
-                                    color: badge.palette.accent
-                                    visible: badge.animate
-                                    // 单个外环缓慢扩散，中心图形和文字保持稳定。
-                                    property real phase: 0
-                                    scale: 1 + phase * 0.55
-                                    opacity: 0.32 * (1 - phase)
-                                    NumberAnimation on phase {
-                                        from: 0
-                                        to: 1
-                                        duration: 1850
-                                        loops: Animation.Infinite
-                                        running: badge.animate
-                                        easing.type: Easing.OutSine
-                                    }
-                                }
-                                Image {
-                                    anchors.centerIn: parent
-                                    objectName: "serviceStatusIcon"
-                                    source: service.statusIcon
-                                    width: UiGlyph.Action
-                                    height: width
-                                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-                                    smooth: true
-                                }
-                            }
-                            Label {
-                                objectName: "serviceStatus"
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: service.statusText
-                                font.weight: Font.DemiBold
-                                color: badge.activeService ? palette.accent : palette.text
-                            }
-                        }
-                    }
-                }
                 Surface {
                     Layout.fillWidth: true
                     implicitHeight: config.implicitHeight + 32
@@ -134,7 +119,7 @@ ApplicationWindow {
                         Label {
                             text: qsTr("端口")
                         }
-                        ComboBox {
+                        BoundedComboBox {
                             id: address
                             objectName: "listenAddress"
                             Layout.preferredHeight: port.implicitHeight

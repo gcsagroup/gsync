@@ -10,8 +10,8 @@ import tempfile
 
 from silent_sync_check import ROOT, command, control, find, send, set_text, user, wait
 
-WINDOW = 'PBsyncMainWindow'
-MUTEX = r'Local\GCSA.PBsync.Client.Instance'
+WINDOW = 'GsyncMainWindow'
+MUTEX = r'Local\GCSA.Gsync.Client.Instance'
 kernel = c.windll.kernel32
 kernel.CreateMutexW.argtypes = [c.c_void_p, w.BOOL, w.LPCWSTR]
 kernel.CreateMutexW.restype = w.HANDLE
@@ -28,9 +28,9 @@ user.GetLastActivePopup.restype = w.HWND
 def check(exe, root, legacy):
     """覆盖并发与跨路径启动、最小化还原、连接页草稿保留、退出接管，以及可选的旧版兼容。"""
     if user.FindWindowW(WINDOW, None):
-        raise RuntimeError('当前桌面已有 PBsync 窗口，测试应在空闲桌面运行')
+        raise RuntimeError('当前桌面已有 Gsync 窗口，测试应在空闲桌面运行')
     env = dict(os.environ, LOCALAPPDATA=str(root))
-    copied = root / 'PBsync-portable.exe'
+    copied = root / 'Gsync-portable.exe'
     shutil.copyfile(exe, copied)
     processes = []
 
@@ -115,9 +115,9 @@ def check(exe, root, legacy):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('exe', nargs='?', type=Path, default=ROOT / 'build/windows/PBsync.exe')
+    parser.add_argument('exe', nargs='?', type=Path, default=ROOT / 'build/windows/Gsync.exe')
     parser.add_argument('--legacy', type=Path, help='支持旧主窗口类且尚未引入实例锁的客户端')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         check(args.exe.resolve(), Path(directory), args.legacy)
-    print('PBsync single-instance checks passed')
+    print('Gsync single-instance checks passed')

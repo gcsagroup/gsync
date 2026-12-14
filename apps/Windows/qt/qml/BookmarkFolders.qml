@@ -73,6 +73,7 @@ ColumnLayout {
         opacity: 0.75
     }
     ListView {
+        boundsBehavior: Flickable.StopAtBounds
         id: listing
         Layout.fillWidth: true
         Layout.fillHeight: true

@@ -140,7 +140,7 @@ def check_browser_download(port, path, expected):
                 assert response.status == 200 and response.headers.get_content_type() == 'application/octet-stream'
                 assert response.read() == expected
             else:
-                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="PB Sync"'
+                assert response.status == 401 and response.getheader('WWW-Authenticate') == 'Basic realm="Gsync"'
                 assert response.getheader('Content-Type', '').split(';')[0] == 'text/plain' and response.read() == b''
         finally:
             connection.close()
@@ -397,7 +397,7 @@ def check_form_feedback(hwnd, screenshot):
 
 def check_cold_start(exe):
     """同时启动只允许一个所有者；强制结束本测试的空闲进程后，下次启动应能重新取得锁。"""
-    if user.FindWindowExW(None, None, 'PBsyncWebDavWindow', None):
+    if user.FindWindowExW(None, None, 'GsyncWebDavWindow', None):
         raise RuntimeError('当前桌面已有 WebDAV 窗口，避免操作已有实例')
     processes = []
     try:
@@ -405,7 +405,7 @@ def check_cold_start(exe):
             processes.append(subprocess.Popen([exe]))
         def elected():
             living = [p for p in processes if p.poll() is None]
-            return len(living) == 1 and window(living[0].pid, 'PBsyncWebDavWindow')
+            return len(living) == 1 and window(living[0].pid, 'GsyncWebDavWindow')
         wait('并发启动选出唯一实例', elected)
         assert all(p.poll() in (0, None) for p in processes)
     finally:
@@ -495,8 +495,8 @@ def check_lan_port(hwnd, address, root):
 def check(exe, root, screenshot=None, lan=False):
     app = subprocess.Popen([exe])
     try:
-        hwnd = wait('显示 WebDAV 窗体', lambda: window(app.pid, 'PBsyncWebDavWindow'))
-        assert user.FindWindowExW(None, None, 'PBsyncWebDavWindow', 'PB Sync WebDAV 服务') == hwnd
+        hwnd = wait('显示 WebDAV 窗体', lambda: window(app.pid, 'GsyncWebDavWindow'))
+        assert user.FindWindowExW(None, None, 'GsyncWebDavWindow', 'Gsync WebDAV 服务') == hwnd
         wait('创建编辑控件', lambda: control(hwnd, 303))
         wait('显示无边框窗体', lambda: user.IsWindowVisible(hwnd) and not user.GetWindowLongW(hwnd, -16) & 0x00c00000)
         idle_icon = wait('初始停止图标', lambda: send(hwnd, 0x7f, 0, 0))
@@ -641,7 +641,7 @@ def check(exe, root, screenshot=None, lan=False):
         check_browser_download(port, obj, b'first')
         status, listing = request(port, 'PROPFIND', '/dav/', b'<propfind/>', Depth='1')
         assert status == 207 and obj.encode() in listing
-        assert request(port, 'GET', '/dav/vault/space.pbsync')[0] == 404
+        assert request(port, 'GET', '/dav/vault/space.gsync')[0] == 404
         assert request(port, 'PUT', '/dav/vault/' + 'a' * 36 + '.extra.pbop', b'x', **{'If-None-Match': '*'})[0] == 404
         # 两个窗口按钮均收起至托盘，服务和认证信息在隐藏与恢复之间继续有效。
         click(hwnd, 0xf020)
@@ -649,7 +649,7 @@ def check(exe, root, screenshot=None, lan=False):
         # 重复双击只唤起原有窗口；不重建监听、不丢失参数。无窗口测试入口也不能抢占实例。
         assert subprocess.run([exe], timeout=8).returncode == 0
         wait('重启入口恢复已有窗口', lambda: user.IsWindowVisible(hwnd))
-        assert window(app.pid, 'PBsyncWebDavWindow') == hwnd and read(hwnd, 306) == 'aaaa'
+        assert window(app.pid, 'GsyncWebDavWindow') == hwnd and read(hwnd, 306) == 'aaaa'
         assert subprocess.run([exe, '--fixture'], stdin=subprocess.DEVNULL, timeout=4).returncode == 183
         click(hwnd, 0xf020)
         wait('再次收起窗口', lambda: not user.IsWindowVisible(hwnd))
@@ -691,7 +691,7 @@ def check(exe, root, screenshot=None, lan=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/PBsync-WebDAV.exe')
+    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/Gsync-WebDAV.exe')
     parser.add_argument('--screenshot', type=Path, help='可选，保存尚未输入凭据的初始窗体')
     parser.add_argument('--legacy-fixture', action='store_true', help='额外验证已有脚本命令与原生 EXE 的兼容性')
     parser.add_argument('--lan', action='store_true', help='在本机私网网卡上短时验证自定义 HTTP 端口')

@@ -51,6 +51,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         ListView {
+            boundsBehavior: Flickable.StopAtBounds
             id: results
             anchors.fill: parent
             anchors.margins: 10

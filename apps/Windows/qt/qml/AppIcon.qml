@@ -2,7 +2,8 @@
 import QtQuick
 
 Image {
-    source: "qrc:/PBsync.ico"
+    objectName: "gsyncBrandMark"
+    source: "qrc:/Gsync.ico"
     currentFrame: Math.max(0, frameCount - 1)
     smooth: true
     mipmap: true

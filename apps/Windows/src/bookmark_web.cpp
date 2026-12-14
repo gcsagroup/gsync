@@ -130,7 +130,7 @@ bool renderPage(const Path &target, const std::string &html, const std::atomic_b
     std::lock_guard lock(renderer);
     checkCancel(cancelled);
     auto browser = systemBrowser(),
-         dir = std::filesystem::temp_directory_path() / (L"PBsync-print-" + uniqueName());
+         dir = std::filesystem::temp_directory_path() / (L"Gsync-print-" + uniqueName());
     if (!std::filesystem::create_directory(dir))
         throw Fault("无法创建导出暂存目录");
     PROCESS_INFORMATION process{};
@@ -265,7 +265,7 @@ Response fetch(std::wstring url, bool check, size_t limit, const std::atomic_boo
                const std::string& origin = {}, const ModelRequest* request = nullptr,
                const std::wstring& requiredOrigin = {}) {
     bool head = check, secureBefore = false;
-    Internet session(WinHttpOpen(L"PBsync", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
+    Internet session(WinHttpOpen(L"Gsync", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0));
     WinHttpSetTimeouts(session.handle, 4000, 5000, 6000, request && !request->body.empty() ? 90000 : 8000);
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(request && !request->body.empty() ? 120 : 15);

@@ -107,6 +107,35 @@ QQuickWindow *load(QQmlApplicationEngine &engine, const QString &file) {
     waitFor([&] { return window && window->isExposed(); }, "window was not exposed");
     return window;
 }
+// 在真正的 HWND 上验证拖动、边缘缩放与贴靠热区，再走 Qt 的最大化、全屏、还原入口。
+void checkDesktopFrame(QQuickWindow *window) {
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    require(!(style & WS_CAPTION) && (style & WS_THICKFRAME), "wrong desktop frame style");
+    const auto hit = [&](int x, int y) {
+        POINT native{MulDiv(x, GetDpiForWindow(hwnd), 96), MulDiv(y, GetDpiForWindow(hwnd), 96)};
+        ClientToScreen(hwnd, &native);
+        return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(native.x, native.y));
+    };
+    require(hit(1, 1) == HTTOPLEFT && hit(window->width()/2, 18) == HTCAPTION &&
+            hit(window->width()-69, 16) == HTMAXBUTTON && hit(window->width()/2, 110) == HTCLIENT,
+            "caption, maximize or resize hit target missing");
+    click(window, "windowMaximize");
+    waitFor([&] { return window->visibility() == QWindow::Maximized; }, "maximize command failed");
+    MONITORINFO info{sizeof(info)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info);
+    RECT bounds{};
+    GetWindowRect(hwnd, &bounds);
+    require(EqualRect(&info.rcWork, &bounds), "maximized window did not fit the work area");
+    click(window, "windowMaximize");
+    waitFor([&] { return window->visibility() == QWindow::Windowed; }, "restore command failed");
+    window->showFullScreen();
+    waitFor([&] { return window->visibility()==QWindow::FullScreen; }, "fullscreen failed");
+    require(!window->findChild<QQuickItem *>("desktopCaption")->isVisible() && hit(1,1)==HTCLIENT,
+            "full screen kept a caption or resize edge");
+    window->showNormal();
+    waitFor([&] { return window->isExposed() && window->visibility()==QWindow::Windowed; }, "fullscreen restore failed");
+}
 void capture(QQuickWindow *window, const QString &path) {
     if (path.isEmpty())
         return;
@@ -460,7 +489,7 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
                 return;
             }
             QTimer::singleShot(delayResponse ? 500 : 0, socket, [socket, request] {
-                const QByteArray body = "PB Sync test page";
+                const QByteArray body = "Gsync test page";
                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
                               QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n");
                 if (!request.startsWith("HEAD "))
@@ -560,7 +589,16 @@ int main(int argc, char **argv) {
     try {
         require(tmp.isValid(), "temporary profile unavailable");
         const auto root = pb::Path(tmp.path().toStdWString());
-        const auto file = root / L"原生测试.pbsync";
+        const auto file = root / L"原生测试.gsync";
+        // 错误后缀不能创建文件，也不能通过最近记录绕过文件选择器。
+        auto obsolete = root / L"old.pbsync";
+        try { pb::SqlVault::create(obsolete, "example-only"); }
+        catch (const pb::Fault &) {}
+        require(!std::filesystem::exists(obsolete) && pb::SqlVault::hasFileSuffix(root / L"CAPS.GSYNC"),
+                "vault filename contract failed");
+        auto oldLocation = QString::fromStdWString(obsolete.wstring()).toUtf8();
+        pb::writeAtomic(root / L"last-location", pb::Bytes(oldLocation.begin(), oldLocation.end()));
+        require(Session(root).location().isEmpty(), "obsolete vault was offered on the unlock page");
         auto seed = pb::SqlVault::create(file, "example-only");
         pb::Entry entry;
         entry.kind = "login";
@@ -593,7 +631,12 @@ int main(int argc, char **argv) {
         client.rootContext()->setContextProperty("vault", &vault);
         client.rootContext()->setContextProperty("systemUi", &ui);
         auto window = load(client, "Client.qml");
+        checkDesktopFrame(window);
         ui.owner = window;
+        // 以实际加载的资源和窗口标题验证品牌，而非只检查磁盘上的图标文件名。
+        require(window->title() == QStringLiteral("Gsync") &&
+                visibleItem(window, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico"),
+                "client branding missing");
         qtCheck::exerciseFilePickers();
         auto directory = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
         auto shot = [&](QQuickWindow *w, QString name) {
@@ -856,7 +899,7 @@ int main(int argc, char **argv) {
         qtCheck::exerciseConnectionDialogs(window, vault);
         if (qEnvironmentVariableIsSet("PBSYNC_AI_TEST_URL"))
             qtCheck::exerciseBookmarkAI(window, vault, directory);
-        auto backup = QString::fromStdWString((root / L"backup.pbsync").wstring());
+        auto backup = QString::fromStdWString((root / L"backup.gsync").wstring());
         vault.backup(backup, "backup-only", false);
         waitFor([&] { return !vault.busy(); }, "backup did not finish");
         auto restored = pb::SqlVault::unlock(backup.toStdWString(), "backup-only");
@@ -891,7 +934,7 @@ int main(int argc, char **argv) {
                 d->close();
         });
         closeRecovery.start(40);
-        vault.openLocal(QString::fromStdWString((root / L"created.pbsync").wstring()), "created-only", true);
+        vault.openLocal(QString::fromStdWString((root / L"created.gsync").wstring()), "created-only", true);
         waitFor([&] { return vault.opened() && !vault.busy(); }, "new vault not created");
         require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
         vault.lock();
@@ -902,10 +945,15 @@ int main(int argc, char **argv) {
         serviceUi.rootContext()->setContextProperty("systemUi", &ui);
         serviceUi.rootContext()->setContextProperty("trayAvailable", false);
         auto davWindow = load(serviceUi, "WebDav.qml");
+        checkDesktopFrame(davWindow);
         auto *status = visibleItem(davWindow, "serviceStatus");
         auto *statusIcon = visibleItem(davWindow, "serviceStatusIcon");
         auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
         const auto stoppedIcon = server.statusIcon();
+        const auto idleTray = server.trayIcon().pixmap(32).toImage();
+        require(davWindow->title() == QStringLiteral("Gsync WebDAV 服务") &&
+                visibleItem(davWindow, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
+                && !idleTray.isNull(), "WebDAV branding missing");
         require(pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
                 statusIcon->property("source").toUrl() == stoppedIcon, "wrong idle indicator");
         shot(davWindow, "webdav-stopped");
@@ -940,6 +988,15 @@ int main(int argc, char **argv) {
         int loopback = server.addresses(false).indexOf("127.0.0.1");
         require(loopback >= 0, "loopback address missing");
         click(davWindow, "listenAddress");
+        // 下拉弹层由 Fluent 延迟创建，展开后校验其真实列表与页面滚动容器的越界策略。
+        auto *popup = addressBox->property("popup").value<QObject *>();
+        auto *list = popup ? popup->property("contentItem").value<QQuickItem *>() : nullptr;
+        require(list && list->property("boundsBehavior").isValid() && list->property("boundsBehavior").toInt()==0,
+                "address list allowed overscroll");
+        auto *scroller = davWindow->findChild<QQuickItem *>("serviceScroll");
+        auto *flickable = scroller ? scroller->property("contentItem").value<QQuickItem *>() : nullptr;
+        require(flickable && flickable->property("boundsBehavior").isValid() && flickable->property("boundsBehavior").toInt()==0,
+                "service page allowed overscroll");
         QTest::keyClick(davWindow, Qt::Key_Escape);
         addressBox->setProperty("currentIndex", loopback);
         require(addressBox->property("currentText").toString() == "127.0.0.1",
@@ -949,6 +1006,10 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "servicePassword")->setProperty("text", "test-server");
         click(davWindow, "toggleService");
         require(server.running(), qPrintable(server.error()));
+        // 服务状态只改变托盘右下角，品牌主体在运行和停止时保持一致。
+        const auto activeTray = server.trayIcon().pixmap(32).toImage();
+        require(activeTray.copy(0, 0, 32, 16) == idleTray.copy(0, 0, 32, 16) && activeTray != idleTray,
+                "tray brand or status badge lost");
         require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon &&
                 statusIcon->property("source").toUrl() == server.statusIcon(), "running icon did not change");
         // 系统启用动效时，只有可见窗口的运行态外环应移动；服务本身继续监听。

@@ -123,7 +123,7 @@ def check(exe, root):
         cold = [launch() for _ in range(5)]
         def elected():
             living = [p for p in cold if kernel.WaitForSingleObject(p.process, 0) == 258]
-            return living[0] if len(living) == 1 and window(living[0].pid, 'PBsyncWebDavWindow') else None
+            return living[0] if len(living) == 1 and window(living[0].pid, 'GsyncWebDavWindow') else None
         owner = wait('冷启动唯一实例', elected)
         for p in cold:
             if p.pid != owner.pid:
@@ -131,7 +131,7 @@ def check(exe, root):
         assert kernel.TerminateProcess(owner.process, 1)
         exited(owner, 1)
         proc = launch()
-        hwnd = wait('重启隔离窗体', lambda: window(proc.pid, 'PBsyncWebDavWindow'))
+        hwnd = wait('重启隔离窗体', lambda: window(proc.pid, 'GsyncWebDavWindow'))
         combo = wait('创建监听地址框', lambda: control(hwnd, 303))
         wait('初始启停按钮', lambda: read(hwnd, 313) == '启动服务')
         # 私有窗口站没有桌面外壳，显式显示首窗供布局和再次启动的验收使用。
@@ -183,7 +183,7 @@ def check(exe, root):
         click(hwnd, 406)
         exited(proc, 0)
         reopened = launch()
-        hwnd = wait('正常退出后重开', lambda: window(reopened.pid, 'PBsyncWebDavWindow'))
+        hwnd = wait('正常退出后重开', lambda: window(reopened.pid, 'GsyncWebDavWindow'))
         wait('新实例就绪', lambda: control(hwnd, 406))
         click(hwnd, 406)
         exited(reopened, 0)
@@ -192,7 +192,7 @@ def check(exe, root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/PBsync-WebDAV.exe')
+    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/Gsync-WebDAV.exe')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         check(args.exe, Path(directory))

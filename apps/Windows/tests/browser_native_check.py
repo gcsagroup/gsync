@@ -41,13 +41,13 @@ def native(exe, env, args, channel, key, command_name, enroll=False, **body):
 
 def run(exe, temp):
     root = temp / 'PBsync'
-    fixture = Fixture(root / 'seed/space.pbsync', 'bookmarks')
+    fixture = Fixture(root / 'seed/space.gsync', 'bookmarks')
     # 原生测试准备独立授权，并验证邀请过期/锁定。真实浏览器注册表和日常配置不参与。
     subprocess.run([exe.with_name('VaultCheck.exe'), '--browser-setup', root], check=True)
     env = dict(os.environ, LOCALAPPDATA=str(temp))
     app = subprocess.Popen([exe], env=env)
     try:
-        hwnd = wait('隔离客户端', lambda: find(app.pid, 'PBsyncMainWindow'))
+        hwnd = wait('隔离客户端', lambda: find(app.pid, 'GsyncMainWindow'))
         verify_sync_view(hwnd)
         buttons = (124, 128, 129)
         assert all(not user.IsWindowEnabled(control(hwnd, button)) for button in buttons)
@@ -94,7 +94,7 @@ def run(exe, temp):
         assert 'error' in native(exe, env, args, channel, key, 'bookmarks.pull')
         print('Three independent buttons, native host round trips and lock rejection passed')
     finally:
-        if hwnd := find(app.pid, 'PBsyncMainWindow'):
+        if hwnd := find(app.pid, 'GsyncMainWindow'):
             user.PostMessageW(hwnd, 0x0010, 0, 0)
         try:
             app.wait(5)
@@ -104,6 +104,6 @@ def run(exe, temp):
 
 
 if __name__ == '__main__':
-    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'build/windows/PBsync.exe'
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'build/windows/Gsync.exe'
     with tempfile.TemporaryDirectory() as directory:
         run(binary, Path(directory))

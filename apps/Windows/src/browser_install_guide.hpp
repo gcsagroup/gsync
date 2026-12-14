@@ -64,9 +64,9 @@ struct Guide {
             break;
         case Page::load:
             content.step = 2;
-            content.heading = L"加载 PB Sync 扩展";
-            content.body = firefox ? L"在「此 Firefox」中点「临时加载附加组件」。PB Sync 会选择下方清单文件。若选择框仍打开，可复制路径并粘贴到文件名栏。重启 Firefox 后需重新加载。"
-                : std::wstring(L"开启开发者模式，然后点「") + loadLabel + L"」。PB Sync 会选择下方目录。若选择框仍打开，可复制路径并粘贴到文件夹栏。";
+            content.heading = L"加载 Gsync 扩展";
+            content.body = firefox ? L"在「此 Firefox」中点「临时加载附加组件」。Gsync 会选择下方清单文件。若选择框仍打开，可复制路径并粘贴到文件名栏。重启 Firefox 后需重新加载。"
+                : std::wstring(L"开启开发者模式，然后点「") + loadLabel + L"」。Gsync 会选择下方目录。若选择框仍打开，可复制路径并粘贴到文件夹栏。";
             content.path = selection.native();
             content.actions[0] = {selectedFolder,firefox ? L"已选择清单文件" : L"已选择文件夹"};
             content.actions[1] = {copyFolder,firefox ? L"复制清单路径" : L"复制扩展目录"};
@@ -78,14 +78,14 @@ struct Guide {
             content.body = L"保持保险库解锁。扩展会保存首次合并快照，并在书签同步完成后通知这里。";
             if (page == Page::wait) content.body += firefox
                 ? L" 可在上次配对的 Firefox 配置中点「立即同步」。如已重启浏览器，请重新临时加载扩展。"
-                : L" 可打开目标配置中的 PB Sync 扩展，点击「立即同步」。";
+                : L" 可打开目标配置中的 Gsync 扩展，点击「立即同步」。";
             content.actions[0] = {directConnect,L"打开扩展并重试"};
             content.actions[1] = {back,L"查看安装步骤"};
             break;
         case Page::done:
             content.step = 3;
             content.heading = L"已连接 " + name + L"，书签同步完成";
-            content.body = L"以后打开 PB Sync 并解锁保险库，即可继续同步。";
+            content.body = L"以后打开 Gsync 并解锁保险库，即可继续同步。";
             if (firefox) content.body += L" 重启 Firefox 后，请重新临时加载扩展。";
             content.actions[0] = {closeGuide,L"完成"};
             break;

@@ -309,7 +309,7 @@ void Session::exportBookmarks(const QString &folder, const QString &format, cons
         if (format != "check") {
             // 每批使用独占子目录，防止导出时覆盖用户已有文件或资源。
             output = pb::Path(folder.toStdWString()) /
-                     (L"PB Sync-" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(12).toStdWString());
+                     (L"Gsync-" + QUuid::createUuid().toString(QUuid::WithoutBraces).left(12).toStdWString());
             if (!std::filesystem::create_directory(output))
                 throw pb::Fault("无法创建导出目录");
         }

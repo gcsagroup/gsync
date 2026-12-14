@@ -16,7 +16,7 @@ struct UnifiedVaultView: View {
     @State private var askRecoveryPassword=false
     @State private var master=""
     @State private var confirm=""
-    @State private var filename="我的保险库.pbsync"
+    @State private var filename="我的保险库.gsync"
     @State private var address=""
     @State private var user=""
     @State private var access=""
@@ -87,7 +87,7 @@ struct UnifiedVaultView: View {
         .sheet(isPresented:$showRemote) { connection }
         .sheet(isPresented:$showOutput,onDismiss:presentPendingPicker) { output }
         .sheet(item:$editor,onDismiss:presentPendingPicker) { draft in editorForm(draft) }
-        .fileImporter(isPresented:$picking,allowedContentTypes: action == .open || action == .attach ? [.data]:[.folder]) { result in
+        .fileImporter(isPresented:$picking,allowedContentTypes: pickerTypes) { result in
             do { try selected(result.get()) }
             catch { master=""; confirm=""; fileDraft=nil; if (error as NSError).code != NSUserCancelledError { model.message=error.localizedDescription } }
         }
@@ -104,6 +104,13 @@ struct UnifiedVaultView: View {
     /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
     private func presentPendingPicker() {
         if pendingPicker { pendingPicker=false; picking=true }
+    }
+    private var pickerTypes: [UTType] {
+        switch action {
+        case .open: return [UTType(filenameExtension:"gsync", conformingTo:.data) ?? .data]
+        case .attach: return [.data]
+        default: return [.folder]
+        }
     }
     private var landing: some View {
         let location=chosen ?? model.recent
@@ -285,7 +292,7 @@ struct UnifiedVaultView: View {
         try await model.load()
     }
     private func prepare(_ next: FileAction) {
-        action=next; filename=next == .backup ? "保险库备份.pbsync":"恢复的保险库.pbsync"
+        action=next; filename=next == .backup ? "保险库备份.gsync":"恢复的保险库.gsync"
         master=""; confirm=""; showOutput=true
     }
     private func edit(_ row:UnifiedRow) async throws {
@@ -362,7 +369,7 @@ struct UnifiedVaultView: View {
         }
         let key=master, mode=action
         master=""; confirm=""
-        let name=filename.hasSuffix(".pbsync") ? filename:filename+".pbsync"
+        let name=filename.lowercased().hasSuffix(".gsync") ? filename:filename+".gsync"
         if mode == .create {
             let location=try VaultLocation.file(url,child:name)
             model.run(landingActivity:"正在创建保险库") { recoveryToSave=try await model.open(location,password:key,create:true) }

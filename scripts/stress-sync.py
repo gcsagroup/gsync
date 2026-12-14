@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='pbsync-scale-') as tmp:
         rows.append(dict(stage=label,seconds=round(time.monotonic()-start,3),peakMiB=round(int(re.search(r'(\d+)\s+maximum resident set size',p.stderr)[1])/1048576,1),result=result))
         return result
     for kind,n in [('bookmarks',10000),('vault',5000)]:
-        a=base/kind/'a'/'local.pbsync'; b=base/kind/'b'/'local.pbsync';remote=base/kind/'remote';src=base/kind/'input'
+        a=base/kind/'a'/'local.gsync'; b=base/kind/'b'/'local.gsync';remote=base/kind/'remote';src=base/kind/'input'
         run(kind+' 创建','create','--file',a,'--kind',kind,'--recovery-out',a.with_suffix('.recovery'))
         def generate(n,changed=False):
             if kind=='bookmarks':

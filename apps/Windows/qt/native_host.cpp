@@ -4,10 +4,9 @@
 
 // 消息窗不承载业务数据，也不接受跨进程传入的路径或口令。
 int NativeHost::acquire(bool service, bool interactive) {
-    const wchar_t *cls = service ? L"PBsyncWebDavWindow" : L"PBsyncMainWindow";
+    const auto identity = service ? pb::webDavIdentity : pb::clientIdentity;
     auto result =
-        lock_.enter(service ? L"Local\\GCSA.PBsync.WebDAV.Instance" : L"Local\\GCSA.PBsync.Client.Instance", cls,
-                    interactive, [](HWND w) {
+        lock_.enter(identity, interactive, [](HWND w) {
                         if (IsIconic(w))
                             ShowWindowAsync(w, SW_RESTORE);
                         return SetForegroundWindow(w) != FALSE;
@@ -17,11 +16,11 @@ int NativeHost::acquire(bool service, bool interactive) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = dispatch;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = cls;
+    wc.lpszClassName = identity.windowClass;
     if (!RegisterClassW(&wc))
         return 1;
     receiver_ =
-        CreateWindowExW(WS_EX_TOOLWINDOW, cls, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, this);
+        CreateWindowExW(WS_EX_TOOLWINDOW, identity.windowClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, this);
     if (!receiver_)
         return 1;
     WTSRegisterSessionNotification(receiver_, NOTIFY_FOR_THIS_SESSION);

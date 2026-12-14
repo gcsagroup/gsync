@@ -4,6 +4,7 @@
 #include <QVariantList>
 #include <QUrl>
 #include "server.hpp"
+#include <QIcon>
 
 class DavService final : public QObject {
     Q_OBJECT
@@ -21,6 +22,8 @@ class DavService final : public QObject {
     bool stopping() const { return stopping_; }
     // 服务窗口、系统托盘及任务栏以同一监听状态决定图标，停止请求完成前单独显示。
     QUrl statusIcon() const;
+    // 系统图标在 Gsync 标志右下角叠加同一状态标记，小图层直接按目标尺寸绘制。
+    QIcon trayIcon() const;
     QString statusText() const;
     QString error() const { return error_; }
     QString root() const { return QString::fromStdWString((profile_ / L"WebDAV").wstring()); }

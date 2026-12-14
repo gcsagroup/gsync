@@ -85,6 +85,7 @@ Item {
                 text: lib.trash ? qsTr("回收站") : qsTr("登录条目")
             }
             ListView {
+                boundsBehavior: Flickable.StopAtBounds
                 id: list
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -164,7 +165,7 @@ Item {
             Layout.fillHeight: true
             Layout.margins: 24
             spacing: 8
-            ScrollView {
+            BoundedScrollView {
                 id: detailScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
