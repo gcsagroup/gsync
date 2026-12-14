@@ -135,7 +135,8 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: fieldGroup.implicitHeight + 28
-        color: palette.base
+        // 与工作区的浅色底板拉开层次，查看和编辑沿用同一块背景。
+        color: Qt.tint(palette.base, Qt.alpha(palette.text, 0.028))
         radius: 12
         ColumnLayout {
             id: fieldGroup

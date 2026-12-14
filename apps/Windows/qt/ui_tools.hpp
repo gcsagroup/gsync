@@ -12,8 +12,8 @@ class UiTools : public QObject {
     // 首次显示前安装共享的原生窗口边界，系统文件选择器与模态窗口继续管理自己的外框。
     Q_INVOKABLE void prepareDesktopWindow(QWindow *window);
     QWindow *owner{};
-    // 打开、新建、备份和恢复共用保险库筛选器，取消时返回空字符串。附件仍按原文件类型处理。
-    Q_INVOKABLE virtual QString chooseVault(bool save, const QString &title);
+    // 选择器从会话给出的本地目录开始，只返回用户确认的文件，取消时返回空字符串。
+    Q_INVOKABLE virtual QString chooseVault(bool save, const QString &title, const QString &directory);
     Q_INVOKABLE virtual QString chooseFile(bool save, const QString &title, const QString &filter,
                                    const QString &suggested = {});
     // 用户取消时返回空路径，调用方仅在选定目录后提交操作；验收时可提供隔离目录。

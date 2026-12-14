@@ -30,7 +30,7 @@ RowLayout {
     }
     component FieldSurface: Rectangle {
         radius: 6
-        color: Qt.tint(palette.base, Qt.alpha(palette.text, 0.045))
+        color: palette.base
     }
     Label {
         objectName: "loginCaption-" + row.fieldKey

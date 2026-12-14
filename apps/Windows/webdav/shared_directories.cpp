@@ -1,9 +1,14 @@
-// 共享目录配置由本机用户显式维护；网络请求不能注册本机路径或修改目录列表。
+// 每个数据目录独立保存本机用户发布的连接名称。网络请求不能读写清单或注册本机路径。
 #include "server.hpp"
 #include <algorithm>
+#include <shlobj.h>
 
 namespace pb::davhost {
 namespace {
+constexpr auto listName = L"webdav-directories.json";
+constexpr auto listLock = L"webdav-directories.json.lock";
+constexpr auto writerLock = L".gsync-writer.lock";
+
 bool sameName(const std::wstring& a, const std::wstring& b) {
     return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_EQUAL;
 }
@@ -23,15 +28,27 @@ bool reservedDevice(const std::wstring& name) {
 }
 }
 
+Path defaultDataDirectory() {
+    // 由 Windows 解析重定向后的“文档”，仅填入建议位置。创建目录仍由启动服务的流程负责。
+    PWSTR raw = nullptr;
+    const auto result = SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DONT_VERIFY, nullptr, &raw);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> documents(raw, CoTaskMemFree);
+    if (FAILED(result) || !documents)
+        return {};
+    const Path folder(documents.get());
+    return folder.is_absolute() ? folder / L"Gsync" / L"WebDAV" : Path{};
+}
+
 void appendDirectory(DirectoryList& folders,const std::wstring& name) {
     if (name.empty()) throw Fault("请输入目录名。");
     if (name.size()>255 || !usableName(name) || name.find_first_of(L"<>:\"|?*")!=name.npos ||
-        name.back()==L'.' || name.back()==L' ' || reservedDevice(name) || sameName(name,L".pbsync-writer.lock") ||
+        name.back()==L'.' || name.back()==L' ' || reservedDevice(name) || sameName(name,writerLock) ||
+        sameName(name,listName) || sameName(name,listLock) ||
         std::ranges::any_of(name,[](wchar_t c){return c<L' ';}))
         throw Fault("请输入有效的单级目录名，例如 work。");
-    if (std::ranges::any_of(folders,[&](const auto& f){return sameName(f.name,name);}))
+    if (std::ranges::any_of(folders,[&](const auto& f){return sameName(f,name);}))
         throw Fault("该目录名已存在。");
-    folders.push_back({name,{}});
+    folders.push_back(name);
 }
 
 std::string directorySegment(std::wstring_view name) {
@@ -51,45 +68,45 @@ std::wstring directoryAddress(std::wstring_view endpoint, std::wstring_view name
     return address;
 }
 
-DirectoryList loadDirectories(const Path& file) {
-    if (!std::filesystem::exists(file)) return {};
+DirectoryList loadDirectories(const Path& root) {
+    if (!root.is_absolute()) throw Fault("请选择完整的数据目录路径。");
+    // 新位置尚未建立是正常情况。目录不可读或清单被替换成链接时，禁止把它当作空清单覆盖。
+    const auto dir = GetFileAttributesW(root.c_str());
+    if (dir != INVALID_FILE_ATTRIBUTES && (!(dir & FILE_ATTRIBUTE_DIRECTORY) || (dir & FILE_ATTRIBUTE_REPARSE_POINT)))
+        throw Fault("请选择普通文件夹作为数据目录。");
+    const auto file = root / listName;
+    const auto attributes = GetFileAttributesW(file.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const auto code = GetLastError();
+        if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return {};
+        throw Fault("无法访问连接目录清单，请检查数据目录。");
+    }
+    if (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+        throw Fault("连接目录清单必须是普通文件。");
     try {
         auto rows=Json::parse(readFile(file));
         if (!rows.is_array()) throw Fault("配置格式无效");
         DirectoryList result;
-        for (const auto& row : rows) {
-            if (row.is_string()) {
-                appendDirectory(result,wide(row.get<std::string>()));
-                continue;
-            }
-            // 5.5.400 的记录指向用户选择的文件夹，不能将原地址静默切换到一个新的空库。
-            auto name=wide(row.at("name").get<std::string>());
-            Path path=wide(row.at("path").get<std::string>());
-            if (!usableName(name) || !path.is_absolute() || path.native().find(L'\0')!=std::wstring::npos ||
-                std::ranges::any_of(result,[&](const auto& f){return sameName(name,f.name);}))
-                throw Fault("共享目录无效");
-            result.push_back({std::move(name),std::move(path)});
-        }
+        for (const auto& row : rows)
+            appendDirectory(result,wide(row.get<std::string>()));
         return result;
-    } catch (const std::exception&) { throw Fault("无法读取共享目录配置，请检查配置文件。"); }
+    } catch (const std::exception&) { throw Fault("无法读取数据目录中的 webdav-directories.json。"); }
 }
 
-void saveDirectories(const Path& file,const DirectoryList& previous,const DirectoryList& next) {
-    std::filesystem::create_directories(file.parent_path());
-    // GUI 单实例按登录会话隔离，配置由同一用户共享。比较并替换在跨进程写锁内完成。
-    auto guardPath=file;
-    guardPath+=L".lock";
-    HANDLE handle=CreateFileW(guardPath.c_str(),GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (handle==INVALID_HANDLE_VALUE) throw Fault("共享目录配置正在使用或不可写。");
+void saveDirectories(const Path& root,const DirectoryList& previous,const DirectoryList& next) {
+    if (!root.is_absolute()) throw Fault("请选择完整的数据目录路径。");
+    std::error_code ec;
+    std::filesystem::create_directories(root, ec);
+    if (ec) throw Fault("无法创建数据目录，请检查路径和权限。");
+    // 清单锁不能与运行期间的库写锁共用，否则服务启动后无法增删连接地址。
+    HANDLE handle=CreateFileW((root/listLock).c_str(),GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (handle==INVALID_HANDLE_VALUE) throw Fault("连接目录清单正在使用或不可写。");
     struct Release { HANDLE handle; ~Release(){CloseHandle(handle);} } release{handle};
-    if (loadDirectories(file)!=previous) throw Fault("共享目录配置已变化，请重新打开服务窗口。");
+    if (loadDirectories(root)!=previous) throw Fault("连接目录清单已变化，请重新选择数据目录。");
     Json rows=Json::array();
-    for (const auto& folder : next) {
-        if (folder.legacyPath.empty()) rows.push_back(utf8(folder.name));
-        else rows.push_back({{"name",utf8(folder.name)},{"path",utf8(folder.legacyPath.wstring())}});
-    }
+    for (const auto& name : next) rows.push_back(utf8(name));
     auto data=rows.dump();
-    writeAtomic(file,Bytes(data.begin(),data.end()));
+    writeAtomic(root/listName,Bytes(data.begin(),data.end()));
 }
 
 PublishedDirectory::PublishedDirectory(const Path& path) {
@@ -107,7 +124,7 @@ PublishedDirectory::PublishedDirectory(const Path& path) {
     finalPath.resize(length);
     path_=finalPath;
     // 每个库独占同一把磁盘写锁，两个服务或两个别名不能同时提交该库的清单。
-    writer_.value=CreateFileW((path_/L".pbsync-writer.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
+    writer_.value=CreateFileW((path_/writerLock).c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
                               OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (writer_.value==INVALID_HANDLE_VALUE || !GetFileInformationByHandle(writer_.value,&info) ||
         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))

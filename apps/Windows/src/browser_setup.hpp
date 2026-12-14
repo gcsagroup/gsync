@@ -50,6 +50,8 @@ public:
     // 锁定收藏夹时立即撤销所有尚未完成的邀请。
     void reset();
     const std::wstring& status(size_t index) const { return slots_.at(index).status; }
+    // 本次解锁以来是否已有同步回执，与新邀请的进度分开，关闭向导不会丢掉已有连接。
+    bool hasSynced(size_t index) const { return slots_.at(index).hasSynced; }
     BrowserProgress progress(size_t index) const { return slots_.at(index).progress; }
 private:
     struct Slot {

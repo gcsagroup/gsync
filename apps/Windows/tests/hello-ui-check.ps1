@@ -50,7 +50,7 @@ $profile = Join-Path $temp ('PBsync-Hello-' + [guid]::NewGuid().ToString('N'))
 $oldLocal = $env:LOCALAPPDATA
 $app = $null
 try {
-    $vaults = New-Item -Path (Join-Path $profile 'PBsync') -ItemType Directory -Force
+    $vaults = New-Item -Path (Join-Path $profile 'Gsync') -ItemType Directory -Force
     foreach ($kind in 'bookmarks', 'vault') {
         Copy-Item -LiteralPath (Join-Path $Fixture "$kind/space.gsync") -Destination (Join-Path $vaults.FullName "$kind.gsync")
     }

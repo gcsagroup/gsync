@@ -512,7 +512,7 @@ def check_private_actions(exe,seed):
     with tempfile.TemporaryDirectory(prefix="pbsync-login-") as tmp:
         root=Path(tmp)
         subprocess.run([seed,root],check=True,stdout=subprocess.DEVNULL)
-        profile=root/"PBsync"
+        profile=root/"Gsync"
         profile.mkdir(exist_ok=True)
         (profile/"last-location").write_text(str(root/"中文保险库.gsync"),encoding="utf-8")
         os.environ["LOCALAPPDATA"]=tmp

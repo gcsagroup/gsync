@@ -10,6 +10,7 @@
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
     <file>qml/UiSize.qml</file><file>qml/FormField.qml</file><file>qml/ActionButton.qml</file>
     <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
+    <file>qml/VaultLocation.qml</file>
     <file>icons/vault-lock.svg</file>
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
@@ -21,7 +22,8 @@
     <file>qml/UiSymbolImage.qml</file>
     <file>qml/Surface.qml</file><file>qml/GlyphButton.qml</file><file>qml/PasswordField.qml</file>
     <file>qml/Recovery.qml</file><file>qml/AppIcon.qml</file><file>qml/BookmarkTools.qml</file><file>qml/FluentDialog.qml</file><file>qml/ConfirmDialog.qml</file><file>qml/Generator.qml</file><file>qml/Landing.qml</file><file>qml/Workspace.qml</file>
-    <file>qml/BookmarkPage.qml</file>
+    <file>qml/LibraryLayout.qml</file><file>qml/BookmarkPage.qml</file>
+    <file>qml/BrowserConnections.qml</file>
     <file>qml/FolderIcon.qml</file><file>qml/BookmarkList.qml</file>
     <file>qml/BookmarkIcon.qml</file><file>qml/BookmarkDragLayer.qml</file>
     <file>qml/BookmarkFolders.qml</file>

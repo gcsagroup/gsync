@@ -40,7 +40,7 @@ def native(exe, env, args, channel, key, command_name, enroll=False, **body):
 
 
 def run(exe, temp):
-    root = temp / 'PBsync'
+    root = temp / 'Gsync'
     fixture = Fixture(root / 'seed/space.gsync', 'bookmarks')
     # 原生测试准备独立授权，并验证邀请过期/锁定。真实浏览器注册表和日常配置不参与。
     subprocess.run([exe.with_name('VaultCheck.exe'), '--browser-setup', root], check=True)

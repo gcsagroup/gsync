@@ -10,52 +10,90 @@ RowLayout {
     property bool editing: panel.item && panel.item.editing === true
     signal generate
     spacing: 0
-    Rectangle {
+    // 导航直接放在窗口背景上，工具和主导航的图标、文字各自对齐。
+    component SidebarButton: Button {
+        id: control
+        property string glyph
+        property url artwork
+        property bool showSwitch: false
+        property bool switchedOn: false
+        Layout.fillWidth: true
+        implicitHeight: UiSize.Form
+        leftPadding: 12
+        rightPadding: 8
+        Accessible.name: text
+        flat: true
+        background: Rectangle {
+            radius: 8
+            color: control.down ? Qt.alpha(palette.accent, 0.16)
+                 : control.highlighted ? Qt.alpha(palette.accent, 0.11)
+                 : control.hovered ? Qt.alpha(palette.text, 0.045) : "transparent"
+            Rectangle {
+                width: 3
+                height: 18
+                radius: 2
+                visible: control.highlighted
+                color: palette.accent
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+        contentItem: RowLayout {
+            spacing: 8
+            UiGlyph {
+                visible: !!text
+                Layout.preferredWidth: UiGlyph.Feature
+                text: control.glyph
+                color: control.highlighted && control.enabled ? palette.accent : palette.buttonText
+            }
+            UiSymbolImage {
+                visible: !!control.artwork.toString()
+                source: control.artwork
+            }
+            Label {
+                objectName: control.objectName + "Label"
+                Layout.fillWidth: true
+                text: control.text
+                elide: Text.ElideRight
+                font.weight: control.highlighted ? Font.DemiBold : Font.Normal
+            }
+            // 开关仅反映系统确认后的状态，点整行仍由原来的验证流程处理。
+            Rectangle {
+                visible: control.showSwitch
+                implicitWidth: 26
+                implicitHeight: 15
+                radius: 8
+                color: control.switchedOn ? palette.accent : Qt.alpha(palette.text, 0.38)
+                Rectangle {
+                    x: control.switchedOn ? 13 : 2
+                    y: 2
+                    width: 11
+                    height: 11
+                    radius: 6
+                    color: "white"
+                }
+            }
+        }
+    }
+    Item {
         Layout.fillHeight: true
-        Layout.preferredWidth: 184
-        color: Qt.tint(palette.window, Qt.alpha(palette.accent, 0.055))
+        Layout.preferredWidth: 204
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 12
+            // 首项与页面标题居中对齐，末项与列表底部的回收站对齐。
+            anchors.topMargin: 23
+            anchors.bottomMargin: 30
             spacing: 5
             Repeater {
                 model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("连接与备份")]
-                Button {
-                    id: navButton
+                SidebarButton {
                     required property int index
                     required property string modelData
                     objectName: "nav" + index
-                    Layout.fillWidth: true
                     enabled: !workspace.editing && !vault.busy
                     highlighted: workspace.page === index
-                    flat: workspace.page !== index
                     text: modelData
-                    implicitHeight: 40
-                    background: Rectangle {
-                        radius: 6
-                        color: navButton.highlighted ? Qt.alpha(palette.accent, 0.12) : navButton.hovered ? Qt.alpha(palette.text, 0.055) : "transparent"
-                        Rectangle {
-                            width: 3
-                            height: 18
-                            radius: 2
-                            visible: navButton.highlighted
-                            color: palette.accent
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    contentItem: RowLayout {
-                        spacing: 12
-                        UiGlyph {
-                            Layout.leftMargin: 10
-                            color: navButton.enabled && navButton.highlighted ? palette.accent : navButton.enabled ? palette.buttonText : palette.placeholderText
-                            text: ["\uE734", "\uE8D7", "\uE895"][navButton.index]
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: navButton.text
-                            font.weight: navButton.highlighted ? Font.DemiBold : Font.Normal
-                        }
-                    }
+                    glyph: ["\uE734", "\uE8D7", "\uE895"][index]
                     onClicked: {
                         vault.clearError();
                         workspace.page = index;
@@ -65,16 +103,21 @@ RowLayout {
             Item {
                 Layout.fillHeight: true
             }
-            GeneratorButton {
-                Layout.fillWidth: true
+            SidebarButton {
+                objectName: "workspaceGenerator"
+                artwork: "qrc:/icons/dice.svg"
+                text: qsTr("密码生成器")
                 onClicked: workspace.generate()
             }
-            Button {
-                Layout.fillWidth: true
+            SidebarButton {
                 visible: !/^https?:/i.test(vault.location)
-                flat: true
                 objectName: "helloSettings"
-                text: vault.hello ? qsTr("关闭 Windows Hello") : "Windows Hello"
+                glyph: "\uE928"
+                text: "Windows Hello"
+                Accessible.name: vault.hello ? qsTr("关闭 Windows Hello") : qsTr("启用 Windows Hello")
+                showSwitch: true
+                switchedOn: vault.hello
+                font.pixelSize: 13
                 onClicked: {
                     if (vault.hello)
                         vault.windowsHello("");
@@ -84,16 +127,20 @@ RowLayout {
             }
         }
     }
+    // 内容底板常驻，避免分隔线贯穿标题栏，切页时也不会重建窗口边界。
     Rectangle {
-        Layout.fillHeight: true
-        implicitWidth: 1
-        color: Qt.alpha(palette.windowText, 0.1)
-    }
-    Loader {
-        id: panel
+        objectName: "workspaceSurface"
         Layout.fillWidth: true
         Layout.fillHeight: true
-        sourceComponent: workspace.page === 2 ? sync : workspace.page === 0 ? bookmarks : passwords
+        Layout.rightMargin: 12
+        Layout.bottomMargin: 12
+        radius: 14
+        color: palette.base
+        Loader {
+            id: panel
+            anchors.fill: parent
+            sourceComponent: workspace.page === 2 ? sync : workspace.page === 0 ? bookmarks : passwords
+        }
     }
     Component {
         id: bookmarks

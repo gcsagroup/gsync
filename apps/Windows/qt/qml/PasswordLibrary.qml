@@ -14,9 +14,9 @@ Item {
         current = id ? vault.detail(false, id) : ({});
     }
     function reload(preferredId = current.id) {
-        if (!search || !vault.opened)
+        if (!layout.search || !vault.opened)
             return;
-        rows = vault.entries(false, trash, "", search.text);
+        rows = vault.entries(false, trash, "", layout.search.text);
         let same = rows.find(row => row.id === preferredId);
         select(same ? same.id : rows.length ? rows[0].id : "");
     }
@@ -46,47 +46,30 @@ Item {
                 lib.reload();
         }
     }
-    RowLayout {
-        anchors.fill: parent
-        spacing: 0
-        ColumnLayout {
-            Layout.fillHeight: true
-            Layout.preferredWidth: Math.min(295, lib.width * 0.36)
-            Layout.margins: 16
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
-                Label {
-                    text: qsTr("密码库")
-                    font.pixelSize: 24
-                    font.bold: true
-                    Layout.fillWidth: true
-                }
-                GlyphButton {
-                    objectName: "addEntry"
-                    visible: !trash
-                    enabled: !editing && !vault.busy
-                    label: qsTr("新增密码")
-                    glyph: "\uE710"
-                    onClicked: lib.newEntry()
-                }
-            }
-            FormField {
-                id: search
-                objectName: "loginSearch"
-                Layout.fillWidth: true
-                placeholderText: lib.trash ? qsTr("搜索回收站") : qsTr("搜索密码库")
-                enabled: !editing
-                onTextChanged: lib.reload()
-            }
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: lib.trash ? qsTr("回收站") : qsTr("登录条目")
-            }
+    LibraryLayout {
+        id: layout
+        title: lib.trash ? qsTr("回收站") : qsTr("密码库")
+        trash: lib.trash
+        search.objectName: "loginSearch"
+        search.placeholderText: lib.trash ? qsTr("搜索回收站") : qsTr("搜索密码库")
+        search.enabled: !lib.editing
+        search.onTextChanged: lib.reload()
+        emptyGlyph: "\uE8D7"
+        emptyText: lib.editing || lib.current.id || vault.error ? ""
+                 : search.text ? qsTr("没有匹配的条目") : lib.trash ? qsTr("回收站为空") : qsTr("还没有条目")
+        command: GlyphButton {
+            objectName: "addEntry"
+            visible: !lib.trash
+            enabled: !lib.editing && !vault.busy
+            label: qsTr("新增密码")
+            glyph: "\uE710"
+            onClicked: lib.newEntry()
+        }
+        navigation: [
             ListView {
                 boundsBehavior: Flickable.StopAtBounds
-                id: list
+                objectName: "loginList"
+                Accessible.name: layout.title
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -96,13 +79,13 @@ Item {
                 delegate: Button {
                     id: rowButton
                     flat: true
-                    topPadding: 7
-                    bottomPadding: 7
+                    topPadding: 9
+                    bottomPadding: 9
                     leftPadding: 12
                     rightPadding: 10
                     background: Rectangle {
-                        radius: 5
-                        color: rowButton.highlighted ? Qt.alpha(rowButton.palette.accent, 0.12) : rowButton.hovered ? Qt.alpha(rowButton.palette.text, 0.05) : "transparent"
+                        radius: 8
+                        color: rowButton.highlighted ? Qt.alpha(rowButton.palette.accent, 0.10) : rowButton.hovered ? Qt.alpha(rowButton.palette.text, 0.05) : "transparent"
                         Rectangle {
                             visible: rowButton.highlighted
                             width: 3
@@ -126,6 +109,7 @@ Item {
                         }
                         Label {
                             width: parent.width
+                            textFormat: Text.PlainText
                             text: modelData.username || modelData.url
                             elide: Text.ElideRight
                             opacity: 0.72
@@ -139,7 +123,7 @@ Item {
                     }
                 }
                 ScrollBar.vertical: ScrollBar {}
-            }
+            },
             TrashNavigation {
                 objectName: "passwordTrash"
                 Layout.fillWidth: true
@@ -148,22 +132,15 @@ Item {
                 returnLabel: qsTr("返回密码库")
                 onClicked: {
                     lib.trash = !lib.trash;
-                    if (search.text)
-                        search.clear();
+                    if (layout.search.text)
+                        layout.search.clear();
                     else
                         lib.reload();
                 }
             }
-        }
-        Rectangle {
-            Layout.fillHeight: true
-            implicitWidth: 1
-            color: Qt.alpha(palette.text, 0.12)
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.margins: 24
+        ]
+        detail: ColumnLayout {
+            anchors.fill: parent
             spacing: 8
             BoundedScrollView {
                 id: detailScroll
@@ -173,7 +150,8 @@ Item {
                 clip: true
                 Loader {
                     width: detailScroll.availableWidth
-                    sourceComponent: lib.editing || lib.current.id ? detailComponent : emptyComponent
+                    active: lib.editing || !!lib.current.id
+                    sourceComponent: detailComponent
                 }
             }
             Label {
@@ -183,15 +161,6 @@ Item {
                 color: "#b23d31"
                 wrapMode: Text.Wrap
             }
-        }
-    }
-    Component {
-        id: emptyComponent
-        Label {
-            topPadding: 36
-            horizontalAlignment: Text.AlignHCenter
-            opacity: 0.72
-            text: search.text ? qsTr("没有匹配的条目") : trash ? qsTr("回收站为空") : qsTr("还没有条目")
         }
     }
     Component {

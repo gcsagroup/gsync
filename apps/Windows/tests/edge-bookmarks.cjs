@@ -11,7 +11,7 @@ const processId = Number(process.env.PBSYNC_QA_APP_ID);
 // 仅用合成备份计算测试密钥。Windows 服务会话无法把桌面剪贴板交给测试驱动。
 const { header } = JSON.parse(fs.readFileSync(path.join(root, 'bookmarks.gsync')));
 const master = fs.readFileSync(path.join(root, 'bookmark-master'), 'utf8').trim();
-const local = path.join(process.env.LOCALAPPDATA, 'PBsync');
+const local = path.join(process.env.LOCALAPPDATA, 'Gsync');
 const contextPrefix = 'PBsync|1|' + header.spaceID.toLowerCase() + '|' + header.keyEpoch + '|';
 const slot = Buffer.from(header.passwordSlot, 'base64');
 const wrapping = pbkdf2Sync(master, Buffer.from(header.salt,'base64'), header.iterations, 32, 'sha256');

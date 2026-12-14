@@ -572,9 +572,7 @@ public:
 
     void initialize() {
         setDisplayDpi(static_cast<int>(GetDpiForWindow(window)));
-        const wchar_t* data = _wgetenv(L"LOCALAPPDATA");
-        if (!data || !*data) throw Fault("无法定位本机应用数据目录。");
-        root = Path(data) / L"PBsync";
+        root = clientProfile(_wgetenv(L"LOCALAPPDATA"));
         // 只记住上次成功打开的位置，口令只取自当前输入或 Windows Hello。
         const auto last = root / L"last-location";
         std::error_code locationError;
@@ -2762,9 +2760,7 @@ LRESULT CALLBACK mainProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (isBrowserHost()) {
-        const wchar_t* local = _wgetenv(L"LOCALAPPDATA");
-        if (!local || !*local) return 1;
-        try { return runBrowserHost(Path(local) / L"PBsync"); }
+        try { return runBrowserHost(clientProfile(_wgetenv(L"LOCALAPPDATA"))); }
         catch (...) { return 1; }
     }
     // 浏览器宿主使用独立的标准输入输出通道。仅桌面启动在访问保险库、注册连接和创建窗口前竞争实例。

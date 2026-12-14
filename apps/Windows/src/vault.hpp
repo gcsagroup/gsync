@@ -2,6 +2,12 @@
 // Windows 客户端的业务视图、配对和文件操作，共享存储接口由统一保险库模块提供。
 #include "vault_store.hpp"
 namespace pb {
+// 桌面客户端与浏览器宿主共享同一份用户配置。只使用 Gsync 自己的凭据和设备身份，不读取旧产品配置。
+inline Path clientProfile(const wchar_t* localAppData) {
+    if (!localAppData || !*localAppData) throw Fault("无法定位本机应用数据目录。");
+    return Path(localAppData) / L"Gsync";
+}
+
 constexpr size_t maxObject = 128 * 1024 * 1024;
 std::wstring wide(std::string_view value);
 std::string utf8(std::wstring_view value);

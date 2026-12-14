@@ -11,7 +11,7 @@ export class BrowserConnection {
   // 原生通道还需验证加密响应，避免把其他请求或过期邀请当作成功授权。
   async exchange(payload, token, enroll = false) {
     const wire = await encrypt(payload, token);
-    const response = await this.api.runtime.sendNativeMessage('com.gcsa.pbsync.' + this.channel,
+    const response = await this.api.runtime.sendNativeMessage('com.gcsa.gsync.' + this.channel,
       {...wire, channel: this.channel, enroll});
     if (!response?.sealed) throw new Error(response?.error || '请先在 Gsync 中连接此浏览器。');
     const result = await decrypt(response, token, wire);

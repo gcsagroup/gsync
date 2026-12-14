@@ -139,18 +139,15 @@ void Server::updateDirectories(const DirectoryList& folders,const std::function<
     auto previous=routes_.load();
     auto next=std::make_shared<DirectoryRoutes>();
     next->emplace("",previous->at(""));
-    for (const auto& folder : folders) {
-        auto key=utf8(folder.name);
+    for (const auto& name : folders) {
+        auto key=utf8(name);
         auto old=previous->find(key);
         // 目录不可就地重命名或改绑：仍登记的名称复用原句柄。新名称只在固定的根目录下建一级。
         auto directory=old==previous->end() ? nullptr : old->second;
         if (!directory) {
-            Path path=folder.legacyPath;
-            if (path.empty()) {
-                path=previous->at("")->path()/folder.name;
-                if (!CreateDirectoryW(path.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
-                    throw Fault("无法在数据目录下创建子目录，请检查写入权限。");
-            }
+            const auto path=previous->at("")->path()/name;
+            if (!CreateDirectoryW(path.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+                throw Fault("无法在数据目录下创建子目录，请检查写入权限。");
             directory=std::make_shared<PublishedDirectory>(path);
         }
         if (!next->emplace(key,std::move(directory)).second) throw Fault("共享目录名称重复。");

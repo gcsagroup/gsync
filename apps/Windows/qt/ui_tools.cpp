@@ -10,6 +10,7 @@
 #include <QUrl>
 #include "login_actions.hpp"
 #include "private_clipboard.hpp"
+#include "picker_presentation.hpp"
 
 void UiTools::configure(QApplication &app) {
     QQuickStyle::setStyle("FluentWinUI3");
@@ -18,8 +19,20 @@ void UiTools::configure(QApplication &app) {
         app.installTranslator(translator);
 }
 
-QString UiTools::chooseVault(bool save, const QString &title) {
-    QFileDialog dialog(nullptr, title);
+namespace {
+// Qt Quick 主窗没有 QWidget 父级。显示前显式关联原生宿主，避免 Qt 从随焦点变化的活动窗口猜测所有者。
+QString runPicker(QFileDialog &dialog, QWindow *owner) {
+    if (!owner || !owner->isVisible() || !dialog.winId())
+        return {};
+    dialog.windowHandle()->setTransientParent(owner);
+    PickerPresentation presentation(reinterpret_cast<HWND>(owner->winId()));
+    return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString{};
+}
+} // namespace
+
+QString UiTools::chooseVault(bool save, const QString &title, const QString &directory) {
+    // 首次显示前确定目录，避免 Shell 先打开程序目录再跳转，也不预填当前库名以免误覆盖。
+    QFileDialog dialog(nullptr, title, directory);
     dialog.setOption(QFileDialog::HideNameFilterDetails);
     dialog.setNameFilter(tr("Gsync 保险库 (*.gsync)"));
     dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
@@ -27,14 +40,21 @@ QString UiTools::chooseVault(bool save, const QString &title) {
     // 由原生保存窗口补齐扩展名，使覆盖确认和实际写入使用同一路径。
     if (save)
         dialog.setDefaultSuffix(QStringLiteral("gsync"));
-    return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString{};
+    return runPicker(dialog, owner);
 }
 QString UiTools::chooseFile(bool save, const QString &title, const QString &filter, const QString &suggested) {
-    return save ? QFileDialog::getSaveFileName(nullptr, title, suggested, filter)
-                : QFileDialog::getOpenFileName(nullptr, title, suggested, filter);
+    QFileDialog dialog(nullptr, title, {}, filter);
+    dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    dialog.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    if (!suggested.isEmpty())
+        dialog.selectFile(suggested);
+    return runPicker(dialog, owner);
 }
 QString UiTools::chooseFolder(const QString &current) {
-    return QFileDialog::getExistingDirectory(nullptr, tr("选择目录"), current);
+    QFileDialog dialog(nullptr, tr("选择目录"), current);
+    dialog.setFileMode(QFileDialog::Directory);
+    dialog.setOption(QFileDialog::ShowDirsOnly);
+    return runPicker(dialog, owner);
 }
 QString UiTools::fileName(const QString &path) const { return QFileInfo(path).completeBaseName(); }
 bool UiTools::copy(const QString &text) {

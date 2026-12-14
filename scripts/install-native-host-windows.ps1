@@ -13,7 +13,7 @@ $base = switch ($Browser) {
     'Firefox' { 'Software\Mozilla\NativeMessagingHosts' }
 }
 $key = "$base\$hostName"
-$directory = Join-Path $env:LOCALAPPDATA 'PBsync\NativeMessaging'
+$directory = Join-Path $env:LOCALAPPDATA 'Gsync\NativeMessaging'
 $manifest = Join-Path $directory ($Browser.ToLowerInvariant() + '.json')
 $registry = [Microsoft.Win32.Registry]::CurrentUser
 $previous = $registry.OpenSubKey($key)

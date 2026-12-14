@@ -240,7 +240,7 @@ def check(exe, seed, round_trips, diagnostics, checks, pointer="system"):
         subprocess.run([seed, root], capture_output=True, check=True)
         vault = root / "中文保险库.gsync"
         assert vault.is_file()
-        profile = root / "PBsync"
+        profile = root / "Gsync"
         profile.mkdir(exist_ok=True)
         (profile / "last-location").write_text(str(vault), encoding="utf-8")
         with client(exe, root) as window:

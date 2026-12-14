@@ -56,7 +56,7 @@ inline void check(const Path& root) {
         expect(firefox ? manifest.at("browser_specific_settings").at("gecko").at("id") == identity[0]
                        : manifest.contains("key"), "扩展身份须稳定");
         expect(!manifest.contains("web_accessible_resources") && !manifest.contains("host_permissions") &&
-               host.at("name") == std::string("com.gcsa.pbsync.") + target.channel, "仅允许独立本机通道");
+               host.at("name") == std::string("com.gcsa.gsync.") + target.channel, "仅允许独立本机通道");
         auto subkey = std::wstring(L"Software\\") + target.registry + L"\\NativeMessagingHosts\\" + wide(host.at("name").get<std::string>());
         wchar_t registered[32768]{};
         DWORD size = sizeof(registered);

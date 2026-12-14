@@ -1,12 +1,12 @@
 // 服务端与客户端独立持锁；托盘关闭窗口保留监听，显式退出或销毁时等待 HTTP.sys 请求结束。
 #include "service.hpp"
+#include "service_tray.hpp"
 #include "ui_tools.hpp"
 #include "native_host.hpp"
 #include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QMenu>
-#include <QSystemTrayIcon>
 #include <QClipboard>
 
 int main(int argc, char **argv) {
@@ -19,11 +19,8 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Gsync WebDAV");
     app.setOrganizationName("GCSA");
-    auto local = _wgetenv(L"LOCALAPPDATA");
-    if (!local || !*local)
-        return 1;
     UiTools::configure(app);
-    DavService service(pb::Path(local) / L"PBsync");
+    DavService service;
     UiTools tools;
     QQmlApplicationEngine engine;
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
@@ -46,22 +43,7 @@ int main(int argc, char **argv) {
     QObject::connect(&menu, &QMenu::aboutToShow,
                      [&] { copy->setEnabled(service.running() && !service.stopping()); });
     menu.addAction(QObject::tr("退出程序"), &app, &QApplication::quit);
-    QSystemTrayIcon tray;
-    QUrl currentIcon;
-    // 标题栏与托盘只在监听状态改变时更新，呼吸动效仅在可见窗口中绘制。
-    auto showStatus = [&] {
-        const auto source = service.statusIcon();
-        if (source == currentIcon)
-            return;
-        currentIcon = source;
-        const QIcon icon = service.trayIcon();
-        window->setIcon(icon);
-        app.setWindowIcon(icon);
-        tray.setIcon(icon);
-        tray.setToolTip(app.applicationName() + QStringLiteral(" · ") + service.statusText());
-    };
-    QObject::connect(&service, &DavService::changed, &tray, showStatus);
-    showStatus();
+    ServiceTray tray(service, *window, trayAvailable);
     tray.setContextMenu(&menu);
     QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)

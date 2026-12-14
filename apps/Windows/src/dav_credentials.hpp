@@ -1,5 +1,5 @@
 #pragma once
-// 按地址读取旧版本已获授权保存的 WebDAV 账号。新连接的凭据仅用于本次会话。
+// 仅按地址读取 Gsync 已获授权保存的 WebDAV 账号。新连接的凭据仅用于本次会话。
 #include "vault.hpp"
 #include <windows.h>
 #include <wincred.h>
@@ -8,9 +8,10 @@ struct DavCredentials {
     std::wstring user, password;
     ~DavCredentials() { if (!password.empty()) SecureZeroMemory(password.data(), password.size()*sizeof(wchar_t)); }
 };
+// 使用独立的凭据命名空间，不能把其他产品的登录信息发往同名地址。
 inline std::wstring credentialTarget(std::wstring_view address) {
     auto text = utf8(address);
-    return L"PBsync/WebDAV/" + wide(base64(sha256(Bytes(text.begin(),text.end()))));
+    return L"Gsync/WebDAV/" + wide(base64(sha256(Bytes(text.begin(),text.end()))));
 }
 inline std::shared_ptr<DavCredentials> rememberedAccess(std::wstring_view address) {
     PCREDENTIALW raw{};

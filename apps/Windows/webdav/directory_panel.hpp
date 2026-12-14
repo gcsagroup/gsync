@@ -41,14 +41,14 @@ inline Path pickServiceDirectory(HWND owner,LPCWSTR title) {
 }
 
 class DirectoryPanel {
-    Path file_;
+    Path root_;
     DirectoryList folders_;
     HWND name_{}, feedback_{};
     bool available_{}, editing_{}, invalid_{};
 
     // 仅在配置写入和运行中路由更新成功后，才对界面发布新清单。
     void commit(DirectoryList next,Server* server) {
-        auto persist=[&]{saveDirectories(file_,folders_,next);};
+        auto persist=[&]{saveDirectories(root_,folders_,next);};
         if (server) server->updateDirectories(next,persist);
         else persist();
         folders_=std::move(next);
@@ -56,6 +56,7 @@ class DirectoryPanel {
 public:
     static constexpr int add=315, cancel=316, nameInput=317, feedback=318, confirm=320;
     const DirectoryList& folders() const { return folders_; }
+    const Path& root() const { return root_; }
     bool editing() const { return editing_; }
     bool available() const { return available_; }
     bool invalid() const { return invalid_; }
@@ -70,10 +71,13 @@ public:
         ui::child(host,L"BUTTON",L"确认添加",tab|BS_OWNERDRAW,confirm,fonts.body);
         ui::child(host,L"BUTTON",L"取消添加",tab|BS_OWNERDRAW,cancel,fonts.body);
     }
-    // 配置不可读时保留窗体并禁用修改，避免覆盖其他会话或旧版本的数据。
-    void load(const Path& file) {
-        file_=file;
-        folders_=loadDirectories(file_);
+    // 先清除原目录的草稿和地址，避免新目录出错后继续写入上一份清单。
+    void load(const Path& root) {
+        if (editing_) edit(false);
+        available_=false;
+        folders_.clear();
+        root_=root;
+        folders_=loadDirectories(root_);
         available_=true;
     }
     void edit(bool active) {

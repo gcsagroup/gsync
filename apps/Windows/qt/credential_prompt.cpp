@@ -24,7 +24,7 @@ bool askWebsiteAccess(const Session &session, QWindow *owner, const QString &bro
         if (!visible)
             loop.quit();
     });
-    prompt.show();
+    showDialogWindow(prompt);
     if (prompt.isVisible())
         loop.exec();
     // 只有用户激活允许按钮才设置结果；调用方随后仍核对原解锁代次。

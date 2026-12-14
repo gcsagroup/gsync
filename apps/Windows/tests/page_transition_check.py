@@ -160,8 +160,8 @@ def check():
     configure_capture()
     with tempfile.TemporaryDirectory(prefix="pbsync-page-") as tmp:
         root = Path(tmp)
-        (root/"PBsync").mkdir()
-        (root/"PBsync"/"last-location").write_text(str(root/"test.gsync"),encoding="utf-8")
+        (root/"Gsync").mkdir()
+        (root/"Gsync"/"last-location").write_text(str(root/"test.gsync"),encoding="utf-8")
         with client(ROOT/"build/windows/WindowCheck.exe",root) as window:
             verify_landing(window,True)
             with visible_test_window(window):

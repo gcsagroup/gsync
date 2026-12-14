@@ -4,9 +4,11 @@
 #include "qt_dialog_checks.hpp"
 #include "qt_ui_checks.hpp"
 #include "service.hpp"
+#include "service_tray.hpp"
 #include "ui_tools.hpp"
 #include "sql_vault.hpp"
 #include "remote_vault.hpp"
+#include "dav_credentials.hpp"
 #include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -16,6 +18,11 @@
 #include <QTcpSocket>
 #include <QTest>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#include <QStyleHints>
+#endif
 #include <QTemporaryDir>
 #include <QFile>
 #include <QBuffer>
@@ -41,8 +48,10 @@ class TestUiTools final : public UiTools {
   public:
     QString chosenDirectory;
     QString chosenFile;
+    QString vaultStartDirectory;
     int filePrompts{};
-    QString chooseVault(bool, const QString &) override {
+    QString chooseVault(bool, const QString &, const QString &directory) override {
+        vaultStartDirectory = directory;
         ++filePrompts;
         return chosenFile;
     }
@@ -147,6 +156,87 @@ void capture(QQuickWindow *window, const QString &path) {
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
 
+// 两列在最小窗口也不能互相覆盖。完整路径可选择，远端库不提供向另一目录写入本地库的操作。
+void checkConnections(QQuickWindow *window, const QString &location, bool remote) {
+    checkFormRow(window, {"configureAI"});
+    const auto bounds = [&](const QString &name) {
+        auto *control = visibleItem(window, name);
+        return control->mapRectToScene(QRectF(QPointF{}, control->size()));
+    };
+    const auto surface = bounds("workspaceSurface");
+    auto *path = visibleItem(window, "syncLocation");
+    require(path->property("text") == (remote ? location : QDir::toNativeSeparators(location))
+            && path->property("selectByMouse").toBool()
+            && visibleItem(window, "syncVaultName")->property("text")
+                == (remote ? QStringLiteral("WebDAV 保险库") : QFileInfo(location).completeBaseName()),
+            "connection page lost the vault name or selectable path");
+    require(bounds("syncLocation").right() < bounds("connectWebDav").left()
+            && surface.contains(bounds("connectWebDav")) && surface.contains(bounds("configureAI"))
+            && qAbs(bounds("syncHeading").center().y() - bounds("nav0").center().y()) <= 1,
+            "connection header or path overlapped an action");
+    const auto backup = bounds("backupVault");
+    require(bool(item(window->contentItem(), "restoreRemoteVault")) != remote
+            && surface.contains(backup) && surface.contains(bounds("recoveryVault"))
+            && bounds("restoreFileVault").top() >= backup.bottom(), "wrong restore actions for vault type");
+    for (int index = 0; index < 3; ++index) {
+        const auto n = QString::number(index);
+        const auto button = bounds("connectBrowser" + n);
+        const auto state = bounds("browserStatus" + n);
+        require(surface.contains(button) && button.height() == 42 && button.right() < backup.left()
+                && state.right() < button.left() && !visibleItem(window, "browserStatus" + n)->property("truncated").toBool(),
+                "browser status or connect button clipped");
+    }
+}
+
+// 两页的搜索框下方应直接接列表，切换时搜索、回收站与右侧空提示不能改变位置。
+void checkEmptyLibraries(QQuickWindow *window, const QString &previews) {
+    const auto original = window->size();
+    auto *surface = visibleItem(window, "workspaceSurface");
+    const auto bounds = [&](const QString &name) {
+        auto *control = visibleItem(window, name);
+        return control->mapRectToScene(QRectF(QPointF{}, control->size()));
+    };
+    for (const auto size : {original, window->minimumSize()}) {
+        window->resize(size);
+        QRectF previousSearch, previousTrash, previousPane;
+        for (const bool passwords : {false, true}) {
+            click(window, passwords ? "nav1" : "nav0");
+            const QString searchName = passwords ? "loginSearch" : "bookmarkSearch";
+            checkFormRow(window, {searchName});
+            const auto search = bounds(searchName);
+            const auto list = bounds(passwords ? "loginList" : "folderList");
+            const auto trash = bounds(passwords ? "passwordTrash" : "bookmarkTrash");
+            const auto pane = bounds("libraryPane");
+            const auto empty = bounds("libraryEmpty");
+            const auto title = bounds("libraryTitle");
+            const auto command = bounds(passwords ? "addEntry" : "openWebTools");
+            require(!visibleItem(window, "helloSettingsLabel")->property("truncated").toBool()
+                    && qAbs(bounds("nav0").center().y() - title.center().y()) <= 1
+                    && qAbs(bounds("helloSettings").center().y() - trash.center().y()) <= 1,
+                    "sidebar label clipped or navigation rows misaligned");
+            require(surface == visibleItem(window, "workspaceSurface") && window->size() == size
+                    && bounds("workspaceSurface").contains(pane) && pane.right() <= size.width()
+                    && trash.bottom() <= size.height() && command.left() >= title.right()
+                    && command.right() <= search.right() && !visibleItem(window, "libraryTitle")->property("truncated").toBool(),
+                    "workspace clipped a title or command");
+            require(list.top() > search.bottom() && list.top() - search.bottom() <= 16
+                    && list.bottom() <= trash.top() && list.height() > 100
+                    && QLineF(empty.center(), pane.center()).length() <= 1,
+                    "extra heading space above list or misplaced empty state");
+            if (passwords)
+                require(previousSearch == search && previousTrash == trash && previousPane == pane,
+                        "library navigation jumped between pages");
+            previousSearch = search;
+            previousTrash = trash;
+            previousPane = pane;
+            if (!previews.isEmpty())
+                capture(window, previews + (passwords ? "/passwords-empty" : "/bookmarks-empty")
+                                + (size == original ? ".png" : "-small.png"));
+        }
+    }
+    window->resize(original);
+}
+
 // 最小窗口也必须保留完整图标、表单和生成工具，失败提示不能把按钮或字段挤走。
 void checkLandingForm(QQuickWindow *window, const QString &previews, const QString &route) {
     if (route == "unlock")
@@ -173,6 +263,19 @@ void checkLandingForm(QQuickWindow *window, const QString &previews, const QStri
                 && visibleItem(window, "formSubmit")->mapToScene({}) == before, "validation moved the form");
     }
     if (!previews.isEmpty()) capture(window, previews + "/" + route + "-small.png");
+}
+
+// 解锁和新建只有一个选择入口，名称与路径都不能覆盖右侧操作，整行可以用键盘触发。
+void checkVaultLocation(QQuickWindow *window, bool creating) {
+    auto *row = visibleItem(window, "vaultLocation");
+    auto *button = visibleItem(window, creating ? "browseVault" : "changeVault");
+    auto *action = visibleItem(window, "locationAction");
+    auto *path = visibleItem(window, creating ? "createPath" : "unlockPath");
+    const auto right = action->mapRectToItem(row, action->boundingRect());
+    require(button->size() == row->size() && button->isEnabled() && button->activeFocusOnTab()
+            && right.right() <= row->width() - 12 && right.width() > 30
+            && path->mapToItem(row, QPointF(path->width(), 0)).x() + 8 <= right.left()
+            && qAbs(right.center().y() - row->height() / 2) <= 1, "vault location control clipped or inaccessible");
 }
 
 // 静态展示按目录缩短，选中后仍能获取原始完整路径。远端地址不能换成文件分隔符。
@@ -207,6 +310,7 @@ void checkStartPage(const pb::Path &root, const QString &file, const QString &pr
     client.rootContext()->setContextProperty("systemUi", &tools);
     auto *window = load(client, "Client.qml");
     tools.owner = window;
+    qtCheck::exerciseFilePickers(window, previews);
     auto *open = visibleItem(window, "startOpen");
     auto *create = visibleItem(window, "startCreate");
     auto *connect = visibleItem(window, "startConnect");
@@ -252,13 +356,27 @@ void checkStartPage(const pb::Path &root, const QString &file, const QString &pr
     waitFor([&] { return !item(window->contentItem(), "generatorPreview"); }, "generator did not dismiss");
     click(window, "startOpen");
     require(tools.filePrompts == 1 && window->property("route") == "start", "cancel left start page");
+    const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const auto initialDirectory = !documents.isEmpty() && QDir(documents).exists() ? documents : QDir::homePath();
+    require(tools.vaultStartDirectory == initialDirectory &&
+            session.vaultPickerDirectory("relative.gsync") == initialDirectory &&
+            session.vaultPickerDirectory("https://example.test/dav/sample.gsync") == initialDirectory &&
+            session.vaultPickerDirectory(file + "/missing/new.gsync") == initialDirectory,
+            "empty, relative, remote or unavailable location selected an invalid initial folder");
     click(window, "startCreate");
-    checkFormRow(window, {"createPath", "browseVault"});
     checkFormRow(window, {"createPassword", "createConfirm"});
+    checkVaultLocation(window, true);
     checkLandingForm(window, previews, "create");
-    click(window, "browseVault");
-    require(tools.filePrompts == 2 && window->property("file").toString().isEmpty(), "cancelled save chose a path");
+    click(window, "createPath");
+    require(tools.filePrompts == 2 && window->property("file").toString().isEmpty()
+            && tools.vaultStartDirectory == initialDirectory, "cancelled save chose a path");
+    tools.chosenFile = file;
+    click(window, "locationAction");
+    require(tools.filePrompts == 3 && window->property("file").toString() == file
+            && visibleItem(window, "vaultName")->property("text") == QFileInfo(file).completeBaseName()
+            && visibleItem(window, "createPassword")->hasActiveFocus(), "selecting a save location lost the name or focus");
     checkLocationField(window);
+    require(tools.filePrompts == 3, "selecting location text opened a file picker");
     click(window, "formHome");
     click(window, "startConnect");
     checkFormRow(window, {"davUser", "davPassword"});
@@ -267,7 +385,15 @@ void checkStartPage(const pb::Path &root, const QString &file, const QString &pr
     tools.chosenFile = file;
     click(window, "startOpen");
     checkLandingForm(window, previews, "unlock");
-    require(window->property("file").toString() == file, "wrong vault selected on start page");
+    checkVaultLocation(window, false);
+    tools.chosenFile.clear();
+    visibleItem(window, "unlockPassword")->setProperty("text", "pending");
+    visibleItem(window, "changeVault")->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Space);
+    require(tools.filePrompts == 5 && visibleItem(window, "unlockPassword")->property("text") == "pending",
+            "cancelling vault selection lost the credential or opened twice");
+    require(window->property("file").toString() == file && tools.vaultStartDirectory == QFileInfo(file).absolutePath()
+            && Session(root).location().isEmpty(), "changing a selection lost its directory or persisted an unopened file");
     require(visibleItem(window, "vaultName")->property("text") == QFileInfo(file).completeBaseName()
             && visibleItem(window, "unlockPath")->property("text") == QDir::toNativeSeparators(file),
             "vault title or full path misformatted");
@@ -721,6 +847,15 @@ int main(int argc, char **argv) {
     try {
         require(tmp.isValid(), "temporary profile unavailable");
         const auto root = pb::Path(tmp.path().toStdWString());
+        // 合成另一产品的最近记录，验证客户端和浏览器宿主共用 Gsync 且不导入其他配置。
+        const auto profile = pb::clientProfile(root.c_str());
+        const auto other = root / L"PBsync";
+        std::filesystem::create_directories(other);
+        const auto previous = tmp.filePath("previous.gsync").toUtf8();
+        pb::writeAtomic(other / L"last-location", pb::Bytes(previous.begin(), previous.end()));
+        require(profile == root / L"Gsync" && Session(profile).location().isEmpty()
+                && pb::credentialTarget(L"https://example.test/dav/").starts_with(L"Gsync/WebDAV/"),
+                "client used another product's profile or credential target");
         const auto file = root / L"原生测试.gsync";
         // 错误后缀不能创建文件，也不能通过最近记录绕过文件选择器。
         auto obsolete = root / L"old.pbsync";
@@ -760,6 +895,11 @@ int main(int argc, char **argv) {
         auto where = QString::fromStdWString(file.wstring()).toUtf8();
         pb::writeAtomic(root / L"last-location", pb::Bytes(where.begin(), where.end()));
         Session vault(root);
+        // 已有 last-location 的用户首次升级即可定位。当前选择优先，尚未提交的路径不覆盖最近记录。
+        const auto localFolder = tmp.filePath("本地保险库");
+        require(QDir().mkpath(localFolder) && vault.vaultPickerDirectory({}) == tmp.path()
+                && vault.vaultPickerDirectory(QDir::toNativeSeparators(localFolder + "/test.gsync")) == localFolder
+                && vault.vaultPickerDirectory({}) == tmp.path(), "current and recent vault folders were mixed");
         TestUiTools ui;
         QQmlApplicationEngine client;
         client.rootContext()->setContextProperty("vault", &vault);
@@ -771,7 +911,6 @@ int main(int argc, char **argv) {
         require(window->title() == QStringLiteral("Gsync") &&
                 visibleItem(window, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico"),
                 "client branding missing");
-        qtCheck::exerciseFilePickers();
         auto shot = [&](QQuickWindow *w, QString name) {
             if (!directory.isEmpty())
                 capture(w, directory + "/" + name + ".png");
@@ -1025,7 +1164,37 @@ int main(int argc, char **argv) {
         require(!vault.error().isEmpty() && vault.exportProgress() < 0, "export accepted an unlisted URL");
         vault.clearError();
         click(window, "nav2");
+        // 隔离桌面不注册真实浏览器宿主。模拟连接回执与较长的安装提示，再从会话刷新。
+        auto *browsers = visibleItem(window, "browserConnections");
+        auto simulateConnections = [&](const QStringList &labels, bool synced) {
+            auto states = vault.browserStates();
+            require(states.size() == labels.size(), "unexpected browser count");
+            for (qsizetype i = 0; i < states.size(); ++i) {
+                auto channel = states.at(i).toMap();
+                channel["status"] = labels.at(i);
+                channel["available"] = true;
+                channel["synced"] = synced && i == 0;
+                states[i] = channel;
+            }
+            browsers->setProperty("states", states);
+        };
+        simulateConnections({"已连接", "等待扩展连接", "等待扩展连接"}, true);
+        checkConnections(window, vault.location(), false);
+        require(visibleItem(window, "connectBrowser0")->property("text") == QStringLiteral("重新连接")
+                && visibleItem(window, "connectBrowser1")->property("text") == QStringLiteral("连接"),
+                "browser connection action ignored the sync receipt");
         shot(window, "connections");
+        const auto normalSize = window->size();
+        window->resize(window->minimumSize());
+        simulateConnections({"已关闭向导，可重新连接", "已配对 · 等待同步", "临时载入附加组件，选择 manifest.json"}, false);
+        checkConnections(window, vault.location(), false);
+        shot(window, "connections-small");
+        window->resize(normalSize);
+        vault.browserChanged();
+        checkConnections(window, vault.location(), false);
+        require(visibleItem(window, "browserStatus2")->property("text") == QStringLiteral("不可用")
+                && !visibleItem(window, "connectBrowser2")->isEnabled(),
+                "browser state was not refreshed");
         qtCheck::exerciseConnectionDialogs(window, vault);
         if (qEnvironmentVariableIsSet("PBSYNC_AI_TEST_URL"))
             qtCheck::exerciseBookmarkAI(window, vault, directory);
@@ -1055,7 +1224,8 @@ int main(int argc, char **argv) {
             // 使用临时测试库验证弹窗装饰不会取消密钥保护，只对当前独立窗口查询系统属性。
             DWORD affinity = 0;
             const bool singleClose = showsDialogHeader(d->contentItem(), d->title())
-                    && !hasDismissAction(d->contentItem()) && dialogActionCount(d->contentItem()) == 2
+                    && !hasDismissAction(d->contentItem()) && dialogActionCount(d->contentItem()) == 1
+                    && item(d->contentItem(), "copyRecoveryKey")
                     && GetWindowDisplayAffinity(reinterpret_cast<HWND>(d->winId()), &affinity)
                     && affinity == WDA_EXCLUDEFROMCAPTURE;
             QTest::keyClick(d, Qt::Key_Escape);
@@ -1064,39 +1234,56 @@ int main(int argc, char **argv) {
                 d->close();
         });
         closeRecovery.start(40);
-        ui.chosenFile = QString::fromStdWString((root / L"created.gsync").wstring());
+        ui.chosenFile = localFolder + "/created.gsync";
         // 上一步在网站授权弹窗中锁定了保险库，须等备份报告的模态遮罩退场后才能点击底层入口。
         auto *report = window->findChild<QObject *>("operationReport");
         waitFor([&] { return report && !report->property("visible").toBool() && !QGuiApplication::modalWindow(); },
                 "lock left a modal report over the landing page");
         checkFormRow(window, {"unlockPassword", "unlockSubmit"});
         click(window, "homeCreate");
-        checkFormRow(window, {"createPath", "browseVault"});
+        checkFormRow(window, {"createPassword", "createConfirm"});
+        checkVaultLocation(window, true);
         click(window, "browseVault");
+        require(ui.vaultStartDirectory == tmp.path(), "new vault picker forgot the last opened directory");
         visibleItem(window, "createPassword")->setProperty("text", "created-only");
         visibleItem(window, "createConfirm")->setProperty("text", "does-not-match");
         click(window, "formSubmit");
         require(!vault.busy() && !QFileInfo::exists(ui.chosenFile) &&
+                Session(root).vaultPickerDirectory({}) == tmp.path() &&
                 visibleItem(window, "formFeedback")->property("text").toString().contains(QStringLiteral("不一致")),
                 "mismatched confirmation was not rejected on the create page");
         visibleItem(window, "createConfirm")->setProperty("text", "created-only");
         click(window, "formSubmit");
         waitFor([&] { return vault.opened() && !vault.busy(); }, "new vault not created");
         require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
+        require(Session(root).vaultPickerDirectory({}) == localFolder, "new local folder lost on restart");
+        checkEmptyLibraries(window, directory);
         vault.lock();
-        // 以真实 HTTP.sys 服务检查相对/完整 URL、目录更新、服务器认证和远端新建后再次解锁。
-        DavService server(root);
+        // 只比较系统提供的位置。实际读写均在临时目录，配置和磁盘上的普通子目录不能自动对外发布。
+        const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        const auto expectedRoot = QDir::toNativeSeparators(QDir(documents).filePath("Gsync/WebDAV"));
+        require(!documents.isEmpty() && pb::davhost::defaultDataDirectory() == pb::Path(expectedRoot.toStdWString()),
+                "WebDAV did not use the current Documents location");
+        const auto initial = QDir::toNativeSeparators(tmp.filePath("Documents/Gsync/WebDAV"));
+        const auto initialPath = pb::Path(initial.toStdWString());
+        const auto oldConfig = other / L"webdav-directories.json";
+        const pb::Bytes oldList{'[','"','o','l','d','"',']'};
+        pb::writeAtomic(oldConfig, oldList);
+        DavService server(initialPath);
         QQmlApplicationEngine serviceUi;
         serviceUi.rootContext()->setContextProperty("service", &server);
         serviceUi.rootContext()->setContextProperty("systemUi", &ui);
         serviceUi.rootContext()->setContextProperty("trayAvailable", false);
         auto davWindow = load(serviceUi, "WebDav.qml");
+        // 不向用户桌面注册托盘；检查实际交给 QSystemTrayIcon 的帧与窗口静态图标。
+        ServiceTray tray(server, *davWindow, true);
         checkDesktopFrame(davWindow);
+        qtCheck::exerciseServicePicker(davWindow, tmp.path());
         auto *status = visibleItem(davWindow, "serviceStatus");
         auto *statusIcon = visibleItem(davWindow, "serviceStatusIcon");
         auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
         const auto stoppedIcon = server.statusIcon();
-        const auto idleTray = server.trayIcon().pixmap(32).toImage();
+        const auto idleTray = tray.icon().pixmap(32).toImage();
         require(davWindow->title() == QStringLiteral("Gsync WebDAV 服务") &&
                 visibleItem(davWindow, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
                 && !idleTray.isNull(), "WebDAV branding missing");
@@ -1107,8 +1294,36 @@ int main(int argc, char **argv) {
         checkFormRow(davWindow, {"serviceUser", "servicePassword"});
         checkFormRow(davWindow, {"toggleService", "exitService"});
         checkFormRow(davWindow, {"davAddress-", "copyDavAddress-", "addDavDirectory"});
+        auto *dataDirectory = visibleItem(davWindow, "serviceDirectory");
+        require(dataDirectory->property("text") == initial && server.routes().size() == 1
+                && !std::filesystem::exists(initialPath), "initial WebDAV location inherited another listing");
         shot(davWindow, "webdav-stopped");
+        // 添加名称后更换数据目录，清单和未提交的输入均不得跟到新位置。
+        require(server.directory("first", true) && !server.directory("WebDAV-directories.JSON", true)
+                && !server.directory(".gsync-writer.lock", true), "reserved directory name accepted");
+        // 地址列表变更会重建按钮。等布局提交后再按真实坐标点击。
+        checkFormRow(davWindow, {"davAddress-first", "copyDavAddress-first", "removeDavDirectory-first"});
+        click(davWindow, "addDavDirectory");
+        visibleItem(davWindow, "davDirectoryName")->setProperty("text", "draft");
+        ui.chosenDirectory = tmp.filePath(QStringLiteral("测试数据"));
+        const auto selectedPath = pb::Path(ui.chosenDirectory.toStdWString());
+        std::filesystem::create_directories(selectedPath / L"unrelated");
+        click(davWindow, "browseServiceDirectory");
+        require(dataDirectory->property("text") == QDir::toNativeSeparators(ui.chosenDirectory)
+                && server.routes().size() == 1 && !item(davWindow->contentItem(), "davDirectoryName"),
+                "custom WebDAV root retained old routes or draft");
+        // 目录清单只接收单级名称。异常清单不得指向根目录外，也不能在错误状态覆盖配置。
+        const auto bad = root / L"bad-list";
+        std::filesystem::create_directories(bad);
+        const auto badFile = bad / L"webdav-directories.json";
+        const auto mapping = pb::Json::array({{{"name", "outside"}, {"path", initial.toStdString()}}}).dump();
+        pb::writeAtomic(badFile, pb::Bytes(mapping.begin(), mapping.end()));
+        server.selectRoot(QString::fromStdWString(bad.native()));
+        require(!server.directoriesReady() && !server.error().isEmpty() && !server.directory("overwrite", true)
+                && pb::readFile(badFile) == pb::Bytes(mapping.begin(), mapping.end()), "unsafe route mapping accepted");
+        click(davWindow, "browseServiceDirectory");
         // 服务端目录行与客户端使用同一组确认与取消图标；取消输入不能创建目录。
+        checkFormRow(davWindow, {"davAddress-", "copyDavAddress-", "addDavDirectory"});
         click(davWindow, "addDavDirectory");
         checkFormRow(davWindow, {"davDirectoryName", "cancelDavDirectory", "confirmDavDirectory"});
         checkActionIcon(davWindow, "cancelDavDirectory", 0xE711);
@@ -1120,6 +1335,16 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "davDirectoryName")->setProperty("text", "work");
         click(davWindow, "confirmDavDirectory");
         require(server.routes().size() == 2 && !server.directory("WORK", true), "directory confirmation or uniqueness failed");
+        // 手输路径并按回车，与浏览选择返回相同结果，重开后清单仍属于各自的数据目录。
+        dataDirectory->forceActiveFocus();
+        dataDirectory->setProperty("text", initial);
+        QTest::keyClick(davWindow, Qt::Key_Return);
+        require(server.root() == initial && server.routes().size() == 2
+                && server.routes().last().toMap()["url"] == "/dav/first/", "manual root did not restore its list");
+        click(davWindow, "browseServiceDirectory");
+        require(DavService(selectedPath).routes().last().toMap()["url"] == "/dav/work/"
+                && pb::readFile(oldConfig) == oldList, "directory list was not saved per root");
+        checkFormRow(davWindow, {"davAddress-work", "copyDavAddress-work", "removeDavDirectory-work"});
         click(davWindow, "removeDavDirectory-work");
         auto *removeRoute = davWindow->findChild<QObject *>("removeDavDialog");
         waitFor([&] { return removeRoute && removeRoute->property("opened").toBool(); }, "route confirmation did not open");
@@ -1158,20 +1383,60 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "servicePassword")->setProperty("text", "test-server");
         click(davWindow, "toggleService");
         require(server.running(), qPrintable(server.error()));
+        // 运行状态紧跟启停按钮，标题栏不再单独显示状态。
+        checkFormRow(davWindow, {"toggleService", "exitService"});
+        auto *toggle = visibleItem(davWindow, "toggleService");
+        auto *badge = visibleItem(davWindow, "serviceBadge");
+        const auto toggleRect = toggle->mapRectToScene(QRectF(QPointF{}, toggle->size()));
+        const auto badgeRect = badge->mapRectToScene(QRectF(QPointF{}, badge->size()));
+        require(badgeRect.left() - toggleRect.right() == 12
+                && qAbs(badgeRect.center().y() - toggleRect.center().y()) <= 1
+                && davWindow->property("captionActionWidth").toReal() == 0, "status is not next to the stop button");
+        server.selectRoot(initial);
+        require(server.root() == QDir::toNativeSeparators(ui.chosenDirectory)
+                && QDir(ui.chosenDirectory + "/work").exists() && !std::filesystem::exists(initialPath / L"work"),
+                "WebDAV did not isolate data from the config directory");
         // 服务状态只改变托盘右下角，品牌主体在运行和停止时保持一致。
-        const auto activeTray = server.trayIcon().pixmap(32).toImage();
+        const auto activeTray = davWindow->icon().pixmap(32).toImage();
         require(activeTray.copy(0, 0, 32, 16) == idleTray.copy(0, 0, 32, 16) && activeTray != idleTray,
                 "tray brand or status badge lost");
         require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon &&
                 statusIcon->property("source").toUrl() == server.statusIcon(), "running icon did not change");
-        // 系统启用动效时，只有可见窗口的运行态外环应移动；服务本身继续监听。
+        // 检查实际短线高度和状态文字坐标。系统减少动效时只保留静态图标。
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        const auto motion = QGuiApplication::styleHints()->accessibility()->motionPreference();
+        require(pulse->isVisible() == (motion != Qt::MotionPreference::ReducedMotion),
+                "WebDAV status ignored the system motion preference");
+#endif
         if (pulse->isVisible()) {
-            const auto phase = pulse->property("phase").toReal();
-            waitFor([&] { return pulse->property("phase").toReal() != phase; }, "running halo did not animate");
+            QList<QQuickItem *> bars;
+            for (auto *child : pulse->childItems())
+                if (child->property("crest").isValid()) bars.append(child);
+            require(bars.size() == 5, "running signal bars missing");
+            const auto initialHeight = bars.first()->height();
+            const auto labelPosition = status->mapToScene({});
+            waitFor([&] { return qAbs(bars.first()->height() - initialHeight) > 4; }, "service animation did not move");
+            require(status->mapToScene({}) == labelPosition, "running animation shifted status text");
             davWindow->showMinimized();
             waitFor([&] { return !pulse->isVisible(); }, "animation continued while minimized");
+            const auto paused = pulse->property("phase");
+            QTest::qWait(80);
+            require(pulse->property("phase") == paused && server.running(), "minimized animation kept ticking or service stopped");
             davWindow->showNormal();
             waitFor([&] { return pulse->isVisible(); }, "animation did not resume");
+            davWindow->hide();
+            require(!pulse->isVisible() && server.running(), "hidden service kept animating or stopped listening");
+            // 收起主窗后仍应看到托盘标记变化，16 像素下不能误改品牌主体和任务栏图标。
+            const auto before = tray.icon().pixmap(16).toImage();
+            waitFor([&] { return tray.icon().pixmap(16).toImage() != before; }, "tray pulse froze when hidden");
+            require(tray.icon().pixmap(16).toImage().copy(0, 0, 16, 8) == before.copy(0, 0, 16, 8)
+                    && davWindow->icon().pixmap(32).toImage() == activeTray,
+                    "tray animation changed the brand or the window icon");
+            davWindow->showNormal();
+            waitFor([&] { return davWindow->isExposed() && pulse->isVisible(); }, "hidden animation did not resume");
+        } else {
+            QTest::qWait(380);
+            require(tray.icon().pixmap(32).toImage() == activeTray, "tray ignored reduced motion");
         }
         QUrl stoppingIcon;
         QObject::connect(&server, &DavService::changed, davWindow, [&] {
@@ -1212,7 +1477,16 @@ int main(int argc, char **argv) {
         visibleItem(window, "unlockPassword")->setProperty("text", "remote-only");
         click(window, "unlockSubmit");
         waitFor([&] { return vault.opened() && !vault.busy(); }, "remote unlock failed");
+        click(window, "nav2");
+        checkConnections(window, address, true);
+        shot(window, "connections-remote");
+        click(window, "connectWebDav");
+        checkFormRow(window, {"formHome", "formSubmit"});
+        click(window, "formHome");
+        require(vault.opened() && vault.location() == address, "canceling a server switch lost the current vault");
         vault.lock();
+        // 远端可以成为最近库，但从 WebDAV 转回本地时仍须定位到上一个本地目录。
+        require(Session(root).vaultPickerDirectory(address) == localFolder, "WebDAV replaced the local picker directory");
         // 本次回环服务未保存账号。点主页应退出凭据表单，手动再次进入可沿用地址，但不能沿用密码。
         checkFormRow(window, {"formHome", "formSubmit"});
         visibleItem(window, "davPassword")->setProperty("text", "discard-test-input");
@@ -1223,10 +1497,14 @@ int main(int argc, char **argv) {
                 "home lost the recent address or retained a secret");
         click(davWindow, "toggleService");
         waitFor([&] { return !server.running(); }, "server did not stop");
+        QTest::qWait(380);
+        require(tray.icon().pixmap(32).toImage() == idleTray, "tray kept animating after stop");
         require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible() &&
                 statusIcon->property("source").toUrl() == stoppedIcon && status->property("text") == QStringLiteral("已停止"),
                 "stop did not restore idle indicator");
         require(server.directory("work", false), "remove route failed");
+        require(DavService(selectedPath).routes().size() == 1 && QDir(ui.chosenDirectory + "/work").exists()
+                && DavService(initialPath).routes().size() == 2, "removing address changed another root or erased data");
         puts("Qt Fluent vault, generator, editor, backup, WebDAV and lock checks passed");
         return 0;
     } catch (const std::exception &e) {

@@ -1,3 +1,4 @@
+// 管理解锁会话、最近保险库和异步任务。仅将成功打开的保险库写入本机记录。
 #include "session.hpp"
 #include "remote_vault.hpp"
 #include "sql_vault.hpp"
@@ -6,7 +7,9 @@
 #include <QtConcurrent>
 #include <QApplication>
 #include <QDialog>
+#include <QDir>
 #include <QFileInfo>
+#include <QStandardPaths>
 
 // 临时密钥材料由工作任务持有，任务销毁时擦除本份字节。
 namespace {
@@ -15,22 +18,34 @@ struct Secret {
     ~Secret() { SecureZeroMemory(value.data(), value.size()); }
     std::string value;
 };
+
+// 位置记录只接受有界的 UTF-8 文本。目录提示不可用时仍允许用户选择别的位置。
+QString readLocation(const pb::Path &file) {
+    std::error_code ec;
+    if (std::filesystem::file_size(file, ec) > 131072 || ec)
+        return {};
+    const auto data = pb::readFile(file);
+    return QString::fromUtf8(reinterpret_cast<const char *>(data.data()), data.size());
+}
+
+// 本地文件可以尚未创建。不把 WebDAV 地址、相对路径或空字符串解释成程序工作目录。
+QString vaultParent(const QString &file) {
+    const pb::Path path(file.toStdWString());
+    if (!path.is_absolute() || !pb::SqlVault::hasFileSuffix(path))
+        return {};
+    return QDir::fromNativeSeparators(QString::fromStdWString(path.parent_path().native()));
+}
 } // namespace
 Session::Session(pb::Path profile) : profile_(std::move(profile)) {
     previewPool_.setMaxThreadCount(2);
-    std::error_code ec;
-    auto last = profile_ / L"last-location";
-    if (std::filesystem::file_size(last, ec) <= 131072 && !ec) {
-        try {
-            auto bytes = pb::readFile(last);
-            location_ = QString::fromUtf8(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-            // 最近记录可能来自其他版本。只展示本版可打开的本地文件或 WebDAV 地址。
-            if (!location_.startsWith("https://", Qt::CaseInsensitive) && !location_.startsWith("http://", Qt::CaseInsensitive)
-                && !pb::SqlVault::hasFileSuffix(location_.toStdWString()))
-                location_.clear();
-        } catch (const std::exception &e) {
-            error_ = QString::fromUtf8(e.what());
-        }
+    try {
+        location_ = readLocation(profile_ / L"last-location");
+        // 最近记录可能来自其他版本。只展示本版可打开的本地文件或 WebDAV 地址。
+        if (!location_.startsWith("https://", Qt::CaseInsensitive) && !location_.startsWith("http://", Qt::CaseInsensitive)
+            && !pb::SqlVault::hasFileSuffix(location_.toStdWString()))
+            location_.clear();
+    } catch (const std::exception &e) {
+        error_ = QString::fromUtf8(e.what());
     }
     connect(&watcher_, &QFutureWatcher<Done>::finished, this, [this] {
         busy_ = false;
@@ -45,6 +60,25 @@ Session::Session(pb::Path profile) : profile_(std::move(profile)) {
         }
         Q_EMIT changed();
     });
+}
+QString Session::vaultPickerDirectory(const QString &selectedFile) const {
+    const auto selected = vaultParent(selectedFile);
+    if (!selected.isEmpty() && QDir(selected).exists())
+        return selected;
+    const auto recent = vaultParent(location_);
+    if (!recent.isEmpty() && recent != selected && QDir(recent).exists())
+        return recent;
+    if (recent.isEmpty()) {
+        try {
+            const auto saved = readLocation(profile_ / L"last-local-directory");
+            if (pb::Path(saved.toStdWString()).is_absolute() && QDir(saved).exists())
+                return saved;
+        } catch (const std::exception &) {
+            // 目录是可选提示，读取失败不应阻止打开其他保险库。
+        }
+    }
+    const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return !documents.isEmpty() && QDir(documents).exists() ? documents : QDir::homePath();
 }
 Session::~Session() {
     cancelled_ = true;
@@ -121,6 +155,7 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
     books_ = std::move(books);
     logins_ = std::move(passwords);
     ++generation_;
+    const auto previousDirectory = vaultParent(location_);
     location_ = path;
     previewPool_.clear();
     leaveConnection();
@@ -128,6 +163,12 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
     try {
         std::filesystem::create_directories(profile_);
         pb::writeAtomic(profile_ / L"last-location", pb::Bytes(bytes.begin(), bytes.end()));
+        // 最近库切换到 WebDAV 时才单独保留本地目录，平时直接复用 last-location。
+        // 选择框取消、解锁失败和单独导出备份均不会进入此处。
+        if (!previousDirectory.isEmpty() && vaultParent(path).isEmpty()) {
+            const auto directory = previousDirectory.toUtf8();
+            pb::writeAtomic(profile_ / L"last-local-directory", pb::Bytes(directory.begin(), directory.end()));
+        }
     } catch (const std::exception &e) {
         fail(QString::fromUtf8(e.what()));
     }

@@ -25,13 +25,12 @@ def select(hwnd, field, index):
 def check(exe, root):
     os.environ["LOCALAPPDATA"] = str(root)
     named = root / "default" / "工作 资料"
-    config = root / "PBsync" / "webdav-directories.json"
-    # 升级前已有的共享映射仍指向原保险库，保存新清单时不得重定向或丢失旧条目。
-    old = root / "existing"
-    old.mkdir()
+    config = named.parent / "webdav-directories.json"
+    # 同一数据目录内的清单只含名称，换到另一位置时不能自动发布该位置已有的文件夹。
+    legacy = "legacy"
+    old = named.parent / legacy
+    old.mkdir(parents=True)
     (old / MANIFEST).write_bytes(b"previous vault")
-    legacy = {"name": "legacy", "path": str(old)}
-    config.parent.mkdir()
     config.write_text(json.dumps([legacy]), encoding="utf-8")
     route = quote(named.name) + "/"
     with socket.socket() as sock:
@@ -44,17 +43,23 @@ def check(exe, root):
             user.ShowWindow(hwnd, 5)
             wait("地址列表已就绪", lambda: read(hwnd, 1000) == "默认目录" and read(hwnd, 313) == "启动服务")
             # 首次打开和重启都先显示真实资源路径，启动后再带上本次监听的主机与端口。
-            assert read(hwnd, 310) == "/dav/" and read(hwnd, 1005) == "/dav/legacy/"
+            write(hwnd, 305, str(root / "empty"))
+            assert read(hwnd, 310) == "/dav/" and not (root / "empty").exists()
             assert not user.IsWindowEnabled(control(hwnd, 404))
             select(hwnd, 303, send(control(hwnd, 303), 0x146, 0, 0) - 1)
             for field, value in ((304, str(port)), (305, str(root / "default")), (306, "fixture"), (307, "fixture-only")):
                 write(hwnd, field, value)
+            assert read(hwnd, 1005) == "/dav/legacy/"
             click(hwnd, 313)
             wait("回环服务已启动", lambda: read(hwnd, 313) == "停止服务")
             return proc, hwnd
 
         proc, hwnd = start()
         check_layout(hwnd)
+        # 服务自身的目录清单和写锁不能以 WebDAV 文件或子目录的形式对外可见。
+        listing = request(port, "PROPFIND", "", Depth="1")[2]
+        for metadata in (config.name, config.name + ".lock", ".gsync-writer.lock"):
+            assert metadata.encode() not in listing and request(port, "GET", metadata)[0] == 404
         assert request(port, "GET", "legacy/" + MANIFEST)[2] == b"previous vault"
 
         base = f"http://127.0.0.1:{port}/dav/"
@@ -95,8 +100,7 @@ def check(exe, root):
             wait("名称输入框已就绪", lambda: focused_control(hwnd) == control(hwnd, 317))
             assert visible(320) and visible(316) and not user.IsWindowEnabled(control(hwnd, 320))
             # 打开即滚到末尾，草稿跟在配置中的最后一个目录之后，操作按钮与上一行对齐。
-            last = json.loads(config.read_text(encoding="utf-8"))[-1]
-            last_name = last["name"] if isinstance(last, dict) else last
+            last_name = json.loads(config.read_text(encoding="utf-8"))[-1]
             shown = rows()
             assert next(reversed(shown)) == last_name
             _, copy, remove = shown[last_name]

@@ -3,6 +3,8 @@
 #include "browser_credentials.hpp"
 #include "login_actions.hpp"
 #include "credential_prompt.hpp"
+#include "image_thumbnail.hpp"
+#include <shellapi.h>
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <QProcess>
@@ -34,10 +36,50 @@ void Session::attach(QWindow *window, HWND receiver) {
         fail(QString::fromUtf8(e.what()));
     }
 }
-QStringList Session::browserStates() const {
-    QStringList result;
-    for (int i = 0; i < 3; ++i)
-        result << (setup_ ? QString::fromStdWString(setup_->status(i)) : tr("不可用"));
+namespace {
+// 只从本机常用安装目录提取图标，不运行程序或注册宿主。找不到时界面使用通用图标。
+QString installedBrowserIcon(const pb::BrowserTarget &target) {
+    for (auto variable : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"}) {
+        const auto base = _wgetenv(variable);
+        if (!base)
+            continue;
+        const auto path = pb::Path(base) / target.programPath;
+        if (!path.is_absolute() || path.native().starts_with(L"\\\\")
+            || GetDriveTypeW(path.root_path().c_str()) != DRIVE_FIXED)
+            continue;
+        HICON handle{};
+        ExtractIconExW(path.c_str(), 0, &handle, nullptr, 1);
+        if (!handle)
+            continue;
+        const auto image = QImage::fromHICON(handle);
+        DestroyIcon(handle);
+        const auto icon = pngDataUrl(image);
+        if (!icon.isEmpty())
+            return icon;
+    }
+    return {};
+}
+} // namespace
+
+QVariantList Session::browserStates() const {
+    // 系统图标与保险库无关，跨页面缓存。连接回执和可用性每次按当前会话读取。
+    static const QStringList icons = [] {
+        QStringList result;
+        for (const auto &target : pb::browserTargets)
+            result.append(installedBrowserIcon(target));
+        return result;
+    }();
+    const bool available = setup_ && bridge_;
+    QVariantList result;
+    for (size_t i = 0; i < pb::browserTargets.size(); ++i) {
+        result.append(QVariantMap{
+            {"name", QString::fromWCharArray(pb::browserTargets[i].name)},
+            {"icon", icons.at(i)},
+            {"available", available},
+            {"synced", available && setup_->hasSynced(i)},
+            {"status", available ? QString::fromStdWString(setup_->status(i)) : tr("不可用")}
+        });
+    }
     return result;
 }
 void Session::pairBrowser(int index) {

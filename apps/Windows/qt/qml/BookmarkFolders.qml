@@ -66,15 +66,11 @@ ColumnLayout {
         if (position >= 0)
             listing.positionViewAtIndex(position, ListView.Contain);
     }
-    Label {
-        Layout.leftMargin: 8
-        text: qsTr("文件夹")
-        font.weight: Font.DemiBold
-        opacity: 0.75
-    }
     ListView {
         boundsBehavior: Flickable.StopAtBounds
         id: listing
+        objectName: "folderList"
+        Accessible.name: qsTr("收藏夹目录")
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
@@ -87,11 +83,11 @@ ColumnLayout {
             readonly property var node: modelData.node
             readonly property bool active: !tree.trash && tree.selected === node.id
             width: ListView.view.width
-            height: 38
+            height: UiSize.Form
             Rectangle {
                 anchors.fill: parent
-                radius: 5
-                color: branch.active ? Qt.alpha(palette.accent, 0.13) : choose.hovered || arrow.hovered ? Qt.alpha(palette.text, 0.05) : "transparent"
+                radius: 8
+                color: branch.active ? Qt.alpha(palette.accent, 0.10) : choose.hovered || arrow.hovered ? Qt.alpha(palette.text, 0.05) : "transparent"
             }
             RowLayout {
                 anchors.fill: parent

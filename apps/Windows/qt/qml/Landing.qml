@@ -177,43 +177,12 @@ Item {
         id: unlockPage
         ColumnLayout {
             spacing: 18
-            RowLayout {
-                spacing: 12
-                Image {
-                    Layout.preferredWidth: UiSize.Form
-                    Layout.preferredHeight: UiSize.Form
-                    source: host.remote ? "qrc:/icons/vault-cloud.svg" : "qrc:/icons/vault-open.svg"
-                    sourceSize: Qt.size(UiSize.Form * Screen.devicePixelRatio, UiSize.Form * Screen.devicePixelRatio)
-                    Accessible.ignored: true
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    spacing: 3
-                    Label {
-                        objectName: "vaultName"
-                        Layout.fillWidth: true
-                        text: host.remote ? "WebDAV" : systemUi.fileName(host.file)
-                        textFormat: Text.PlainText
-                        font.pixelSize: 18
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-                    PathField {
-                        objectName: "unlockPath"
-                        Layout.fillWidth: true
-                        plain: true
-                        location: host.file
-                        Accessible.name: host.remote ? qsTr("远端目录") : qsTr("保险库路径")
-                    }
-                }
-                ActionButton {
-                    objectName: "changeVault"
-                    implicitWidth: enter.implicitWidth
-                    text: qsTr("更换文件")
-                    enabled: !vault.busy
-                    onClicked: host.pick()
-                }
+            VaultLocation {
+                creating: false
+                remote: host.remote
+                location: host.file
+                busy: vault.busy
+                onChoose: host.pick()
             }
             ColumnLayout {
                 spacing: 7
@@ -269,34 +238,17 @@ Item {
                 createActions.validation = "";
                 vault.clearError();
             }
-            ColumnLayout {
-                spacing: 7
-                FieldLabel {
-                    id: place
-                    text: host.remote ? qsTr("远端目录") : qsTr("保存位置")
-                }
-                RowLayout {
-                    spacing: 10
-                    PathField {
-                        objectName: "createPath"
-                        Layout.fillWidth: true
-                        Accessible.name: place.text
-                        location: host.file
-                        placeholderText: qsTr("请选择保存位置")
-                    }
-                    ActionButton {
-                        objectName: "browseVault"
-                        visible: !host.remote
-                        enabled: !vault.busy
-                        text: qsTr("浏览…")
-                        onClicked: {
-                            const file = systemUi.chooseVault(true, qsTr("新建保险库"));
-                            if (file) {
-                                host.file = file;
-                                creation.clearFeedback();
-                                master.forceActiveFocus();
-                            }
-                        }
+            VaultLocation {
+                creating: true
+                remote: host.remote
+                location: host.file
+                busy: vault.busy
+                onChoose: {
+                    const file = systemUi.chooseVault(true, qsTr("新建保险库"), vault.vaultPickerDirectory(host.file));
+                    if (file) {
+                        host.file = file;
+                        creation.clearFeedback();
+                        master.forceActiveFocus();
                     }
                 }
             }

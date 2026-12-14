@@ -9,7 +9,7 @@ import {encodeValue} from '../../../extensions/browser/vault-wire.mjs';
 
 const [directory,address,countText]=process.argv.slice(2), count=Number(countText);
 assert([10000,100000].includes(count));
-assert((await readdir(directory)).every(name=>name==='.pbsync-writer.lock'));
+assert((await readdir(directory)).every(name=>name==='.gsync-writer.lock'));
 const master='scale-fixture', origin='https://measure.example.test', toolbar='62b3a4bb-4826-4856-8fb2-cff155b7d801';
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const seed=new RemoteVault();

@@ -32,6 +32,8 @@ class Session final : public QObject {
     bool busy() const { return busy_; }
     bool hello() const { return bool(hello_); }
     QString location() const { return location_; }
+    // 只在用户请求选择文件时检查本地目录，不在启动和显示解锁页时访问旧磁盘。
+    Q_INVOKABLE QString vaultPickerDirectory(const QString &selectedFile) const;
     QString error() const { return error_; }
     // 把浏览器消息接收窗与 Qt 顶层窗绑定，注册只在当前客户端生命周期内有效。
     void attach(QWindow *owner, HWND receiver);
@@ -91,7 +93,8 @@ class Session final : public QObject {
     // 每次配对由用户为某一浏览器发起，向导取消和锁定应撤销未领取的邀请。
     Q_INVOKABLE void pairBrowser(int index);
     Q_INVOKABLE void guideAction(const QString &action);
-    Q_INVOKABLE QStringList browserStates() const;
+    // 按宿主通道顺序返回名称、图标、状态和可操作性。能否配对与能否读取图标无关。
+    Q_INVOKABLE QVariantList browserStates() const;
   Q_SIGNALS:
     void changed();
     void contentsChanged();

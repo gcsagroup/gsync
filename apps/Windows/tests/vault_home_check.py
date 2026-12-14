@@ -331,7 +331,7 @@ def verify_create_capture(window, screenshots):
 def verify_create_return(window, root):
     """从最近库进入新建页，保存失败后返回应恢复原解锁页；系统选址期间锁屏也要作废草稿。"""
     original_button = rect(control(window,106))
-    recent = (root/"PBsync"/"last-location").read_bytes()
+    recent = (root/"Gsync"/"last-location").read_bytes()
     folder = root/"临时选址"
     folder.mkdir()
     command(window,130)
@@ -347,7 +347,7 @@ def verify_create_return(window, root):
     # 主窗先显示解锁控件，再隐藏新建页错误；等待整次布局结束才检查返回状态。
     wait("返回原解锁页", lambda: user.IsWindowVisible(control(window,131))
          and not user.IsWindowVisible(control(window,719)) and rect(control(window,106)) == original_button)
-    assert (root/"PBsync"/"last-location").read_bytes()==recent
+    assert (root/"Gsync"/"last-location").read_bytes()==recent
     command(window,130)
     wait_create_page(window)
     assert not window_text(control(window,719)) and not send(control(window,501),0x000e,0,0)
@@ -357,7 +357,7 @@ def verify_create_return(window, root):
     send(window,0x02b1,7,0)  # WTS_SESSION_LOCK
     wait("锁屏关闭选址器并离开新建页",lambda: not user.IsWindow(picker) and user.IsWindowEnabled(window) and user.IsWindowVisible(control(window,131)))
     assert not send(control(window,501),0x000e,0,0) and not send(control(window,501),0x00c6,0,0)  # EM_CANUNDO
-    assert (root/"PBsync"/"last-location").read_bytes()==recent
+    assert (root/"Gsync"/"last-location").read_bytes()==recent
 
 
 def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None):
@@ -403,7 +403,7 @@ def verify_creation(window, root, *, measure_copy_paints=False, screenshots=None
     set_text(control(form, 502), "creation-fixture")
     # 选址后另一个程序先创建了同名文件。最终发布必须拒绝覆盖，并在保存位置下方提示。
     target.write_bytes(b"existing file")
-    last = root / "PBsync" / "last-location"
+    last = root / "Gsync" / "last-location"
     remembered = last.read_bytes() if last.exists() else None
     command(form,720)
     wait("创建冲突留在原页面",lambda: "目标已存在" in window_text(control(form,719)) and user.IsWindowEnabled(control(form,720)))
@@ -718,7 +718,7 @@ def verify_private_copy(exe, seed):
     """在独立窗口站实点复制，检查剪贴板占用、完整文本和敏感标记，全程使用临时保险库。"""
     with tempfile.TemporaryDirectory(prefix="pbsync-copy-") as tmp:
         root = Path(tmp)
-        profile = root / "PBsync"
+        profile = root / "Gsync"
         profile.mkdir()
         subprocess.run([seed, root], check=True, timeout=30)
         (profile / "last-location").write_text(str(root / "中文保险库.gsync"), encoding="utf-8")
@@ -814,7 +814,7 @@ def check(exe, seed, screenshots, webdav_service=None):
         raise RuntimeError("此测试需要空闲的 PBsync 客户端会话")
     with tempfile.TemporaryDirectory(prefix="pbsync-home-") as tmp:
         root = Path(tmp)
-        profile = root / "PBsync"
+        profile = root / "Gsync"
         profile.mkdir()
         with client(exe, root) as window:
             check_window_corners(window, resize=True)

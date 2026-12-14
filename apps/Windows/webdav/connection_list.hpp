@@ -94,7 +94,7 @@ public:
                 continue;
             }
             const int slot=static_cast<int>(i), index=first_+slot;
-            const std::wstring name=index ? folders[index-1].name : L"默认目录";
+            const std::wstring name=index ? folders[index-1] : L"默认目录";
             const auto address=directoryAddress(base,index ? std::wstring_view(name) : std::wstring_view{});
             // 只在地址变化时更新原生 EDIT，调整大小或刷新布局应保留用户的文本选区。
             if (ui::textOf(row.label)!=name) SetWindowTextW(row.label,name.c_str());

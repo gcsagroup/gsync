@@ -1,13 +1,19 @@
 // 在真实 Qt 窗口中检查各业务弹窗。连接向导使用配对层的状态信号，不操作本机浏览器配置。
 #include "session.hpp"
 #include "credential_prompt.hpp"
+#include "dialog_window.hpp"
+#include "recovery_view.hpp"
 #include "qt_dialog_checks.hpp"
 #include "qt_ui_checks.hpp"
 #include "ui_tools.hpp"
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTimer>
-#include <thread>
+#include <QScopeGuard>
+#include <QScreen>
 
 namespace qtCheck {
 namespace {
@@ -201,32 +207,241 @@ void exerciseWebsitePermission(QQuickWindow *window, Session &vault) {
     }
 }
 
-void exerciseFilePickers() {
-    UiTools ui;
-    enum Picker { Open, Save, Folder, OpenVault, SaveVault };
-    for (Picker picker : {Open, Save, Folder, OpenVault, SaveVault}) {
-        // 原生文件对话框拥有自己的消息循环。在隔离桌面上仅关闭属于本测试进程、标题匹配的窗口。
-        const QString title = picker == Folder ? QStringLiteral("选择目录") : QStringLiteral("测试文件选择");
-        bool dismissed = false;
-        std::jthread closer([&](std::stop_token stop) {
-            const auto caption = title.toStdWString();
-            while (!stop.stop_requested()) {
-                auto dialog = FindWindowW(L"#32770", caption.c_str());
-                DWORD pid = 0;
-                if (dialog && GetWindowThreadProcessId(dialog, &pid) && pid == GetCurrentProcessId()
-                        && IsWindowVisible(dialog)) {
-                    dismissed = PostMessageW(dialog, WM_CLOSE, 0, 0) != FALSE;
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            }
-        });
-        const auto path = picker == Folder ? ui.chooseFolder({})
-            : picker == OpenVault || picker == SaveVault ? ui.chooseVault(picker == SaveVault, title)
-            : ui.chooseFile(picker == Save, title, "*");
-        closer.request_stop();
-        closer.join();
-        require(dismissed && path.isEmpty(), "closing a system picker returned a path");
+namespace {
+// 从真实窗口消息检查第一次显示。记录子控件是否已绘制、是否仍被合成器隐藏，以及显示后有没有再次跳位。
+struct PickerFrame {
+    HWND dialog{};
+    HWND owner{};
+    RECT initial{};
+    bool painted{}, ready{}, moved{}, closed{};
+};
+thread_local PickerFrame frame;
+
+bool presented(HWND window) {
+    DWORD state{};
+    return IsWindowVisible(window) && !IsIconic(window) &&
+           (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &state, sizeof(state))) || !(state & DWM_CLOAKED_APP));
+}
+
+LRESULT CALLBACK observePicker(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION) {
+        const auto &msg = *reinterpret_cast<const CWPRETSTRUCT *>(l);
+        if (msg.message == WM_SHOWWINDOW && msg.wParam && !frame.dialog &&
+            GetClassLongW(msg.hwnd, GCW_ATOM) == 0x8002 && !(GetWindowLongW(msg.hwnd, GWL_STYLE) & WS_CHILD)) {
+            frame.dialog = msg.hwnd;
+            frame.owner = GetWindow(msg.hwnd, GW_OWNER);
+            GetWindowRect(msg.hwnd, &frame.initial);
+            // 此监听仅限隔离测试的 GUI 线程。排队取消，保证本次同步显示调用有机会完成。
+            frame.closed = PostMessageW(msg.hwnd, WM_CLOSE, 0, 0);
+        } else if (msg.message == WM_PAINT && frame.dialog && IsChild(frame.dialog, msg.hwnd)) {
+            frame.painted = true;
+        } else if (msg.message == WM_WINDOWPOSCHANGED && msg.hwnd == frame.dialog && IsWindowVisible(msg.hwnd)) {
+            RECT current{};
+            GetWindowRect(msg.hwnd, &current);
+            frame.moved |= !EqualRect(&frame.initial, &current);
+            if (reinterpret_cast<const WINDOWPOS *>(msg.lParam)->flags & SWP_SHOWWINDOW)
+                frame.ready = frame.painted && presented(msg.hwnd) && presented(frame.owner);
+        }
     }
+    return CallNextHookEx(nullptr, code, w, l);
+}
+
+// 允许系统外框取整和在工作区边缘贴边，不能沿用上一次在别处打开的坐标。
+bool centered(HWND owner, const RECT &bounds) {
+    RECT parent{};
+    MONITORINFO screen{sizeof(screen)};
+    if (!GetWindowRect(owner, &parent) || !GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &screen))
+        return false;
+    const auto &work = screen.rcWork;
+    auto aligned = [](LONG a, LONG b, LONG centerSum, LONG low, LONG high) {
+        if (b - a >= high - low)
+            return a == low;
+        if (a < low || b > high)
+            return false;
+        const auto delta = a + b - centerSum;
+        return std::abs(delta) <= 1 || (delta > 0 && a == low) || (delta < 0 && b == high);
+    };
+    return aligned(bounds.left, bounds.right, parent.left + parent.right, work.left, work.right)
+        && aligned(bounds.top, bounds.bottom, parent.top + parent.bottom, work.top, work.bottom);
+}
+
+void checkPicker(QWindow *owner, const std::function<QString()> &open) {
+    frame = {};
+    const HHOOK trace = SetWindowsHookExW(WH_CALLWNDPROCRET, observePicker, nullptr, GetCurrentThreadId());
+    require(trace, "native picker observer unavailable");
+    const auto cleanup = qScopeGuard([&] { UnhookWindowsHookEx(trace); });
+    const auto path = open();
+    require(frame.closed && path.isEmpty(), "closing a system picker returned a path");
+    require(frame.owner == reinterpret_cast<HWND>(owner->winId()), "native picker opened without its owner");
+    require(frame.painted, "native picker did not paint its children");
+    require(frame.ready, "native picker showed before painting or stayed hidden");
+    require(!frame.moved, "native picker moved after showing");
+    require(centered(frame.owner, frame.initial), "native picker did not follow owner to its work area");
+}
+
+// 只在合成密钥窗口截取预览，模拟剪贴板的返回值，不改写用户剪贴板。
+void checkRecoveryLayout(RecoveryView &view, const QString &previews) {
+    const auto rect = [&](const QString &name) {
+        auto *control = visibleItem(&view, name);
+        return control->mapRectToScene(QRectF(QPointF{}, control->size()));
+    };
+    auto *copy = visibleItem(&view, "copyRecoveryKey");
+    auto *error = visibleItem(&view, "recoveryError");
+    const auto panel = rect("recoveryKeyPanel");
+    const auto key = rect("recoveryKeyText");
+    const auto icon = rect("copyRecoveryKey");
+    const auto save = rect("saveRecoveryKey");
+    require(panel.contains(icon) && panel.contains(key) && icon.left() >= key.right() + 6
+            && qAbs(icon.center().y() - key.center().y()) <= 1 && save.top() >= panel.bottom() + 16
+            && view.height() - save.bottom() >= 22, "recovery copy or save action misplaced");
+    if (!previews.isEmpty())
+        require(view.grabWindow().save(previews + "/recovery.png"), "recovery preview failed");
+    const auto feedback = [&](bool ok) {
+        require(QMetaObject::invokeMethod(copy, "showCopyResult", Q_ARG(QVariant, QVariant(ok))),
+                "missing copy feedback");
+        require(error->property("text").toString().isEmpty() == ok
+                && copy->property("glyph") == QString(QChar(ok ? 0xE73E : 0xE8C8))
+                && rect("saveRecoveryKey") == save, "incorrect copy result or moving save button");
+    };
+    feedback(true);
+    if (!previews.isEmpty())
+        require(view.grabWindow().save(previews + "/recovery-copied.png"), "copy preview failed");
+    feedback(false);
+    feedback(true);
+    waitFor([&] { return copy->property("glyph") == QString(QChar(0xE8C8)); }, "copy checkmark stayed on screen");
+}
+
+// 只在隔离桌面中操作测试宿主的文件名输入框，读回内容一致后才能确认。
+bool submitFilename(HWND dialog, const std::wstring &filename) {
+    HWND field{};
+    EnumChildWindows(dialog, [](HWND child, LPARAM data) -> BOOL {
+        wchar_t name[32]{};
+        GetClassNameW(child, name, std::size(name));
+        const int id = GetDlgCtrlID(child);
+        // Qt 的原生打开框和恢复密钥的系统保存框使用不同的文件名控件编号。
+        if ((id != 1001 && id != 1148 && id != 1152) || _wcsicmp(name, L"Edit") || !IsWindowVisible(child))
+            return TRUE;
+        *reinterpret_cast<HWND *>(data) = child;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&field));
+    wchar_t text[1024]{};
+    return field && SetWindowTextW(field, filename.c_str()) && GetWindowTextW(field, text, std::size(text))
+            && text == filename && PostMessageW(dialog, WM_COMMAND, IDOK, 0);
+}
+
+// 只输入相对文件名，验证 Shell 实际进入指定目录，不能用绝对路径绕过初始目录错误。
+void checkVaultDirectory(UiTools &ui, const QString &directory) {
+    const QString name = "picker-test.gsync";
+    QFile sample(QDir(directory).filePath(name));
+    require(sample.open(QIODevice::WriteOnly | QIODevice::NewOnly), "temporary vault selection fixture failed");
+    sample.close();
+    static thread_local HWND owner;
+    static thread_local bool submitted;
+    owner = reinterpret_cast<HWND>(ui.owner->winId());
+    submitted = false;
+    const auto timer = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR, DWORD) {
+        const HWND dialog = GetWindow(owner, GW_ENABLEDPOPUP);
+        if (!dialog || GetWindow(dialog, GW_OWNER) != owner || !presented(dialog))
+            return;
+        // 目录错误时 Windows 会弹出找不到文件提示。只取消本次测试选择器及其提示。
+        const HWND message = GetWindow(dialog, GW_ENABLEDPOPUP);
+        if (message && GetWindow(message, GW_OWNER) == dialog)
+            PostMessageW(message, WM_CLOSE, 0, 0);
+        else if (!submitted && submitFilename(dialog, L"picker-test.gsync"))
+            submitted = true;
+        else
+            PostMessageW(dialog, WM_CLOSE, 0, 0);
+    });
+    require(timer, "cannot observe native vault picker");
+    const auto cleanup = qScopeGuard([&] { KillTimer(nullptr, timer); });
+    const auto selected = ui.chooseVault(false, QStringLiteral("打开保险库"), directory);
+    require(submitted, "cannot enter the relative vault filename");
+    require(QFileInfo(selected) == QFileInfo(sample), "native picker ignored the given vault directory");
+}
+
+// 原生模态循环由 Windows 派发消息。仅处理本测试窗口直接拥有的弹窗，只有读回临时路径才允许提交。
+void checkRecoverySave(RecoveryView &view, const QString &path, bool success) {
+    struct SaveProbe {
+        HWND owner;
+        std::wstring filename;
+        bool submitted{}, confirmed{};
+    };
+    static thread_local SaveProbe probe;
+    probe = {reinterpret_cast<HWND>(view.winId()), QDir::toNativeSeparators(path).toStdWString()};
+    const auto timer = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR, DWORD) {
+        const HWND dialog = GetWindow(probe.owner, GW_ENABLEDPOPUP);
+        if (!dialog || GetWindow(dialog, GW_OWNER) != probe.owner || !presented(dialog))
+            return;
+        wchar_t title[128]{};
+        GetWindowTextW(dialog, title, std::size(title));
+        if (!probe.submitted && !wcscmp(title, L"保存恢复密钥")) {
+            probe.submitted = submitFilename(dialog, probe.filename);
+            if (probe.submitted)
+                return;
+        } else if (probe.submitted && !wcscmp(title, L"Gsync")) {
+            // MB_OK 的唯一按钮在部分 Windows 版本使用控件编号 2，点击实际按钮才能验证完整确认流程。
+            const HWND ok = FindWindowExW(dialog, nullptr, L"Button", nullptr);
+            if (ok && !FindWindowExW(dialog, ok, L"Button", nullptr)) {
+                probe.confirmed = IsWindowVisible(probe.owner) && !IsWindowEnabled(probe.owner)
+                                  && GetFileAttributesW(probe.filename.c_str()) != INVALID_FILE_ATTRIBUTES;
+                PostMessageW(ok, BM_CLICK, 0, 0);
+                return;
+            }
+        }
+        PostMessageW(dialog, WM_CLOSE, 0, 0);
+    });
+    require(timer, "cannot watch native recovery save dialogs");
+    const auto cleanup = qScopeGuard([&] { KillTimer(nullptr, timer); });
+    click(&view, "saveRecoveryKey");
+    require(probe.submitted, "could not submit temporary path to recovery picker");
+    require(probe.confirmed == success, success ? "missing recovery confirmation" : "unexpected recovery confirmation");
+    require(view.isVisible() != success && QFile::exists(path) == success, "recovery save or dismissal failed");
+    if (!success)
+        require(!visibleItem(&view, "recoveryError")->property("text").toString().isEmpty(),
+                "missing recovery export failure");
+}
+}
+
+void exerciseFilePickers(QQuickWindow *window, const QString &previews) {
+    UiTools ui;
+    QTemporaryDir folder;
+    require(folder.isValid() && QDir(folder.path()).mkdir("选择目录"), "missing picker test folder");
+    const auto title = QStringLiteral("打开保险库");
+    require(ui.chooseVault(false, title, folder.path()).isEmpty(), "missing owner must cancel the picker");
+    ui.owner = window;
+    checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); });
+    const auto origin = window->position();
+    window->setPosition(window->screen()->availableGeometry().topLeft() + QPoint(2, 2));
+    checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); });
+    checkPicker(window, [&] { return ui.chooseVault(true, QStringLiteral("新建保险库"), folder.path()); });
+    checkVaultDirectory(ui, folder.filePath("选择目录"));
+    checkPicker(window, [&] { return ui.chooseFile(false, QStringLiteral("添加附件"), "*"); });
+    checkPicker(window, [&] { return ui.chooseFile(true, QStringLiteral("下载附件"), "*", "sample.txt"); });
+    checkPicker(window, [&] { return ui.chooseFolder({}); });
+    // 恢复密钥导出由独立窗口调用 Win32 保存框。只用合成数据，取消后不能导出或关闭受保护的父窗。
+    const std::wstring key = L"TESTonly1234TESTonly5678TESTonly9012TESTabc=";
+    RecoveryView recovery(window, {L"测试", L"sample.gsync", false}, key);
+    showDialogWindow(recovery);
+    waitFor([&] { return recovery.isExposed(); }, "recovery dialog not exposed");
+    RECT bounds{};
+    require(GetWindowRect(reinterpret_cast<HWND>(recovery.winId()), &bounds)
+            && centered(reinterpret_cast<HWND>(window->winId()), bounds), "recovery dialog misplaced");
+    checkRecoveryLayout(recovery, previews);
+    checkPicker(&recovery, [&] { return recovery.saveKey(); });
+    require(recovery.isVisible(), "cancelling file selection dismissed the recovery dialog");
+    QTemporaryDir output;
+    require(output.isValid(), "missing temporary recovery export folder");
+    checkRecoverySave(recovery, output.filePath("invalid.dat"), false);
+    QFile saved(output.filePath("sample.txt"));
+    checkRecoverySave(recovery, saved.fileName(), true);
+    require(window->isVisible() && saved.open(QIODevice::ReadOnly)
+            && saved.readAll().contains(QString::fromStdWString(key).toUtf8()), "wrong recovery export or parent closed");
+    window->setPosition(origin);
+}
+
+void exerciseServicePicker(QQuickWindow *window, const QString &directory) {
+    UiTools ui;
+    ui.owner = window;
+    checkPicker(window, [&] { return ui.chooseFolder(directory); });
 }
 }

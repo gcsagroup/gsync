@@ -7,7 +7,6 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
     id: list
     required property bool hasMore
-    required property string emptyText
     signal activate(var row)
     signal edit(var row)
     signal removeRow(var row)
@@ -148,12 +147,6 @@ ListView {
         height: visible ? implicitHeight : 0
         text: qsTr("加载更多")
         onClicked: list.loadMore()
-    }
-    Label {
-        visible: !list.count
-        anchors.centerIn: parent
-        text: list.emptyText
-        opacity: 0.72
     }
     ScrollBar.vertical: ScrollBar {}
 }

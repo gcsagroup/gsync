@@ -1,4 +1,4 @@
-// 独立密码生成工具在首页与侧栏共用入口，沿用密码输入框旁的骰子图标。
+// 首页居中显示独立密码生成器入口，沿用侧栏和密码输入框旁的骰子图标。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts

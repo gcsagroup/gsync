@@ -11,7 +11,7 @@ from silent_sync_check import Fixture, ROOT, command, control, find, password, s
 
 def make_tree(profile):
     """在示例目录下建立三级路径，并加入可独立折叠的兄弟分支。"""
-    fixture = Fixture(profile / 'PBsync/bookmarks.gsync', 'bookmarks')
+    fixture = Fixture(profile / 'Gsync/bookmarks.gsync', 'bookmarks')
     parent = next(row['item'] for row in fixture.revisions if row['item']['kind'] == 'folder')
     parent['title'] = '一级目录'
     child = fixture.add('二级目录')['item']

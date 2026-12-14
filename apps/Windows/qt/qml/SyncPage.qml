@@ -8,132 +8,206 @@ BoundedScrollView {
     required property var host
     contentWidth: availableWidth
     clip: true
+    readonly property bool remote: /^https?:/i.test(vault.location)
+    readonly property bool compact: availableHeight < 580
+    readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
+    readonly property int gutter: availableWidth < 760 ? 14 : 20
+
+    component SectionTitle: Label {
+        font.pixelSize: 17
+        font.weight: Font.DemiBold
+    }
+    component SectionPanel: Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: sync.compact ? 256 : 320
+        radius: 12
+        color: Qt.tint(palette.base, Qt.alpha(palette.text, 0.033))
+    }
+    // 各行都是单一点击目标。说明写明是否切换库、目标位置和密钥用途。
+    component VaultCommand: ActionButton {
+        id: command
+        required property string operation
+        required property string glyph
+        required property string detail
+        flat: true
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredHeight: 1
+        horizontalPadding: sync.gutter - 6
+        enabled: !vault.busy
+        Accessible.description: detail
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        contentItem: RowLayout {
+            spacing: 12
+            UiGlyph {
+                Layout.preferredWidth: 28
+                text: command.glyph
+                font.pixelSize: UiGlyph.Feature
+                color: sync.ink
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 3
+                Label {
+                    text: command.text
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    text: command.detail
+                    Layout.fillWidth: true
+                    font.pixelSize: 13
+                    color: Qt.alpha(palette.text, 0.66)
+                    elide: Text.ElideRight
+                }
+            }
+            UiGlyph {
+                text: "\uE76C"
+                font.pixelSize: UiGlyph.Indicator
+                color: command.hovered ? sync.ink : Qt.alpha(palette.text, 0.52)
+            }
+        }
+        onClicked: vaultDialog.begin(operation, text)
+    }
+
     ColumnLayout {
         width: sync.availableWidth
-        spacing: 12
+        spacing: 0
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.margins: 24
-            spacing: 14
-            Label {
-                text: qsTr("连接与备份")
-                font.pixelSize: 25
-                font.bold: true
-            }
-            PathField {
-                objectName: "syncLocation"
-                location: vault.location
-                plain: true
+            Layout.margins: 20
+            spacing: 12
+            RowLayout {
                 Layout.fillWidth: true
-                Accessible.name: qsTr("当前保险库")
-            }
-            Label {
-                text: qsTr("连接")
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-            }
-            ActionButton {
-                text: qsTr("连接 WebDAV")
-                onClicked: host.connectPage()
-            }
-            Label {
-                text: qsTr("浏览器收藏夹")
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-            }
-            Repeater {
-                model: ["Edge", "Chrome", "Firefox"]
-                RowLayout {
-                    required property string modelData
-                    required property int index
+                Layout.minimumHeight: 48
+                Label {
+                    objectName: "syncHeading"
                     Layout.fillWidth: true
-                    Label {
-                        Layout.preferredWidth: 80
-                        text: modelData
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: browserStatus.values[index] || ""
-                    }
-                    ActionButton {
-                        text: qsTr("连接")
-                        onClicked: vault.pairBrowser(index)
-                    }
+                    text: qsTr("连接与备份")
+                    font.pixelSize: 24
+                    font.bold: true
+                }
+                DialogAction {
+                    objectName: "configureAI"
+                    compact: false
+                    text: qsTr("AI 模型与 API")
+                    actionIcon: 0xE713
+                    enabled: !vault.busy
+                    onClicked: aiSettings.begin(false)
                 }
             }
-            QtObject {
-                id: browserStatus
-                property var values: vault.browserStates()
-            }
-            Connections {
-                target: vault
-                function onBrowserChanged() {
-                    browserStatus.values = vault.browserStates();
-                }
-                function onGuideStep(index, step, path) {
-                    guide.browser = ["Edge", "Chrome", "Firefox"][index];
-                    guide.step = step;
-                    guide.path = path;
-                    if (!guide.opened)
-                        guide.open();
-                }
-            }
-            Surface {
+
+            // 路径保留独立选区，点击路径不会跳转或触发远端连接。
+            Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 62
+                implicitHeight: sync.compact ? 76 : 96
+                radius: 12
+                color: Qt.tint(palette.base, Qt.alpha(sync.ink, 0.075))
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 12
-                    spacing: 10
-                    UiGlyph { text: "\uE950" }
-                    Label { Layout.fillWidth: true; text: qsTr("AI 模型与 API"); font.weight: Font.DemiBold }
+                    anchors.leftMargin: sync.gutter
+                    anchors.rightMargin: sync.gutter
+                    spacing: 14
+                    Image {
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        source: sync.remote ? "qrc:/icons/vault-cloud.svg" : "qrc:/icons/vault-open.svg"
+                        sourceSize: Qt.size(40 * Screen.devicePixelRatio, 40 * Screen.devicePixelRatio)
+                        Accessible.ignored: true
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 4
+                        Label {
+                            objectName: "syncVaultName"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: sync.remote ? qsTr("WebDAV 保险库") : systemUi.fileName(vault.location)
+                            textFormat: Text.PlainText
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        PathField {
+                            objectName: "syncLocation"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            location: vault.location
+                            plain: true
+                            Accessible.name: qsTr("当前保险库")
+                        }
+                    }
                     DialogAction {
-                        objectName: "configureAI"
+                        objectName: "connectWebDav"
                         compact: false
-                        text: qsTr("模型设置")
-                        actionIcon: 0xE713
+                        highlighted: true
+                        text: sync.remote ? qsTr("切换 WebDAV") : qsTr("连接 WebDAV")
+                        actionIcon: ActionButton.LinkIcon
                         enabled: !vault.busy
-                        onClicked: aiSettings.begin(false)
+                        onClicked: sync.host.connectPage()
                     }
                 }
             }
-            Label {
-                text: qsTr("备份与恢复")
-                font.pixelSize: 18
-                font.weight: Font.DemiBold
-            }
-            RowLayout {
-                ActionButton {
-                    objectName: "backupVault"
-                    text: qsTr("完整备份")
-                    onClicked: vaultDialog.begin("backup", text)
+
+            GridLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: sync.compact ? 4 : 12
+                columns: 2
+                uniformCellWidths: true
+                columnSpacing: sync.gutter
+                rowSpacing: 12
+                SectionTitle { text: qsTr("浏览器收藏夹") }
+                SectionTitle { text: qsTr("备份与恢复") }
+                SectionPanel {
+                    BrowserConnections {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        anchors.leftMargin: sync.gutter
+                        anchors.rightMargin: sync.gutter
+                    }
                 }
-                ActionButton {
-                    objectName: "restoreFileVault"
-                    text: qsTr("恢复到新文件")
-                    onClicked: vaultDialog.begin("restoreFile", text)
-                }
-                ActionButton {
-                    visible: !/^https?:/i.test(vault.location)
-                    objectName: "restoreRemoteVault"
-                    text: qsTr("恢复到 WebDAV")
-                    onClicked: vaultDialog.begin("restore", text)
-                }
-            }
-            RowLayout {
-                Label { text: qsTr("恢复密钥") }
-                DialogAction {
-                    actionIcon: ActionButton.KeyIcon
-                    objectName: "recoveryVault"
-                    compact: false
-                    text: qsTr("保存恢复密钥")
-                    onClicked: vaultDialog.begin("recovery", text)
+                SectionPanel {
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        spacing: 0
+                        VaultCommand {
+                            objectName: "backupVault"
+                            operation: "backup"
+                            glyph: "\uE896"
+                            text: qsTr("完整备份")
+                            detail: qsTr("保存当前保险库的加密副本")
+                        }
+                        VaultCommand {
+                            objectName: "restoreFileVault"
+                            operation: "restoreFile"
+                            glyph: "\uE8E5"
+                            text: qsTr("恢复到新文件")
+                            detail: qsTr("恢复并打开新的本地保险库")
+                        }
+                        VaultCommand {
+                            objectName: "restoreRemoteVault"
+                            visible: !sync.remote
+                            operation: "restore"
+                            glyph: "\uE753"
+                            text: qsTr("恢复到 WebDAV")
+                            detail: qsTr("将当前库写入空的远端目录")
+                        }
+                        VaultCommand {
+                            objectName: "recoveryVault"
+                            operation: "recovery"
+                            glyph: "\uE8D7"
+                            text: qsTr("保存恢复密钥")
+                            detail: qsTr("忘记主密码时可用密钥解锁")
+                        }
+                    }
                 }
             }
             Label {
                 text: vault.error
                 visible: !!text
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
                 color: "#b23d31"
@@ -141,75 +215,6 @@ BoundedScrollView {
         }
     }
     AISettingsDialog { id: aiSettings }
-    FluentDialog {
-        id: guide
-        objectName: "browserGuide"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        width: 460
-        property string step
-        property string path
-        property string browser
-        title: qsTr("连接 ") + browser
-        onClosed: vault.guideAction("close")
-        contentItem: ColumnLayout {
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: ({
-                        start: qsTr("在需要同步的浏览器配置中打开扩展管理页。"),
-                        load: guide.browser === "Firefox" ? qsTr("点「临时加载附加组件」，选择下方清单文件。") : qsTr("开启开发者模式，加载下方的已解压扩展目录。"),
-                        wait: qsTr("等待扩展完成首次同步…"),
-                        done: qsTr("书签同步完成"),
-                        expired: qsTr("连接邀请已过期")
-                    })[guide.step] || ""
-            }
-            PathField {
-                id: extensionPath
-                Layout.fillWidth: true
-                visible: !!guide.path && (guide.step === "start" || guide.step === "load")
-                location: guide.path
-                Accessible.name: qsTr("扩展路径")
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                DialogAction {
-                    visible: guide.step === "start" || guide.step === "wait"
-                    actionIcon: ActionButton.BrowserIcon
-                    text: qsTr("打开管理页")
-                    onClicked: vault.guideAction("manager")
-                }
-                DialogAction {
-                    visible: guide.step === "start" || guide.step === "wait"
-                    actionIcon: ActionButton.LinkIcon
-                    text: qsTr("直接连接")
-                    highlighted: true
-                    onClicked: vault.guideAction("direct")
-                }
-                DialogAction {
-                    visible: guide.step === "load"
-                    actionIcon: ActionButton.CopyIcon
-                    text: qsTr("复制路径")
-                    onClicked: systemUi.copy(extensionPath.text)
-                }
-                DialogAction {
-                    visible: guide.step === "load"
-                    actionIcon: ActionButton.ConfirmIcon
-                    text: qsTr("已加载")
-                    highlighted: true
-                    onClicked: vault.guideAction("wait")
-                }
-                DialogAction {
-                    visible: guide.step === "expired"
-                    actionIcon: ActionButton.RetryIcon
-                    text: qsTr("重新连接")
-                    highlighted: true
-                    onClicked: vault.guideAction("renew")
-                }
-            }
-        }
-    }
     FluentDialog {
         id: vaultDialog
         objectName: "vaultOperation"
@@ -285,7 +290,7 @@ BoundedScrollView {
                     else if (vaultDialog.operation === "restore")
                         vault.restoreRemote(url.text, user.text, server.text, secret.text);
                     else {
-                        let file = systemUi.chooseVault(true, vaultDialog.title);
+                        const file = systemUi.chooseVault(true, vaultDialog.title, vault.vaultPickerDirectory(""));
                         if (!file)
                             return;
                         vault.backup(file, secret.text, vaultDialog.operation === "restoreFile");

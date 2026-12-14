@@ -25,7 +25,7 @@ function event() {
 const prefix = 'chrome-extension://test-only/';
 const runtime = {id: 'test-only', getURL: name => prefix + name, onInstalled: event(), onStartup: event(), onMessage: event(),
   async sendNativeMessage(host, wire) {
-    assert.equal(host, 'com.gcsa.pbsync.' + channel);
+    assert.equal(host, 'com.gcsa.gsync.' + channel);
     assert.equal(wire.channel, channel);
     const secret = wire.enroll ? invitation : token;
     const aes = await crypto.subtle.importKey('raw', Buffer.from(secret, 'base64'), 'AES-GCM', false, ['decrypt']);

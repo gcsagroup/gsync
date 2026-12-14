@@ -89,14 +89,10 @@ public:
         }
         child(hwnd, L"STATIC", L"已停止", WS_CHILD | SS_OWNERDRAW, statusLabel, fonts.bodyBold);
         child(hwnd, L"STATIC", L"", WS_CHILD | SS_OWNERDRAW, noticeLabel, fonts.small);
-        const auto local=_wgetenv(L"LOCALAPPDATA");
-        if (!local || !*local) throw Fault("无法定位 WebDAV 配置目录。");
-        const auto config=Path(local)/L"PBsync";
-        SetWindowTextW(control(directoryBox),(config/L"WebDAV").c_str());
+        SetWindowTextW(control(directoryBox), defaultDataDirectory().c_str());
         directories.install(hwnd,fonts);
         connections.install(hwnd,{control(DirectoryPanel::add),control(DirectoryPanel::confirm),control(DirectoryPanel::cancel)});
-        try { directories.load(config/L"webdav-directories.json"); }
-        catch (const Fault& e) { setNotice(wide(e.what())); }
+        loadDataDirectory();
         refreshAddresses();
         mode_ = selectedMode();
         SetWindowTextW(control(portBox), ports_[static_cast<size_t>(mode_)].c_str());
@@ -283,6 +279,18 @@ public:
         return TRUE;
     }
 
+    // 通过浏览、手输或再次启动服务都以当前输入为准，不沿用另一个数据目录的地址。
+    void loadDataDirectory() {
+        connections.scrollTo(0);
+        resetCopyFeedback();
+        try {
+            directories.load(Path(textOf(control(directoryBox))));
+            setNotice(L"");
+        } catch (const Fault& e) {
+            setNotice(wide(e.what()), Setting::directory);
+        }
+        layout();
+    }
     void command(int id) {
         if (directories.editing() && id==IDCANCEL) id=DirectoryPanel::cancel;
         if (directories.editing() && id==IDOK && GetFocus()==control(DirectoryPanel::nameInput)) id=DirectoryPanel::confirm;
@@ -315,6 +323,8 @@ public:
             layout();
             focusDirectoryAction();
         } else if (id == startService && !server_) {
+            loadDataDirectory();
+            if (!directories.available()) return;
             const auto port = readPort();
             if (!port) throw SettingError(Setting::port, "1–65535");
             // 即使刷新网卡曾失败，注册监听时仍以此刻的复选框为准，勾选 HTTPS 绝不退回明文。
@@ -325,7 +335,7 @@ public:
             auto auth = authorization(username, password);
             SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
             server_ = std::make_unique<Server>(
-                url, Path(textOf(control(directoryBox))), std::move(auth),
+                url, directories.root(), std::move(auth),
                 [target = hwnd](ULONG error) { PostMessageW(target, serverFinished, error, 0); },directories.folders());
             baseAddress_=std::move(url);
             setNotice(L"");
@@ -446,6 +456,10 @@ public:
         SetFocus(control(inputs[static_cast<size_t>(field)]));
     }
     void fieldEdited(int id) {
+        if (id==directoryBox && ready && !server_) {
+            loadDataDirectory();
+            return;
+        }
         if (id==DirectoryPanel::nameInput && directories.editing()) {
             directories.preview();
             updateDirectoryConfirm();

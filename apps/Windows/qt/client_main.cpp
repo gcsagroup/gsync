@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
     const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
     if (!local || !*local)
         return 1;
-    const auto root = pb::Path(local) / L"PBsync";
+    const auto root = pb::clientProfile(local);
     if (pb::isBrowserHost()) {
         try {
             return pb::runBrowserHost(root);

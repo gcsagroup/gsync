@@ -35,7 +35,7 @@ DesktopWindow {
         route = "connect";
     }
     function pick() {
-        let selected = systemUi.chooseVault(false, qsTr("打开保险库"));
+        const selected = systemUi.chooseVault(false, qsTr("打开保险库"), vault.vaultPickerDirectory(file));
         if (selected) {
             vault.clearError();
             vault.leaveConnection();
@@ -57,12 +57,13 @@ DesktopWindow {
     }
     background: Rectangle {
         id: canvas
-        readonly property color paper: root.route === "workspace" ? root.palette.window
+        // 标题栏和导航共用一块底色，切换工作页时只更新内侧内容。
+        readonly property color paper: root.route === "workspace" ? Qt.tint(root.palette.window, Qt.alpha(root.palette.accent, 0.045))
             : Qt.tint(root.palette.window, Qt.alpha(root.palette.base, 0.4))
         gradient: Gradient {
             GradientStop {
                 position: 0
-                color: root.route === "workspace" ? root.palette.window
+                color: root.route === "workspace" ? canvas.paper
                     : Qt.tint(canvas.paper, Qt.alpha(root.palette.accent, 0.05))
             }
             GradientStop { position: 1; color: canvas.paper }

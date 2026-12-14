@@ -45,7 +45,7 @@ Control {
 
     background: Rectangle {
         radius: 10
-        color: tile.showRemove ? Qt.tint(palette.base, Qt.alpha(palette.accent, 0.045)) : palette.base
+        color: Qt.tint(palette.base, tile.showRemove ? Qt.alpha(palette.accent, 0.08) : Qt.alpha(palette.text, 0.028))
     }
     contentItem: Item {
         // 图片与文件图标共享预览区域，每张卡片的文件名固定在同一基线上。
