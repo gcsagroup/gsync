@@ -113,6 +113,24 @@ void capture(QQuickWindow *window, const QString &path) {
     QTest::qWait(150);
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
+// 检查按钮中央实际画出的轮廓，避免资源存在、按钮可点，主题却把图标缩小或隐藏。
+void checkToolbarArtwork(QQuickWindow *window, const QString &name) {
+    auto *button = visibleItem(window, name);
+    const auto center = button->mapToScene(button->boundingRect().center());
+    waitFor([&] {
+        const auto frame = window->grabWindow();
+        const auto scale = frame.devicePixelRatio();
+        const QRect area(qRound((center.x() - 10) * scale), qRound((center.y() - 10) * scale),
+                         qRound(20 * scale), qRound(20 * scale));
+        const auto background = frame.pixelColor(area.topLeft()).lightness();
+        QRect ink;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x)
+                if (qAbs(frame.pixelColor(x, y).lightness() - background) > 50)
+                    ink |= QRect(x, y, 1, 1);
+        return ink.width() >= 12 * scale && ink.height() >= 12 * scale;
+    }, qPrintable(name + " icon did not render at toolbar size"));
+}
 // 密码编辑须保留详情面板和字段位置；多行备注对齐首行，取消或保存冲突不能覆盖库中记录。
 void exerciseInlineLogin(QQuickWindow *window, Session &vault, const QString &id, const QString &directory) {
     auto control = [&](const QString &name) { return visibleItem(window, name); };
@@ -628,12 +646,29 @@ int main(int argc, char **argv) {
         click(window, "unlockSubmit");
         waitFor([&] { return vault.opened(); }, "native vault did not unlock");
         click(window, "nav1");
+        // 回收站是带文字的导航；进入、返回和清空筛选不能删除或恢复密码。
+        auto *passwordTrash = visibleItem(window, "passwordTrash");
+        auto *recycleFace = visibleItem(window, "recycleViewIcon");
+        require(passwordTrash->property("text") == QStringLiteral("回收站")
+                    && recycleFace->property("source").toUrl().fileName() == "recycle-view.svg"
+                    && recycleFace->width() == 20, "recycle navigation graphic or label missing");
+        const auto liveEntries = vault.entries(false, false, "", "");
+        const auto deletedEntries = vault.entries(false, true, "", "");
+        visibleItem(window, "loginSearch")->setProperty("text", "no-matching-entry");
+        click(window, "passwordTrash");
+        require(passwordTrash->property("text") == QStringLiteral("返回密码库")
+                    && visibleItem(window, "loginSearch")->property("text").toString().isEmpty(),
+                "recycle navigation retained an unrelated search");
+        click(window, "passwordTrash");
+        require(vault.entries(false, false, "", "") == liveEntries && vault.entries(false, true, "", "") == deletedEntries,
+                "recycle navigation changed password entries");
         qtCheck::exercisePasswordDialogs(window, vault, QString::fromStdString(id));
         require(vault.detail(false, QString::fromStdString(id))["username"] == "design@example.test",
                 "native entry lost");
         require(vault.detail(false, QString::fromStdString(id))["attachments"].toList().value(0).toMap()["name"] == "login.txt",
                 "password attachments unavailable");
         shot(window, "passwords");
+        checkToolbarArtwork(window, "openLoginWebsite");
         exerciseInlineLogin(window, vault, QString::fromStdString(id), directory);
         exerciseLoginAttachments(window, vault, ui, QString::fromStdString(id), tmp.path(), directory);
         click(window, "addEntry");
@@ -720,6 +755,8 @@ int main(int argc, char **argv) {
         hoverRow(window, childId);
         require(visibleItem(window, "editBookmark-" + childId), "missing inline edit");
         shot(window, "bookmark-actions");
+        checkToolbarArtwork(window, "newFolderHere");
+        checkToolbarArtwork(window, "bookmarkNew");
         click(window, "folderToggle-" + toolbar);
         waitFor([&] { return !item(window->contentItem(), "folderTree-" + folderId); }, "folder did not collapse");
         require(location() == QStringLiteral("团队资料"), "collapse changed displayed folder");
@@ -801,9 +838,14 @@ int main(int argc, char **argv) {
         click(window, "confirmBookmarkRemoval");
         waitFor([&] { return !dialog->property("visible").toBool(); }, "delete dialog did not close");
         require(vault.entries(true, true, "", "").size() == 1, "bookmark not recycled");
+        require(visibleItem(window, "recycleViewIcon")->property("source").toUrl().fileName() == "recycle-view.svg",
+                "bookmark recycle destination differs from password navigation");
         click(window, "bookmarkTrash");
+        require(visibleItem(window, "bookmarkTrash")->property("text") == QStringLiteral("返回收藏夹"),
+                "bookmark recycle destination offered no return path");
         click(window, "restoreBookmark-" + childId);
         waitFor([&] { return vault.entries(true, true, "", "").isEmpty(); }, "recycle restore failed");
+        click(window, "bookmarkTrash");
         exerciseWebTools(window, vault, ui, tmp.path(), directory);
         vault.exportBookmarks("", "check", {"https://unlisted.example.test/"});
         waitFor([&] { return !vault.busy(); }, "invalid export did not finish");

@@ -49,12 +49,11 @@ ColumnLayout {
             implicitHeight: 42
             radius: 12
             color: Qt.alpha(palette.accent, 0.10)
-            Label {
+            UiGlyph {
                 anchors.centerIn: parent
-                font.family: "Segoe MDL2 Assets"
-                font.pixelSize: 20
+                font.pixelSize: UiGlyph.Feature
                 color: palette.accent
-                text: "\uE72E"
+                text: "\uE8D7"
             }
         }
         Label {

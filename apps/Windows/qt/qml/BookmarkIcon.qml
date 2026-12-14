@@ -19,13 +19,10 @@ Item {
                 badge.thumbnail = image;
         }
     }
-    Label {
+    UiGlyph {
         anchors.centerIn: parent
         visible: !badge.thumbnail
-        font.family: "Segoe MDL2 Assets"
-        font.pixelSize: 17
         text: "\uE774"
-        color: Qt.alpha(palette.text, 0.65)
     }
     Image {
         anchors.centerIn: parent

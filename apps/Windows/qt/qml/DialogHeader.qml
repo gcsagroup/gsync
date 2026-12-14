@@ -42,10 +42,9 @@ Item {
         height: parent.height - 2
         enabled: bar.closeEnabled
         Accessible.name: qsTr("关闭")
-        contentItem: Text {
+        contentItem: UiGlyph {
             text: "\uE8BB"
-            font.family: "Segoe MDL2 Assets"
-            font.pixelSize: 10
+            font.pixelSize: UiGlyph.Micro
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             color: !closeButton.enabled ? closeButton.palette.placeholderText

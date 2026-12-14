@@ -88,9 +88,9 @@ ApplicationWindow {
                                     anchors.centerIn: parent
                                     objectName: "serviceStatusIcon"
                                     source: service.statusIcon
-                                    width: 16
-                                    height: 16
-                                    sourceSize: Qt.size(32, 32)
+                                    width: UiGlyph.Action
+                                    height: width
+                                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                                     smooth: true
                                 }
                             }

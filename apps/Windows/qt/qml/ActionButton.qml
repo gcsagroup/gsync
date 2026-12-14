@@ -21,13 +21,13 @@ Button {
     rightInset: 0
     font.pixelSize: 14
     font.weight: highlighted ? Font.DemiBold : Font.Medium
-    contentItem: Text {
+    contentItem: UiGlyph {
         text: control.actionIcon ? String.fromCharCode(control.actionIcon) : control.text
-        font.family: control.actionIcon ? "Segoe MDL2 Assets" : control.font.family
-        font.pixelSize: control.actionIcon ? 16 : control.font.pixelSize
+        font.family: control.actionIcon ? symbolFamily : control.font.family
+        font.pixelSize: control.actionIcon ? UiGlyph.Action : control.font.pixelSize
         font.weight: control.actionIcon ? Font.Normal : control.font.weight
         textFormat: Text.PlainText
-        color: control.enabled && control.highlighted ? "white" : control.palette.buttonText
+        color: !control.enabled ? control.palette.placeholderText : control.highlighted ? "white" : control.palette.buttonText
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight

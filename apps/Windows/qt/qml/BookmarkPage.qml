@@ -169,7 +169,7 @@ Item {
                 trash: page.trash
                 enabled: !page.editing && !vault.busy
                 onChoose: id => page.browse(id, false)
-                onShowTrash: page.browse(page.folder, true)
+                onShowTrash: page.browse(page.folder, !page.trash)
             }
             Rectangle {
                 Layout.fillHeight: true
@@ -201,16 +201,16 @@ Item {
                         visible: directoryHeader.showActions
                         enabled: !vault.busy
                         spacing: 3
-                        AddTool {
+                        GlyphButton {
                             objectName: "newFolderHere"
-                            text: qsTr("添加文件夹")
-                            icon.source: "qrc:/icons/folder-add.svg"
+                            label: qsTr("添加文件夹")
+                            artwork: "qrc:/icons/folder-add.svg"
                             onClicked: page.createSubfolder(page.folder)
                         }
-                        AddTool {
+                        GlyphButton {
                             objectName: "bookmarkNew"
-                            text: qsTr("添加书签")
-                            icon.source: "qrc:/icons/bookmark-add.svg"
+                            label: qsTr("添加书签")
+                            artwork: "qrc:/icons/bookmark-add.svg"
                             onClicked: {
                                 page.clearFeedback();
                                 editorDialog.begin({kind: "bookmark", parent: page.folder});
@@ -271,17 +271,6 @@ Item {
                 }
             }
         }
-    }
-    component AddTool: ToolButton {
-        implicitWidth: 36
-        implicitHeight: 36
-        horizontalPadding: 6
-        verticalPadding: 6
-        icon.width: 22
-        icon.height: 22
-        icon.color: palette.accent
-        display: AbstractButton.IconOnly
-        Accessible.name: text
     }
     BookmarkEditorDialog {
         id: editorDialog

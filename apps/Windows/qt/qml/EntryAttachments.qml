@@ -94,10 +94,9 @@ ColumnLayout {
                 Column {
                     anchors.centerIn: parent
                     spacing: 6
-                    Label {
+                    UiGlyph {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        font.family: "Segoe MDL2 Assets"
-                        font.pixelSize: 21
+                        font.pixelSize: UiGlyph.Feature
                         color: add.palette.accent
                         text: "\uE710"
                         Accessible.ignored: true

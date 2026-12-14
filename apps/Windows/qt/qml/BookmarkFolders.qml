@@ -102,6 +102,7 @@ ColumnLayout {
                     Layout.preferredWidth: 26
                     opacity: enabled ? 1 : 0
                     enabled: tree.index.children.has(branch.node.id)
+                    glyphSize: UiGlyph.Indicator
                     glyph: tree.expanded[branch.node.id] ? "\uE70D" : "\uE76C"
                     label: tree.expanded[branch.node.id] ? qsTr("折叠文件夹") : qsTr("展开文件夹")
                     onClicked: tree.toggle(branch.node.id)
@@ -145,24 +146,11 @@ ColumnLayout {
         }
         ScrollBar.vertical: ScrollBar {}
     }
-    Button {
+    TrashNavigation {
         objectName: "bookmarkTrash"
         Layout.fillWidth: true
-        flat: true
-        text: qsTr("回收站")
-        contentItem: RowLayout {
-            spacing: 10
-            Label {
-                Layout.leftMargin: 6
-                text: "\uE74D"
-                font.family: "Segoe MDL2 Assets"
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("回收站")
-            }
-        }
-        highlighted: tree.trash
+        inTrash: tree.trash
+        returnLabel: qsTr("返回收藏夹")
         onClicked: tree.showTrash()
     }
 }

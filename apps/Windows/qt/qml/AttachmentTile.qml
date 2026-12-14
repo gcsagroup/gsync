@@ -62,12 +62,10 @@ Control {
                 cache: false
                 smooth: true
             }
-            Label {
+            UiGlyph {
                 visible: !tile.artwork
                 anchors.centerIn: parent
-                font.family: "Segoe MDL2 Assets"
-                font.pixelSize: 29
-                color: palette.accent
+                font.pixelSize: UiGlyph.Preview
                 text: "\uE8A5"
             }
         }
@@ -111,7 +109,7 @@ Control {
         anchors.topMargin: 3
         visible: tile.showRemove
         glyph: "\uE711"
-        glyphSize: 10
+        glyphSize: UiGlyph.Micro
         label: qsTr("删除附件") + " · " + tile.file.name
         onClicked: tile.removeRequested()
         // 缩略图上只画小圆底，实际点击区域仍覆盖整个角落。

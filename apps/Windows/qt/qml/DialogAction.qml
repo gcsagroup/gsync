@@ -15,13 +15,11 @@ ActionButton {
             id: actions
             anchors.centerIn: parent
             spacing: 8
-            Text {
+            UiGlyph {
                 id: glyph
                 objectName: "dialogActionIcon"
                 anchors.verticalCenter: parent.verticalCenter
                 text: String.fromCharCode(button.actionIcon)
-                font.family: "Segoe MDL2 Assets"
-                font.pixelSize: 15
                 color: label.color
                 Accessible.ignored: true
             }

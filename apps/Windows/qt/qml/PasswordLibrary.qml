@@ -75,26 +75,14 @@ Item {
                 id: search
                 objectName: "loginSearch"
                 Layout.fillWidth: true
-                placeholderText: qsTr("搜索密码库")
+                placeholderText: lib.trash ? qsTr("搜索回收站") : qsTr("搜索密码库")
                 enabled: !editing
                 onTextChanged: lib.reload()
             }
-            RowLayout {
+            Label {
                 Layout.fillWidth: true
-                Label {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    text: trash ? qsTr("回收站") : qsTr("登录条目")
-                }
-                GlyphButton {
-                    enabled: !editing
-                    label: trash ? qsTr("返回条目") : qsTr("回收站")
-                    glyph: trash ? "\uE72B" : "\uE74D"
-                    onClicked: {
-                        lib.trash = !trash;
-                        lib.reload();
-                    }
-                }
+                elide: Text.ElideRight
+                text: lib.trash ? qsTr("回收站") : qsTr("登录条目")
             }
             ListView {
                 id: list
@@ -150,6 +138,20 @@ Item {
                     }
                 }
                 ScrollBar.vertical: ScrollBar {}
+            }
+            TrashNavigation {
+                objectName: "passwordTrash"
+                Layout.fillWidth: true
+                enabled: !lib.editing && !vault.busy
+                inTrash: lib.trash
+                returnLabel: qsTr("返回密码库")
+                onClicked: {
+                    lib.trash = !lib.trash;
+                    if (search.text)
+                        search.clear();
+                    else
+                        lib.reload();
+                }
             }
         }
         Rectangle {

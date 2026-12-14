@@ -91,10 +91,9 @@ ColumnLayout {
                                 Accessible.name: qsTr("移动 %1").arg(row.text)
                                 onClicked: { list.currentIndex = row.index; review.change(row.modelData, {checked: checked}) }
                             }
-                            Label {
+                            UiGlyph {
                                 visible: !row.ready
                                 anchors.centerIn: parent
-                                font.family: "Segoe MDL2 Assets"
                                 text: "\uE823"
                                 color: Qt.alpha(palette.text, 0.62)
                             }
@@ -147,7 +146,7 @@ ColumnLayout {
                     }
                     GlyphButton {
                         label: qsTr("定位收藏")
-                        glyph: "\uE8A7"
+                        glyph: "\uE773"
                         enabled: !!review.article
                         onClicked: review.locate(review.article.id)
                     }

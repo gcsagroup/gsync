@@ -84,7 +84,7 @@ ScrollView {
                     anchors.leftMargin: 16
                     anchors.rightMargin: 12
                     spacing: 10
-                    Label { text: "\uE950"; font.family: "Segoe MDL2 Assets"; font.pixelSize: 18; color: palette.accent }
+                    UiGlyph { text: "\uE950" }
                     Label { Layout.fillWidth: true; text: qsTr("AI 模型与 API"); font.weight: Font.DemiBold }
                     DialogAction {
                         objectName: "configureAI"
@@ -120,8 +120,8 @@ ScrollView {
             }
             RowLayout {
                 Label { text: qsTr("恢复密钥") }
-                ActionButton {
-                    actionIcon: ActionButton.SaveIcon
+                DialogAction {
+                    actionIcon: ActionButton.KeyIcon
                     objectName: "recoveryVault"
                     text: qsTr("保存恢复密钥")
                     onClicked: action.begin("recovery", text)

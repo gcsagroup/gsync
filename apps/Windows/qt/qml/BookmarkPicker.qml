@@ -34,12 +34,11 @@ ColumnLayout {
         leftPadding: 38
         placeholderText: qsTr("搜索名称或网址")
         Accessible.name: placeholderText
-        Label {
+        UiGlyph {
             x: 13
             anchors.verticalCenter: parent.verticalCenter
-            font.family: "Segoe MDL2 Assets"
             text: "\uE721"
-            color: Qt.alpha(palette.text, 0.6)
+            color: palette.placeholderText
         }
     }
     Surface {

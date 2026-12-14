@@ -46,7 +46,7 @@ Item {
             }
             VaultAction {
                 objectName: "homeConnect"
-                glyph: "\uE774"
+                glyph: "\uE71B"
                 Layout.preferredWidth: 1
                 Layout.fillWidth: true
                 text: qsTr("连接 WebDAV")
@@ -65,7 +65,7 @@ Item {
                     required property string modelData
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
-                    glyph: ["\uE8E5", "\uE710", "\uE774"][index]
+                    glyph: ["\uE8E5", "\uE710", "\uE71B"][index]
                     text: modelData
                     onClicked: {
                         if (index === 0)
@@ -95,11 +95,10 @@ Item {
                         implicitHeight: 44
                         radius: 10
                         color: Qt.tint(palette.base, Qt.alpha(palette.accent, 0.12))
-                        Text {
+                        UiGlyph {
                             anchors.centerIn: parent
-                            text: landing.isUrl(host.file) ? "\uE774" : "\uE8B7"
-                            font.family: "Segoe MDL2 Assets"
-                            font.pixelSize: 21
+                            text: landing.isUrl(host.file) ? "\uE71B" : "\uE8A5"
+                            font.pixelSize: UiGlyph.Feature
                             color: palette.accent
                         }
                     }

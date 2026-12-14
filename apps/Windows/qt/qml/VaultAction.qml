@@ -17,11 +17,9 @@ Button {
             implicitHeight: 30
             radius: 8
             color: Qt.tint(action.palette.base, Qt.alpha(action.palette.accent, 0.12))
-            Text {
+            UiGlyph {
                 anchors.centerIn: parent
                 text: action.glyph
-                font.family: "Segoe MDL2 Assets"
-                font.pixelSize: 16
                 color: action.palette.accent
             }
         }
@@ -32,10 +30,9 @@ Button {
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
-        Text {
+        UiGlyph {
             text: "\uE76C"
-            font.family: "Segoe MDL2 Assets"
-            font.pixelSize: 11
+            font.pixelSize: UiGlyph.Indicator
             color: action.palette.placeholderText
         }
     }

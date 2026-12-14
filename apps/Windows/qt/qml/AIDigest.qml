@@ -98,7 +98,7 @@ ScrollView {
                                         contentItem: RowLayout {
                                             spacing: 6
                                             Label { text: source.text; Layout.maximumWidth: source.width - 34; elide: Text.ElideRight; textFormat: Text.PlainText; color: palette.accent; font.weight: Font.DemiBold }
-                                            Label { text: "\uE8A7"; font.family: "Segoe MDL2 Assets"; color: palette.accent; font.pixelSize: 12 }
+                                            UiGlyph { text: "\uE76C"; color: palette.accent; font.pixelSize: UiGlyph.Indicator }
                                             Item { Layout.fillWidth: true }
                                         }
                                         onClicked: digest.locate(quote.modelData.id)

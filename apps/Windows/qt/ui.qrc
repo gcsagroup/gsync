@@ -1,7 +1,8 @@
 <!-- 两个入口共用字体图标、输入框和生成工具；资源由 Qt 从 EXE 读取。 -->
 <RCC><qresource prefix="/">
     <file>icons/service-running.svg</file><file>icons/service-stopped.svg</file><file>icons/service-stopping.svg</file>
-    <file>icons/folder-add.svg</file><file>icons/bookmark-add.svg</file>
+    <file>icons/recycle-view.svg</file><file>icons/folder-add.svg</file><file>icons/bookmark-add.svg</file>
+    <file>icons/folder.svg</file><file>icons/external-link.svg</file>
     <file alias="PBsync.ico">../PBsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/FormField.qml</file><file>qml/ActionButton.qml</file><file>qml/VaultAction.qml</file>
@@ -11,6 +12,8 @@
     <file>qml/AISettingsDialog.qml</file><file>qml/AIOrganizer.qml</file>
     <file>qml/AIReview.qml</file><file>qml/AIDigest.qml</file><file>qml/BookmarkAnalysis.qml</file>
     <file>qml/BookmarkPicker.qml</file><file>qml/WebTaskResults.qml</file>
+    <file>qml/UiGlyph.qml</file><file>qml/TrashNavigation.qml</file>
+    <file>qml/UiSymbolImage.qml</file>
     <file>qml/Surface.qml</file><file>qml/GlyphButton.qml</file><file>qml/PasswordField.qml</file>
     <file>qml/Recovery.qml</file><file>qml/AppIcon.qml</file><file>qml/BookmarkTools.qml</file><file>qml/FluentDialog.qml</file><file>qml/ConfirmDialog.qml</file><file>qml/Generator.qml</file><file>qml/Landing.qml</file><file>qml/Workspace.qml</file>
     <file>qml/BookmarkPage.qml</file>

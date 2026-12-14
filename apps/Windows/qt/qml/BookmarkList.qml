@@ -51,7 +51,7 @@ ListView {
                     spacing: 12
                     FolderIcon {
                         visible: itemRow.modelData.kind === "folder"
-                        ink: palette.accent
+                        ink: !list.trash && list.selectedId === itemRow.node.id ? palette.accent : palette.buttonText
                     }
                     BookmarkIcon {
                         visible: itemRow.node.kind === "bookmark"

@@ -65,7 +65,8 @@ RowLayout {
     }
     GlyphButton {
         visible: !row.editing && !!row.value && row.fieldKey === "url"
-        glyph: "\uE8A7"
+        objectName: "openLoginWebsite"
+        artwork: "qrc:/icons/external-link.svg"
         label: qsTr("打开网页")
         onClicked: systemUi.openWeb(row.value)
     }

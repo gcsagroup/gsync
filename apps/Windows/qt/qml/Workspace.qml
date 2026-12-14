@@ -65,11 +65,10 @@ RowLayout {
                     }
                     contentItem: RowLayout {
                         spacing: 12
-                        Label {
+                        UiGlyph {
                             Layout.leftMargin: 10
-                            text: ["\uE8A4", "\uE72E", "\uE895"][navButton.index]
-                            font.family: "Segoe MDL2 Assets"
-                            font.pixelSize: 16
+                            color: navButton.enabled && navButton.highlighted ? palette.accent : navButton.enabled ? palette.buttonText : palette.placeholderText
+                            text: ["\uE734", "\uE8D7", "\uE895"][navButton.index]
                         }
                         Label {
                             Layout.fillWidth: true

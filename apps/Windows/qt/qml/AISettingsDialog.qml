@@ -141,6 +141,7 @@ FluentDialog {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: dialog.models.length > 0
                             glyph: "\uE70D"
+                            glyphSize: UiGlyph.Indicator
                             label: qsTr("选择模型")
                             onClicked: choices.open()
                         }
@@ -213,10 +214,8 @@ FluentDialog {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Label {
+            UiGlyph {
                 text: "\uE72E"
-                font.family: "Segoe MDL2 Assets"
-                font.pixelSize: 16
                 color: Qt.alpha(palette.text, 0.7)
             }
             Label {
