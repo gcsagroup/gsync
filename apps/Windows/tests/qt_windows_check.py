@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from ctypes import wintypes
 
@@ -24,7 +25,19 @@ def check(package, previews, runner, client_only):
             previews.mkdir(parents=True, exist_ok=True)
             args.append(previews.resolve())
         # 控件测试与发布程序分别启动。检查真实顶层窗口，缺 DLL 和 QML 加载失败均不能蒙混过关。
-        subprocess.run(args, cwd=package, env=env, check=True, timeout=150)
+        # GUI 从真实入口请求模型列表和网页全文，仅访问本次进程绑定的回环测试站。
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "Tests"))
+        from bookmark_ai_fixture import Handler, ThreadingHTTPServer
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as fixture:
+            worker = threading.Thread(target=fixture.serve_forever, daemon=True)
+            worker.start()
+            try:
+                env["PBSYNC_AI_TEST_URL"] = f"http://127.0.0.1:{fixture.server_port}"
+                subprocess.run(args, cwd=package, env=env, check=True, timeout=180)
+            finally:
+                fixture.shutdown()
+                worker.join()
+                env.pop("PBSYNC_AI_TEST_URL")
         # 截图使用软件渲染保持像素稳定；两个正式程序按用户设备默认的图形后端冷启动。
         env.pop("QT_QUICK_BACKEND")
         # 仅更新客户端时保留现有托盘服务；全量构建仍验证两个发布程序。

@@ -8,20 +8,30 @@ FluentDialog {
     objectName: "bookmarkToolsDialog"
     modal: true
     anchors.centerIn: parent
-    width: Math.min(624, parent.width - 40)
+    width: Math.min(aiMode ? 754 : 624, parent.width - 40)
     // 按整批条目数确定高度，过滤或改变勾选时窗口位置保持稳定。
-    height: Math.min(546, parent.height - 40,
+    height: Math.min(parent.height - 40, aiMode ? 526 : Math.min(546,
                      report ? 184 + (report.directory ? 65 : 0) + Math.max(1, report.rows.length) * 80
-                            : 308 + Math.min(6, Math.max(2, pages.length)) * 54)
-    title: !report ? qsTr("网页工具") : exporting ? qsTr("导出结果") : qsTr("检测结果")
+                            : 308 + Math.min(6, Math.max(2, pages.length)) * 54))
+    title: aiMode && ai.report ? qsTr("整理结果") : !report ? qsTr("网页工具") : exporting ? qsTr("导出结果") : qsTr("检测结果")
     property var pages: []
     property var report: null
     property bool stopping: false
+    property string currentFolder
+    property string selectedBookmark
+    property var folders: []
+    property bool aiInitialized: false
+    readonly property bool aiMode: operation === "ai"
+    signal locateBookmark(string id)
     readonly property bool running: vault.exportProgress >= 0
     readonly property string operation: mode.currentItem?.operation || "check"
     readonly property bool exporting: operation !== "check"
-    closeEnabled: !running
-    closePolicy: running ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closeEnabled: !running && !ai.moving
+    closePolicy: closeEnabled ? Popup.CloseOnEscape : Popup.NoAutoClose
+    onAiModeChanged: if (aiMode && !aiInitialized && visible) {
+        aiInitialized = true
+        ai.begin(selectedBookmark, picker.selection)
+    }
 
     function refreshPages() {
         pages = vault.bookmarkPages();
@@ -44,6 +54,8 @@ FluentDialog {
         vault.exportBookmarks(folder, operation, Array.from(picker.selection));
     }
     onClosed: {
+        ai.reset()
+        aiInitialized = false
         pages = [];
         report = null;
         picker.reset();
@@ -87,18 +99,29 @@ FluentDialog {
             spacing: 3
             background: Rectangle { radius: 8; color: Qt.alpha(palette.text, 0.055) }
             Layout.fillWidth: true
-            visible: !tools.report
-            enabled: !tools.running
+            visible: !tools.report && !(tools.aiMode && ai.report)
+            enabled: !vault.busy
             TaskTab { text: qsTr("检测网址"); operation: "check" }
             TaskTab { text: "HTML"; operation: "html" }
             TaskTab { text: "Markdown"; operation: "md" }
             TaskTab { text: "PDF"; operation: "pdf" }
+            TaskTab { text: qsTr("AI 整理"); operation: "ai" }
+        }
+        AIOrganizer {
+            id: ai
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: tools.aiMode
+            folder: tools.currentFolder
+            folders: tools.folders
+            folderName: tools.folders.find(f => f.id === folder)?.title || ""
+            onLocate: id => { tools.close(); tools.locateBookmark(id) }
         }
         BookmarkPicker {
             id: picker
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !tools.report
+            visible: !tools.report && !tools.aiMode
             enabled: !tools.running
             pages: tools.pages
         }
@@ -111,24 +134,26 @@ FluentDialog {
         }
         Label {
             Layout.fillWidth: true
-            visible: !!text
+            visible: !!text && !tools.aiMode
             text: vault.error
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: "#b23d31"
         }
         ProgressBar {
-            visible: tools.running
+            visible: tools.running && !tools.aiMode
             Layout.fillWidth: true
             to: Math.max(1, picker.selection.size)
             value: Math.max(0, vault.exportProgress)
         }
         Rectangle {
+            visible: !tools.aiMode
             Layout.fillWidth: true
             implicitHeight: 1
             color: Qt.alpha(palette.text, 0.1)
         }
         RowLayout {
+            visible: !tools.aiMode
             Layout.fillWidth: true
             spacing: 8
             Label {

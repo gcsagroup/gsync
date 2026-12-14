@@ -72,7 +72,15 @@ class Session final : public QObject {
     Q_INVOKABLE void saveAttachments(QString id, QString revision, QVariantList changes, QVariantMap draft);
     Q_INVOKABLE void exportAttachment(QString id, QString part, QString file);
     // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
-    Q_INVOKABLE QVariantList bookmarkPages();
+    Q_INVOKABLE QVariantList bookmarkPages(bool byEntry = false);
+    // 四种 API 格式按库分别保存在本机。获取模型也须先验证已存密钥与服务地址的绑定。
+    Q_INVOKABLE QVariantMap aiProfile(QString provider);
+    Q_INVOKABLE bool saveAIProfile(QVariantMap profile);
+    Q_INVOKABLE void fetchAIModels(QVariantMap profile);
+    // 按收藏身份、目录或全库构建快照；读完只保存摘要，分类移动须另行确认。
+    Q_INVOKABLE void readBookmarksAI(QString scope, QString folder, QVariantMap revisions);
+    Q_INVOKABLE void applyBookmarkMoves(QVariantList choices);
+    Q_INVOKABLE void cancelAI();
     Q_INVOKABLE void exportBookmarks(const QString &folder, const QString &format, const QStringList &urls);
     Q_INVOKABLE void cancelExport();
     Q_PROPERTY(int exportProgress READ exportProgress NOTIFY changed)
@@ -94,6 +102,9 @@ class Session final : public QObject {
     void notice(QString text);
     // 仅在发起任务的解锁会话发布逐页结果，目录为空表示本次只检测网址。
     void webTaskFinished(QVariantList results, QString directory, bool cancelled);
+    void aiModelsLoaded(QStringList models);
+    void aiReportReady(QVariantMap report);
+    void aiMovesApplied();
 
   private:
     using Done = std::function<void()>;

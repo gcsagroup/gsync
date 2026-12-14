@@ -46,6 +46,9 @@ struct Entry {
     bool deleted{};
     // 编辑表单沿用打开时看到的修订，其他会话已更新时提示用户重新核对。
     std::string revision{};
+    // 详情与 AI 整理需要完整网址和原文依据。分页摘要只填充首个网址。
+    std::vector<std::string> urls{};
+    Json analysis{};
     bool editable() const { return kind == "bookmark" || kind == "folder" || kind == "login"; }
 };
 

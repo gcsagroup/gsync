@@ -76,6 +76,25 @@ ScrollView {
                         guide.open();
                 }
             }
+            Surface {
+                Layout.fillWidth: true
+                implicitHeight: 62
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 12
+                    spacing: 10
+                    Label { text: "\uE950"; font.family: "Segoe MDL2 Assets"; font.pixelSize: 18; color: palette.accent }
+                    Label { Layout.fillWidth: true; text: qsTr("AI 模型与 API"); font.weight: Font.DemiBold }
+                    DialogAction {
+                        objectName: "configureAI"
+                        text: qsTr("模型设置")
+                        actionIcon: 0xE713
+                        enabled: !vault.busy
+                        onClicked: aiSettings.begin(false)
+                    }
+                }
+            }
             Label {
                 text: qsTr("备份与恢复")
                 font.pixelSize: 18
@@ -117,6 +136,7 @@ ScrollView {
             }
         }
     }
+    AISettingsDialog { id: aiSettings }
     FluentDialog {
         id: guide
         objectName: "browserGuide"

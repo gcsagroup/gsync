@@ -1,5 +1,6 @@
 // Qt 列表只接收摘要。密码仅在读取选中条目时交付，保存沿用进入编辑时的修订号。
 #include "session.hpp"
+#include <QJsonDocument>
 #include "login_actions.hpp"
 #include "bookmark_web.hpp"
 #include "bookmark_roots.hpp"
@@ -108,6 +109,8 @@ QVariantMap Session::detail(bool bookmarks, const QString &id) {
         auto e = view(bookmarks)->detail(id.toStdString(), bookmarks ? nullptr : &files);
         pb::ui::WipeBuffer wipe{e.password};
         auto result = summary(e);
+        if (bookmarks && e.analysis.is_object())
+            result.insert("analysis", QJsonDocument::fromJson(QByteArray::fromStdString(e.analysis.dump())).toVariant());
         if (!bookmarks) {
             QVariantList attachments;
             for (const auto &file : files)
@@ -247,13 +250,27 @@ void Session::exportAttachment(QString id, QString part, QString file) {
         return [] {};
     });
 }
-QVariantList Session::bookmarkPages() {
+QVariantList Session::bookmarkPages(bool byEntry) {
     QVariantList result;
     if (books_)
         try {
-            // 检测和导出以网址为单位；同一网址在多个文件夹中也只占一个进度项。
+            // 检测和导出按网址去重；AI 按收藏身份勾选，读取该条目的全部网址。
+            std::vector<pb::Entry> entries;
+            const auto pages = books_->bookmarkURLs(byEntry ? &entries : nullptr);
+            if (byEntry) {
+                for (const auto &entry : entries) {
+                    if (entry.kind != "bookmark") continue;
+                    auto row = summary(entry);
+                    QStringList urls;
+                    for (const auto &address : entry.urls) urls << q(address);
+                    row.insert("urls", urls);
+                    row.insert("revision", q(entry.revision));
+                    result.push_back(row);
+                }
+                return result;
+            }
             QSet<QString> seen;
-            for (const auto &page : books_->bookmarkURLs()) {
+            for (const auto &page : pages) {
                 const auto url = q(page.url);
                 if (!url.isEmpty() && !seen.contains(url)) {
                     seen.insert(url);

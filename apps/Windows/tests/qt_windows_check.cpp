@@ -701,6 +701,8 @@ int main(int argc, char **argv) {
         click(window, "nav2");
         shot(window, "connections");
         qtCheck::exerciseConnectionDialogs(window, vault);
+        if (qEnvironmentVariableIsSet("PBSYNC_AI_TEST_URL"))
+            qtCheck::exerciseBookmarkAI(window, vault, directory);
         auto backup = QString::fromStdWString((root / L"backup.pbsync").wstring());
         vault.backup(backup, "backup-only", false);
         waitFor([&] { return !vault.busy(); }, "backup did not finish");

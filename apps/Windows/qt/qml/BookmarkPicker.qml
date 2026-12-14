@@ -6,10 +6,11 @@ import QtQuick.Layouts
 ColumnLayout {
     id: picker
     required property var pages
+    property string keyField: "url"
     property var selection: new Set()
     readonly property string query: filter.text.trim().toLowerCase()
     readonly property var matches: query ? pages.filter(p => p.title.toLowerCase().includes(query) || p.url.toLowerCase().includes(query)) : pages
-    readonly property int matchedSelection: matches.reduce((count, page) => count + (selection.has(page.url) ? 1 : 0), 0)
+    readonly property int matchedSelection: matches.reduce((count, page) => count + (selection.has(page[keyField]) ? 1 : 0), 0)
     spacing: 8
 
     function reset() {
@@ -20,9 +21,9 @@ ColumnLayout {
         const next = new Set(selection);
         for (const row of rows) {
             if (checked)
-                next.add(row.url);
+                next.add(row[keyField]);
             else
-                next.delete(row.url);
+                next.delete(row[keyField]);
         }
         selection = next;
     }
@@ -82,8 +83,8 @@ ColumnLayout {
                 rightPadding: 10
                 text: modelData.title || modelData.url
                 Accessible.name: text + " " + modelData.url
-                checked: picker.selection.has(modelData.url)
-                onClicked: picker.selectRows([modelData], !picker.selection.has(modelData.url))
+                checked: picker.selection.has(modelData[picker.keyField])
+                onClicked: picker.selectRows([modelData], !picker.selection.has(modelData[picker.keyField]))
                 contentItem: RowLayout {
                     spacing: 10
                     Item { implicitWidth: row.indicator.width }

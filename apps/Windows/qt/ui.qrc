@@ -8,6 +8,8 @@
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
     <file>qml/DialogAction.qml</file><file>qml/DialogHeader.qml</file><file>qml/DialogPage.qml</file>
+    <file>qml/AISettingsDialog.qml</file><file>qml/AIOrganizer.qml</file>
+    <file>qml/AIReview.qml</file><file>qml/AIDigest.qml</file><file>qml/BookmarkAnalysis.qml</file>
     <file>qml/BookmarkPicker.qml</file><file>qml/WebTaskResults.qml</file>
     <file>qml/Surface.qml</file><file>qml/GlyphButton.qml</file><file>qml/PasswordField.qml</file>
     <file>qml/Recovery.qml</file><file>qml/AppIcon.qml</file><file>qml/BookmarkTools.qml</file><file>qml/FluentDialog.qml</file><file>qml/ConfirmDialog.qml</file><file>qml/Generator.qml</file><file>qml/Landing.qml</file><file>qml/Workspace.qml</file>

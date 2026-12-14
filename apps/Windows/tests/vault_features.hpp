@@ -17,6 +17,32 @@ inline void verify(std::shared_ptr<RevisionStore> store,const Path& profile,cons
     auto books=Vault::view(store,profile,true),accounts=Vault::view(store,profile,false);
     Entry folder; folder.kind="folder"; folder.title="Paged folder";
     auto parent=books->save(folder);
+    // 同一测试覆盖本地文件和 WebDAV。待补读只保存原因，完整摘要可按预览修订移动。
+    Entry article;
+    article.kind = "bookmark"; article.title = "合成观测报告"; article.url = "https://example.test/article";
+    const auto articleID = books->save(article);
+    std::vector<Entry> selected;
+    books->bookmarkURLs(&selected);
+    const auto read = std::find_if(selected.begin(), selected.end(), [&](const auto& row) { return row.id == articleID; });
+    expect(read != selected.end() && read->urls == std::vector{article.url} && !read->revision.empty(),
+           "整理列表缺少网址或修订。");
+    std::vector<AIChange> changes{{articleID, read->revision, {{"status", "pending"}, {"urls", read->urls}, {"reason", "正文不完整"}}}};
+    books->applyAI(changes);
+    auto fresh = Vault::view(store, profile, true);
+    auto detail = fresh->detail(articleID);
+    expect(detail.analysis.at("status") == "pending" && detail.parent != parent, "待补读无法从统一库回读。");
+    changes.front().move = true;
+    changes.front().folderID = parent;
+    changes.front().folderRevision = fresh->detail(parent).revision;
+    bool pendingBlocked = false;
+    try { books->applyAI(changes); } catch (const Fault&) { pendingBlocked = true; }
+    expect(pendingBlocked && fresh->detail(articleID).revision == detail.revision, "待补读的收藏被移动。");
+    changes.front().analysis = {{"status", "complete"}, {"urls", read->urls}, {"evidenceVersion", 2},
+        {"summary", "测量时水温比上午低。"}, {"summaryQuotes", {"下午的水温低于上午。"}}, {"points", Json::array()}, {"pointQuotes", Json::array()}};
+    books->applyAI(changes);
+    detail = fresh->detail(articleID);
+    expect(detail.parent == parent && detail.analysis == changes.front().analysis, "确认后的目录或原文依据丢失。");
+    books->remove(articleID);
     auto seed=store->revision(true,parent); std::vector<Json> rows;
     for(unsigned i=0;i<103;i++) {
         auto row=seed; row["id"]=fixture(i%251,i+1); auto& item=row.at("item");

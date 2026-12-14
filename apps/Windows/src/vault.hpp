@@ -21,7 +21,22 @@ std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view use
 // 只读探测。首页准备新建时还须验证目录没有其他资源，认证失败或不兼容的目录不能当作空库。
 bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password,bool requireEmpty);
 
-struct BookmarkURL { std::string title, url; };
+struct BookmarkURL {
+    std::string title, url;
+    std::string itemID{};
+};
+// 摘要和移动在同一库事务中校验条目修订，目标为已有目录时也校验其原始修订。
+struct AIChange {
+    std::string id, revision;
+    Json analysis;
+    std::string folderID{}, folderRevision{}, newFolder{};
+    bool move{};
+};
+// 模型密钥属于当前服务配置；只在解锁会话中解密和使用。
+struct AISettings {
+    std::string endpoint, model, key;
+    std::string provider = "openai";
+};
 
 // 源文件只在提交时读取。空身份表示新增，已有身份配空路径表示解除引用。
 struct AttachmentChange { std::string id; Path source; };
@@ -46,12 +61,18 @@ public:
     std::vector<Entry> site(std::string_view origin) const;
     std::vector<Entry> directory(std::string_view parent, const PageAfter& after, size_t limit) const;
     std::vector<Entry> folders() const;
-    std::vector<BookmarkURL> bookmarkURLs() const;
+    // 网页工具和 AI 分析可从同一快照取得每条收藏的身份、全部网址与修订。
+    std::vector<BookmarkURL> bookmarkURLs(std::vector<Entry>* entries = nullptr) const;
     // 需要附件时从同一条修订提取身份与名称，显示列表无需读取正文或再次查询远端。
     struct AttachmentInfo { std::string id, name; };
     Entry detail(std::string_view id, std::vector<AttachmentInfo>* files = nullptr) const;
     // 字段与暂存附件共同生成一条修订，保存失败不会发布部分草稿。
     std::string save(const Entry& draft, std::span<const AttachmentChange> files = {});
+    // 仅按预览时的修订批量提交，过期条目或目标目录会使整批失败。
+    void applyAI(std::vector<AIChange>& changes);
+    // 模型凭据仅在本机持久化，由当前库的派生秘密和 Windows DPAPI 共同保护。
+    AISettings loadAISettings(std::string provider = {}) const;
+    void saveAISettings(const AISettings& value) const;
     // 附件替换保留旧修订，复用未改变的块。只有清单或本地事务提交后才返回成功。
     Json attachments(std::string_view item) const;
     void attach(std::string_view item,std::string_view attachment,std::string name,const Bytes& data);
@@ -90,6 +111,9 @@ private:
     Json operation(const Bytes& data, std::string_view name, bool bookmarks) const;
     void exchange(Storage& storage, bool upload, SyncResult& committed);
     void writable() const;
+    Bytes localPurposeKey(std::string_view label) const;
+    Path aiSettingsFile() const;
+    Json aiProfiles() const;
 
     Path file_, profile_;
     std::shared_ptr<RevisionStore> store_;

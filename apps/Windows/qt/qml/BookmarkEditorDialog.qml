@@ -75,6 +75,24 @@ FluentDialog {
             onAccepted: dialog.submit()
         }
         RowLayout {
+            // 收录过分析的收藏才展示依据。长引文只在本区滚动，操作按钮始终可见。
+            visible: !!dialog.original.analysis
+            Layout.fillWidth: true
+            ScrollView {
+                id: evidenceScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(158, evidence.implicitHeight)
+                clip: true
+                contentWidth: availableWidth
+                BookmarkAnalysis {
+                    id: evidence
+                    width: evidenceScroll.availableWidth - 12
+                    analysis: dialog.original.analysis
+                    onAnalysisChanged: expanded = false
+                }
+            }
+        }
+        RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 12
             spacing: 8

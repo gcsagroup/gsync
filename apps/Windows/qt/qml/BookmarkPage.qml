@@ -301,6 +301,22 @@ Item {
     BookmarkTools {
         id: webTools
         parent: Overlay.overlay
+        currentFolder: page.trash ? "" : page.folder
+        selectedBookmark: list.selectedId
+        folders: page.folders
+        onLocateBookmark: id => {
+            const entry = vault.detail(true, id)
+            if (!entry.id) return
+            page.browse(entry.parent, false)
+            while (page.cursor.id && !page.rows.some(r => r.id === id)) {
+                const before = page.rows.length
+                page.readPage(page.cursor)
+                if (page.rows.length <= before) break
+            }
+            list.selectedId = id
+            const index = page.rows.findIndex(r => r.id === id)
+            if (index >= 0) list.positionViewAtIndex(index, ListView.Contain)
+        }
     }
     ConfirmDialog {
         id: remove
