@@ -1,6 +1,7 @@
 #pragma once
 // 当前解锁代次独占两个业务视图。后台任务仅使用捕获的快照，完成时须回到原代次才能发布结果。
 #include <QFutureWatcher>
+#include <QThreadPool>
 #include <QObject>
 #include <QVariantMap>
 #include <QWindow>
@@ -71,6 +72,8 @@ class Session final : public QObject {
     // 空草稿直接提交附件操作，有草稿则将字段及附件一起保存；过期界面不能写入另一条记录。
     Q_INVOKABLE void saveAttachments(QString id, QString revision, QVariantList changes, QVariantMap draft);
     Q_INVOKABLE void exportAttachment(QString id, QString part, QString file);
+    // 已保存的图片按库内身份读取，草稿路径只来自本次文件选择。请求号供卡片丢弃旧缩略图。
+    Q_INVOKABLE uint requestAttachmentPreview(QString owner, QString part, QString name, QString draftPath);
     // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
     Q_INVOKABLE QVariantList bookmarkPages(bool byEntry = false);
     // 四种 API 格式按库分别保存在本机。获取模型也须先验证已存密钥与服务地址的绑定。
@@ -94,6 +97,7 @@ class Session final : public QObject {
     void contentsChanged();
     // 带附件的草稿提交成功后，详情才退出编辑；文件读取或版本冲突时保留输入。
     void loginDraftSaved(QString id);
+    void attachmentPreviewReady(uint request, QString image, bool thumbnail);
     void locked();
     void connected(bool exists, QString address);
     void libraryOpened();
@@ -126,6 +130,8 @@ class Session final : public QObject {
     int exportProgress_ = -1;
     std::atomic_bool cancelled_{};
     QFutureWatcher<Done> watcher_;
+    QThreadPool previewPool_;
+    uint previewRequest_{};
     std::unique_ptr<pb::BrowserBridge> bridge_;
     std::unique_ptr<pb::BrowserSetup> setup_;
     int guideIndex_ = -1;

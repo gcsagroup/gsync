@@ -87,6 +87,10 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     screenshot("ai-review");
     click(window, "aiOpenDigest");
     visibleItem(window, "aiDigestBody");
+    // 标签切换后要等首帧排版完成，来源按钮才位于用户看到的坐标。
+    QSignalSpy digestFrame(window, &QQuickWindow::frameSwapped);
+    window->update();
+    waitFor([&] { return !digestFrame.isEmpty(); }, "digest layout did not render");
     click(window, "aiDigestSources-themes-0");
     visibleItem(window, "aiDigestSource-" + first);
     screenshot("ai-digest");

@@ -41,7 +41,11 @@ class TestUiTools final : public UiTools {
   public:
     QString chosenDirectory;
     QString chosenFile;
-    QString chooseFile(bool, const QString &, const QString &, const QString &) override { return chosenFile; }
+    int filePrompts{};
+    QString chooseFile(bool, const QString &, const QString &, const QString &) override {
+        ++filePrompts;
+        return chosenFile;
+    }
     QString chooseFolder(const QString &) override { return chosenDirectory; }
 };
 
@@ -167,9 +171,9 @@ void exerciseInlineLogin(QQuickWindow *window, Session &vault, const QString &id
                 && control("loginValue-password")->property("text").toString() == QStringLiteral("••••••••"),
             "read mode retained a password editor or exposed an empty action");
 }
-// 直接操作按行身份写入；编辑与新建的附件在保存前只存在于草稿，文件读取失败可修复后重试。
+// 卡片悬停、弹窗取消和确认分别验证；草稿操作只在保存时落库，不能按重名文件误删。
 void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools &ui, const QString &id,
-                             const QString &directory) {
+                             const QString &directory, const QString &previews) {
     auto control = [&](const QString &name) { return visibleItem(window, name); };
     auto files = [&] { return vault.detail(false, id)["attachments"].toList(); };
     auto idle = [&] { waitFor([&] { return !vault.busy(); }, "attachment operation did not finish"); };
@@ -179,61 +183,118 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
     };
     auto *section = control("loginAttachments");
     auto *notes = control("loginValue-notes");
+    auto hover = [&](const QString &name) {
+        auto *tile = control(name);
+        QTest::mouseMove(window, tile->mapToScene(tile->boundingRect().center()).toPoint());
+    };
+    auto requestDelete = [&](const QString &tileName, int index) {
+        hover(tileName);
+        auto *remove = control("removeAttachment-" + QString::number(index));
+        // 视觉上缩小叉号时仍保留原来的点击范围。
+        require(remove->property("glyph") == QString(QChar(0xE711)) && remove->property("glyphSize").toInt() == 10
+                && remove->width() >= 28 && remove->height() >= 28, "incorrect remove glyph or hit area");
+        click(window, "removeAttachment-" + QString::number(index));
+        auto *dialog = window->findChild<QObject *>("removeAttachmentDialog");
+        waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "attachment dialog did not open");
+    };
+    auto confirmDelete = [&] {
+        click(window, "confirmRemoveAttachment");
+        waitFor([&] { return !item(window->contentItem(), "confirmRemoveAttachment"); }, "confirmation did not close");
+    };
     require(section->mapToScene({}).y() >= notes->mapToScene({0, notes->height()}).y()
                 && control("attachmentName-0")->property("text") == "login.txt", "missing inline attachment list");
+    waitFor([&] { return !control("attachmentTile-0")->property("artwork").toString().isEmpty(); },
+            "Windows file type icon missing");
     ui.chosenFile.clear();
     click(window, "addLoginAttachment");
     require(files().size() == 1, "cancelled picker modified login");
-    const auto first = directory + "/first.txt", second = directory + "/second.txt";
+    const auto first = directory + "/first.txt";
     write(first, "one");
-    write(second, "two");
     ui.chosenFile = first;
     click(window, "addLoginAttachment");
     idle();
     auto list = files();
     require(list.size() == 2 && list[1].toMap()["name"] == "first.txt", "direct add failed");
+    auto *tile = control("attachmentTile-1");
+    auto *add = control("addLoginAttachment");
+    waitFor([&] { return tile->width() == tile->height() && tile->size() == add->size()
+                && tile->mapToScene({}).x() < add->mapToScene({}).x(); }, "add tile did not follow file tiles");
     // 用旧修订删除必须失败，即使目标身份仍存在也不能误删已更新的文件。
     vault.saveAttachments(id, "old-revision", {QVariantMap{{"id", list[1].toMap()["id"]}, {"source", ""}}}, {});
     idle();
     require(!vault.error().isEmpty() && files() == list, "stale attachment operation changed the list");
-    ui.chosenFile = second;
-    click(window, "replaceAttachment-1");
-    idle();
-    require(files()[1].toMap()["id"] == list[1].toMap()["id"] && files()[1].toMap()["name"] == "second.txt",
-            "replace changed attachment identity");
+    hover("loginValue-notes");
+    require(!item(section, "removeAttachment-1"), "idle attachment shows delete");
     ui.chosenFile = directory + "/export.txt";
-    click(window, "exportAttachment-1");
+    const int beforeClick = ui.filePrompts;
+    click(window, "attachmentTile-1");
+    require(ui.filePrompts == beforeClick && files() == list, "clicking the tile opened a file dialog");
+    auto *download = control("downloadAttachment-1");
+    auto *savedTile = control("attachmentTile-1");
+    require(download->mapToItem(savedTile, download->boundingRect().center()).y() > savedTile->height() / 2
+            && download->property("glyph") == QString(QChar(0xE896)), "missing download glyph in the tile footer");
+    click(window, "downloadAttachment-1");
     idle();
     QFile exported(ui.chosenFile);
-    require(exported.open(QIODevice::ReadOnly) && exported.readAll() == "two", "export did not match selected row");
-    click(window, "removeAttachment-1");
-    click(window, "cancelRemoveAttachment");
+    require(exported.open(QIODevice::ReadOnly) && exported.readAll() == "one", "download did not match selected file");
+    requestDelete("attachmentTile-1", 1);
+    require(control("removeAttachmentName")->property("text") == "first.txt" && files().size() == 2,
+            "attachment was deleted before confirming its name");
+    if (!previews.isEmpty()) capture(window, previews + "/attachment-confirm.png");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !item(window->contentItem(), "confirmRemoveAttachment"); }, "confirmation stayed open");
     const auto afterCancel = files();
     require(afterCancel.size() == 2, qPrintable(QString("cancel changed attachment count to %1: %2").arg(afterCancel.size()).arg(vault.error())));
-    click(window, "removeAttachment-1");
-    click(window, "confirmRemoveAttachment");
+    requestDelete("attachmentTile-1", 1);
+    confirmDelete();
     idle();
     require(files().size() == 1 && files().first() == list.first(), "delete affected the wrong attachment");
 
     click(window, "editLogin");
-    click(window, "removeAttachment-0");
-    require(!item(section, "attachmentName-0") && files().size() == 1, "draft removed persisted attachment");
+    requestDelete("attachmentTile-0", 0);
+    confirmDelete();
+    waitFor([&] { return !item(section, "attachmentName-0"); }, "confirmed removal did not update the draft");
+    require(files().size() == 1, "draft removed persisted attachment");
+    auto *caption = control("attachmentAddCaption");
+    require(caption->property("text") == QStringLiteral("添加附件")
+            && caption->mapToItem(add, caption->boundingRect().center()).y() > add->height() / 2,
+            "empty add tile needs a visible caption under its icon");
+    if (!previews.isEmpty()) capture(window, previews + "/attachments-empty.png");
     click(window, "entryCancel");
     require(control("attachmentName-0")->property("text") == "login.txt", "cancel lost original attachment");
     click(window, "editLogin");
     ui.chosenFile = first;
-    click(window, "replaceAttachment-0");
+    click(window, "addLoginAttachment");
     control("entry-username")->setProperty("text", "saved-with-attachment");
     click(window, "entrySave");
     idle();
-    require(files().first().toMap()["id"] == list.first().toMap()["id"]
-                && files().first().toMap()["name"] == "first.txt"
+    require(files().size() == 2 && files().first() == list.first()
+                && files().last().toMap()["name"] == "first.txt"
                 && vault.detail(false, id)["username"] == "saved-with-attachment", "combined save lost fields or file");
 
     click(window, "addEntry");
     control("entryTitle")->setProperty("text", "带附件的新条目");
     ui.chosenFile = directory + "/unavailable.txt";
     click(window, "addLoginAttachment");
+    // 新附件尚在草稿中，点击预览不重选文件，也不提供库内下载。
+    auto *draftTile = control("attachmentTile-0");
+    auto *addTile = control("addLoginAttachment");
+    // Flow 在下一帧把加号移到新卡片后面，再按用户看到的实际位置点击。
+    waitFor([&] { return draftTile->mapToScene({}).x() + draftTile->width() <= addTile->mapToScene({}).x(); },
+            "staged attachment did not precede add tile");
+    const int draftPrompts = ui.filePrompts;
+    click(window, "attachmentTile-0");
+    require(ui.filePrompts == draftPrompts, "draft tile opened a file picker");
+    require(!item(section, "downloadAttachment-0"), "unsaved attachment showed a download action");
+    click(window, "addLoginAttachment");
+    requestDelete("attachmentTile-1", 1);
+    click(window, "dialogClose");
+    waitFor([&] { return !item(window->contentItem(), "confirmRemoveAttachment"); }, "dismissed dialog stayed open");
+    require(control("attachmentName-1")->property("text") == "unavailable.txt", "close discarded a staged file");
+    requestDelete("attachmentTile-1", 1);
+    confirmDelete();
+    require(!item(section, "attachmentName-1") && control("attachmentName-0")->property("text") == "unavailable.txt",
+            "removing a duplicate draft affected another file");
     click(window, "entrySave");
     idle();
     require(!vault.error().isEmpty() && item(section, "attachmentName-0") && item(window->contentItem(), "entryTitle")
@@ -244,6 +305,56 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
     const auto saved = vault.entries(false, false, "", "带附件的新条目");
     require(saved.size() == 1 && section->property("entryId") == saved.first().toMap()["id"]
                 && control("attachmentName-0")->property("text") == "unavailable.txt", "retry did not select saved login");
+    // 图片草稿和已保存的附件都必须显示真实像素；删除源文件后仍能从加密库生成缩略图。
+    QImage sample(480, 240, QImage::Format_RGB32);
+    sample.fill(QColor("#388c93"));
+    QPainter painter(&sample);
+    painter.fillRect(240, 0, 240, 240, QColor("#8364ac"));
+    painter.end();
+    ui.chosenFile = directory + "/色卡.png";
+    require(sample.save(ui.chosenFile), "image fixture failed");
+    click(window, "editLogin");
+    click(window, "addLoginAttachment");
+    auto checkImage = [&](const QString &name) {
+        auto *tile = control(name);
+        waitFor([&] { return tile->property("thumbnail").toBool() && !tile->property("artwork").toString().isEmpty(); },
+                "image thumbnail missing");
+        const auto data = tile->property("artwork").toByteArray();
+        const auto image = QImage::fromData(QByteArray::fromBase64(data.mid(data.indexOf(',') + 1)));
+        require(image.width() <= 216 && image.width() == image.height() * 2 &&
+                image.pixelColor(3, 3) == QColor("#388c93") && image.pixelColor(image.width() - 4, 3) == QColor("#8364ac"),
+                "preview lost image pixels or aspect ratio");
+    };
+    checkImage("attachmentTile-1");
+    click(window, "entrySave");
+    idle();
+    require(QFile::remove(ui.chosenFile), "unable to remove original test image");
+    click(window, "nav0");
+    click(window, "nav1");
+    // 搜索可再次选中刚才的条目，避免依赖库的默认排序。
+    control("loginSearch")->setProperty("text", "带附件的新条目");
+    checkImage("attachmentTile-1");
+    hover("loginValue-notes");
+    if (!previews.isEmpty()) capture(window, previews + "/attachment-thumbnails.png");
+    hover("attachmentTile-1");
+    control("removeAttachment-1");
+    if (!previews.isEmpty()) capture(window, previews + "/attachment-actions.png");
+    click(window, "editLogin");
+    ui.chosenFile = directory + "/not-an-image.png";
+    write(ui.chosenFile, "ordinary file bytes");
+    click(window, "addLoginAttachment");
+    auto *broken = control("attachmentTile-2");
+    waitFor([&] { return !broken->property("artwork").toString().isEmpty(); }, "damaged image lacks a type icon");
+    require(!broken->property("thumbnail").toBool(), "invalid image was treated as a thumbnail");
+    // 连续新增会把加号推到下一行，取消编辑同时保留两份原附件。
+    for (int i = 0; i < 3; ++i)
+        click(window, "addLoginAttachment");
+    waitFor([&] { return control("addLoginAttachment")->mapToScene({}).y()
+                         > control("attachmentTile-0")->mapToScene({}).y(); }, "attachment grid did not wrap");
+    click(window, "entryCancel");
+    require(!item(window->contentItem(), "attachmentTile-2") && !item(window->contentItem(), "attachmentName-2"),
+            "cancel retained a staged preview");
+    control("loginSearch")->setProperty("text", "");
     ui.chosenFile.clear();
 }
 // 添加、编辑共用表单；搜索上下文、隐藏字段和原修订在取消、保存和冲突时都应保留。
@@ -524,7 +635,7 @@ int main(int argc, char **argv) {
                 "password attachments unavailable");
         shot(window, "passwords");
         exerciseInlineLogin(window, vault, QString::fromStdString(id), directory);
-        exerciseLoginAttachments(window, vault, ui, QString::fromStdString(id), tmp.path());
+        exerciseLoginAttachments(window, vault, ui, QString::fromStdString(id), tmp.path(), directory);
         click(window, "addEntry");
         auto title = visibleItem(window, "entryTitle");
         title->setProperty("text", "Qt 登录");

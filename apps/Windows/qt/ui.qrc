@@ -18,6 +18,6 @@
     <file>qml/BookmarkIcon.qml</file><file>qml/BookmarkDragLayer.qml</file>
     <file>qml/BookmarkFolders.qml</file>
     <file>qml/PasswordLibrary.qml</file>
-    <file>qml/EntryAttachments.qml</file><file>qml/BookmarkMoveEditor.qml</file>
+    <file>qml/EntryAttachments.qml</file><file>qml/AttachmentTile.qml</file><file>qml/BookmarkMoveEditor.qml</file>
     <file>qml/LoginDetail.qml</file><file>qml/LoginFieldRow.qml</file><file>qml/SyncPage.qml</file>
 </qresource></RCC>

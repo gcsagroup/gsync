@@ -13,49 +13,48 @@ ColumnLayout {
     readonly property string revision: entry.revision || ""
     readonly property var stored: entry.attachments || []
     property var rows: []
-    property string confirming: ""
-    spacing: 2
+    readonly property int tileSize: 108
+    visible: !trash || rows.length > 0
 
     function refresh() {
-        confirming = "";
+        if (removal && removal.visible) removal.reject();
         rows = stored.slice();
     }
-    // 先移除再添加，满额条目替换附件时也能在一次修订内完成。
+    // 先移除再添加，满额条目也能在同一次保存中腾出空间。
     function changes() {
         const removed = stored.filter(old => !rows.some(row => row.id === old.id));
         return removed.map(row => ({id: row.id, source: ""}))
                       .concat(rows.filter(row => !!row.source).map(row => ({id: row.id, source: row.source})));
     }
-    function choose(index) {
-        const owner = entryId, version = revision;
-        const name = index < 0 ? qsTr("添加附件") : qsTr("替换附件");
-        const file = systemUi.chooseFile(false, name, "*");
-        if (!file || !vault.opened || entryId !== owner || revision !== version)
+    function addFile() {
+        const owner = entryId, version = revision, wasEditing = editing;
+        const file = systemUi.chooseFile(false, qsTr("添加附件"), "*");
+        if (!file || !vault.opened || entryId !== owner || revision !== version || wasEditing !== editing)
             return;
-        const change = {id: index < 0 ? "" : rows[index].id, source: file};
+        const change = {id: "", source: file};
         if (!editing) {
             vault.saveAttachments(owner, version, [change], {});
             return;
         }
-        const next = rows.slice();
-        const row = Object.assign({name: file.split(/[\\/]/).pop()}, change);
-        if (index < 0)
-            next.push(row);
-        else
-            next[index] = row;
-        rows = next;
+        rows = rows.concat([Object.assign({name: file.split(/[\\/]/).pop()}, change)]);
     }
-    function removeFile(index) {
-        const file = rows[index];
-        confirming = "";
+    // 弹窗固定条目修订和具体行对象；两个未保存的同名文件也能分别确认。
+    function requestRemoval(index) {
+        if (trash || vault.busy || vault.pending || !rows[index]) return;
+        removal.target = {owner: entryId, version: revision, draft: editing, file: rows[index]};
+        removal.open();
+    }
+    function acceptRemoval(target) {
+        if (!target || !vault.opened || vault.busy || vault.pending || trash || entryId !== target.owner
+                || revision !== target.version || editing !== target.draft || !rows.includes(target.file)) return;
         if (editing)
-            rows = rows.filter((_, i) => i !== index);
+            rows = rows.filter(row => row !== target.file);
         else
-            vault.saveAttachments(entryId, revision, [{id: file.id, source: ""}], {});
+            vault.saveAttachments(target.owner, target.version, [{id: target.file.id, source: ""}], {});
     }
     function exportFile(file) {
         const owner = entryId, version = revision;
-        const destination = systemUi.chooseFile(true, qsTr("导出附件"), "*", file.name.split(/[\\/]/).pop());
+        const destination = systemUi.chooseFile(true, qsTr("下载附件"), "*", file.name.split(/[\\/]/).pop());
         if (destination && vault.opened && entryId === owner && revision === version)
             vault.exportAttachment(owner, file.id, destination);
     }
@@ -63,94 +62,80 @@ ColumnLayout {
     onStoredChanged: refresh()
     onEditingChanged: refresh()
     Component.onCompleted: refresh()
-    Rectangle {
+    Flow {
         Layout.fillWidth: true
-        Layout.topMargin: 6
-        implicitHeight: 1
-        color: Qt.alpha(palette.text, 0.12)
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.minimumHeight: 40
-        Label {
-            text: qsTr("附件")
-            Layout.fillWidth: true
-            font.weight: Font.DemiBold
+        spacing: 10
+        Repeater {
+            model: parts.rows
+            AttachmentTile {
+                required property int index
+                required property var modelData
+                width: parts.tileSize; height: width
+                file: modelData
+                owner: parts.entryId
+                position: index
+                readOnly: parts.trash
+                enabled: !vault.busy && !vault.pending
+                onExportRequested: parts.exportFile(modelData)
+                onRemoveRequested: parts.requestRemoval(index)
+            }
         }
-        GlyphButton {
+        Button {
+            id: add
             objectName: "addLoginAttachment"
+            width: parts.tileSize; height: width
             visible: !parts.trash
             enabled: !vault.busy && !vault.pending
-            glyph: "\uE710"
-            label: qsTr("添加附件")
-            onClicked: parts.choose(-1)
-        }
-    }
-    Label {
-        visible: !parts.rows.length
-        text: qsTr("暂无附件")
-        opacity: 0.62
-        leftPadding: 2
-    }
-    Repeater {
-        model: parts.rows
-        RowLayout {
-            id: fileRow
-            required property int index
-            required property var modelData
-            readonly property bool confirming: !!modelData.id && modelData.id === parts.confirming
-            Layout.fillWidth: true
-            enabled: !vault.busy && !vault.pending
-            spacing: 3
-            Label {
-                Layout.leftMargin: 2
-                Layout.rightMargin: 6
-                text: "\uE723"
-                font.family: "Segoe MDL2 Assets"
-                opacity: 0.65
-            }
-            Label {
-                objectName: "attachmentName-" + fileRow.index
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                text: fileRow.confirming ? qsTr("删除「%1」？").arg(fileRow.modelData.name) : fileRow.modelData.name
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-            }
-            GlyphButton {
-                visible: !parts.trash
-                enabled: !fileRow.confirming
-                objectName: "replaceAttachment-" + fileRow.index
-                glyph: "\uE895"
-                label: qsTr("替换附件")
-                onClicked: parts.choose(fileRow.index)
-            }
-            GlyphButton {
-                visible: fileRow.confirming || (!!fileRow.modelData.id && !fileRow.modelData.source)
-                objectName: fileRow.confirming ? "confirmRemoveAttachment" : "exportAttachment-" + fileRow.index
-                glyph: fileRow.confirming ? "\uE73E" : "\uE896"
-                label: fileRow.confirming ? qsTr("确认删除附件") : qsTr("导出附件")
-                onClicked: {
-                    if (fileRow.confirming)
-                        parts.removeFile(fileRow.index);
-                    else
-                        parts.exportFile(fileRow.modelData);
+            text: qsTr("添加附件")
+            leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+            Accessible.name: text
+            contentItem: Item {
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 21
+                        color: add.palette.accent
+                        text: "\uE710"
+                        Accessible.ignored: true
+                    }
+                    Label {
+                        objectName: "attachmentAddCaption"
+                        font.pixelSize: 13
+                        color: add.palette.accent
+                        text: add.text
+                        Accessible.ignored: true
+                    }
                 }
             }
-            GlyphButton {
-                visible: !parts.trash
-                objectName: fileRow.confirming ? "cancelRemoveAttachment" : "removeAttachment-" + fileRow.index
-                glyph: fileRow.confirming ? "\uE711" : "\uE74D"
-                label: fileRow.confirming ? qsTr("取消删除") : qsTr("删除附件")
-                onClicked: {
-                    if (fileRow.confirming)
-                        parts.confirming = "";
-                    else if (parts.editing)
-                        parts.removeFile(fileRow.index);
-                    else
-                        parts.confirming = fileRow.modelData.id;
-                }
+            background: Rectangle {
+                radius: 10
+                color: Qt.alpha(palette.accent, add.down ? 0.14 : add.hovered ? 0.10 : 0.06)
             }
+            onClicked: parts.addFile()
         }
+    }
+    ConfirmDialog {
+        id: removal
+        objectName: "removeAttachmentDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        property var target: null
+        title: qsTr("删除附件？")
+        confirmText: qsTr("删除附件")
+        confirmIcon: ActionButton.CancelIcon
+        confirmName: "confirmRemoveAttachment"
+        Label {
+            objectName: "removeAttachmentName"
+            text: removal.target?.file.name || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+        }
+        onAccepted: { parts.acceptRemoval(target); target = null }
+        onRejected: target = null
     }
 }

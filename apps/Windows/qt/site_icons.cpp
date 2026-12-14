@@ -3,54 +3,11 @@
 #include "gumbo.h"
 #include "login_actions.hpp"
 #include <utility>
-#include <QBuffer>
-#include <QImageReader>
+#include "image_thumbnail.hpp"
 #include <QNetworkReply>
 #include <QTimer>
-#include <QXmlStreamReader>
 
 namespace {
-// SVG 只接受自包含图形；图片解码器不会接触 HTML 指定的外部文件。
-bool selfContainedSvg(const QByteArray &bytes) {
-    QXmlStreamReader xml(bytes);
-    while (!xml.atEnd()) {
-        xml.readNext();
-        if (xml.isDTD() || xml.isProcessingInstruction() || xml.name() == u"image" || xml.name() == u"foreignObject")
-            return false;
-        if (xml.isStartElement()) {
-            for (const auto &attribute : xml.attributes())
-                if (attribute.name() == u"href" && !attribute.value().startsWith(u'#'))
-                    return false;
-        }
-    }
-    return !xml.hasError();
-}
-
-QString thumbnail(QByteArray bytes) {
-    if (bytes.isEmpty())
-        return {};
-    QBuffer input(&bytes);
-    input.open(QIODevice::ReadOnly);
-    QImageReader reader(&input);
-    const auto format = reader.format();
-    if (format != "ico" && format != "png" && format != "jpeg" && format != "webp" && format != "gif" &&
-        !(format == "svg" && selfContainedSvg(bytes)))
-        return {};
-    const QSize size = reader.size();
-    if (size.isEmpty() || size.width() > 2048 || size.height() > 2048)
-        return {};
-    reader.setScaledSize(size.scaled(48, 48, Qt::KeepAspectRatio));
-    auto image = reader.read();
-    if (image.isNull())
-        return {};
-    QByteArray png;
-    QBuffer out(&png);
-    out.open(QIODevice::WriteOnly);
-    if (!image.scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(&out, "PNG"))
-        return {};
-    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
-}
-
 // 复用项目的 HTML 解析器，按 link 的 rel 标记识别图标，支持相对地址及 base。
 QUrl declaredIcon(const QByteArray &html, QUrl base, const QUrl &site) {
     auto doc = gumbo_parse_with_options(&kGumboDefaultOptions, html.constData(), html.size());
@@ -155,14 +112,14 @@ void SiteIcons::pump() {
         ++active_;
         const auto standard = site.resolved(QUrl("/favicon.ico"));
         fetch(standard, false, [this, site, standard](QByteArray data, QUrl) {
-            auto icon = thumbnail(std::move(data));
+            auto icon = imageThumbnail(data, ThumbnailUse::SiteIcon);
             if (!icon.isEmpty())
                 return finish(site, icon);
             fetch(site.resolved(QUrl("/")), true, [this, site, standard](QByteArray page, QUrl base) {
                 const auto link = page.isEmpty() ? QUrl{} : declaredIcon(page, base, site);
                 if (link.isEmpty() || link == standard)
                     return finish(site, {});
-                fetch(link, false, [this, site](QByteArray data, QUrl) { finish(site, thumbnail(std::move(data))); });
+                fetch(link, false, [this, site](QByteArray data, QUrl) { finish(site, imageThumbnail(data, ThumbnailUse::SiteIcon)); });
             });
         });
     }

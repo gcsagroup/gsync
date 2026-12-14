@@ -6,6 +6,7 @@ ToolButton {
     id: button
     required property string label
     property string glyph
+    property int glyphSize: 16
     property bool dice: false
     implicitWidth: 36
     implicitHeight: 36
@@ -16,7 +17,7 @@ ToolButton {
             visible: !button.dice
             text: button.glyph
             font.family: "Segoe MDL2 Assets"
-            font.pixelSize: 16
+            font.pixelSize: button.glyphSize
             color: button.enabled ? button.palette.buttonText : button.palette.placeholderText
         }
         Rectangle {

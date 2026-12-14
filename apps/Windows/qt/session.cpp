@@ -17,6 +17,7 @@ struct Secret {
 };
 } // namespace
 Session::Session(pb::Path profile) : profile_(std::move(profile)) {
+    previewPool_.setMaxThreadCount(2);
     std::error_code ec;
     auto last = profile_ / L"last-location";
     if (std::filesystem::file_size(last, ec) <= 131072 && !ec) {
@@ -43,6 +44,8 @@ Session::Session(pb::Path profile) : profile_(std::move(profile)) {
 }
 Session::~Session() {
     cancelled_ = true;
+    previewPool_.clear();
+    previewPool_.waitForDone();
     watcher_.waitForFinished();
 }
 void Session::fail(const QString &value) {
@@ -74,6 +77,7 @@ void Session::run(std::function<Done()> task) {
 }
 void Session::lock() {
     ++generation_;
+    previewPool_.clear();
     cancelled_ = true;
     if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
         dialog->reject();
@@ -114,6 +118,7 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
     logins_ = std::move(passwords);
     ++generation_;
     location_ = path;
+    previewPool_.clear();
     leaveConnection();
     auto bytes = path.toUtf8();
     try {

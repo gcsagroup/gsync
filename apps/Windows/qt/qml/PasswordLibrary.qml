@@ -73,6 +73,7 @@ Item {
             }
             FormField {
                 id: search
+                objectName: "loginSearch"
                 Layout.fillWidth: true
                 placeholderText: qsTr("搜索密码库")
                 enabled: !editing

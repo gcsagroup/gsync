@@ -48,6 +48,8 @@ void dismiss(QQuickWindow *window, QObject *dialog, bool escape = false) {
 
 void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString &id) {
     const auto original = vault.detail(false, id);
+    auto *heading = visibleItem(window, "loginHeading");
+    QTest::mouseMove(window, heading->mapToScene(heading->boundingRect().center()).toPoint());
     click(window, "removeLogin");
     auto *remove = openedDialog(window, "removeLoginDialog");
     require(remove->property("entryId") == id && remove->property("entryTitle") == original["title"],
