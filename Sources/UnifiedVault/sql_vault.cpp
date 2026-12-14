@@ -169,7 +169,7 @@ std::shared_ptr<SqlVault> SqlVault::unlock(const Path& file, std::string_view cr
 }
 
 std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view password, bool recovery) {
-    requireSql(hasFileSuffix(file), "请选择 .gsync 保险库文件。");
+    requireSql(hasFileSuffix(file), "请选择 Gsync 保险库文件。");
     return openFile(file, password, recovery);
 }
 
@@ -190,7 +190,7 @@ std::shared_ptr<SqlVault> SqlVault::openFile(const Path& file, std::string_view 
 }
 
 std::shared_ptr<SqlVault> SqlVault::create(const Path& file, std::string_view password) {
-    requireSql(hasFileSuffix(file), "请使用 .gsync 保险库后缀。");
+    requireSql(hasFileSuffix(file), "请使用默认的保险库文件类型。");
     return createFile(file, password);
 }
 
@@ -348,7 +348,7 @@ void SqlVault::visitHistory(const Visit& visit) const {
 }
 
 void SqlVault::backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace) {
-    requireSql(hasFileSuffix(file), "请使用 .gsync 备份文件后缀。");
+    requireSql(hasFileSuffix(file), "请使用默认的备份文件类型。");
     if(auto local=dynamic_cast<const SqlVault*>(&source); local && std::filesystem::exists(file) &&
        std::filesystem::equivalent(local->file_,file)) throw Fault("备份目标与已打开的保险库相同。");
     const auto temp=file.parent_path()/(".pbsync-backup-"+hexBytes(randomBytes(16))+".tmp");

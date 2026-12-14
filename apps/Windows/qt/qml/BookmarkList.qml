@@ -111,8 +111,8 @@ ListView {
             // 固定操作区宽度，悬停只改变可见性，标题和拖动命中区域保持原位。
             Row {
                 Layout.rightMargin: 6
-                Layout.preferredWidth: 72
-                Layout.preferredHeight: 36
+                Layout.preferredWidth: 2 * UiSize.Compact
+                Layout.preferredHeight: UiSize.Compact
                 visible: !list.trash && !itemRow.node.rootRole
                 GlyphButton {
                     id: editButton
@@ -134,6 +134,7 @@ ListView {
             }
             ActionButton {
                 actionIcon: ActionButton.RestoreIcon
+                compact: true
                 objectName: "restoreBookmark-" + itemRow.modelData.id
                 visible: list.trash
                 text: qsTr("恢复")

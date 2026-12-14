@@ -17,25 +17,11 @@ ColumnLayout {
     RowLayout {
         visible: !!panel.directory
         Layout.fillWidth: true
-        FormField {
-            id: path
+        PathField {
+            objectName: "webOutputDirectory"
             Layout.fillWidth: true
-            text: panel.directory
+            location: panel.directory
             Accessible.name: qsTr("保存位置")
-            readOnly: true
-            selectByMouse: true
-            // 静止时同时显示盘符和批次名称；鼠标仍可在原输入控件里选择完整路径。
-            color: activeFocus ? palette.text : "transparent"
-            Label {
-                anchors.fill: parent
-                anchors.leftMargin: path.leftPadding
-                anchors.rightMargin: path.rightPadding
-                verticalAlignment: Text.AlignVCenter
-                visible: !path.activeFocus
-                text: path.text
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-            }
         }
         ActionButton {
             objectName: "webOpenDirectory"

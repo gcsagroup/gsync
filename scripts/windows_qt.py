@@ -1,4 +1,5 @@
 """构建完整的 Windows Qt Fluent 应用目录。两个入口共享一套 Qt DLL、样式和平台插件。"""
+import filecmp
 import os
 import re
 import sys
@@ -9,6 +10,68 @@ import subprocess
 
 from build import BUILD, ROOT, bump
 from windows_sqlcipher import build_sqlcipher
+
+
+def _same_runtime(staged: Path, package: Path) -> bool:
+    """只有两个入口以外的文件清单和内容完全相同时，才允许在原目录更新。"""
+    def files(folder: Path) -> set[Path]:
+        return {path.relative_to(folder) for path in folder.rglob("*") if path.is_file()}
+
+    entries = files(staged)
+    binaries = {Path("Gsync.exe"), Path("Gsync-WebDAV.exe")}
+    if not binaries <= entries or entries != files(package):
+        return False
+    return all(filecmp.cmp(staged / name, package / name, shallow=False) for name in entries - binaries)
+
+
+def _replace_executables(staged: Path, package: Path) -> None:
+    """逐个替换两个程序。第二个入口被占用时恢复第一个，不能混用两个构建号。"""
+    client = package / "Gsync.exe"
+    service = package / "Gsync-WebDAV.exe"
+    # 仅在同卷的本次临时目录暂存一份客户端，不要求目标卷支持硬链接，不能先删除旧入口。
+    backup = staged / "client.rollback"
+    shutil.copy2(client, backup)
+    (staged / client.name).replace(client)
+    try:
+        (staged / service.name).replace(service)
+    except OSError:
+        backup.replace(client)
+        raise
+
+
+def publish_qt(staged: Path, package: Path) -> None:
+    """只发布到固定 app 目录。保留一个仅供替换失败时回滚的槽位，不按构建号归档。"""
+    rollback = package.with_name(".app-rollback")
+    root = package.parent.resolve()
+    if package.resolve() != root / "app" or rollback.resolve() != root / ".app-rollback":
+        raise ValueError("Qt 发布和回滚目录必须是构建目录内的固定目录，不能是链接")
+    # 回滚目录留在临时目录之外，避免替换失败且还原受阻时丢失唯一的可用版本。
+    if rollback.exists():
+        if not package.exists():
+            rollback.rename(package)
+        else:
+            # 上次已发布成功，但旧程序尚未释放 DLL。只重试清理固定槽位，不扫描版本号或用户目录。
+            shutil.rmtree(rollback)
+    if not package.exists():
+        staged.rename(package)
+        return
+    try:
+        package.rename(rollback)
+    except PermissionError:
+        # Windows 可能只占用了目录句柄。运行库有任何变化时仍须整包更新，避免混用 Qt 插件。
+        if not _same_runtime(staged, package):
+            raise
+        _replace_executables(staged, package)
+        return
+    try:
+        staged.rename(package)
+    except OSError:
+        rollback.rename(package)
+        raise
+    try:
+        shutil.rmtree(rollback)
+    except PermissionError:
+        print(f"之前的运行目录仍在使用：{rollback}", file=sys.stderr)
 
 
 def build_qt(native, with_tests):
@@ -66,18 +129,5 @@ def build_qt(native, with_tests):
         if with_tests:
             subprocess.run([sys.executable, ROOT / "apps/Windows/tests/qt_windows_check.py", staged,
                             "--runner", work / "QtWindowsCheck.exe", "--previews", target / "previews"], check=True)
-        previous = target / ("previous-" + str(number))
-        if package.exists():
-            package.rename(previous)
-        try:
-            staged.rename(package)
-        except OSError:
-            if previous.exists():
-                previous.rename(package)
-            raise
-        if previous.exists():
-            try:
-                shutil.rmtree(previous)
-            except PermissionError:
-                print(f"之前的运行目录仍在使用：{previous}", file=sys.stderr)
+        publish_qt(staged, package)
     print(f"Gsync Qt {version}.{number}  {package}")

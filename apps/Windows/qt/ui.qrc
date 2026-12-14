@@ -3,10 +3,14 @@
     <file>icons/service-running.svg</file><file>icons/service-stopped.svg</file><file>icons/service-stopping.svg</file>
     <file>icons/recycle-view.svg</file><file>icons/folder-add.svg</file><file>icons/bookmark-add.svg</file>
     <file>icons/folder.svg</file><file>icons/external-link.svg</file>
+    <file>icons/vault-open.svg</file><file>icons/vault-create.svg</file><file>icons/vault-cloud.svg</file>
+    <file>icons/dice.svg</file><file>qml/GeneratorButton.qml</file>
     <file alias="Gsync.ico">../Gsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
-    <file>qml/FormField.qml</file><file>qml/ActionButton.qml</file><file>qml/VaultAction.qml</file>
+    <file>qml/UiSize.qml</file><file>qml/FormField.qml</file><file>qml/ActionButton.qml</file>
+    <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
+    <file>icons/vault-lock.svg</file>
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
     <file>qml/DialogAction.qml</file><file>qml/DialogHeader.qml</file><file>qml/DialogPage.qml</file>

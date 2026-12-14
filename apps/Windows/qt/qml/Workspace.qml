@@ -65,10 +65,8 @@ RowLayout {
             Item {
                 Layout.fillHeight: true
             }
-            Button {
+            GeneratorButton {
                 Layout.fillWidth: true
-                text: qsTr("密码生成器")
-                flat: true
                 onClicked: workspace.generate()
             }
             Button {

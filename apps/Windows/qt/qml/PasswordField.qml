@@ -33,7 +33,7 @@ FormField {
         GlyphButton {
             objectName: field.objectName + "Generator"
             visible: field.generatorEnabled
-            dice: true
+            artwork: "qrc:/icons/dice.svg"
             label: qsTr("密码生成器")
             onClicked: field.generateRequested()
         }

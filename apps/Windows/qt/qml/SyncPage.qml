@@ -20,10 +20,12 @@ BoundedScrollView {
                 font.pixelSize: 25
                 font.bold: true
             }
-            Label {
-                text: vault.location
+            PathField {
+                objectName: "syncLocation"
+                location: vault.location
+                plain: true
                 Layout.fillWidth: true
-                elide: Text.ElideMiddle
+                Accessible.name: qsTr("当前保险库")
             }
             Label {
                 text: qsTr("连接")
@@ -88,6 +90,7 @@ BoundedScrollView {
                     Label { Layout.fillWidth: true; text: qsTr("AI 模型与 API"); font.weight: Font.DemiBold }
                     DialogAction {
                         objectName: "configureAI"
+                        compact: false
                         text: qsTr("模型设置")
                         actionIcon: 0xE713
                         enabled: !vault.busy
@@ -104,18 +107,18 @@ BoundedScrollView {
                 ActionButton {
                     objectName: "backupVault"
                     text: qsTr("完整备份")
-                    onClicked: action.begin("backup", text)
+                    onClicked: vaultDialog.begin("backup", text)
                 }
                 ActionButton {
                     objectName: "restoreFileVault"
                     text: qsTr("恢复到新文件")
-                    onClicked: action.begin("restoreFile", text)
+                    onClicked: vaultDialog.begin("restoreFile", text)
                 }
                 ActionButton {
                     visible: !/^https?:/i.test(vault.location)
                     objectName: "restoreRemoteVault"
                     text: qsTr("恢复到 WebDAV")
-                    onClicked: action.begin("restore", text)
+                    onClicked: vaultDialog.begin("restore", text)
                 }
             }
             RowLayout {
@@ -123,8 +126,9 @@ BoundedScrollView {
                 DialogAction {
                     actionIcon: ActionButton.KeyIcon
                     objectName: "recoveryVault"
+                    compact: false
                     text: qsTr("保存恢复密钥")
-                    onClicked: action.begin("recovery", text)
+                    onClicked: vaultDialog.begin("recovery", text)
                 }
             }
             Label {
@@ -161,12 +165,12 @@ BoundedScrollView {
                         expired: qsTr("连接邀请已过期")
                     })[guide.step] || ""
             }
-            FormField {
+            PathField {
+                id: extensionPath
                 Layout.fillWidth: true
                 visible: !!guide.path && (guide.step === "start" || guide.step === "load")
-                text: guide.path
-                readOnly: true
-                selectByMouse: true
+                location: guide.path
+                Accessible.name: qsTr("扩展路径")
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -187,7 +191,7 @@ BoundedScrollView {
                     visible: guide.step === "load"
                     actionIcon: ActionButton.CopyIcon
                     text: qsTr("复制路径")
-                    onClicked: systemUi.copy(guide.path)
+                    onClicked: systemUi.copy(extensionPath.text)
                 }
                 DialogAction {
                     visible: guide.step === "load"
@@ -207,7 +211,7 @@ BoundedScrollView {
         }
     }
     FluentDialog {
-        id: action
+        id: vaultDialog
         objectName: "vaultOperation"
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -230,7 +234,7 @@ BoundedScrollView {
         contentItem: ColumnLayout {
             FormField {
                 id: url
-                visible: action.operation === "restore"
+                visible: vaultDialog.operation === "restore"
                 Layout.fillWidth: true
                 placeholderText: "https://example.com/dav/"
             }
@@ -250,11 +254,11 @@ BoundedScrollView {
                 id: secret
                 objectName: "vaultOperationSecret"
                 Layout.fillWidth: true
-                placeholderText: action.operation === "recovery" ? qsTr("请输入当前保险库主密码") : qsTr("请设置目标保险库主密码")
+                placeholderText: vaultDialog.operation === "recovery" ? qsTr("请输入当前保险库主密码") : qsTr("请设置目标保险库主密码")
             }
             PasswordField {
                 id: again
-                visible: action.operation !== "recovery"
+                visible: vaultDialog.operation !== "recovery"
                 Layout.fillWidth: true
                 placeholderText: qsTr("请再次输入主密码")
             }
@@ -266,27 +270,27 @@ BoundedScrollView {
             DialogAction {
                 Layout.alignment: Qt.AlignRight
                 objectName: "confirmVaultOperation"
-                actionIcon: action.operation === "backup" ? ActionButton.SaveIcon
-                          : action.operation === "recovery" ? ActionButton.KeyIcon : ActionButton.RestoreIcon
-                text: action.operation === "backup" ? qsTr("备份")
-                    : action.operation === "recovery" ? qsTr("查看密钥") : qsTr("恢复")
+                actionIcon: vaultDialog.operation === "backup" ? ActionButton.SaveIcon
+                          : vaultDialog.operation === "recovery" ? ActionButton.KeyIcon : ActionButton.RestoreIcon
+                text: vaultDialog.operation === "backup" ? qsTr("备份")
+                    : vaultDialog.operation === "recovery" ? qsTr("查看密钥") : qsTr("恢复")
                 highlighted: true
                 onClicked: {
                     if (!secret.text || (again.visible && secret.text !== again.text)) {
                         warning.text = qsTr("请检查主密码");
                         return;
                     }
-                    if (action.operation === "recovery")
+                    if (vaultDialog.operation === "recovery")
                         vault.recovery(secret.text);
-                    else if (action.operation === "restore")
+                    else if (vaultDialog.operation === "restore")
                         vault.restoreRemote(url.text, user.text, server.text, secret.text);
                     else {
-                        let file = systemUi.chooseFile(true, action.title, qsTr("Gsync 保险库 (*.gsync)"));
+                        let file = systemUi.chooseVault(true, vaultDialog.title);
                         if (!file)
                             return;
-                        vault.backup(file, secret.text, action.operation === "restoreFile");
+                        vault.backup(file, secret.text, vaultDialog.operation === "restoreFile");
                     }
-                    action.close();
+                    vaultDialog.close();
                 }
             }
         }

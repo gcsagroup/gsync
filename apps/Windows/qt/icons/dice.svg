@@ -1,0 +1,9 @@
+<!-- 生成器入口共用五点骰子，留白匹配相邻的 Fluent 图标。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <rect x="2.5" y="2.5" width="15" height="15" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <g fill="currentColor">
+    <circle cx="6.5" cy="6.5" r="1.15"/><circle cx="13.5" cy="6.5" r="1.15"/>
+    <circle cx="10" cy="10" r="1.15"/>
+    <circle cx="6.5" cy="13.5" r="1.15"/><circle cx="13.5" cy="13.5" r="1.15"/>
+  </g>
+</svg>

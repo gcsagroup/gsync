@@ -45,8 +45,8 @@ ColumnLayout {
         Layout.minimumHeight: 48
         spacing: 8
         Rectangle {
-            implicitWidth: 42
-            implicitHeight: 42
+            implicitWidth: UiSize.Form
+            implicitHeight: UiSize.Form
             radius: 12
             color: Qt.alpha(palette.accent, 0.10)
             UiGlyph {
@@ -110,6 +110,7 @@ ColumnLayout {
         GlyphButton {
             id: editButton
             objectName: "editLogin"
+            compact: false
             visible: !pane.editing && !pane.trash && !!pane.entry.editable
             glyph: "\uE70F"
             label: qsTr("编辑")
@@ -118,6 +119,7 @@ ColumnLayout {
         GlyphButton {
             visible: !pane.editing && !pane.trash
             objectName: "removeLogin"
+            compact: false
             opacity: headingHover.hovered || editButton.visualFocus || visualFocus ? 1 : 0
             glyph: "\uE74D"
             label: qsTr("移到回收站")

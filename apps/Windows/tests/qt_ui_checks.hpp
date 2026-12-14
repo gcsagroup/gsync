@@ -2,6 +2,7 @@
 // Windows 界面验收共用的可见控件查找、真实鼠标点击与图标检查。
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QFont>
 #include <QTest>
 #include <functional>
@@ -35,7 +36,28 @@ inline QQuickItem *visibleItem(QQuickWindow *w, const QString &name) {
 }
 inline void click(QQuickWindow *w, const QString &name) {
     auto control = visibleItem(w, name);
-    QTest::mouseClick(w, Qt::LeftButton, {}, control->mapToScene(control->boundingRect().center()).toPoint());
+    // 长路径的文本绘制范围可能比输入框还宽，鼠标要点击屏幕上可见的控件中心。
+    const auto center = QPointF(control->width() / 2, control->height() / 2);
+    QTest::mouseClick(w, Qt::LeftButton, {}, control->mapToScene(center).toPoint());
+}
+// 以窗口内的实际上下边界验证对齐。按钮可能是图标或文字，输入框也可能经 Loader 或另一层布局承载。
+inline void checkFormRow(QQuickWindow *window, const QStringList &names) {
+    auto *first = visibleItem(window, names.first());
+    // Loader 换页时控件已可见，但 Layout 要到下一帧才会分配尺寸。
+    QSignalSpy frame(window, &QQuickWindow::frameSwapped);
+    window->update();
+    waitFor([&] { return !frame.isEmpty(); }, "form row did not render");
+    // TextInput 的 boundingRect 是字形范围，外框必须按控件本身分配的尺寸测量。
+    const auto expected = first->mapRectToScene(QRectF(QPointF{}, first->size()));
+    for (const auto &name : names) {
+        auto *control = visibleItem(window, name);
+        const auto rect = control->mapRectToScene(QRectF(QPointF{}, control->size()));
+        // 弹窗进场时整体会缩放，高度按布局单位验证，上下边界在同一帧的窗口坐标中比较。
+        require(control->height() == 42 && qAbs(rect.top() - expected.top()) < 0.01
+                && qAbs(rect.bottom() - expected.bottom()) < 0.01,
+                qPrintable(QString("%1 form row misaligned: top %2, height %3, expected top %4 and height 42")
+                               .arg(name).arg(rect.top()).arg(control->height()).arg(expected.top())));
+    }
 }
 // 检查真正渲染的系统图标与保留的动作名称，避免按钮仍绘制文字或只留下空命中区域。
 inline void checkActionIcon(QQuickWindow *window, const QString &name, char16_t code) {

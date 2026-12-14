@@ -191,7 +191,6 @@ ColumnLayout {
                         FormField {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            implicitHeight: 36
                             objectName: "aiNewFolder"
                             visible: !review.draft?.destination
                             placeholderText: qsTr("新文件夹名称")

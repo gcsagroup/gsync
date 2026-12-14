@@ -1,4 +1,4 @@
-// 开始、解锁、新建与连接共享卡片宽度及校验区。每次换页销毁上一页的密码字段。
+// 未解锁页面共用图标、标题和卡片布局。每次换页销毁上一页的密码字段。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -6,138 +6,223 @@ import QtQuick.Layouts
 Item {
     id: landing
     required property var host
+    signal generate
+    readonly property bool starting: host.route === "start"
     function isUrl(s) {
         return /^https?:\/\//i.test(s);
     }
     function createLocal() {
         vault.clearError();
+        vault.leaveConnection();
         host.remote = false;
         host.file = "";
         host.route = "create";
     }
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(664, parent.width - 64)
-        spacing: 14
-        Label {
-            text: ({
-                    start: qsTr("开始使用"),
-                    unlock: qsTr("解锁保险库"),
-                    create: qsTr("新建保险库"),
-                    connect: "WebDAV"
-                })[host.route] || ""
-            font.pixelSize: 26
-            font.weight: Font.DemiBold
+        anchors.verticalCenterOffset: landing.starting ? -22 : -12
+        width: Math.min(landing.starting ? 764 : 616, parent.width - 64)
+        spacing: landing.starting ? 28 : 16
+        ColumnLayout {
+            Layout.alignment: Qt.AlignHCenter
+            spacing: landing.starting ? 4 : 8
+            AppIcon {
+                visible: landing.starting
+                Layout.preferredWidth: 84
+                Layout.preferredHeight: 84
+                Layout.alignment: Qt.AlignHCenter
+            }
+            Image {
+                objectName: "vaultFormIcon"
+                visible: !landing.starting
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 60
+                Layout.preferredHeight: 60
+                source: host.route === "create" ? "qrc:/icons/vault-create.svg"
+                      : host.route === "connect" ? "qrc:/icons/vault-cloud.svg"
+                      : host.route === "unlock" ? "qrc:/icons/vault-lock.svg" : ""
+                sourceSize: Qt.size(60 * Screen.devicePixelRatio, 60 * Screen.devicePixelRatio)
+                Accessible.ignored: true
+            }
+            Label {
+                Layout.alignment: Qt.AlignHCenter
+                text: host.route === "create" ? qsTr("新建保险库")
+                    : host.route === "connect" ? qsTr("连接 WebDAV")
+                    : host.route === "unlock" ? qsTr("解锁保险库") : host.title
+                font.family: landing.starting ? "Segoe UI" : host.font.family
+                font.pixelSize: landing.starting ? 32 : 26
+                font.weight: Font.DemiBold
+            }
         }
-        Loader {
+        Pane {
+            objectName: "vaultPanel"
             Layout.fillWidth: true
-            sourceComponent: host.route === "start" ? actions : host.route === "connect" ? connectPage : host.route === "create" ? createPage : unlockPage
+            leftPadding: landing.starting ? 0 : 26
+            rightPadding: leftPadding
+            topPadding: landing.starting ? 0 : 24
+            bottomPadding: topPadding
+            background: VaultCard { visible: !landing.starting }
+            contentItem: Loader {
+                sourceComponent: host.route === "start" ? actions : host.route === "connect" ? connectPage : host.route === "create" ? createPage : unlockPage
+            }
         }
         RowLayout {
             visible: host.route === "unlock"
+            enabled: !vault.busy
             spacing: 12
             VaultAction {
                 objectName: "homeCreate"
-                glyph: "\uE710"
-                Layout.preferredWidth: 1
-                Layout.fillWidth: true
+                artwork: "qrc:/icons/vault-create.svg"
                 text: qsTr("新建保险库")
                 onClicked: landing.createLocal()
             }
             VaultAction {
                 objectName: "homeConnect"
-                glyph: "\uE71B"
-                Layout.preferredWidth: 1
-                Layout.fillWidth: true
+                artwork: "qrc:/icons/vault-cloud.svg"
                 text: qsTr("连接 WebDAV")
                 onClicked: host.connectPage()
             }
+        }
+        GeneratorButton {
+            objectName: "homeGenerator"
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: landing.generate()
         }
     }
     Component {
         id: actions
         RowLayout {
-            spacing: 12
-            Repeater {
-                model: [qsTr("打开保险库"), qsTr("新建保险库"), qsTr("连接 WebDAV")]
-                VaultAction {
-                    required property int index
-                    required property string modelData
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 1
-                    glyph: ["\uE8E5", "\uE710", "\uE71B"][index]
-                    text: modelData
-                    onClicked: {
-                        if (index === 0)
-                            host.pick();
-                        else if (index === 1)
-                            landing.createLocal();
-                        else
-                            host.connectPage();
-                    }
-                }
+            spacing: 16
+            uniformCellSizes: true
+            VaultAction {
+                objectName: "startOpen"
+                artwork: "qrc:/icons/vault-open.svg"
+                text: qsTr("打开保险库")
+                description: qsTr("选择已有的本地保险库")
+                onClicked: host.pick()
+            }
+            VaultAction {
+                objectName: "startCreate"
+                artwork: "qrc:/icons/vault-create.svg"
+                text: qsTr("新建保险库")
+                description: qsTr("在本机创建加密文件")
+                onClicked: landing.createLocal()
+            }
+            VaultAction {
+                objectName: "startConnect"
+                artwork: "qrc:/icons/vault-cloud.svg"
+                text: qsTr("连接 WebDAV")
+                description: qsTr("访问服务器上的保险库")
+                onClicked: host.connectPage()
             }
         }
     }
+    component FieldLabel: Label {
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
+    }
+    component Feedback: Label {
+        objectName: "formFeedback"
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        textFormat: Text.PlainText
+        color: palette.window.hslLightness < 0.5 ? "#ffaaa1" : "#ad342a"
+        font.pixelSize: 13
+        elide: Text.ElideRight
+    }
+    // 固定操作区宽度，提交中只替换按钮内容，避免图标和文字来回挤动表单。
+    component SubmitButton: ActionButton {
+        required property string caption
+        highlighted: true
+        enabled: !vault.busy
+        text: vault.busy ? "" : caption
+        Accessible.name: caption
+        implicitWidth: 112
+        BusyIndicator {
+            anchors.centerIn: parent
+            width: 22
+            height: width
+            running: vault.busy
+        }
+    }
+    component FormActions: RowLayout {
+        id: bar
+        required property string caption
+        property string validation
+        signal submit()
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        spacing: 10
+        Feedback {
+            Layout.maximumHeight: UiSize.Form
+            text: bar.validation || vault.error
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+        }
+        ActionButton {
+            objectName: "formHome"
+            actionIcon: ActionButton.HomeIcon
+            text: qsTr("返回主页")
+            enabled: !vault.busy
+            onClicked: landing.host.home(false)
+        }
+        SubmitButton {
+            objectName: "formSubmit"
+            caption: bar.caption
+            onClicked: bar.submit()
+        }
+    }
+
     Component {
         id: unlockPage
-        Surface {
-            implicitHeight: unlockColumn.implicitHeight + 48
-            ColumnLayout {
-                id: unlockColumn
-                anchors.fill: parent
-                anchors.margins: 24
-                spacing: 10
-                RowLayout {
-                    spacing: 12
-                    Rectangle {
-                        implicitWidth: 44
-                        implicitHeight: 44
-                        radius: 10
-                        color: Qt.tint(palette.base, Qt.alpha(palette.accent, 0.12))
-                        UiGlyph {
-                            anchors.centerIn: parent
-                            text: landing.isUrl(host.file) ? "\uE71B" : "\uE8A5"
-                            font.pixelSize: UiGlyph.Feature
-                            color: palette.accent
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        Label {
-                            Layout.fillWidth: true
-                            text: landing.isUrl(host.file) ? "WebDAV" : systemUi.fileName(host.file)
-                            textFormat: Text.PlainText
-                            font.pixelSize: 18
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: host.file
-                            textFormat: Text.PlainText
-                            color: Qt.alpha(palette.text, 0.65)
-                            elide: Text.ElideMiddle
-                        }
-                    }
-                    ActionButton {
-                        compact: true
-                        text: qsTr("更换文件")
-                        enabled: !vault.busy
-                        onClicked: host.pick()
-                    }
+        ColumnLayout {
+            spacing: 18
+            RowLayout {
+                spacing: 12
+                Image {
+                    Layout.preferredWidth: UiSize.Form
+                    Layout.preferredHeight: UiSize.Form
+                    source: host.remote ? "qrc:/icons/vault-cloud.svg" : "qrc:/icons/vault-open.svg"
+                    sourceSize: Qt.size(UiSize.Form * Screen.devicePixelRatio, UiSize.Form * Screen.devicePixelRatio)
+                    Accessible.ignored: true
                 }
-                Rectangle {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 5
-                    Layout.bottomMargin: 3
-                    implicitHeight: 1
-                    color: Qt.alpha(palette.text, 0.1)
+                    Layout.minimumWidth: 0
+                    spacing: 3
+                    Label {
+                        objectName: "vaultName"
+                        Layout.fillWidth: true
+                        text: host.remote ? "WebDAV" : systemUi.fileName(host.file)
+                        textFormat: Text.PlainText
+                        font.pixelSize: 18
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    PathField {
+                        objectName: "unlockPath"
+                        Layout.fillWidth: true
+                        plain: true
+                        location: host.file
+                        Accessible.name: host.remote ? qsTr("远端目录") : qsTr("保险库路径")
+                    }
                 }
-                Label {
-                    text: vault.error || qsTr("解锁凭据")
-                    color: vault.error ? "#b23d31" : palette.text
+                ActionButton {
+                    objectName: "changeVault"
+                    implicitWidth: enter.implicitWidth
+                    text: qsTr("更换文件")
+                    enabled: !vault.busy
+                    onClicked: host.pick()
+                }
+            }
+            ColumnLayout {
+                spacing: 7
+                RowLayout {
+                    FieldLabel { text: qsTr("解锁凭据") }
+                    Feedback {
+                        text: vault.error
+                        horizontalAlignment: Text.AlignRight
+                    }
                 }
                 RowLayout {
                     spacing: 10
@@ -146,22 +231,15 @@ Item {
                         objectName: "unlockPassword"
                         Layout.fillWidth: true
                         placeholderText: qsTr("请输入主密码或恢复密钥")
-                        onAccepted: enter.clicked()
+                        readOnly: vault.busy
+                        onTextEdited: vault.clearError()
+                        onAccepted: enter.click()
                     }
-                    ActionButton {
+                    SubmitButton {
                         id: enter
                         objectName: "unlockSubmit"
-                        highlighted: true
-                        enabled: !vault.busy
-                        text: vault.busy ? "" : qsTr("解锁")
-                        implicitWidth: 92
-                        Accessible.name: qsTr("解锁")
-                        BusyIndicator {
-                            anchors.centerIn: parent
-                            width: 22
-                            height: 22
-                            running: vault.busy
-                        }
+                        caption: qsTr("解锁")
+                        implicitWidth: 96
                         onClicked: {
                             if (host.remote)
                                 vault.openRemote(credential.text, false);
@@ -173,6 +251,7 @@ Item {
                     }
                     ActionButton {
                         visible: vault.hello && !host.remote && host.file === vault.location
+                        enabled: !vault.busy
                         text: "Windows Hello"
                         onClicked: vault.windowsHello("")
                     }
@@ -180,168 +259,148 @@ Item {
             }
         }
     }
+
     Component {
         id: createPage
-        Surface {
-            implicitHeight: newColumn.implicitHeight + 48
-            property string validation
+        ColumnLayout {
+            id: creation
+            spacing: 18
+            function clearFeedback() {
+                createActions.validation = "";
+                vault.clearError();
+            }
             ColumnLayout {
-                id: newColumn
-                anchors.fill: parent
-                anchors.margins: 24
-                spacing: 9
-                Label {
+                spacing: 7
+                FieldLabel {
+                    id: place
                     text: host.remote ? qsTr("远端目录") : qsTr("保存位置")
-                    font.bold: true
                 }
                 RowLayout {
-                    Label {
+                    spacing: 10
+                    PathField {
+                        objectName: "createPath"
                         Layout.fillWidth: true
-                        elide: Text.ElideMiddle
-                        text: host.file || qsTr("选择 .gsync 文件的保存位置")
+                        Accessible.name: place.text
+                        location: host.file
+                        placeholderText: qsTr("请选择保存位置")
                     }
                     ActionButton {
+                        objectName: "browseVault"
                         visible: !host.remote
+                        enabled: !vault.busy
                         text: qsTr("浏览…")
                         onClicked: {
-                            let file = systemUi.chooseFile(true, qsTr("新建保险库"), qsTr("Gsync 保险库 (*.gsync)"));
-                            if (file)
+                            const file = systemUi.chooseVault(true, qsTr("新建保险库"));
+                            if (file) {
                                 host.file = file;
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("主密码")
-                        }
-                        PasswordField {
-                            id: master
-                            objectName: "createPassword"
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("请设置主密码")
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("确认主密码")
-                        }
-                        PasswordField {
-                            id: confirm
-                            objectName: "createConfirm"
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("请再次输入主密码")
-                            onAccepted: submit.clicked()
-                        }
-                    }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    Layout.minimumHeight: 22
-                    text: newColumn.parent.validation || vault.error
-                    color: "#b23d31"
-                    wrapMode: Text.Wrap
-                }
-                RowLayout {
-                    Layout.alignment: Qt.AlignRight
-                    ActionButton {
-                        objectName: "formBack"
-                        actionIcon: ActionButton.BackIcon
-                        text: qsTr("返回")
-                        enabled: !vault.busy
-                        onClicked: host.home()
-                    }
-                    ActionButton {
-                        id: submit
-                        highlighted: true
-                        text: qsTr("创建保险库")
-                        enabled: !vault.busy
-                        onClicked: {
-                            let issue = !host.file ? qsTr("请选择保存位置") : !master.text ? qsTr("请设置主密码") : master.text !== confirm.text ? qsTr("两次输入的密码不同") : "";
-                            newColumn.parent.validation = issue;
-                            if (!issue) {
-                                if (host.remote)
-                                    vault.openRemote(master.text, true);
-                                else
-                                    vault.openLocal(host.file, master.text, true);
+                                creation.clearFeedback();
+                                master.forceActiveFocus();
                             }
                         }
                     }
                 }
             }
+            GridLayout {
+                columns: 2
+                uniformCellWidths: true
+                columnSpacing: 14
+                rowSpacing: 7
+                FieldLabel { text: qsTr("主密码") }
+                FieldLabel { text: qsTr("确认主密码") }
+                PasswordField {
+                    id: master
+                    objectName: "createPassword"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("请设置主密码")
+                    readOnly: vault.busy
+                    onTextEdited: creation.clearFeedback()
+                    onAccepted: confirm.forceActiveFocus()
+                }
+                PasswordField {
+                    id: confirm
+                    objectName: "createConfirm"
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("请再次输入主密码")
+                    readOnly: vault.busy
+                    onTextEdited: creation.clearFeedback()
+                    onAccepted: if (!vault.busy) createActions.submit()
+                }
+            }
+            FormActions {
+                id: createActions
+                caption: qsTr("创建保险库")
+                onSubmit: {
+                    validation = "";
+                    if (!host.file)
+                        validation = qsTr("请选择保存位置");
+                    else if (!master.text)
+                        validation = qsTr("请设置主密码");
+                    else if (master.text !== confirm.text)
+                        validation = qsTr("两次输入的主密码不一致");
+                    else if (host.remote)
+                        vault.openRemote(master.text, true);
+                    else
+                        vault.openLocal(host.file, master.text, true);
+                }
+            }
         }
     }
+
     Component {
         id: connectPage
-        Surface {
-            implicitHeight: dav.implicitHeight + 48
+        ColumnLayout {
+            spacing: 18
             ColumnLayout {
-                id: dav
-                anchors.fill: parent
-                anchors.margins: 24
-                spacing: 8
-                Label {
-                    text: qsTr("地址")
-                    font.bold: true
-                }
+                spacing: 7
+                FieldLabel { text: qsTr("目录地址") }
                 FormField {
                     id: url
+                    objectName: "davUrl"
                     Layout.fillWidth: true
                     placeholderText: "https://example.com/dav/"
                     text: landing.isUrl(host.file) ? host.file : ""
-                }
-                RowLayout {
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("用户名")
-                        }
-                        FormField {
-                            id: user
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("请输入用户名")
-                        }
+                    readOnly: vault.busy
+                    onTextEdited: {
+                        connectActions.validation = "";
+                        vault.clearError();
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Label {
-                            text: qsTr("密码")
-                        }
-                        PasswordField {
-                            id: serverPassword
-                            objectName: "davPassword"
-                            Layout.fillWidth: true
-                            onAccepted: connectButton.clicked()
-                        }
-                    }
+                    onAccepted: user.forceActiveFocus()
                 }
-                Label {
-                    Layout.minimumHeight: 22
+            }
+            GridLayout {
+                columns: 2
+                uniformCellWidths: true
+                columnSpacing: 14
+                rowSpacing: 7
+                FieldLabel { text: qsTr("用户名") }
+                FieldLabel { text: qsTr("密码") }
+                FormField {
+                    id: user
+                    objectName: "davUser"
                     Layout.fillWidth: true
-                    text: vault.error
-                    color: "#b23d31"
-                    wrapMode: Text.Wrap
+                    placeholderText: qsTr("请输入用户名")
+                    readOnly: vault.busy
+                    onTextEdited: vault.clearError()
+                    onAccepted: serverPassword.forceActiveFocus()
                 }
-                RowLayout {
-                    Layout.alignment: Qt.AlignRight
-                    ActionButton {
-                        objectName: "formBack"
-                        actionIcon: ActionButton.BackIcon
-                        text: qsTr("返回")
-                        enabled: !vault.busy
-                        onClicked: host.home()
-                    }
-                    ActionButton {
-                        id: connectButton
-                        text: qsTr("连接")
-                        highlighted: true
-                        enabled: !vault.busy
-                        onClicked: vault.inspect(url.text, user.text, serverPassword.text)
-                    }
+                PasswordField {
+                    id: serverPassword
+                    objectName: "davPassword"
+                    Layout.fillWidth: true
+                    readOnly: vault.busy
+                    onTextEdited: vault.clearError()
+                    onAccepted: if (!vault.busy) connectActions.submit()
+                }
+            }
+            FormActions {
+                id: connectActions
+                caption: qsTr("连接")
+                onSubmit: {
+                    validation = "";
+                    if (!url.text.trim())
+                        validation = qsTr("请输入目录地址");
+                    else
+                        vault.inspect(url.text, user.text, serverPassword.text);
                 }
             }
         }

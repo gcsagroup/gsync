@@ -1,8 +1,6 @@
 // 客户端主窗按解锁代次切换整棵页面，锁屏后释放所有编辑器、预览和选中条目的引用。
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.FluentWinUI3 as Fluent
-import QtQuick.Layouts
 
 DesktopWindow {
     id: root
@@ -13,18 +11,23 @@ DesktopWindow {
     minimumHeight: 570
     title: "Gsync"
     property string route: "start"
-    Component.onCompleted: home()
+    Component.onCompleted: home(true)
     property string file: vault.location
     property bool remote: false
-    function home() {
+    // 启动和锁定时可以提示重新连接。用户点主页时，缺少服务器凭据应回到入口页，避免停在同一张表单。
+    function home(promptToReconnect) {
         vault.clearError();
         vault.leaveConnection();
         remote = false;
         file = vault.location;
-        let isDav = /^https?:/i.test(file);
-        if (!vault.opened && isDav)
+        if (!vault.opened && /^https?:/i.test(file)) {
             remote = vault.resumeRemote();
-        route = vault.opened ? "workspace" : !file ? "start" : isDav && !remote ? "connect" : "unlock";
+            if (!remote) {
+                route = promptToReconnect ? "connect" : "start";
+                return;
+            }
+        }
+        route = vault.opened ? "workspace" : file ? "unlock" : "start";
     }
     function connectPage() {
         vault.clearError();
@@ -32,7 +35,7 @@ DesktopWindow {
         route = "connect";
     }
     function pick() {
-        let selected = systemUi.chooseFile(false, qsTr("打开保险库"), qsTr("Gsync 保险库 (*.gsync)"));
+        let selected = systemUi.chooseVault(false, qsTr("打开保险库"));
         if (selected) {
             vault.clearError();
             vault.leaveConnection();
@@ -43,22 +46,26 @@ DesktopWindow {
             pages.active = true;
         }
     }
-    captionAction: Component {
-        Row {
-            rightPadding: 8
-            ActionButton {
-                objectName: "homeGenerator"
-                visible: root.route !== "workspace"
-                compact: true
-                text: qsTr("密码生成器")
-                onClicked: generator.begin(false)
+    captionAction: root.route === "workspace" ? lockAction : null
+    Component {
+        id: lockAction
+        GlyphButton {
+            glyph: "\uE72E"
+            label: qsTr("锁定")
+            onClicked: vault.lock()
+        }
+    }
+    background: Rectangle {
+        id: canvas
+        readonly property color paper: root.route === "workspace" ? root.palette.window
+            : Qt.tint(root.palette.window, Qt.alpha(root.palette.base, 0.4))
+        gradient: Gradient {
+            GradientStop {
+                position: 0
+                color: root.route === "workspace" ? root.palette.window
+                    : Qt.tint(canvas.paper, Qt.alpha(root.palette.accent, 0.05))
             }
-            GlyphButton {
-                visible: root.route === "workspace"
-                glyph: "\uE72E"
-                label: qsTr("锁定")
-                onClicked: vault.lock()
-            }
+            GradientStop { position: 1; color: canvas.paper }
         }
     }
     Loader {
@@ -70,6 +77,7 @@ DesktopWindow {
         id: landing
         Landing {
             host: root
+            onGenerate: generator.begin(false)
         }
     }
     Component {
@@ -93,7 +101,7 @@ DesktopWindow {
             generator.candidate = "";
             generator.close();
             pages.active = false;
-            root.home();
+            root.home(true);
             pages.active = true;
         }
         function onConnected(exists, address) {

@@ -19,6 +19,7 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     visibleItem(window, "aiEndpoint")->setProperty("text", base + "/openai/v1");
     visibleItem(window, "aiKey")->setProperty("text", "fixture-provider-token");
     auto *model = visibleItem(window, "aiModel");
+    checkFormRow(window, {"aiModel", "aiFetchModels"});
     QSignalSpy models(&vault, &Session::aiModelsLoaded);
     click(window, "aiFetchModels");
     waitFor([&] { return !vault.busy(); }, "model request did not finish");
@@ -80,6 +81,8 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     click(window, "aiArticle-" + incomplete);
     require(!item(window->contentItem(), "aiDestination"), "pending article can be classified");
     click(window, "aiMove-" + first);
+    if (item(window->contentItem(), "aiNewFolder"))
+        checkFormRow(window, {"aiDestination", "aiNewFolder"});
     click(window, "aiToggleEvidence");
     require(visibleItem(window, "aiToggleEvidence")->property("text") == QStringLiteral("收起原文"),
             "article evidence did not expand");

@@ -5,8 +5,8 @@ import QtQuick.Controls
 ActionButton {
     id: button
     display: AbstractButton.TextBesideIcon
+    compact: true
     horizontalPadding: 14
-    implicitHeight: 36
     implicitWidth: Math.max(80, implicitContentWidth + leftPadding + rightPadding)
     contentItem: Item {
         implicitWidth: glyph.implicitWidth + actions.spacing + label.implicitWidth

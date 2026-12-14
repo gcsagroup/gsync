@@ -28,6 +28,7 @@ ApplicationWindow {
             spacing: 9
             AppIcon { width: 24; height: 24 }
             Label {
+                objectName: "captionTitle"
                 anchors.verticalCenter: parent.verticalCenter
                 text: frame.title
                 font.pixelSize: 14

@@ -42,6 +42,10 @@ class TestUiTools final : public UiTools {
     QString chosenDirectory;
     QString chosenFile;
     int filePrompts{};
+    QString chooseVault(bool, const QString &) override {
+        ++filePrompts;
+        return chosenFile;
+    }
     QString chooseFile(bool, const QString &, const QString &, const QString &) override {
         ++filePrompts;
         return chosenFile;
@@ -142,6 +146,132 @@ void capture(QQuickWindow *window, const QString &path) {
     QTest::qWait(150);
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
+
+// 最小窗口也必须保留完整图标、表单和生成工具，失败提示不能把按钮或字段挤走。
+void checkLandingForm(QQuickWindow *window, const QString &previews, const QString &route) {
+    if (route == "unlock")
+        checkFormRow(window, {"unlockPassword", "unlockSubmit"});
+    else
+        checkFormRow(window, {"formHome", "formSubmit"});
+    auto *icon = visibleItem(window, "vaultFormIcon");
+    auto *panel = visibleItem(window, "vaultPanel");
+    auto *tool = visibleItem(window, "homeGenerator");
+    const auto card = panel->mapRectToScene(panel->boundingRect());
+    const auto heading = icon->mapRectToScene(icon->boundingRect());
+    const auto generator = tool->mapRectToScene(tool->boundingRect());
+    require(icon->property("status").toInt() == 1 && heading.top() >= window->property("captionHeight").toInt()
+            && heading.bottom() < card.top() && generator.top() > card.bottom() && generator.bottom() <= window->height()
+            && qAbs(heading.center().x() - card.center().x()) <= 1, "landing form clipped or missing artwork");
+    if (route != "unlock") {
+        checkActionIcon(window, "formHome", 0xE80F);
+        const auto before = visibleItem(window, "formSubmit")->mapToScene({});
+        click(window, "formSubmit");
+        auto *error = visibleItem(window, "formFeedback");
+        QTest::qWait(40);
+        require(!error->property("text").toString().isEmpty() && window->property("route") == route
+                && panel->mapRectToScene(panel->boundingRect()) == card
+                && visibleItem(window, "formSubmit")->mapToScene({}) == before, "validation moved the form");
+    }
+    if (!previews.isEmpty()) capture(window, previews + "/" + route + "-small.png");
+}
+
+// 静态展示按目录缩短，选中后仍能获取原始完整路径。远端地址不能换成文件分隔符。
+void checkLocationField(QQuickWindow *window) {
+    auto *path = visibleItem(window, "createPath");
+    const auto longName = QString(100, 'a');
+    for (const auto &pair : {qMakePair(QStringLiteral("C:/用户/"), QStringLiteral("C:\\用户\\")),
+                             qMakePair(QStringLiteral("//server/docs/"), QStringLiteral("\\\\server\\docs\\")),
+                             qMakePair(QStringLiteral("https://example.test/"), QStringLiteral("https://example.test/"))}) {
+        const bool local = !pair.first.startsWith("https:");
+        const auto original = pair.first + longName + "/工作/资料.gsync";
+        const auto complete = local ? QDir::toNativeSeparators(original) : original;
+        window->setProperty("file", original);
+        auto *caption = item(path, "pathCaption");
+        const auto expected = pair.second + (local ? QStringLiteral("…\\工作\\资料.gsync") : QStringLiteral("…/工作/资料.gsync"));
+        require(caption && caption->property("text") == expected && path->property("text") == complete,
+                "location lost its root, final folder or original value");
+        click(window, "createPath");
+        require(path->hasActiveFocus(), "read-only path did not receive mouse focus");
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        require(path->property("selectedText") == complete, "selection returned an abbreviated path");
+        click(window, "createPassword");
+    }
+}
+
+// 无最近记录时，三个入口等宽且可独立使用。生成器关闭和文件选择取消均应回到原页面。
+void checkStartPage(const pb::Path &root, const QString &file, const QString &previews) {
+    Session session(root);
+    TestUiTools tools;
+    QQmlApplicationEngine client;
+    client.rootContext()->setContextProperty("vault", &session);
+    client.rootContext()->setContextProperty("systemUi", &tools);
+    auto *window = load(client, "Client.qml");
+    tools.owner = window;
+    auto *open = visibleItem(window, "startOpen");
+    auto *create = visibleItem(window, "startCreate");
+    auto *connect = visibleItem(window, "startConnect");
+    auto *generate = visibleItem(window, "homeGenerator");
+    auto checkLayout = [&] {
+        // 主页中央和标题栏同时显示品牌，标题栏标记不能误由居中图标代替。
+        auto *caption = visibleItem(window, "desktopCaption");
+        auto *mark = item(caption, "gsyncBrandMark");
+        auto *title = item(caption, "captionTitle");
+        require(mark && mark->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
+                && title && title->property("text") == "Gsync", "home caption brand missing");
+        const auto row = open->mapRectToScene(open->boundingRect());
+        for (auto *action : {open, create, connect}) {
+            auto *icon = item(action, "vaultActionIcon");
+            auto *labels = item(action, "vaultActionLabels");
+            const auto bounds = action->mapRectToScene(action->boundingRect());
+            require(qAbs(bounds.width() - row.width()) <= 1 && bounds.top() == row.top()
+                    && icon && labels && icon->property("status").toInt() == 1, "start card layout or artwork missing");
+            const auto artwork = icon->mapRectToScene(icon->boundingRect());
+            const auto copy = labels->mapRectToScene(labels->boundingRect());
+            require(artwork.top() >= bounds.top() + 16 && artwork.bottom() + 12 <= copy.top()
+                    && copy.bottom() <= bounds.bottom() - 16, "start card lost inner spacing");
+        }
+        const auto tool = generate->mapRectToScene(generate->boundingRect());
+        require(tool.top() > row.bottom() && tool.bottom() < window->height() &&
+                qAbs(tool.center().x() - window->width() / 2) <= 1, "generator misplaced");
+    };
+    checkLayout();
+    if (!previews.isEmpty()) capture(window, previews + "/start.png");
+    window->resize(window->minimumSize());
+    waitFor([&] {
+        const auto left = open->mapRectToScene(open->boundingRect()).left();
+        const auto right = connect->mapRectToScene(connect->boundingRect()).right();
+        return window->size() == window->minimumSize() && left > 0 && qAbs(left + right - window->width()) <= 1;
+    }, "start cards did not reflow at minimum size");
+    QTest::mouseMove(window, create->mapToScene(create->boundingRect().center()).toPoint());
+    waitFor([&] { return create->property("hovered").toBool(); }, "start card hover missed");
+    checkLayout();
+    if (!previews.isEmpty()) capture(window, previews + "/start-small.png");
+    click(window, "homeGenerator");
+    visibleItem(window, "generatorPreview");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !item(window->contentItem(), "generatorPreview"); }, "generator did not dismiss");
+    click(window, "startOpen");
+    require(tools.filePrompts == 1 && window->property("route") == "start", "cancel left start page");
+    click(window, "startCreate");
+    checkFormRow(window, {"createPath", "browseVault"});
+    checkFormRow(window, {"createPassword", "createConfirm"});
+    checkLandingForm(window, previews, "create");
+    click(window, "browseVault");
+    require(tools.filePrompts == 2 && window->property("file").toString().isEmpty(), "cancelled save chose a path");
+    checkLocationField(window);
+    click(window, "formHome");
+    click(window, "startConnect");
+    checkFormRow(window, {"davUser", "davPassword"});
+    checkLandingForm(window, previews, "connect");
+    click(window, "formHome");
+    tools.chosenFile = file;
+    click(window, "startOpen");
+    checkLandingForm(window, previews, "unlock");
+    require(window->property("file").toString() == file, "wrong vault selected on start page");
+    require(visibleItem(window, "vaultName")->property("text") == QFileInfo(file).completeBaseName()
+            && visibleItem(window, "unlockPath")->property("text") == QDir::toNativeSeparators(file),
+            "vault title or full path misformatted");
+}
 // 检查按钮中央实际画出的轮廓，避免资源存在、按钮可点，主题却把图标缩小或隐藏。
 void checkToolbarArtwork(QQuickWindow *window, const QString &name) {
     auto *button = visibleItem(window, name);
@@ -177,6 +307,7 @@ void exerciseInlineLogin(QQuickWindow *window, Session &vault, const QString &id
     waitFor([&] { return title->hasActiveFocus(); }, "title editor did not receive focus");
     checkActionIcon(window, "entrySave", 0xE74E);
     checkActionIcon(window, "entryCancel", 0xE711);
+    checkFormRow(window, {"entryTitle", "entryCancel", "entrySave"});
     require(control("loginDetail") == pane && control("loginCaption-notes") == caption
                 && caption->mapToScene({}) == origin, "editing moved detail rows");
     auto *note = control("entry-notes");
@@ -570,6 +701,7 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
     QSignalSpy frame(window, &QQuickWindow::frameSwapped);
     window->update();
     waitFor([&] { return !frame.isEmpty(); }, "result layout was not rendered");
+    checkFormRow(window, {"webOutputDirectory", "webOpenDirectory"});
     BookmarkOpener opener;
     QDesktopServices::setUrlHandler("file", &opener, "capture");
     click(window, "webOpenDirectory");
@@ -623,6 +755,8 @@ int main(int argc, char **argv) {
         const auto attachmentId = books->attachments(legacyId).at(0).at("id").get<std::string>();
         books.reset();
         seed.reset();
+        auto directory = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
+        checkStartPage(root, QString::fromStdWString(file.wstring()), directory);
         auto where = QString::fromStdWString(file.wstring()).toUtf8();
         pb::writeAtomic(root / L"last-location", pb::Bytes(where.begin(), where.end()));
         Session vault(root);
@@ -638,16 +772,12 @@ int main(int argc, char **argv) {
                 visibleItem(window, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico"),
                 "client branding missing");
         qtCheck::exerciseFilePickers();
-        auto directory = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
         auto shot = [&](QQuickWindow *w, QString name) {
             if (!directory.isEmpty())
                 capture(w, directory + "/" + name + ".png");
         };
         // 凭据和提交按钮共享一条基线，校验错误占用原标签位置，不能推动表单。
-        auto *credential = visibleItem(window, "unlockPassword");
-        auto *unlockButton = visibleItem(window, "unlockSubmit");
-        require(credential->height() >= 40 && credential->height() == unlockButton->height(),
-                "unlock controls have inconsistent hit areas");
+        checkFormRow(window, {"unlockPassword", "unlockSubmit"});
         shot(window, "unlock");
         click(window, "homeGenerator");
         auto slider = visibleItem(window, "lengthSlider");
@@ -657,24 +787,24 @@ int main(int argc, char **argv) {
         QTest::mouseMove(window, to);
         QTest::mouseRelease(window, Qt::LeftButton, {}, to);
         require(slider->property("value").toInt() > 40, "slider length did not follow drag");
-        require(visibleItem(window, "generatorPreview")->property("text").toString().size() ==
-                    slider->property("value").toInt(),
-                "preview length differs from slider");
-        auto *generator = window->findChild<QObject *>("generatorDialog");
-        waitFor([&] { return generator && generator->property("opened").toBool(); }, "generator did not finish opening");
+        require(visibleItem(window, "generatorPreview")->property("text").toString().remove('\n').size() ==
+                    slider->property("value").toInt(), "preview length differs from slider");
+        qtCheck::checkGeneratorLayout(window, false);
         shot(window, "generator");
         QTest::keyClick(window, Qt::Key_Escape);
         waitFor([&] { return !item(window->contentItem(), "lengthSlider"); }, "generator did not close on Escape");
         exercisePassword(window, "unlockPassword", true);
         click(window, "homeCreate");
+        checkFormRow(window, {"formHome", "formSubmit"});
         shot(window, "create");
         exercisePassword(window, "createPassword");
         exercisePassword(window, "createConfirm");
-        click(window, "formBack");
+        click(window, "formHome");
         click(window, "homeConnect");
+        checkFormRow(window, {"formHome", "formSubmit"});
         shot(window, "connect");
         exercisePassword(window, "davPassword");
-        click(window, "formBack");
+        click(window, "formHome");
         // 系统锁定即使发生在解锁页也必须清空旧凭据。
         visibleItem(window, "unlockPassword")->setProperty("text", "pending-input");
         vault.lock();
@@ -934,7 +1064,23 @@ int main(int argc, char **argv) {
                 d->close();
         });
         closeRecovery.start(40);
-        vault.openLocal(QString::fromStdWString((root / L"created.gsync").wstring()), "created-only", true);
+        ui.chosenFile = QString::fromStdWString((root / L"created.gsync").wstring());
+        // 上一步在网站授权弹窗中锁定了保险库，须等备份报告的模态遮罩退场后才能点击底层入口。
+        auto *report = window->findChild<QObject *>("operationReport");
+        waitFor([&] { return report && !report->property("visible").toBool() && !QGuiApplication::modalWindow(); },
+                "lock left a modal report over the landing page");
+        checkFormRow(window, {"unlockPassword", "unlockSubmit"});
+        click(window, "homeCreate");
+        checkFormRow(window, {"createPath", "browseVault"});
+        click(window, "browseVault");
+        visibleItem(window, "createPassword")->setProperty("text", "created-only");
+        visibleItem(window, "createConfirm")->setProperty("text", "does-not-match");
+        click(window, "formSubmit");
+        require(!vault.busy() && !QFileInfo::exists(ui.chosenFile) &&
+                visibleItem(window, "formFeedback")->property("text").toString().contains(QStringLiteral("不一致")),
+                "mismatched confirmation was not rejected on the create page");
+        visibleItem(window, "createConfirm")->setProperty("text", "created-only");
+        click(window, "formSubmit");
         waitFor([&] { return vault.opened() && !vault.busy(); }, "new vault not created");
         require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
         vault.lock();
@@ -956,9 +1102,15 @@ int main(int argc, char **argv) {
                 && !idleTray.isNull(), "WebDAV branding missing");
         require(pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
                 statusIcon->property("source").toUrl() == stoppedIcon, "wrong idle indicator");
+        checkFormRow(davWindow, {"listenAddress", "listenPort"});
+        checkFormRow(davWindow, {"serviceDirectory", "browseServiceDirectory"});
+        checkFormRow(davWindow, {"serviceUser", "servicePassword"});
+        checkFormRow(davWindow, {"toggleService", "exitService"});
+        checkFormRow(davWindow, {"davAddress-", "copyDavAddress-", "addDavDirectory"});
         shot(davWindow, "webdav-stopped");
         // 服务端目录行与客户端使用同一组确认与取消图标；取消输入不能创建目录。
         click(davWindow, "addDavDirectory");
+        checkFormRow(davWindow, {"davDirectoryName", "cancelDavDirectory", "confirmDavDirectory"});
         checkActionIcon(davWindow, "cancelDavDirectory", 0xE711);
         checkActionIcon(davWindow, "confirmDavDirectory", 0xE73E);
         visibleItem(davWindow, "davDirectoryName")->setProperty("text", "draft");
@@ -1028,23 +1180,47 @@ int main(int argc, char **argv) {
         const QString address = server.routes().last().toMap()["url"].toString();
         require(address.startsWith("http://127.0.0.1:"), "server URL is not reachable");
         shot(davWindow, "webdav");
-        vault.inspect(address, "test-user", "wrong");
+        click(window, "homeConnect");
+        checkFormRow(window, {"formHome", "formSubmit"});
+        visibleItem(window, "davUrl")->setProperty("text", address);
+        visibleItem(window, "davUser")->setProperty("text", "test-user");
+        visibleItem(window, "davPassword")->setProperty("text", "wrong");
+        click(window, "formSubmit");
         waitFor([&] { return !vault.busy(); }, "auth timeout");
-        require(!vault.error().isEmpty(), "wrong server password accepted");
+        require(!vault.error().isEmpty() && visibleItem(window, "formFeedback")->property("text") == vault.error(),
+                "wrong server password did not produce inline feedback");
         bool exists = true;
         QObject::connect(&vault, &Session::connected, [&](bool found, const QString &) { exists = found; });
-        vault.inspect(address, "test-user", "test-server");
+        visibleItem(window, "davPassword")->setProperty("text", "test-server");
+        click(window, "formSubmit");
         waitFor([&] { return !vault.busy(); }, "probe timeout");
         require(!exists && vault.error().isEmpty(), "new directory not empty");
-        vault.openRemote("remote-only", true);
+        require(visibleItem(window, "createPath")->property("text") == address
+                && !item(window->contentItem(), "browseVault"), "remote creation offered a local file");
+        shot(window, "create-remote");
+        visibleItem(window, "createPassword")->setProperty("text", "remote-only");
+        visibleItem(window, "createConfirm")->setProperty("text", "remote-only");
+        click(window, "formSubmit");
         waitFor([&] { return vault.opened() && !vault.busy(); }, "remote create failed");
         vault.lock();
         vault.inspect(address, "test-user", "test-server");
         waitFor([&] { return !vault.busy(); }, "probe timeout");
         require(exists, "remote manifest missing");
-        vault.openRemote("remote-only", false);
+        require(visibleItem(window, "unlockPath")->property("text") == address,
+                "remote unlock changed address separators");
+        shot(window, "unlock-remote");
+        visibleItem(window, "unlockPassword")->setProperty("text", "remote-only");
+        click(window, "unlockSubmit");
         waitFor([&] { return vault.opened() && !vault.busy(); }, "remote unlock failed");
         vault.lock();
+        // 本次回环服务未保存账号。点主页应退出凭据表单，手动再次进入可沿用地址，但不能沿用密码。
+        checkFormRow(window, {"formHome", "formSubmit"});
+        visibleItem(window, "davPassword")->setProperty("text", "discard-test-input");
+        click(window, "formHome");
+        click(window, "startConnect");
+        require(visibleItem(window, "davUrl")->property("text") == address &&
+                visibleItem(window, "davPassword")->property("text").toString().isEmpty(),
+                "home lost the recent address or retained a secret");
         click(davWindow, "toggleService");
         waitFor([&] { return !server.running(); }, "server did not stop");
         require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible() &&

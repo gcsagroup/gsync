@@ -4,9 +4,10 @@ import QtQuick.Controls
 
 TextField {
     id: field
+    property bool plain: false
     // 固定建议宽度，粘贴长地址或切换明文时由输入框内部滚动。
     implicitWidth: 180
-    implicitHeight: 42
+    implicitHeight: plain ? Math.ceil(contentHeight) + 2 : UiSize.Form
     leftInset: 0
     rightInset: 0
     topInset: 0
@@ -20,6 +21,7 @@ TextField {
     color: palette.text
     placeholderTextColor: Qt.alpha(palette.text, 0.57)
     background: Rectangle {
+        visible: !field.plain
         radius: 7
         color: Qt.tint(field.palette.base, Qt.alpha(field.palette.text, field.enabled && !field.readOnly ? 0.018 : 0.055))
         border.color: Qt.alpha(field.palette.text, field.enabled && field.hovered ? 0.32 : 0.20)

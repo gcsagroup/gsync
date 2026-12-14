@@ -14,11 +14,12 @@ FluentDialog {
     title: qsTr("密码生成器")
     modal: true
     anchors.centerIn: parent
-    width: Math.min(480, parent.width - 32)
+    width: Math.min(500, parent.width - 32)
     closePolicy: Popup.CloseOnEscape
     function make() {
         candidate = systemUi.password(Math.round(lengthSlider.value), groups);
         copied = false;
+        feedback.text = "";
     }
     function begin(inEditor) {
         editing = inEditor;
@@ -38,27 +39,48 @@ FluentDialog {
     }
     contentItem: ColumnLayout {
         spacing: 14
-        Surface {
+        Rectangle {
+            objectName: "generatorPanel"
             Layout.fillWidth: true
-            implicitHeight: 76
+            implicitHeight: 84
+            radius: 10
+            color: Qt.tint(palette.base, Qt.alpha(palette.accent, 0.07))
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 12
+                spacing: 4
                 Label {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.fillHeight: true
+                    Layout.rightMargin: 6
                     objectName: "generatorPreview"
-                    text: dialog.candidate
+                    // 只在预览层平分长密码。复制和填入草稿始终使用原始候选，不能带入换行。
+                    text: {
+                        const value = dialog.candidate;
+                        if (value.length <= 32)
+                            return value;
+                        const middle = Math.ceil(value.length / 2);
+                        return value.slice(0, middle) + "\n" + value.slice(middle);
+                    }
                     textFormat: Text.PlainText
+                    font.family: "Consolas"
                     font.pixelSize: 18
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.WrapAnywhere
+                    font.letterSpacing: 0.4
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 14
+                    lineHeight: 1.18
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                 }
                 GlyphButton {
+                    objectName: "regeneratePassword"
                     glyph: "\uE72C"
                     label: qsTr("重新生成")
                     onClicked: dialog.make()
                 }
                 GlyphButton {
+                    objectName: "copyGeneratedPassword"
                     visible: dialog.editing
                     glyph: dialog.copied ? "\uE73E" : "\uE8C8"
                     label: qsTr("复制密码")
@@ -136,13 +158,13 @@ FluentDialog {
                 }
             }
         }
-        Label {
-            id: feedback
-            visible: text.length > 0
-            color: palette.brightText
-        }
         RowLayout {
-            Layout.alignment: Qt.AlignRight
+            Layout.fillWidth: true
+            Label {
+                id: feedback
+                Layout.fillWidth: true
+                color: palette.window.hslLightness < 0.5 ? "#ffaaa1" : "#ad342a"
+            }
             DialogAction {
                 objectName: "useGeneratedPassword"
                 enabled: !!dialog.candidate

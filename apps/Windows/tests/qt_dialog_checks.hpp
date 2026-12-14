@@ -4,6 +4,8 @@ class QQuickWindow;
 class Session;
 
 namespace qtCheck {
+// 在独立窗口入口和带复制按钮的编辑入口验证长密码换行与操作区稳定性，结束时保留 64 位预览。
+void checkGeneratorLayout(QQuickWindow *window, bool editing);
 // 逐窗验证密码操作与连接页取消均不提交；使用当前隔离测试库。
 void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString &id);
 void exerciseConnectionDialogs(QQuickWindow *window, Session &vault);

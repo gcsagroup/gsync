@@ -185,6 +185,7 @@ FluentDialog {
                     }
                     DialogAction {
                         objectName: "aiFetchModels"
+                        compact: false
                         text: dialog.listing ? qsTr("获取中") : qsTr("获取模型")
                         actionIcon: ActionButton.RetryIcon
                         enabled: !vault.busy && !!endpoint.text.trim()

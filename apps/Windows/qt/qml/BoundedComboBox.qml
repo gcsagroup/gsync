@@ -4,6 +4,9 @@ import QtQuick.Controls
 
 ComboBox {
     id: box
+    implicitHeight: UiSize.Form
+    topInset: 0
+    bottomInset: 0
     Binding {
         target: box.popup.visible ? box.popup.contentItem as Flickable : null
         property: "boundsBehavior"

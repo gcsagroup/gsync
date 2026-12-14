@@ -1,0 +1,13 @@
+<!-- 新文件的折角与添加标记在紧凑尺寸下仍可分辨。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0.44" y2="1">
+      <stop stop-color="#a6ebd8"/><stop offset="1" stop-color="#32b59c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" d="M8 9a5 5 0 0 1 5-5h13l12 12v22a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5Z"/>
+  <path fill="#078572" d="M26 4v8a4 4 0 0 0 4 4h8Z"/>
+  <path stroke="#08735f" stroke-width="2.4" stroke-linecap="round" d="M15 21h13m-13 6h7"/>
+  <circle cx="35" cy="34" r="10.5" fill="#036958"/>
+  <path stroke="#fff" stroke-width="2.5" stroke-linecap="round" d="M35 29v10m-5-5h10"/>
+</svg>

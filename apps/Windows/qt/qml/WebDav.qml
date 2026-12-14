@@ -1,6 +1,7 @@
 // 所有已发布目录同时生效。停服显示相对路径；运行时支持复制、选中和在线调整目录。
 import QtQuick
 import QtQuick.Controls
+// 运行时通过 C++ 选择样式，显式导入让部署工具也能发现对应的插件。
 import QtQuick.Controls.FluentWinUI3 as Fluent
 import QtQuick.Layouts
 
@@ -122,7 +123,6 @@ DesktopWindow {
                         BoundedComboBox {
                             id: address
                             objectName: "listenAddress"
-                            Layout.preferredHeight: port.implicitHeight
                             Layout.fillWidth: true
                             enabled: !service.running
                             model: service.addresses(https.checked)
@@ -144,14 +144,17 @@ DesktopWindow {
                             text: qsTr("数据目录")
                             Layout.columnSpan: 2
                         }
-                        FormField {
+                        PathField {
                             id: folder
+                            objectName: "serviceDirectory"
                             Layout.fillWidth: true
                             enabled: !service.running
-                            text: service.root
+                            readOnly: false
+                            location: service.root
                             placeholderText: qsTr("请选择数据目录")
                         }
                         ActionButton {
+                            objectName: "browseServiceDirectory"
                             text: qsTr("浏览…")
                             Layout.fillWidth: true
                             Layout.preferredWidth: 132
@@ -160,7 +163,7 @@ DesktopWindow {
                             onClicked: {
                                 let f = systemUi.chooseFolder(folder.text);
                                 if (f)
-                                    folder.text = f;
+                                    folder.text = folder.nativePath(f);
                             }
                         }
                         RowLayout {
@@ -206,6 +209,7 @@ DesktopWindow {
                             }
                         }
                         ActionButton {
+                            objectName: "exitService"
                             text: qsTr("退出程序")
                             Layout.alignment: Qt.AlignRight
                             Layout.maximumWidth: 132
@@ -236,20 +240,22 @@ DesktopWindow {
                                     text: modelData.name || qsTr("默认目录")
                                     elide: Text.ElideRight
                                 }
-                                FormField {
+                                PathField {
+                                    objectName: "davAddress-" + modelData.name
                                     Layout.fillWidth: true
-                                    readOnly: true
-                                    selectByMouse: true
-                                    text: modelData.url
+                                    location: modelData.url
                                     Accessible.name: qsTr("连接地址")
                                 }
                                 GlyphButton {
+                                    objectName: "copyDavAddress-" + modelData.name
+                                    compact: false
                                     enabled: service.running && !service.stopping
                                     glyph: "\uE8C8"
                                     label: qsTr("复制连接地址")
                                     onClicked: systemUi.copy(modelData.url)
                                 }
                                 GlyphButton {
+                                    compact: false
                                     enabled: !service.stopping
                                     objectName: modelData.name ? "removeDavDirectory-" + modelData.name : "addDavDirectory"
                                     glyph: modelData.name ? "\uE711" : "\uE710"
@@ -257,7 +263,7 @@ DesktopWindow {
                                     onClicked: {
                                         if (!modelData.name) {
                                             addRow.visible = true;
-                                            name.forceActiveFocus();
+                                            directoryName.forceActiveFocus();
                                         } else {
                                             remove.name = modelData.name;
                                             remove.open();
@@ -271,7 +277,7 @@ DesktopWindow {
                             visible: false
                             Layout.fillWidth: true
                             FormField {
-                                id: name
+                                id: directoryName
                                 objectName: "davDirectoryName"
                                 Layout.fillWidth: true
                                 placeholderText: qsTr("请输入目录名")
@@ -282,7 +288,7 @@ DesktopWindow {
                                 text: qsTr("取消")
                                 actionIcon: ActionButton.CancelIcon
                                 onClicked: {
-                                    name.clear();
+                                    directoryName.clear();
                                     addRow.visible = false;
                                 }
                             }
@@ -293,8 +299,8 @@ DesktopWindow {
                                 actionIcon: ActionButton.ConfirmIcon
                                 highlighted: true
                                 onClicked: {
-                                    if (service.directory(name.text, true)) {
-                                        name.clear();
+                                    if (service.directory(directoryName.text, true)) {
+                                        directoryName.clear();
                                         addRow.visible = false;
                                     }
                                 }
@@ -325,6 +331,6 @@ DesktopWindow {
         Label {
             text: remove.name
         }
-        onAccepted: service.directory(name, false)
+        onAccepted: service.directory(remove.name, false)
     }
 }

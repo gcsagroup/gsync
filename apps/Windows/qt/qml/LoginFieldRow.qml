@@ -14,7 +14,7 @@ RowLayout {
     readonly property bool notes: fieldKey === "notes"
     property bool revealed: false
     spacing: 8
-    Layout.minimumHeight: 42
+    Layout.minimumHeight: UiSize.Form
 
     // 仅在编辑状态保存时读取；空字符串也是对已有字段的有效修改。
     function editedText() { return editor.item.text; }

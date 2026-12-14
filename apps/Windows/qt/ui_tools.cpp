@@ -1,3 +1,4 @@
+// 系统对话框与本机操作的 Qt 入口，文件类型约束和用户选择在这里交给原生窗口处理。
 #include "ui_tools.hpp"
 #include <QApplication>
 #include <QLibraryInfo>
@@ -17,6 +18,17 @@ void UiTools::configure(QApplication &app) {
         app.installTranslator(translator);
 }
 
+QString UiTools::chooseVault(bool save, const QString &title) {
+    QFileDialog dialog(nullptr, title);
+    dialog.setOption(QFileDialog::HideNameFilterDetails);
+    dialog.setNameFilter(tr("Gsync 保险库 (*.gsync)"));
+    dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
+    dialog.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
+    // 由原生保存窗口补齐扩展名，使覆盖确认和实际写入使用同一路径。
+    if (save)
+        dialog.setDefaultSuffix(QStringLiteral("gsync"));
+    return dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString{};
+}
 QString UiTools::chooseFile(bool save, const QString &title, const QString &filter, const QString &suggested) {
     return save ? QFileDialog::getSaveFileName(nullptr, title, suggested, filter)
                 : QFileDialog::getOpenFileName(nullptr, title, suggested, filter);
