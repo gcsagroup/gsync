@@ -6,6 +6,7 @@
 #include "qt_dialog_checks.hpp"
 #include "qt_ui_checks.hpp"
 #include "ui_tools.hpp"
+#include <commctrl.h>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -213,7 +214,10 @@ struct PickerFrame {
     HWND dialog{};
     HWND owner{};
     RECT initial{};
-    bool painted{}, ready{}, moved{}, closed{};
+    RECT shifted{};
+    UINT_PTR timer{};
+    bool painted{}, ready{}, moved{}, settled{}, closed{};
+    bool replay{}, replayed{}, movable{};
 };
 thread_local PickerFrame frame;
 
@@ -221,6 +225,35 @@ bool presented(HWND window) {
     DWORD state{};
     return IsWindowVisible(window) && !IsIconic(window) &&
            (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &state, sizeof(state))) || !(state & DWM_CLOAKED_APP));
+}
+
+// 重放首帧返回后才入队的旧坐标。只给本次测试选择器发消息，不能把普通的 WM_NULL 当成排版完成。
+constexpr UINT moveFlags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+LRESULT CALLBACK replayPlacement(HWND dialog, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR) {
+    if (message == WM_NULL && w == id) {
+        RemoveWindowSubclass(dialog, replayPlacement, id);
+        frame.replayed = SetWindowPos(dialog, nullptr, frame.initial.left + 24, frame.initial.top + 16, 0, 0, moveFlags);
+        return 0;
+    }
+    if (message == WM_NCDESTROY)
+        RemoveWindowSubclass(dialog, replayPlacement, id);
+    return DefSubclassProc(dialog, message, w, l);
+}
+
+// 首次绘制后仍观察一段时间。排版保护必须已经退出，后续正常移动不能被吸回原位。
+void CALLBACK settlePicker(HWND, UINT, UINT_PTR timer, DWORD) {
+    KillTimer(nullptr, timer);
+    frame.timer = 0;
+    const auto dialog = frame.dialog;
+    RECT bounds{};
+    frame.settled = presented(dialog) && GetWindowRect(dialog, &bounds) && EqualRect(&frame.initial, &bounds);
+    if (frame.settled && frame.replay) {
+        const auto &start = frame.initial;
+        frame.movable = SetWindowPos(dialog, nullptr, start.left + 8, start.top + 8, 0, 0, moveFlags)
+                        && GetWindowRect(dialog, &bounds) && bounds.left == start.left + 8 && bounds.top == start.top + 8;
+        SetWindowPos(dialog, nullptr, start.left, start.top, 0, 0, moveFlags);
+    }
+    frame.closed = PostMessageW(dialog, WM_CLOSE, 0, 0);
 }
 
 LRESULT CALLBACK observePicker(int code, WPARAM w, LPARAM l) {
@@ -231,16 +264,29 @@ LRESULT CALLBACK observePicker(int code, WPARAM w, LPARAM l) {
             frame.dialog = msg.hwnd;
             frame.owner = GetWindow(msg.hwnd, GW_OWNER);
             GetWindowRect(msg.hwnd, &frame.initial);
-            // 此监听仅限隔离测试的 GUI 线程。排队取消，保证本次同步显示调用有机会完成。
-            frame.closed = PostMessageW(msg.hwnd, WM_CLOSE, 0, 0);
+            if (frame.replay) {
+                SendMessageW(msg.hwnd, WM_NULL, 0, 0);
+                SetWindowPos(msg.hwnd, nullptr, frame.initial.left + 32, frame.initial.top + 24, 0, 0, moveFlags);
+            }
+            frame.timer = SetTimer(nullptr, 0, 160, settlePicker);
+            if (!frame.timer)
+                PostMessageW(msg.hwnd, WM_CLOSE, 0, 0);
         } else if (msg.message == WM_PAINT && frame.dialog && IsChild(frame.dialog, msg.hwnd)) {
             frame.painted = true;
-        } else if (msg.message == WM_WINDOWPOSCHANGED && msg.hwnd == frame.dialog && IsWindowVisible(msg.hwnd)) {
+        } else if (msg.message == WM_WINDOWPOSCHANGED && msg.hwnd == frame.dialog &&
+                   !frame.settled && IsWindowVisible(msg.hwnd)) {
             RECT current{};
             GetWindowRect(msg.hwnd, &current);
-            frame.moved |= !EqualRect(&frame.initial, &current);
-            if (reinterpret_cast<const WINDOWPOS *>(msg.lParam)->flags & SWP_SHOWWINDOW)
+            if (!frame.moved && !EqualRect(&frame.initial, &current)) {
+                frame.moved = true;
+                frame.shifted = current;
+            }
+            if (reinterpret_cast<const WINDOWPOS *>(msg.lParam)->flags & SWP_SHOWWINDOW) {
                 frame.ready = frame.painted && presented(msg.hwnd) && presented(frame.owner);
+                const auto id = reinterpret_cast<UINT_PTR>(&frame);
+                if (frame.replay && SetWindowSubclass(msg.hwnd, replayPlacement, id, 0))
+                    PostMessageW(msg.hwnd, WM_NULL, id, 0);
+            }
         }
     }
     return CallNextHookEx(nullptr, code, w, l);
@@ -265,17 +311,24 @@ bool centered(HWND owner, const RECT &bounds) {
         && aligned(bounds.top, bounds.bottom, parent.top + parent.bottom, work.top, work.bottom);
 }
 
-void checkPicker(QWindow *owner, const std::function<QString()> &open) {
+void checkPicker(QWindow *owner, const std::function<QString()> &open, bool replay = false) {
     frame = {};
+    frame.replay = replay;
     const HHOOK trace = SetWindowsHookExW(WH_CALLWNDPROCRET, observePicker, nullptr, GetCurrentThreadId());
     require(trace, "native picker observer unavailable");
-    const auto cleanup = qScopeGuard([&] { UnhookWindowsHookEx(trace); });
+    const auto cleanup = qScopeGuard([&] {
+        if (frame.timer) KillTimer(nullptr, frame.timer);
+        UnhookWindowsHookEx(trace);
+    });
     const auto path = open();
     require(frame.closed && path.isEmpty(), "closing a system picker returned a path");
     require(frame.owner == reinterpret_cast<HWND>(owner->winId()), "native picker opened without its owner");
     require(frame.painted, "native picker did not paint its children");
     require(frame.ready, "native picker showed before painting or stayed hidden");
-    require(!frame.moved, "native picker moved after showing");
+    require(!frame.moved, qPrintable(QString("native picker moved from (%1,%2) to (%3,%4)")
+            .arg(frame.initial.left).arg(frame.initial.top).arg(frame.shifted.left).arg(frame.shifted.top)));
+    require(frame.settled, "native picker did not retain its first visible bounds");
+    require(!replay || (frame.replayed && frame.movable), "late placement not exercised or normal move blocked");
     require(centered(frame.owner, frame.initial), "native picker did not follow owner to its work area");
 }
 
@@ -412,12 +465,23 @@ void exerciseFilePickers(QQuickWindow *window, const QString &previews) {
     checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); });
     const auto origin = window->position();
     window->setPosition(window->screen()->availableGeometry().topLeft() + QPoint(2, 2));
-    checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); });
+    checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); }, true);
     checkPicker(window, [&] { return ui.chooseVault(true, QStringLiteral("新建保险库"), folder.path()); });
     checkVaultDirectory(ui, folder.filePath("选择目录"));
     checkPicker(window, [&] { return ui.chooseFile(false, QStringLiteral("添加附件"), "*"); });
     checkPicker(window, [&] { return ui.chooseFile(true, QStringLiteral("下载附件"), "*", "sample.txt"); });
     checkPicker(window, [&] { return ui.chooseFolder({}); });
+    // 有副屏时也覆盖负坐标和工作区右下边界，恢复后再由独立密钥窗口打开保存框。
+    const auto *originalScreen = window->screen();
+    for (auto *screen : QGuiApplication::screens()) {
+        if (screen == originalScreen)
+            continue;
+        const auto corner = screen->availableGeometry().bottomRight();
+        window->setPosition(corner - QPoint(window->width(), window->height()));
+        waitFor([&] { return window->screen() == screen; }, "owner did not reach the other screen");
+        checkPicker(window, [&] { return ui.chooseVault(false, title, folder.path()); });
+    }
+    window->setPosition(origin);
     // 恢复密钥导出由独立窗口调用 Win32 保存框。只用合成数据，取消后不能导出或关闭受保护的父窗。
     const std::wstring key = L"TESTonly1234TESTonly5678TESTonly9012TESTabc=";
     RecoveryView recovery(window, {L"测试", L"sample.gsync", false}, key);
@@ -436,7 +500,6 @@ void exerciseFilePickers(QQuickWindow *window, const QString &previews) {
     checkRecoverySave(recovery, saved.fileName(), true);
     require(window->isVisible() && saved.open(QIODevice::ReadOnly)
             && saved.readAll().contains(QString::fromStdWString(key).toUtf8()), "wrong recovery export or parent closed");
-    window->setPosition(origin);
 }
 
 void exerciseServicePicker(QQuickWindow *window, const QString &directory) {
