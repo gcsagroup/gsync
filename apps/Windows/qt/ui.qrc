@@ -12,6 +12,7 @@
     <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
     <file>qml/VaultLocation.qml</file>
     <file>icons/vault-lock.svg</file>
+    <file>icons/submit-progress.svg</file>
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
     <file>qml/DialogAction.qml</file><file>qml/DialogHeader.qml</file><file>qml/DialogPage.qml</file>

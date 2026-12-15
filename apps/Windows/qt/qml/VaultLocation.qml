@@ -9,7 +9,6 @@ Rectangle {
     required property string location
     required property bool remote
     required property bool creating
-    required property bool busy
     signal choose()
 
     Layout.fillWidth: true
@@ -24,7 +23,6 @@ Rectangle {
         objectName: row.creating ? "browseVault" : "changeVault"
         anchors.fill: parent
         visible: !row.remote || !row.creating
-        enabled: !row.busy
         hoverEnabled: true
         text: row.remote ? qsTr("打开本地库") : row.location ? qsTr("更换") : qsTr("选择")
         Accessible.name: row.remote ? text : !row.creating ? qsTr("更换保险库")
@@ -80,7 +78,7 @@ Rectangle {
                 text: action.text
                 font.pixelSize: 14
                 font.weight: Font.Medium
-                color: action.enabled ? row.accent : row.palette.placeholderText
+                color: row.accent
                 Accessible.ignored: true
             }
             UiGlyph {

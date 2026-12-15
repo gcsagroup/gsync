@@ -1,0 +1,7 @@
+<!-- 固定长度的白色圆弧和浅色底环，按钮等待时旋转，不缩成小点。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <g fill="none" stroke="#fff" stroke-width="2">
+    <circle cx="10" cy="10" r="8" stroke-opacity=".3"/>
+    <path d="M10 2a8 8 0 0 1 6.928 12" stroke-linecap="round"/>
+  </g>
+</svg>

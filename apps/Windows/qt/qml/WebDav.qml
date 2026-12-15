@@ -28,7 +28,7 @@ DesktopWindow {
             root.hide();
         }
     }
-    // 状态跟随启停操作，波形与静态图标互斥，窗口标题栏只承载系统按钮。
+    // 启停状态共用固定图标位，动画始终在标记内部，不参与按钮和文字的布局。
     component ServiceBadge: Rectangle {
         id: badge
         required property bool foreground
@@ -36,55 +36,54 @@ DesktopWindow {
         readonly property bool animate: activeService && foreground
             && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
         readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
-        implicitWidth: statusRow.implicitWidth + 22
+        implicitWidth: statusRow.implicitWidth + 20
         implicitHeight: 30
         radius: height / 2
-        color: Qt.alpha(activeService ? palette.accent : palette.text, activeService ? 0.10 : 0.055)
+        color: Qt.alpha(activeService ? ink : palette.text, activeService ? 0.09 : 0.055)
         Row {
             id: statusRow
             anchors.centerIn: parent
-            spacing: 7
-            Image {
-                anchors.verticalCenter: parent.verticalCenter
-                objectName: "serviceStatusIcon"
-                visible: !badge.animate
-                source: service.statusIcon
-                width: UiGlyph.Action
-                height: width
-                sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-                smooth: true
-            }
-            // 短线只表示服务仍在监听，不表示实时流量。固定画布和文字位置，共用一个时钟。
+            spacing: 6
             Item {
-                id: signalWave
-                objectName: "servicePulse"
                 anchors.verticalCenter: parent.verticalCenter
-                width: 23
-                height: 18
-                visible: badge.animate
-                property real phase: 0
-                NumberAnimation on phase {
-                    from: 0
-                    to: 1
-                    duration: 1450
-                    loops: Animation.Infinite
-                    running: badge.animate
+                width: UiGlyph.Feature
+                height: width
+                Image {
+                    objectName: "serviceStatusIcon"
+                    anchors.centerIn: parent
+                    visible: !badge.activeService
+                    source: service.statusIcon
+                    width: UiGlyph.Action
+                    height: width
+                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                 }
-                Repeater {
-                    model: 5
-                    Rectangle {
-                        required property int index
-                        // 相邻短线错开五分之一个周期，首尾帧连续，收进托盘时停止更新。
-                        readonly property real crest: (1 + Math.cos(2 * Math.PI * (signalWave.phase - index / 5))) / 2
-                        x: index * 5
-                        y: (signalWave.height - height) / 2
-                        width: 3
-                        height: 5 + 11 * crest
-                        radius: width / 2
-                        color: badge.ink
-                        opacity: 0.48 + 0.52 * crest
-                        antialiasing: true
+                // 实心点常亮表示正在监听。只有外圈缓慢呼吸，减少动效或隐藏窗口时停止计时。
+                Rectangle {
+                    objectName: "servicePulse"
+                    anchors.fill: parent
+                    visible: badge.animate
+                    radius: width / 2
+                    antialiasing: true
+                    color: badge.ink
+                    property real phase: 0
+                    scale: 0.6 + 0.4 * phase
+                    opacity: 0.08 + 0.15 * phase
+                    SequentialAnimation on phase {
+                        running: badge.animate
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 0; to: 1; duration: 1050; easing.type: Easing.InOutSine }
+                        NumberAnimation { from: 1; to: 0; duration: 1350; easing.type: Easing.InOutSine }
                     }
+                }
+                Rectangle {
+                    objectName: "serviceDot"
+                    anchors.centerIn: parent
+                    visible: badge.activeService
+                    width: 8
+                    height: width
+                    radius: width / 2
+                    antialiasing: true
+                    color: badge.ink
                 }
             }
             Label {

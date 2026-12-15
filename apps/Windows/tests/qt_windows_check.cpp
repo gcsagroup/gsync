@@ -265,6 +265,44 @@ void checkLandingForm(QQuickWindow *window, const QString &previews, const QStri
     if (!previews.isEmpty()) capture(window, previews + "/" + route + "-small.png");
 }
 
+// 在操作完成事件返回窗口之前抓取首帧。比较表单的实际像素，避免禁用色或空白按钮一闪而过。
+void submitLanding(QQuickWindow *window, const QString &buttonName, const QStringList &controls,
+                   const QString &previews) {
+    auto *button = visibleItem(window, buttonName);
+    const auto route = window->property("route").toString();
+    // 回环服务端也有独立窗口。先让客户端回到前台，避免把切换活动窗口的绘制差异算作提交变化。
+    window->requestActivate();
+    waitFor([&] { return window->isActive(); }, "landing form did not become active");
+    window->contentItem()->forceActiveFocus();
+    QTest::mouseMove(window, QPoint(10, 80));
+    checkFormRow(window, {buttonName});
+    const auto before = window->grabWindow();
+    const auto bounds = [&](QQuickItem *control) {
+        const auto area = control->mapRectToScene(QRectF(QPointF{}, control->size()));
+        return QRectF(area.topLeft() * before.devicePixelRatio(), area.size() * before.devicePixelRatio()).toAlignedRect();
+    };
+    const auto buttonArea = bounds(button);
+    click(window, buttonName);
+    auto *spinner = item(button, "submitSpinner");
+    require(!button->isEnabled() && button->property("text").toString().isEmpty() && spinner
+            && spinner->property("status").toInt() == 1 && bounds(button) == buttonArea
+            && (bounds(spinner).center() - buttonArea.center()).manhattanLength() <= 2,
+            "loading button changed size or did not show the centered spinner");
+    const auto busy = window->grabWindow();
+    if (!previews.isEmpty()) {
+        require(before.save(previews + "/" + route + "-ready.png"), "could not capture ready state");
+        require(busy.save(previews + "/" + route + "-loading.png"), "could not capture loading state");
+    }
+    const auto sample = buttonArea.topLeft() + QPoint(buttonArea.width() / 8, buttonArea.height() / 2);
+    require(before.pixelColor(sample) == busy.pixelColor(sample), "submit button changed color while loading");
+    for (const auto &name : controls) {
+        auto *control = item(window->contentItem(), name);
+        require(control && !control->isEnabled(), qPrintable(name + " still interactive while loading"));
+        const auto area = bounds(control);
+        require(before.copy(area) == busy.copy(area), qPrintable(name + " changed color while loading"));
+    }
+}
+
 // 解锁和新建只有一个选择入口，名称与路径都不能覆盖右侧操作，整行可以用键盘触发。
 void checkVaultLocation(QQuickWindow *window, bool creating) {
     auto *row = visibleItem(window, "vaultLocation");
@@ -951,9 +989,12 @@ int main(int argc, char **argv) {
         require(field->property("text").toString().isEmpty(), "lock retained unsubmitted password");
         const auto formPosition = field->mapToScene({});
         field->setProperty("text", "incorrect");
-        click(window, "unlockSubmit");
+        submitLanding(window, "unlockSubmit", {"unlockPassword", "changeVault", "homeCreate", "homeConnect",
+                                              "homeGenerator"}, directory);
         waitFor([&] { return !vault.busy() && !vault.error().isEmpty(); }, "incorrect secret not rejected");
-        require(field->mapToScene({}) == formPosition, "unlock error shifted the form");
+        require(field->mapToScene({}) == formPosition && field->isEnabled()
+                && visibleItem(window, "unlockSubmit")->isEnabled() && !item(window->contentItem(), "submitSpinner"),
+                "failed unlock moved the form or left it disabled");
         field->setProperty("text", "example-only");
         click(window, "unlockSubmit");
         waitFor([&] { return vault.opened(); }, "native vault did not unlock");
@@ -1253,7 +1294,7 @@ int main(int argc, char **argv) {
                 visibleItem(window, "formFeedback")->property("text").toString().contains(QStringLiteral("不一致")),
                 "mismatched confirmation was not rejected on the create page");
         visibleItem(window, "createConfirm")->setProperty("text", "created-only");
-        click(window, "formSubmit");
+        submitLanding(window, "formSubmit", {"createPassword", "createConfirm", "browseVault", "formHome"}, directory);
         waitFor([&] { return vault.opened() && !vault.busy(); }, "new vault not created");
         require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
         require(Session(root).vaultPickerDirectory({}) == localFolder, "new local folder lost on restart");
@@ -1281,13 +1322,14 @@ int main(int argc, char **argv) {
         qtCheck::exerciseServicePicker(davWindow, tmp.path());
         auto *status = visibleItem(davWindow, "serviceStatus");
         auto *statusIcon = visibleItem(davWindow, "serviceStatusIcon");
+        auto *dot = davWindow->findChild<QQuickItem *>("serviceDot");
         auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
         const auto stoppedIcon = server.statusIcon();
         const auto idleTray = tray.icon().pixmap(32).toImage();
         require(davWindow->title() == QStringLiteral("Gsync WebDAV 服务") &&
                 visibleItem(davWindow, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
                 && !idleTray.isNull(), "WebDAV branding missing");
-        require(pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
+        require(dot && !dot->isVisible() && pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
                 statusIcon->property("source").toUrl() == stoppedIcon, "wrong idle indicator");
         checkFormRow(davWindow, {"listenAddress", "listenPort"});
         checkFormRow(davWindow, {"serviceDirectory", "browseServiceDirectory"});
@@ -1381,6 +1423,7 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "listenPort")->setProperty("text", QString::number(number));
         visibleItem(davWindow, "serviceUser")->setProperty("text", "test-user");
         visibleItem(davWindow, "servicePassword")->setProperty("text", "test-server");
+        const auto labelPosition = status->mapToScene({});
         click(davWindow, "toggleService");
         require(server.running(), qPrintable(server.error()));
         // 运行状态紧跟启停按钮，标题栏不再单独显示状态。
@@ -1400,23 +1443,26 @@ int main(int argc, char **argv) {
         const auto activeTray = davWindow->icon().pixmap(32).toImage();
         require(activeTray.copy(0, 0, 32, 16) == idleTray.copy(0, 0, 32, 16) && activeTray != idleTray,
                 "tray brand or status badge lost");
-        require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon &&
-                statusIcon->property("source").toUrl() == server.statusIcon(), "running icon did not change");
-        // 检查实际短线高度和状态文字坐标。系统减少动效时只保留静态图标。
+        require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon
+                && dot->isVisible() && !statusIcon->isVisible() && status->mapToScene({}) == labelPosition,
+                "running indicator moved the label or lost its solid dot");
+        // 即使系统减少动效，运行点也保持可见。只有外圈在窗口可见时改变半径和透明度。
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
         const auto motion = QGuiApplication::styleHints()->accessibility()->motionPreference();
         require(pulse->isVisible() == (motion != Qt::MotionPreference::ReducedMotion),
                 "WebDAV status ignored the system motion preference");
 #endif
         if (pulse->isVisible()) {
-            QList<QQuickItem *> bars;
-            for (auto *child : pulse->childItems())
-                if (child->property("crest").isValid()) bars.append(child);
-            require(bars.size() == 5, "running signal bars missing");
-            const auto initialHeight = bars.first()->height();
-            const auto labelPosition = status->mapToScene({});
-            waitFor([&] { return qAbs(bars.first()->height() - initialHeight) > 4; }, "service animation did not move");
-            require(status->mapToScene({}) == labelPosition, "running animation shifted status text");
+            const auto dotRect = dot->mapRectToScene(dot->boundingRect());
+            waitFor([&] { return pulse->scale() > 0.95 && pulse->opacity() > 0.2; }, "halo did not expand");
+            const auto expanded = pulse->mapRectToScene(pulse->boundingRect());
+            require(badgeRect.contains(expanded) && expanded.contains(dotRect)
+                    && QLineF(expanded.center(), dotRect.center()).length() < 0.01
+                    && expanded.right() < labelPosition.x(), "halo overlapped the status label or left its slot");
+            waitFor([&] { return pulse->scale() < 0.65 && pulse->opacity() < 0.11; }, "halo did not recede");
+            require(dot->mapRectToScene(dot->boundingRect()) == dotRect && dot->opacity() == 1
+                    && status->mapToScene({}) == labelPosition && toggle->mapToScene({}) == toggleRect.topLeft(),
+                    "service pulse moved the dot, label or button");
             davWindow->showMinimized();
             waitFor([&] { return !pulse->isVisible(); }, "animation continued while minimized");
             const auto paused = pulse->property("phase");
@@ -1450,7 +1496,7 @@ int main(int argc, char **argv) {
         visibleItem(window, "davUrl")->setProperty("text", address);
         visibleItem(window, "davUser")->setProperty("text", "test-user");
         visibleItem(window, "davPassword")->setProperty("text", "wrong");
-        click(window, "formSubmit");
+        submitLanding(window, "formSubmit", {"davUrl", "davUser", "davPassword", "formHome"}, directory);
         waitFor([&] { return !vault.busy(); }, "auth timeout");
         require(!vault.error().isEmpty() && visibleItem(window, "formFeedback")->property("text") == vault.error(),
                 "wrong server password did not produce inline feedback");
@@ -1499,7 +1545,8 @@ int main(int argc, char **argv) {
         waitFor([&] { return !server.running(); }, "server did not stop");
         QTest::qWait(380);
         require(tray.icon().pixmap(32).toImage() == idleTray, "tray kept animating after stop");
-        require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible() &&
+        require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible()
+                && !dot->isVisible() && statusIcon->isVisible() &&
                 statusIcon->property("source").toUrl() == stoppedIcon && status->property("text") == QStringLiteral("已停止"),
                 "stop did not restore idle indicator");
         require(server.directory("work", false), "remove route failed");

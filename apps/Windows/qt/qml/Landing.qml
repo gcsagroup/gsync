@@ -8,6 +8,14 @@ Item {
     required property var host
     signal generate
     readonly property bool starting: host.route === "start"
+    // 提交期间整页阻止鼠标、键盘和辅助操作。只在入口页保留正常配色，避免整页切换禁用色。
+    enabled: !vault.busy
+    palette.disabled.base: host.palette.base
+    palette.disabled.text: host.palette.text
+    palette.disabled.windowText: host.palette.windowText
+    palette.disabled.buttonText: host.palette.buttonText
+    palette.disabled.placeholderText: host.palette.buttonText
+    palette.disabled.accent: host.palette.accent
     function isUrl(s) {
         return /^https?:\/\//i.test(s);
     }
@@ -68,7 +76,6 @@ Item {
         }
         RowLayout {
             visible: host.route === "unlock"
-            enabled: !vault.busy
             spacing: 12
             VaultAction {
                 objectName: "homeCreate"
@@ -134,15 +141,30 @@ Item {
     component SubmitButton: ActionButton {
         required property string caption
         highlighted: true
-        enabled: !vault.busy
+        // 鼠标提交后指针仍在按钮上，用光标提示可点击，避免叠加悬停色。白色弧线从首帧即可见。
+        hoverEnabled: false
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        palette.disabled.base: landing.host.palette.accent
         text: vault.busy ? "" : caption
         Accessible.name: caption
         implicitWidth: 112
-        BusyIndicator {
+        Image {
+            objectName: "submitSpinner"
             anchors.centerIn: parent
-            width: 22
+            width: 20
             height: width
-            running: vault.busy
+            source: "qrc:/icons/submit-progress.svg"
+            sourceSize: Qt.size(width * Screen.devicePixelRatio * 2, height * Screen.devicePixelRatio * 2)
+            visible: vault.busy
+            Accessible.ignored: true
+            RotationAnimation on rotation {
+                from: 0
+                to: 360
+                duration: 900
+                loops: Animation.Infinite
+                running: vault.busy && landing.visible && landing.host.visible && landing.host.visibility !== Window.Minimized
+                    && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
+            }
         }
     }
     component FormActions: RowLayout {
@@ -163,7 +185,6 @@ Item {
             objectName: "formHome"
             actionIcon: ActionButton.HomeIcon
             text: qsTr("返回主页")
-            enabled: !vault.busy
             onClicked: landing.host.home(false)
         }
         SubmitButton {
@@ -181,7 +202,6 @@ Item {
                 creating: false
                 remote: host.remote
                 location: host.file
-                busy: vault.busy
                 onChoose: host.pick()
             }
             ColumnLayout {
@@ -200,7 +220,7 @@ Item {
                         objectName: "unlockPassword"
                         Layout.fillWidth: true
                         placeholderText: qsTr("请输入主密码或恢复密钥")
-                        readOnly: vault.busy
+                        muted: false
                         onTextEdited: vault.clearError()
                         onAccepted: enter.click()
                     }
@@ -220,7 +240,6 @@ Item {
                     }
                     ActionButton {
                         visible: vault.hello && !host.remote && host.file === vault.location
-                        enabled: !vault.busy
                         text: "Windows Hello"
                         onClicked: vault.windowsHello("")
                     }
@@ -242,7 +261,6 @@ Item {
                 creating: true
                 remote: host.remote
                 location: host.file
-                busy: vault.busy
                 onChoose: {
                     const file = systemUi.chooseVault(true, qsTr("新建保险库"), vault.vaultPickerDirectory(host.file));
                     if (file) {
@@ -264,7 +282,7 @@ Item {
                     objectName: "createPassword"
                     Layout.fillWidth: true
                     placeholderText: qsTr("请设置主密码")
-                    readOnly: vault.busy
+                    muted: false
                     onTextEdited: creation.clearFeedback()
                     onAccepted: confirm.forceActiveFocus()
                 }
@@ -273,7 +291,7 @@ Item {
                     objectName: "createConfirm"
                     Layout.fillWidth: true
                     placeholderText: qsTr("请再次输入主密码")
-                    readOnly: vault.busy
+                    muted: false
                     onTextEdited: creation.clearFeedback()
                     onAccepted: if (!vault.busy) createActions.submit()
                 }
@@ -311,7 +329,7 @@ Item {
                     Layout.fillWidth: true
                     placeholderText: "https://example.com/dav/"
                     text: landing.isUrl(host.file) ? host.file : ""
-                    readOnly: vault.busy
+                    muted: false
                     onTextEdited: {
                         connectActions.validation = "";
                         vault.clearError();
@@ -331,7 +349,7 @@ Item {
                     objectName: "davUser"
                     Layout.fillWidth: true
                     placeholderText: qsTr("请输入用户名")
-                    readOnly: vault.busy
+                    muted: false
                     onTextEdited: vault.clearError()
                     onAccepted: serverPassword.forceActiveFocus()
                 }
@@ -339,7 +357,7 @@ Item {
                     id: serverPassword
                     objectName: "davPassword"
                     Layout.fillWidth: true
-                    readOnly: vault.busy
+                    muted: false
                     onTextEdited: vault.clearError()
                     onAccepted: if (!vault.busy) connectActions.submit()
                 }

@@ -5,6 +5,8 @@ import QtQuick.Controls
 TextField {
     id: field
     property bool plain: false
+    // 长期只读或不可用的字段使用灰底。提交时的临时禁用可沿用输入底色。
+    property bool muted: readOnly || !enabled
     // 固定建议宽度，粘贴长地址或切换明文时由输入框内部滚动。
     implicitWidth: 180
     implicitHeight: plain ? Math.ceil(contentHeight) + 2 : UiSize.Form
@@ -23,7 +25,7 @@ TextField {
     background: Rectangle {
         visible: !field.plain
         radius: 7
-        color: Qt.tint(field.palette.base, Qt.alpha(field.palette.text, field.enabled && !field.readOnly ? 0.018 : 0.055))
+        color: Qt.tint(field.palette.base, Qt.alpha(field.palette.text, field.muted ? 0.055 : 0.018))
         border.color: Qt.alpha(field.palette.text, field.enabled && field.hovered ? 0.32 : 0.20)
     }
 }
