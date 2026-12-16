@@ -204,13 +204,76 @@ void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString
     require(candidate.size() == 64 && !candidate.contains('\n')
             && visibleItem(window, "entryPassword")->property("text") == candidate, "preview formatting entered draft");
     click(window, "entryCancel");
+}
 
+void exerciseHelloDialog(QQuickWindow *window, Session &vault, const QString &previews) {
+    // 真正的只读检查不得触发系统验证、切换全页忙碌状态或把错误放到被遮挡的列表中。
+    QSignalSpy results(&vault, &Session::helloSetupFinished);
+    auto waitForCheck = [&] {
+        waitFor([&] { return !results.isEmpty(); }, "Hello availability check did not finish");
+        const auto result = results.takeLast();
+        require(!vault.hello() && !vault.busy() && vault.error().isEmpty(), "Hello check changed vault state");
+        if (!result[0].toString().isEmpty()) {
+            require(!item(window->contentItem(), "helloPassword")
+                    && visibleItem(window, "helloFeedback")->property("text") == result[0]
+                    && bool(item(window->contentItem(), "helloSignInOptions")) == result[1].toBool(),
+                    "Hello unavailability requested a password or hid the reason");
+        }
+        return result[1].toBool();
+    };
     click(window, "helloSettings");
-    auto *hello = openedDialog(window, "helloPrompt");
-    visibleItem(window, "helloPassword")->setProperty("text", "discard-test-input");
+    auto *hello = dialogWithHeader(window, "helloPrompt");
+    // 已配置 Hello 的机器也覆盖缺少登录方式的界面。模拟检查回执不提供密钥或成功授权。
+    if (!waitForCheck())
+        vault.helloSetupFinished(QStringLiteral("请先在登录选项中设置 Windows Hello。"), true);
+    auto frame = [&] {
+        QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
+        window->update();
+        waitFor([&] { return !rendered.isEmpty(); }, "Hello prompt did not render");
+    };
+    frame();
+    openedDialog(window, "helloPrompt", 2);
+    require(!visibleItem(window, "helloFeedback")->property("truncated").toBool(),
+            "Hello setup instructions were clipped");
+    if (!previews.isEmpty())
+        require(window->grabWindow().save(previews + "/hello-setup.png"), "Hello setup preview failed");
+    click(window, "helloSignInOptions");
+    results.clear();
+    click(window, "helloRetry");
+    // 在新的检查结束前撤销真实请求，只给当前弹窗投递策略限制。随后重试须收到一次新的真实结果。
+    vault.cancelHelloSetup();
+    vault.helloSetupFinished(QStringLiteral("系统策略已禁用 Windows Hello。"), false);
+    frame();
+    require(!item(window->contentItem(), "helloSignInOptions") && !item(window->contentItem(), "helloPassword"),
+            "policy-disabled Hello displayed setup or credential controls");
+    results.clear();
+    click(window, "helloRetry");
+    waitForCheck();
+    vault.helloSetupFinished({}, false);
+    frame();
+    openedDialog(window, "helloPrompt");
+    auto *password = visibleItem(window, "helloPassword");
+    auto *enable = visibleItem(window, "helloEnable");
+    require(!enable->isEnabled(), "Hello accepted an empty password");
+    password->setProperty("text", "incorrect");
+    results.clear();
+    click(window, "helloEnable");
+    require(!enable->isEnabled() && !password->isEnabled() && password->property("text").toString().isEmpty()
+            && !vault.busy(), "Hello submission retained the password or disabled the whole page");
+    waitFor([&] { return !results.isEmpty(); }, "Hello password check did not finish");
+    require(hello->property("opened").toBool() && !vault.hello() && vault.error().isEmpty()
+            && visibleItem(window, "helloStatus")->property("text").toString().contains("主密码不正确")
+            && password->isEnabled(), "wrong password closed Hello or hid the inline retry");
+    frame();
+    if (!previews.isEmpty())
+        require(window->grabWindow().save(previews + "/hello-password.png"), "Hello retry preview failed");
+    password->setProperty("text", "discard-test-input");
     dismiss(window, hello, true);
+    results.clear();
     click(window, "helloSettings");
-    hello = openedDialog(window, "helloPrompt");
+    hello = dialogWithHeader(window, "helloPrompt");
+    waitForCheck();
+    vault.helloSetupFinished({}, false);
     require(!vault.hello() && visibleItem(window, "helloPassword")->property("text").toString().isEmpty(),
             "dismissed Hello prompt retained a credential or enabled Hello");
     dismiss(window, hello);

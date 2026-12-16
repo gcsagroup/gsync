@@ -88,7 +88,11 @@ void verifyVault(const Path& fixture, const Path& profile, std::wstring_view end
     {
         SessionUnlockKey protectedKey(vault->deviceUnlockKey());
         std::atomic_bool cancelled{true};
-        check(!verifyWindowsHello(nullptr, L"已取消的隔离测试", &cancelled), "cancelled Hello must reject before prompting");
+        // 已取消的任务必须在检查窗口和调用系统验证前退出，不能取用会话密钥。
+        rejected = false;
+        try { verifyWindowsHello(nullptr, L"已取消的隔离测试", &cancelled); }
+        catch (const Fault& e) { rejected = std::string_view(e.what()).find("已取消") != std::string_view::npos; }
+        check(rejected, "cancelled Hello must reject before prompting");
         rejected = false;
         try { auto invalid = protectedKey.openAfterVerification(nullptr, file, false, &cancelled); }
         catch (const Fault&) { rejected = true; }

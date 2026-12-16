@@ -12,6 +12,8 @@ QObject *checkRemovalDialog(QQuickWindow *window, const QString &name, const QSt
 void checkGeneratorLayout(QQuickWindow *window, bool editing);
 // 逐窗验证密码操作与连接页取消均不提交；使用当前隔离测试库。
 void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString &id, const QString &previews);
+// 预检使用只读系统接口。调用方须在进程内接收登录选项链接，测试不更改系统设置。
+void exerciseHelloDialog(QQuickWindow *window, Session &vault, const QString &previews);
 void exerciseConnectionDialogs(QQuickWindow *window, Session &vault);
 // 回环 WebDAV 与独立测试库验证连接授权、双向修订交换、离线重连和解除绑定。
 void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server, const QString &folder,

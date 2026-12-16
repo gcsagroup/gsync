@@ -1,5 +1,6 @@
 // 管理解锁会话、最近保险库和异步任务。仅将成功打开的保险库写入本机记录。
 #include "session.hpp"
+#include "hello_binding.hpp"
 #include "remote_vault.hpp"
 #include "sql_vault.hpp"
 #include "login_actions.hpp"
@@ -83,6 +84,7 @@ QString Session::vaultPickerDirectory(const QString &selectedFile) const {
     return !documents.isEmpty() && QDir(documents).exists() ? documents : QDir::homePath();
 }
 Session::~Session() {
+    cancelHelloSetup();
     webDavSync_.reset();
     cancelled_ = true;
     previewPool_.clear();
@@ -118,6 +120,7 @@ void Session::run(std::function<Done()> task) {
 }
 void Session::lock() {
     ++generation_;
+    cancelHelloSetup();
     webDavSync_.reset();
     previewPool_.clear();
     cancelled_ = true;
@@ -145,12 +148,15 @@ std::shared_ptr<pb::Vault> Session::view(bool bookmarks) const {
         throw pb::Fault("请先解锁保险库");
     return result;
 }
-void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &path, bool created,
-                        bool keepHello) {
+void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &path, bool created) {
     auto books = pb::Vault::view(store, profile_, true);
     auto passwords = pb::Vault::view(store, profile_, false);
-    if (!keepHello)
-        hello_.reset();
+    cancelHelloSetup();
+    // 主密码、恢复密钥和系统验证打开的库都使用相同的授权查询，远端库不继承本地开关。
+    const auto local = std::dynamic_pointer_cast<pb::SqlVault>(store);
+    helloFile_ = local ? path : QString{};
+    hello_ = local && HelloBinding::hasRecords(profile_, path) &&
+             HelloBinding(profile_, path, local->fileSalt()).registered();
     if (setup_)
         setup_->reset();
     icons_.clear();
@@ -261,38 +267,106 @@ void Session::openRemote(const QString &pass, bool create) {
         }
     });
 }
-void Session::windowsHello(const QString &pass) {
-    if (!owner_ || busy_)
+void Session::setupWindowsHello(const QString &pass) {
+    auto store = books_ ? std::dynamic_pointer_cast<pb::SqlVault>(books_->storage()) : nullptr;
+    if (!store || hello_ || busy_ || helloRequest_) {
+        Q_EMIT helloSetupFinished(tr("当前无法设置 Windows Hello，请稍后重试。"), false);
         return;
-    HWND owner = reinterpret_cast<HWND>(owner_->winId());
-    auto path = location_;
-    auto quick = hello_;
-    if (!opened() && quick) {
-        run([=, this] {
-            std::shared_ptr<pb::SqlVault> store;
-            quick->withVerifiedKey(
-                owner,
-                [&](const pb::Bytes &bytes) {
-                    auto key = pb::base64(bytes);
-                    pb::ui::WipeBuffer wipe{key};
-                    store = pb::SqlVault::open(path.toStdWString(), key, true);
-                },
-                &cancelled_);
-            return [=, this] { openStore(store, path, false, true); };
-        });
-    } else if (opened() && quick) {
-        hello_.reset();
-        Q_EMIT changed();
-    } else if (opened() && !pass.isEmpty() && std::dynamic_pointer_cast<pb::SqlVault>(books_->storage())) {
-        auto secret = std::make_shared<Secret>(pass);
-        run([=, this] {
-            auto store = pb::SqlVault::open(path.toStdWString(), secret->value);
-            if (!pb::verifyWindowsHello(owner, L"启用本次会话的 Windows Hello", &cancelled_))
-                throw pb::Fault("验证已取消");
-            auto key = std::make_shared<pb::SessionUnlockKey>(store->recoveryKey());
-            return [this, key] { hello_ = key; };
-        });
     }
+    // 模态弹窗独占输入。任务进度和错误只在弹窗显示，避免整页切换禁用色或重排列表。
+    struct Result {
+        QString error;
+        bool showSettings{};
+        std::shared_ptr<HelloBinding::Enrollment> enrollment;
+    };
+    const auto owner = owner_ ? reinterpret_cast<HWND>(owner_->winId()) : nullptr;
+    helloRequest_ = std::make_shared<std::atomic_bool>(false);
+    auto request = helloRequest_;
+    auto secret = pass.isEmpty() ? nullptr : std::make_unique<Secret>(pass);
+    QtConcurrent::run([store, owner, request, profile = profile_, file = location_,
+                       secret = std::move(secret)]() mutable -> Result {
+        try {
+            if (!secret) {
+                pb::checkWindowsHello(request.get());
+                return {};
+            }
+            // 只复验当前库，避免重新按路径打开同名文件。等待系统窗口前释放主密码副本。
+            store->verifyMasterPassword(secret->value);
+            secret.reset();
+            pb::checkWindowsHello(request.get());
+            return {{}, false, std::make_shared<HelloBinding::Enrollment>(profile, file, owner, *store)};
+        } catch (const pb::HelloSetupRequired &e) {
+            return {QString::fromUtf8(e.what()), true, {}};
+        } catch (const std::exception &e) {
+            return {QString::fromUtf8(e.what()), false, {}};
+        }
+    }).then(this, [this, request](Result result) {
+        // 关闭后立即重开也不能接收上一轮的成功回执或错误。
+        if (request != helloRequest_)
+            return;
+        helloRequest_.reset();
+        if (result.enrollment) {
+            try {
+                result.enrollment->commit();
+                hello_ = true;
+                Q_EMIT changed();
+            } catch (const std::exception &) {
+                result.error = tr("无法保存 Windows Hello 授权，请检查本机配置目录的写入权限。");
+            }
+        }
+        Q_EMIT helloSetupFinished(result.error, result.showSettings);
+    });
+}
+void Session::cancelHelloSetup() {
+    if (helloRequest_) {
+        *helloRequest_ = true;
+        helloRequest_.reset();
+    }
+}
+void Session::disableWindowsHello() {
+    if (!opened() || busy_ || !hello_)
+        return;
+    const auto store = std::dynamic_pointer_cast<pb::SqlVault>(books_->storage());
+    if (!store) return;
+    try {
+        HelloBinding(profile_, location_, store->fileSalt()).remove();
+        hello_ = false;
+        clearError();
+        Q_EMIT changed();
+    } catch (const std::exception &e) {
+        fail(QString::fromUtf8(e.what()));
+    }
+}
+void Session::selectHelloFile(const QString &file) {
+    if (opened()) return;
+    helloFile_ = file;
+    hello_ = false;
+    Q_EMIT changed();
+    if (!HelloBinding::hasRecords(profile_, file)) return;
+    // 只有曾经授权的路径才后台读取文件头。不能阻塞解锁页或把前一个文件的回执给新选择。
+    QtConcurrent::run([profile = profile_, file] {
+        try {
+            const auto salt = pb::SqlVault::readFileSalt(file.toStdWString());
+            return HelloBinding(profile, file, salt).registered();
+        } catch (const std::exception &) {
+            return false;
+        }
+    }).then(this, [this, file, generation = generation_](bool enabled) {
+        if (!opened() && generation == generation_ && helloFile_ == file) {
+            hello_ = enabled;
+            Q_EMIT changed();
+        }
+    });
+}
+void Session::unlockWithWindowsHello() {
+    if (opened() || busy_ || !hello_ || !owner_)
+        return;
+    const auto owner = reinterpret_cast<HWND>(owner_->winId());
+    const auto path = helloFile_;
+    run([=, this] {
+        auto store = HelloBinding::unlock(profile_, path, owner, cancelled_);
+        return [=, this] { openStore(store, path, false); };
+    });
 }
 void Session::recovery(const QString &pass) {
     if (!opened())

@@ -2290,9 +2290,8 @@ private:
         auto secret = std::make_shared<Secret>(fields[0].value);
         begin(index, [this, owner = window, file, secret] {
             auto vault = SqlVault::open(file, secret->value);
-            if (!verifyWindowsHello(owner, L"为本次 Gsync 运行启用 Windows Hello 解锁", &operationCancelled)) {
-                throw Fault("Windows Hello 不可用或验证已取消。请检查 Windows 11 的登录选项。");
-            }
+            // 系统验证失败时沿用具体原因，不能把设备不可用解释成用户取消。
+            verifyWindowsHello(owner, L"为本次 Gsync 运行启用 Windows Hello 解锁", &operationCancelled);
             auto key = std::make_shared<SessionUnlockKey>(vault->recoveryKey());
             return Result{L"已启用 Windows Hello · 本次运行有效", key};
         });

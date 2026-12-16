@@ -173,11 +173,15 @@ std::shared_ptr<SqlVault> SqlVault::open(const Path& file, std::string_view pass
     return openFile(file, password, recovery);
 }
 
-std::shared_ptr<SqlVault> SqlVault::openFile(const Path& file, std::string_view password, bool recovery) {
+Bytes SqlVault::readFileSalt(const Path& file) {
     Bytes salt(saltSize);
     std::ifstream input(file, std::ios::binary);
     requireSql(bool(input.read(reinterpret_cast<char*>(salt.data()), salt.size())), "保险库文件不存在或不完整。");
-    input.close();
+    return salt;
+}
+
+std::shared_ptr<SqlVault> SqlVault::openFile(const Path& file, std::string_view password, bool recovery) {
+    auto salt = readFileSalt(file);
     auto key = recovery ? decode64(password) : passwordKey(password, salt);
     Clean wipe{key};
     std::shared_ptr<SqlVault> vault(new SqlVault);

@@ -10,6 +10,7 @@
 #include "remote_vault.hpp"
 #include "dav_credentials.hpp"
 #include <QApplication>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -348,6 +349,37 @@ void checkLocationField(QQuickWindow *window) {
         require(path->property("selectedText") == complete, "selection returned an abbreviated path");
         click(window, "createPassword");
     }
+}
+
+// 临时授权由独立进程生成。这里只检查正式界面发现授权、切库和密码解锁，不调用真人 PIN 窗口。
+void checkHelloRestart(const QString &profile, const QString &other, const QString &previews) {
+    QProcess fixture;
+    fixture.setProcessChannelMode(QProcess::ForwardedChannels);
+    fixture.start(QCoreApplication::applicationDirPath() + "/HelloBindingCheck.exe", {"--fixture", profile});
+    require(fixture.waitForFinished(45000) && fixture.exitStatus() == QProcess::NormalExit && fixture.exitCode() == 0,
+            "Hello binding checks failed");
+    Session session(profile.toStdWString());
+    TestUiTools tools;
+    QQmlApplicationEngine client;
+    client.rootContext()->setContextProperty("vault", &session);
+    client.rootContext()->setContextProperty("systemUi", &tools);
+    auto *window = load(client, "Client.qml");
+    tools.owner = window;
+    checkFormRow(window, {"unlockPassword", "unlockSubmit", "helloUnlock"});
+    require(!session.opened() && session.hello(), "restart did not offer Hello or unlocked automatically");
+    if (!previews.isEmpty()) capture(window, previews + "/hello-restart.png");
+    tools.chosenFile = other;
+    click(window, "changeVault");
+    require(!session.hello() && !item(window->contentItem(), "helloUnlock") && session.location() != other,
+            "file selection reused another vault's authorization");
+    tools.chosenFile = session.location();
+    click(window, "changeVault");
+    visibleItem(window, "helloUnlock");
+    session.openLocal(session.location(), "restart-fixture", false);
+    require(visibleItem(window, "helloSettings")->property("switchedOn").toBool(),
+            "password unlock forgot the saved authorization");
+    session.lock();
+    visibleItem(window, "helloUnlock");
 }
 
 // 无最近记录时，三个入口等宽且可独立使用。生成器关闭和文件选择取消均应回到原页面。
@@ -980,6 +1012,7 @@ int main(int argc, char **argv) {
         books.reset();
         seed.reset();
         auto directory = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
+        checkHelloRestart(tmp.filePath("hello-fixture"), QString::fromStdWString(file.wstring()), directory);
         checkStartPage(root, QString::fromStdWString(file.wstring()), directory);
         auto where = QString::fromStdWString(file.wstring()).toUtf8();
         pb::writeAtomic(root / L"last-location", pb::Bytes(where.begin(), where.end()));
@@ -1082,6 +1115,13 @@ int main(int argc, char **argv) {
         require(vault.entries(false, false, "", "") == liveEntries && vault.entries(false, true, "", "") == deletedEntries,
                 "recycle navigation changed password entries");
         qtCheck::exercisePasswordDialogs(window, vault, QString::fromStdString(id), directory);
+        // 只接收显式点击的固定系统地址，不能打开测试机设置或传递凭据。
+        BookmarkOpener settings;
+        QDesktopServices::setUrlHandler("ms-settings", &settings, "capture");
+        qtCheck::exerciseHelloDialog(window, vault, directory);
+        QDesktopServices::unsetUrlHandler("ms-settings");
+        require(settings.count == 1 && settings.opened == QUrl("ms-settings:signinoptions"),
+                "Hello opened an unexpected settings page");
         require(vault.detail(false, QString::fromStdString(id))["username"] == "design@example.test",
                 "native entry lost");
         require(vault.detail(false, QString::fromStdString(id))["attachments"].toList().value(0).toMap()["name"] == "login.txt",

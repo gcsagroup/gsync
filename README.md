@@ -47,7 +47,7 @@ iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB S
 
 - Android、iOS 和 Mac 可以在本机副本的主密码解锁界面开启生物识别。Android 使用系统支持的强生物识别，iOS 使用 Face ID 或 Touch ID，Mac 使用 Touch ID。收藏夹和密码库各自开启。
 - Mac 使用 CryptoKit 的 Secure Enclave 硬件密钥保护本机解锁密钥，不要求开发者账号或描述文件。资料目录下的 `device-unlock/` 仅保存硬件封装数据与密文，目录权限为 0700，文件为 0600，并排除系统备份；记录绑定本机资料路径。新设备、硬件不可用或记录失效时可用主密码打开资料，随后重新启用 Touch ID。iOS 继续使用受保护钥匙串。
-- Windows 11 在解锁本机副本后提供 Windows Hello 入口。系统可以使用已配置的指纹、人脸或 Hello PIN。快速解锁只在本次程序运行中有效。
+- Windows 11 可为每个本地保险库单独启用 Windows Hello。退出后会记住当前 Windows 账号对此库的授权，再次解锁仍需验证指纹、人脸或 Hello PIN。
 - 初次连接、新设备和恢复加密备份仍需要主密码或恢复密钥。
 - Android 切到后台时锁定当前空间并关闭敏感编辑窗口。Apple 两端每次解锁独立发起系统验证，支持取消。Windows 在收到系统锁定、会话断开或睡眠通知时锁定空间。锁定前尚未完成的解锁结果会失效。
 

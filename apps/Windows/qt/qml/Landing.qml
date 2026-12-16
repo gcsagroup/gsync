@@ -239,9 +239,10 @@ Item {
                         }
                     }
                     ActionButton {
-                        visible: vault.hello && !host.remote && host.file === vault.location
+                        objectName: "helloUnlock"
+                        visible: !host.remote && vault.hello
                         text: "Windows Hello"
-                        onClicked: vault.windowsHello("")
+                        onClicked: vault.unlockWithWindowsHello()
                     }
                 }
             }

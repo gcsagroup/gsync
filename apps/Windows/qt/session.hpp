@@ -34,9 +34,9 @@ class Session final : public QObject {
     bool opened() const { return bool(books_); }
     bool pending() const { return pending_.has_value(); }
     bool busy() const { return busy_; }
-    bool hello() const { return bool(hello_); }
+    bool hello() const { return hello_; }
     QString location() const { return location_; }
-    // 只在用户请求选择文件时检查本地目录，不在启动和显示解锁页时访问旧磁盘。
+    // 文件选择框只在用户请求时定位本地目录。
     Q_INVOKABLE QString vaultPickerDirectory(const QString &selectedFile) const;
     QString error() const { return error_; }
     // 把浏览器消息接收窗与 Qt 顶层窗绑定，注册只在当前客户端生命周期内有效。
@@ -54,8 +54,16 @@ class Session final : public QObject {
     Q_INVOKABLE void leaveConnection();
     // 只在最近一次成功连接的同一地址使用旧版已获授权保存的 Windows 凭据。
     Q_INVOKABLE bool resumeRemote();
-    // 快速解锁材料仅在本进程保留，每次使用前通过系统身份验证。
-    Q_INVOKABLE void windowsHello(const QString &password);
+    // 空输入仅检查系统能力。启用须复验当前本地库的主密码，并在系统窗口完成验证。
+    Q_INVOKABLE void setupWindowsHello(const QString &password);
+    // 关闭弹窗或离开当前库即撤销未完成的请求，已启用的解锁材料须显式关闭。
+    Q_INVOKABLE void cancelHelloSetup();
+    // 只撤销当前已打开的本地库，不影响其他同名库或本机其他账号。
+    Q_INVOKABLE void disableWindowsHello();
+    // 解锁页切换文件时重新查询授权，不能把未解锁的选择写入最近记录。
+    Q_INVOKABLE void selectHelloFile(const QString &file);
+    // 使用所选库独立的 Windows Hello 密钥，每次解锁都须系统验证。
+    Q_INVOKABLE void unlockWithWindowsHello();
     Q_INVOKABLE void recovery(const QString &password);
     // 完整备份和恢复到新文件共用加密快照，恢复后切换到新库。
     Q_INVOKABLE void backup(const QString &file, const QString &password, bool restore);
@@ -103,6 +111,8 @@ class Session final : public QObject {
     void loginDraftSaved(QString id);
     void attachmentPreviewReady(uint request, QString image, bool thumbnail);
     void locked();
+    // 仅发给本次设置弹窗。空错误表示预检可用或已启用，以 hello 属性区分。
+    void helloSetupFinished(QString error, bool showSettings);
     void connected(bool exists, QString address);
     void libraryOpened();
     void browserChanged();
@@ -117,8 +127,7 @@ class Session final : public QObject {
   private:
     using Done = std::function<void()>;
     void run(std::function<Done()> task);
-    void openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &location, bool created,
-                   bool keepHello = false);
+    void openStore(const std::shared_ptr<pb::RevisionStore> &store, const QString &location, bool created);
     void showRecovery();
     void fail(const QString &error);
     std::shared_ptr<pb::Vault> view(bool bookmarks) const;
@@ -127,7 +136,9 @@ class Session final : public QObject {
     pb::Path profile_;
     QWindow *owner_{};
     std::shared_ptr<pb::Vault> books_, logins_;
-    std::shared_ptr<pb::SessionUnlockKey> hello_;
+    bool hello_{};
+    QString helloFile_;
+    std::shared_ptr<std::atomic_bool> helloRequest_;
     std::shared_ptr<pb::DavCredentials> access_;
     QString location_, address_, error_;
     bool busy_{}, prompting_{};

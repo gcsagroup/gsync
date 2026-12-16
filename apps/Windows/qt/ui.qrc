@@ -33,4 +33,5 @@
     <file>qml/EntryAttachments.qml</file><file>qml/AttachmentTile.qml</file><file>qml/BookmarkMoveEditor.qml</file>
     <file>qml/LoginDetail.qml</file><file>qml/LoginFieldRow.qml</file><file>qml/SyncPage.qml</file>
     <file>qml/LocalWebDavDialog.qml</file>
+    <file>qml/HelloDialog.qml</file>
 </qresource></RCC>

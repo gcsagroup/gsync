@@ -20,6 +20,8 @@ DesktopWindow {
         vault.leaveConnection();
         remote = false;
         file = vault.location;
+        if (!vault.opened)
+            vault.selectHelloFile(file);
         if (!vault.opened && /^https?:/i.test(file)) {
             remote = vault.resumeRemote();
             if (!remote) {
@@ -41,6 +43,7 @@ DesktopWindow {
             vault.leaveConnection();
             pages.active = false;
             file = selected;
+            vault.selectHelloFile(file);
             remote = false;
             route = "unlock";
             pages.active = true;

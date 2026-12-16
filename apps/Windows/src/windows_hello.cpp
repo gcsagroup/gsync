@@ -38,55 +38,106 @@ struct Apartment {
     ~Apartment() { if (SUCCEEDED(status)) RoUninitialize(); }
 };
 
+constexpr auto missingDevice = "没有可用的 Windows Hello 验证方式。请在登录选项中检查 PIN、人脸或指纹设置。";
+constexpr auto notConfigured = "当前账号尚未设置 Windows Hello。请先在登录选项中设置 PIN、人脸或指纹。";
+constexpr auto policyDisabled = "系统策略已禁用 Windows Hello，请联系管理员。";
+constexpr auto deviceBusy = "Windows Hello 正在使用中，请稍后重试。";
+constexpr auto verificationCancelled = "已取消 Windows Hello 验证。";
+constexpr auto systemFailure = "无法完成 Windows Hello 请求，请稍后重试。";
+
+void checkCancellation(const std::atomic_bool* cancelled) {
+    if (cancelled && cancelled->load()) throw Fault(verificationCancelled);
+}
+
+// WinRT 的 Verified 和 Available 都是零。只有完成并成功读取结果后才能解释枚举值。
 template<class Result>
-std::optional<Result> awaitResult(IAsyncOperation<Result>* raw, DWORD timeout, const std::atomic_bool* cancelled) {
+Result awaitResult(IAsyncOperation<Result>* raw, DWORD timeout, const std::atomic_bool* cancelled) {
     Com<IAsyncOperation<Result>> operation(raw);
-    if (!operation) return {};
+    if (!operation) throw Fault(systemFailure);
     IAsyncInfo* rawInfo{};
-    if (FAILED(operation->QueryInterface(__uuidof(IAsyncInfo), reinterpret_cast<void**>(&rawInfo)))) return {};
+    if (FAILED(operation->QueryInterface(IID_PPV_ARGS(&rawInfo)))) throw Fault(systemFailure);
     Com<IAsyncInfo> info(rawInfo);
     const auto started = GetTickCount64();
     AsyncStatus status{};
-    while (SUCCEEDED(info->get_Status(&status)) && status == Started) {
+    for (;;) {
+        if (FAILED(info->get_Status(&status))) throw Fault(systemFailure);
+        if (status != Started) break;
         if ((cancelled && cancelled->load()) || GetTickCount64() - started >= timeout) {
             info->Cancel();
-            return {};
+            checkCancellation(cancelled);
+            throw Fault("Windows Hello 请求超时，请重试。");
         }
         Sleep(50);
     }
+    checkCancellation(cancelled);
+    if (status == Canceled) throw Fault(verificationCancelled);
     Result result{};
-    if (status == Completed && SUCCEEDED(operation->GetResults(&result))) return result;
-    return {};
+    if (status != Completed || FAILED(operation->GetResults(&result))) throw Fault(systemFailure);
+    return result;
+}
+
+// 在当前线程的 WinRT 单元内获取桌面接口，不能将预检时的接口或可用状态缓存到下次验证。
+Com<IUserConsentVerifierInterop> availableVerifier(const std::atomic_bool* cancelled) {
+    checkCancellation(cancelled);
+    constexpr wchar_t verifier[] = L"Windows.Security.Credentials.UI.UserConsentVerifier";
+    HSTRING_HEADER classHeader{};
+    HSTRING className{};
+    if (FAILED(WindowsCreateStringReference(verifier, std::size(verifier) - 1, &classHeader, &className)))
+        throw Fault(systemFailure);
+    IUserConsentVerifierStatics* rawStatics{};
+    if (FAILED(RoGetActivationFactory(className, IID_PPV_ARGS(&rawStatics)))) throw Fault(systemFailure);
+    Com<IUserConsentVerifierStatics> statics(rawStatics);
+    IAsyncOperation<UserConsentVerifierAvailability>* availability{};
+    if (FAILED(statics->CheckAvailabilityAsync(&availability))) throw Fault(systemFailure);
+    switch (awaitResult(availability, 5000, cancelled)) {
+    case UserConsentVerifierAvailability_Available: break;
+    case UserConsentVerifierAvailability_DeviceNotPresent: throw HelloSetupRequired(missingDevice);
+    case UserConsentVerifierAvailability_NotConfiguredForUser: throw HelloSetupRequired(notConfigured);
+    case UserConsentVerifierAvailability_DisabledByPolicy: throw Fault(policyDisabled);
+    case UserConsentVerifierAvailability_DeviceBusy: throw Fault(deviceBusy);
+    default: throw Fault(systemFailure);
+    }
+    IUserConsentVerifierInterop* rawConsent{};
+    const auto hr = statics->QueryInterface(IID_PPV_ARGS(&rawConsent));
+    if (hr == E_NOINTERFACE) throw Fault("当前系统不支持 Windows Hello 桌面验证，请使用 Windows 11 或更高版本。");
+    if (FAILED(hr)) throw Fault(systemFailure);
+    return Com<IUserConsentVerifierInterop>(rawConsent);
 }
 }
 
-bool verifyWindowsHello(HWND window, const wchar_t* reason, const std::atomic_bool* cancelled) {
-    if (cancelled && cancelled->load()) return false;
+void checkWindowsHello(const std::atomic_bool* cancelled) {
     Apartment apartment;
-    if (FAILED(apartment.status)) return false;
-    constexpr wchar_t verifier[] = L"Windows.Security.Credentials.UI.UserConsentVerifier";
-    HSTRING_HEADER classHeader{}, reasonHeader{};
-    HSTRING className{}, message{};
-    if (FAILED(WindowsCreateStringReference(verifier, std::size(verifier) - 1, &classHeader, &className)) ||
-        FAILED(WindowsCreateStringReference(reason, static_cast<UINT32>(wcslen(reason)), &reasonHeader, &message))) {
-        return false;
-    }
-    IUserConsentVerifierStatics* rawStatics{};
-    if (FAILED(RoGetActivationFactory(className, __uuidof(IUserConsentVerifierStatics),
-                                       reinterpret_cast<void**>(&rawStatics)))) return false;
-    Com<IUserConsentVerifierStatics> statics(rawStatics);
-    IAsyncOperation<UserConsentVerifierAvailability>* availability{};
-    if (FAILED(statics->CheckAvailabilityAsync(&availability)) ||
-        awaitResult(availability, 5000, cancelled) != UserConsentVerifierAvailability_Available) return false;
-    IUserConsentVerifierInterop* rawConsent{};
-    if (FAILED(statics->QueryInterface(IID_PPV_ARGS(&rawConsent)))) return false;
-    Com<IUserConsentVerifierInterop> consent(rawConsent);
+    if (FAILED(apartment.status)) throw Fault(systemFailure);
+    availableVerifier(cancelled);
+}
+
+void verifyWindowsHello(HWND window, const wchar_t* reason, const std::atomic_bool* cancelled) {
+    checkCancellation(cancelled);
+    if (!IsWindow(window)) throw Fault("无法定位 Windows Hello 验证窗口，请重试。");
+    Apartment apartment;
+    if (FAILED(apartment.status)) throw Fault(systemFailure);
+    auto consent = availableVerifier(cancelled);
+    HSTRING_HEADER reasonHeader{};
+    HSTRING message{};
+    if (FAILED(WindowsCreateStringReference(reason, static_cast<UINT32>(wcslen(reason)), &reasonHeader, &message)))
+        throw Fault(systemFailure);
     using Operation = IAsyncOperation<UserConsentVerificationResult>;
     Operation* result{};
+    checkCancellation(cancelled);
     if (FAILED(consent->RequestVerificationForWindowAsync(window, message, __uuidof(Operation),
-                                                           reinterpret_cast<void**>(&result)))) return false;
-    return awaitResult(result, 90000, cancelled) == UserConsentVerificationResult_Verified &&
-        !(cancelled && cancelled->load());
+                                                           reinterpret_cast<void**>(&result))))
+        throw Fault("无法打开 Windows 安全验证窗口，请重试。");
+    // 从检查到系统窗口完成期间，设备、策略或登录状态都可能改变。
+    switch (awaitResult(result, 90000, cancelled)) {
+    case UserConsentVerificationResult_Verified: checkCancellation(cancelled); return;
+    case UserConsentVerificationResult_DeviceNotPresent: throw HelloSetupRequired(missingDevice);
+    case UserConsentVerificationResult_NotConfiguredForUser: throw HelloSetupRequired(notConfigured);
+    case UserConsentVerificationResult_DisabledByPolicy: throw Fault(policyDisabled);
+    case UserConsentVerificationResult_DeviceBusy: throw Fault(deviceBusy);
+    case UserConsentVerificationResult_RetriesExhausted: throw Fault("Windows Hello 验证失败次数过多，请稍后重试。");
+    case UserConsentVerificationResult_Canceled: throw Fault(verificationCancelled);
+    default: throw Fault(systemFailure);
+    }
 }
 
 SessionUnlockKey::SessionUnlockKey(Bytes key) : protectedKey(std::move(key)) {
@@ -109,9 +160,7 @@ std::shared_ptr<Vault> SessionUnlockKey::openAfterVerification(HWND window, cons
 
 void SessionUnlockKey::withVerifiedKey(HWND window, const std::function<void(const Bytes&)>& use,
                                        const std::atomic_bool* cancelled) const {
-    if (!verifyWindowsHello(window, L"解锁 Gsync 当前空间", cancelled)) {
-        throw Fault("Windows Hello 未完成，可使用主密码或恢复密钥。");
-    }
+    verifyWindowsHello(window, L"解锁 Gsync 当前空间", cancelled);
     auto clear = protectedKey;
     struct Wipe { Bytes& data; ~Wipe() { SecureZeroMemory(data.data(), data.size()); } } wipe{clear};
     if (!CryptUnprotectMemory(clear.data(), static_cast<DWORD>(clear.size()), CRYPTPROTECTMEMORY_SAME_PROCESS)) {

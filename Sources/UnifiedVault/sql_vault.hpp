@@ -9,6 +9,10 @@ class SqlVault final : public RevisionStore {
 public:
     // 用户可选择的本地库和备份统一使用 .gsync，大小写不影响识别。
     static bool hasFileSuffix(const Path& file);
+    // SQLCipher 文件头的公开随机盐只用于定位本机授权，不能替代开库时的密钥和格式校验。
+    static Bytes readFileSalt(const Path& file);
+    // 已打开的库须使用建立连接时的盐，不能从可能已被替换的路径重新推断。
+    const Bytes& fileSalt() const { return salt_; }
     // 仅在新路径发布已完整初始化的保险库。打开已有文件时先验证密钥、应用标识和格式版本。
     static std::shared_ptr<SqlVault> create(const Path& file, std::string_view password);
     // 用户解锁接受主密码或恢复密钥；后台复验仍使用指定凭据类型。

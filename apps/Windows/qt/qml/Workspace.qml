@@ -112,6 +112,7 @@ RowLayout {
             SidebarButton {
                 visible: !/^https?:/i.test(vault.location)
                 objectName: "helloSettings"
+                enabled: !vault.busy
                 glyph: "\uE928"
                 text: "Windows Hello"
                 Accessible.name: vault.hello ? qsTr("关闭 Windows Hello") : qsTr("启用 Windows Hello")
@@ -120,7 +121,7 @@ RowLayout {
                 font.pixelSize: 13
                 onClicked: {
                     if (vault.hello)
-                        vault.windowsHello("");
+                        vault.disableWindowsHello();
                     else
                         helloPrompt.open();
                 }
@@ -156,32 +157,5 @@ RowLayout {
             host: workspace.host
         }
     }
-    // Windows Hello 只校验主密码，沿用普通表单的单个提交按钮。
-    FluentDialog {
-        id: helloPrompt
-        objectName: "helloPrompt"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(380, parent.width - 32)
-        modal: true
-        title: "Windows Hello"
-        onAccepted: vault.windowsHello(verify.text)
-        onClosed: verify.clear()
-        contentItem: ColumnLayout {
-            spacing: 20
-            PasswordField {
-                id: verify
-                objectName: "helloPassword"
-                Layout.fillWidth: true
-                placeholderText: qsTr("请输入保险库主密码")
-            }
-            DialogAction {
-                Layout.alignment: Qt.AlignRight
-                text: qsTr("启用")
-                actionIcon: ActionButton.ConfirmIcon
-                highlighted: true
-                onClicked: helloPrompt.accept()
-            }
-        }
-    }
+    HelloDialog { id: helloPrompt }
 }
