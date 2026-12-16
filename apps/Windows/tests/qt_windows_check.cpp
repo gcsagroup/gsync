@@ -50,6 +50,15 @@ class TestUiTools final : public UiTools {
     QString chosenFile;
     QString vaultStartDirectory;
     int filePrompts{};
+    // 只在测试进程内核对复制内容，也可模拟剪贴板被占用。
+    QString copiedText;
+    bool allowCopy{true};
+    bool copy(const QString &text) override {
+        if (!allowCopy || text.isEmpty())
+            return false;
+        copiedText = text;
+        return true;
+    }
     QString chooseVault(bool, const QString &, const QString &directory) override {
         vaultStartDirectory = directory;
         ++filePrompts;
@@ -156,7 +165,7 @@ void capture(QQuickWindow *window, const QString &path) {
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
 
-// 两列在最小窗口也不能互相覆盖。完整路径可选择，远端库不提供向另一目录写入本地库的操作。
+// 两列在最小窗口也不能互相覆盖。切换远端和开启本地同步是不同的入口，备份区不再提供远端恢复。
 void checkConnections(QQuickWindow *window, const QString &location, bool remote) {
     checkFormRow(window, {"configureAI"});
     const auto bounds = [&](const QString &name) {
@@ -175,7 +184,9 @@ void checkConnections(QQuickWindow *window, const QString &location, bool remote
             && qAbs(bounds("syncHeading").center().y() - bounds("nav0").center().y()) <= 1,
             "connection header or path overlapped an action");
     const auto backup = bounds("backupVault");
-    require(bool(item(window->contentItem(), "restoreRemoteVault")) != remote
+    require(!item(window->contentItem(), "restoreRemoteVault")
+            && visibleItem(window, "connectWebDav")->property("text") ==
+                (remote ? QStringLiteral("切换 WebDAV") : QStringLiteral("开启 WebDAV 同步"))
             && surface.contains(backup) && surface.contains(bounds("recoveryVault"))
             && bounds("restoreFileVault").top() >= backup.bottom(), "wrong restore actions for vault type");
     for (int index = 0; index < 3; ++index) {
@@ -532,12 +543,11 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
     auto requestDelete = [&](const QString &tileName, int index) {
         hover(tileName);
         auto *remove = control("removeAttachment-" + QString::number(index));
-        // 视觉上缩小叉号时仍保留原来的点击范围。
-        require(remove->property("glyph") == QString(QChar(0xE711)) && remove->property("glyphSize").toInt() == 10
+        // 只显示删除操作的草稿也要保留足够的点击范围。
+        require(remove->property("glyph") == QString(QChar(0xE711)) && remove->property("glyphSize").toInt() == 12
                 && remove->width() >= 28 && remove->height() >= 28, "incorrect remove glyph or hit area");
         click(window, "removeAttachment-" + QString::number(index));
-        auto *dialog = window->findChild<QObject *>("removeAttachmentDialog");
-        waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "attachment dialog did not open");
+        checkRemovalDialog(window, "removeAttachmentDialog", "confirmRemoveAttachment");
     };
     auto confirmDelete = [&] {
         click(window, "confirmRemoveAttachment");
@@ -565,22 +575,57 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
     vault.saveAttachments(id, "old-revision", {QVariantMap{{"id", list[1].toMap()["id"]}, {"source", ""}}}, {});
     idle();
     require(!vault.error().isEmpty() && files() == list, "stale attachment operation changed the list");
-    hover("loginValue-notes");
-    require(!item(section, "removeAttachment-1"), "idle attachment shows delete");
+    auto leaveTile = [&] {
+        hover("loginValue-notes");
+        require(!item(section, "downloadAttachment-1") && !item(section, "removeAttachment-1"),
+                "idle attachment retained actions");
+    };
+    leaveTile();
+    auto *savedTile = control("attachmentTile-1");
+    auto *name = control("attachmentName-1");
+    // Label 的 boundingRect 只反映实际文字，预留给长文件名的宽度按布局尺寸核对。
+    auto bounds = [savedTile](QQuickItem *part) {
+        return part->mapRectToItem(savedTile, QRectF(QPointF{}, part->size()));
+    };
+    const auto nameBounds = bounds(name);
+    // 即使鼠标在卡片外，键盘仍能依次进入下载、删除，并在离开后收起操作。
+    savedTile->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Tab);
+    require(control("downloadAttachment-1")->hasActiveFocus(), "Tab skipped attachment download");
+    QTest::keyClick(window, Qt::Key_Tab);
+    require(control("removeAttachment-1")->hasActiveFocus(), "Tab skipped attachment removal");
+    QTest::keyClick(window, Qt::Key_Tab);
+    leaveTile();
     ui.chosenFile = directory + "/export.txt";
     const int beforeClick = ui.filePrompts;
     click(window, "attachmentTile-1");
     require(ui.filePrompts == beforeClick && files() == list, "clicking the tile opened a file dialog");
+    // 悬停只叠加右上方两个等大的按钮，图标之间移动不能收起操作或改变文件名布局。
+    hover("attachmentTile-1");
     auto *download = control("downloadAttachment-1");
-    auto *savedTile = control("attachmentTile-1");
-    require(download->mapToItem(savedTile, download->boundingRect().center()).y() > savedTile->height() / 2
-            && download->property("glyph") == QString(QChar(0xE896)), "missing download glyph in the tile footer");
+    auto *remove = control("removeAttachment-1");
+    waitFor([&] { return bounds(download).right() <= bounds(remove).left(); }, "attachment actions overlapped");
+    const auto downloadBounds = bounds(download);
+    const auto removeBounds = bounds(remove);
+    require(download->property("glyph") == QString(QChar(0xE896))
+            && download->property("glyphSize") == remove->property("glyphSize"), "attachment icon size mismatch");
+    require(downloadBounds.size() == removeBounds.size() && downloadBounds.top() == removeBounds.top()
+            && downloadBounds.top() >= 0 && downloadBounds.bottom() <= savedTile->height() / 3
+            && removeBounds.right() <= savedTile->width() && removeBounds.right() >= savedTile->width() - 6,
+            "attachment controls are not aligned at the top right");
+    require(nameBounds.width() >= savedTile->width() - 16 && nameBounds == bounds(name),
+            "attachment controls crowded the filename");
+    hover("removeAttachment-1");
+    hover("downloadAttachment-1");
+    require(remove->isVisible() && download->isVisible(), "moving between attachment actions hid controls");
     click(window, "downloadAttachment-1");
     idle();
+    leaveTile();
     QFile exported(ui.chosenFile);
     require(exported.open(QIODevice::ReadOnly) && exported.readAll() == "one", "download did not match selected file");
     requestDelete("attachmentTile-1", 1);
-    require(control("removeAttachmentName")->property("text") == "first.txt" && files().size() == 2,
+    require(control("confirmationTarget")->property("text") == "first.txt" && files().size() == 2
+            && control("confirmationEffect")->property("text").toString().contains(QStringLiteral("无法从回收站恢复")),
             "attachment was deleted before confirming its name");
     if (!previews.isEmpty()) capture(window, previews + "/attachment-confirm.png");
     QTest::keyClick(window, Qt::Key_Escape);
@@ -594,6 +639,8 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
 
     click(window, "editLogin");
     requestDelete("attachmentTile-0", 0);
+    require(control("confirmationEffect")->property("text").toString().contains(QStringLiteral("保存条目")),
+            "draft removal did not explain deferred deletion");
     confirmDelete();
     waitFor([&] { return !item(section, "attachmentName-0"); }, "confirmed removal did not update the draft");
     require(files().size() == 1, "draft removed persisted attachment");
@@ -627,9 +674,13 @@ void exerciseLoginAttachments(QQuickWindow *window, Session &vault, TestUiTools 
     const int draftPrompts = ui.filePrompts;
     click(window, "attachmentTile-0");
     require(ui.filePrompts == draftPrompts, "draft tile opened a file picker");
+    hover("attachmentTile-0");
+    control("removeAttachment-0");
     require(!item(section, "downloadAttachment-0"), "unsaved attachment showed a download action");
     click(window, "addLoginAttachment");
     requestDelete("attachmentTile-1", 1);
+    require(control("confirmationEffect")->property("text").toString().contains(QStringLiteral("原文件")),
+            "pending attachment was presented as a permanent deletion");
     click(window, "dialogClose");
     waitFor([&] { return !item(window->contentItem(), "confirmRemoveAttachment"); }, "dismissed dialog stayed open");
     require(control("attachmentName-1")->property("text") == "unavailable.txt", "close discarded a staged file");
@@ -968,6 +1019,21 @@ int main(int argc, char **argv) {
                     slider->property("value").toInt(), "preview length differs from slider");
         qtCheck::checkGeneratorLayout(window, false);
         shot(window, "generator");
+        // 复制失败时预览保持可重试。成功后只切换图标，不写入预览排版用的换行。
+        const auto generated = visibleItem(window, "generatorPreview")->property("text").toString().remove('\n');
+        auto *copy = visibleItem(window, "copyGeneratedPassword");
+        ui.allowCopy = false;
+        click(window, "copyGeneratedPassword");
+        require(ui.copiedText.isEmpty() && copy->property("actionIcon").toInt() == 0xE8C8
+                    && !visibleItem(window, "generatorFeedback")->property("text").toString().isEmpty(),
+                "failed copy reported success or dismissed the generator");
+        ui.allowCopy = true;
+        click(window, "copyGeneratedPassword");
+        require(ui.copiedText == generated && generated.size() == 64 && copy->property("actionIcon").toInt() == 0xE73E
+                    && visibleItem(window, "generatorFeedback")->property("text").toString().isEmpty(),
+                "copied password differs from the candidate");
+        click(window, "regeneratePassword");
+        require(copy->property("actionIcon").toInt() == 0xE8C8, "new candidate retained copied state");
         QTest::keyClick(window, Qt::Key_Escape);
         waitFor([&] { return !item(window->contentItem(), "lengthSlider"); }, "generator did not close on Escape");
         exercisePassword(window, "unlockPassword", true);
@@ -1015,7 +1081,7 @@ int main(int argc, char **argv) {
         click(window, "passwordTrash");
         require(vault.entries(false, false, "", "") == liveEntries && vault.entries(false, true, "", "") == deletedEntries,
                 "recycle navigation changed password entries");
-        qtCheck::exercisePasswordDialogs(window, vault, QString::fromStdString(id));
+        qtCheck::exercisePasswordDialogs(window, vault, QString::fromStdString(id), directory);
         require(vault.detail(false, QString::fromStdString(id))["username"] == "design@example.test",
                 "native entry lost");
         require(vault.detail(false, QString::fromStdString(id))["attachments"].toList().value(0).toMap()["name"] == "login.txt",
@@ -1068,6 +1134,16 @@ int main(int argc, char **argv) {
             require(vault.entries(true, false, rootId, "草稿").isEmpty(), "caption close submitted the folder draft");
         }
         click(window, "folderTree-" + node["parent"].toString());
+        // Ctrl+M 会在编辑区刚创建时立即展开目录列表，路径显示和实际目录 ID 不能混淆。
+        visibleItem(window, "bookmarkRow-" + node["id"].toString())->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        auto *parentFolder = visibleItem(window, "entryParent");
+        auto *foldersPopup = parentFolder->property("popup").value<QObject *>();
+        checkChoicePopup(parentFolder, foldersPopup);
+        require(parentFolder->property("currentValue") == node["parent"]
+                && !parentFolder->property("currentText").toString().isEmpty(), "move picker lost current folder");
+        QTest::keyClick(window, Qt::Key_Escape);
+        click(window, "entryCancel");
         doubleClick(window, "bookmarkRow-" + QString::fromStdString(legacyId));
         auto *legacyName = visibleItem(window, "bookmarkName");
         waitFor([&] { return legacyName->hasActiveFocus(); }, "legacy bookmark editor not ready");
@@ -1174,13 +1250,28 @@ int main(int argc, char **argv) {
         reject(folderId, toolbar, newFolder);
         reject(toolbar, "", newFolder);
         reject(childId, newFolder, toolbar);
-        // 通过可见的垃圾桶取消或确认删除，确认后可在回收站恢复。
+        // 文件夹确认框应说明对子项的影响。取消不能把父目录或其中的书签移走。
+        click(window, "folderTree-" + toolbar);
+        hoverRow(window, folderId);
+        click(window, "removeBookmark-" + folderId);
+        auto *dialog = checkRemovalDialog(window, "bookmarkRemoveDialog", "confirmBookmarkRemoval");
+        require(dialog->property("subject") == node["title"]
+                && dialog->property("explanation").toString().contains(QStringLiteral("子文件夹")),
+                "folder confirmation did not explain the effect on descendants");
+        shot(window, "folder-confirm");
+        click(window, "cancelRemoval");
+        waitFor([&] { return !dialog->property("visible").toBool(); }, "folder cancel did not close");
+        require(vault.entries(true, true, "", "").isEmpty() && vault.detail(true, childId)["parent"] == folderId,
+                "cancel moved a folder or its contents");
+        click(window, "folderTree-" + folderId);
+        // 关闭与确认走不同分支。只在显式确认后移动，并可在回收站恢复。
         hoverRow(window, childId);
         click(window, "removeBookmark-" + childId);
-        auto *dialog = window->findChild<QObject *>("bookmarkRemoveDialog");
-        waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "delete confirmation missing");
-        auto *footer = dialog->property("footer").value<QQuickItem *>();
-        require(footer && footer->property("count").toInt() == 1, "delete confirmation offered a second close");
+        checkRemovalDialog(window, "bookmarkRemoveDialog", "confirmBookmarkRemoval");
+        require(dialog->property("subject") == vault.detail(true, childId)["title"]
+                && !dialog->property("explanation").toString().contains(QStringLiteral("子文件夹")),
+                "bookmark confirmation kept the previous folder");
+        shot(window, "bookmark-confirm");
         click(window, "dialogClose");
         waitFor([&] { return !dialog->property("visible").toBool(); }, "delete cancel did not close");
         require(vault.detail(true, childId)["parent"] == folderId, "cancel deleted item");
@@ -1388,11 +1479,11 @@ int main(int argc, char **argv) {
                 && pb::readFile(oldConfig) == oldList, "directory list was not saved per root");
         checkFormRow(davWindow, {"davAddress-work", "copyDavAddress-work", "removeDavDirectory-work"});
         click(davWindow, "removeDavDirectory-work");
-        auto *removeRoute = davWindow->findChild<QObject *>("removeDavDialog");
-        waitFor([&] { return removeRoute && removeRoute->property("opened").toBool(); }, "route confirmation did not open");
-        require(showsDialogHeader(davWindow->contentItem(), removeRoute->property("title").toString())
-                && dialogActionCount(removeRoute->property("footer").value<QQuickItem *>()) == 1,
-                "WebDAV dialog caption or remove action inconsistent");
+        auto *removeRoute = checkRemovalDialog(davWindow, "removeDavDialog", "confirmDavRemoval");
+        require(removeRoute->property("subject") == "/dav/work/"
+                && removeRoute->property("explanation").toString().contains(QStringLiteral("文件会保留")),
+                "WebDAV removal did not identify the address or retained files");
+        shot(davWindow, "webdav-confirm");
         click(davWindow, "dialogClose");
         // 等待模态遮罩退场后再点击底层密码框，避免关闭动画截获下一次鼠标事件。
         waitFor([&] { return !removeRoute->property("visible").toBool(); }, "route confirmation did not close");
@@ -1406,18 +1497,34 @@ int main(int argc, char **argv) {
         auto addressBox = visibleItem(davWindow, "listenAddress");
         int loopback = server.addresses(false).indexOf("127.0.0.1");
         require(loopback >= 0, "loopback address missing");
+        // 在真实地址列表中验证下方展开、选中标记与悬停分离，Esc 不修改当前监听地址。
+        const auto initialAddress = addressBox->property("currentText").toString();
         click(davWindow, "listenAddress");
-        // 下拉弹层由 Fluent 延迟创建，展开后校验其真实列表与页面滚动容器的越界策略。
         auto *popup = addressBox->property("popup").value<QObject *>();
-        auto *list = popup ? popup->property("contentItem").value<QQuickItem *>() : nullptr;
-        require(list && list->property("boundsBehavior").isValid() && list->property("boundsBehavior").toInt()==0,
-                "address list allowed overscroll");
+        auto *list = checkChoicePopup(addressBox, popup);
+        auto *firstOption = visibleItem(davWindow, "listenAddress-option-0");
+        require(list->mapToScene({}).y() > addressBox->mapToScene({0, addressBox->height()}).y()
+                && item(firstOption, "choiceCheck") && firstOption->property("text") == initialAddress,
+                "address dropdown was not placed below the selected address");
+        if (loopback > 0) {
+            auto *next = visibleItem(davWindow, "listenAddress-option-1");
+            QTest::mouseMove(davWindow, next->mapToScene(next->boundingRect().center()).toPoint());
+            require(item(firstOption, "choiceCheck") && !item(next, "choiceCheck"), "hover changed selected address");
+        }
+        shot(davWindow, "webdav-addresses");
         auto *scroller = davWindow->findChild<QQuickItem *>("serviceScroll");
         auto *flickable = scroller ? scroller->property("contentItem").value<QQuickItem *>() : nullptr;
         require(flickable && flickable->property("boundsBehavior").isValid() && flickable->property("boundsBehavior").toInt()==0,
                 "service page allowed overscroll");
         QTest::keyClick(davWindow, Qt::Key_Escape);
-        addressBox->setProperty("currentIndex", loopback);
+        require(!popup->property("visible").toBool() && addressBox->property("currentText") == initialAddress,
+                "Escape changed the listening address");
+        click(davWindow, "listenAddress");
+        checkChoicePopup(addressBox, popup);
+        QTest::keyClick(davWindow, Qt::Key_End);
+        waitFor([&] { return addressBox->property("highlightedIndex").toInt() == loopback; },
+                "keyboard did not reach loopback");
+        click(davWindow, "listenAddress-option-" + QString::number(loopback));
         require(addressBox->property("currentText").toString() == "127.0.0.1",
                 "loopback selection did not reach the combo box");
         visibleItem(davWindow, "listenPort")->setProperty("text", QString::number(number));
@@ -1541,6 +1648,8 @@ int main(int argc, char **argv) {
         require(visibleItem(window, "davUrl")->property("text") == address &&
                 visibleItem(window, "davPassword")->property("text").toString().isEmpty(),
                 "home lost the recent address or retained a secret");
+        click(window, "formHome");
+        qtCheck::exerciseLocalSync(window, vault, server, localFolder, directory);
         click(davWindow, "toggleService");
         waitFor([&] { return !server.running(); }, "server did not stop");
         QTest::qWait(380);

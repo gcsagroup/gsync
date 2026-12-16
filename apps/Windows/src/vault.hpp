@@ -24,8 +24,9 @@ public:
 };
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password);
-// 只读探测。首页准备新建时还须验证目录没有其他资源，认证失败或不兼容的目录不能当作空库。
-bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password,bool requireEmpty);
+// 只读探测。认证失败或含其他资源的目录不能当作空库。本地同步可提前排除身份不符的清单。
+bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password, bool requireEmpty,
+                   std::string_view expectedIdentity = {});
 
 struct BookmarkURL {
     std::string title, url;
@@ -86,6 +87,8 @@ public:
     void changeAttachments(std::string_view item, std::string_view revision, std::span<const AttachmentChange> files);
     Bytes attachment(std::string_view item,std::string_view attachment) const;
     std::shared_ptr<RevisionStore> storage() const { return store_; }
+    // 仅给 Windows 本机同步配置提供独立的 DPAPI 熵，不暴露主密码，也不复用浏览器配对材料。
+    Bytes syncBindingKey(std::string_view path) const { return localPurposeKey("webdav-sync-v1|" + std::string(path)); }
     bool confirmed(const UnconfirmedCommit& pending) const;
     void remove(std::string_view id);
     void recover(std::string_view id);

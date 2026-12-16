@@ -9,6 +9,7 @@ BoundedScrollView {
     contentWidth: availableWidth
     clip: true
     readonly property bool remote: /^https?:/i.test(vault.location)
+    readonly property var channel: vault.webDavSync
     readonly property bool compact: availableHeight < 580
     readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
     readonly property int gutter: availableWidth < 760 ? 14 : 20
@@ -140,14 +141,67 @@ BoundedScrollView {
                     }
                     DialogAction {
                         objectName: "connectWebDav"
+                        visible: !sync.channel.linked
                         compact: false
                         highlighted: true
-                        text: sync.remote ? qsTr("切换 WebDAV") : qsTr("连接 WebDAV")
-                        actionIcon: ActionButton.LinkIcon
+                        text: sync.remote ? qsTr("切换 WebDAV") : qsTr("开启 WebDAV 同步")
+                        actionIcon: sync.remote ? ActionButton.LinkIcon : 0xE895
                         enabled: !vault.busy
-                        onClicked: sync.host.connectPage()
+                        onClicked: sync.remote ? sync.host.connectPage() : localConnect.open()
                     }
                 }
+            }
+            // 已绑定时同时展示本地路径和同步目标，用户可以随时手动重试或仅解除本机连接。
+            RowLayout {
+                visible: sync.channel.linked
+                Layout.fillWidth: true
+                Layout.leftMargin: sync.gutter
+                spacing: 12
+                UiGlyph {
+                    text: "\uE895"
+                    color: sync.ink
+                    font.pixelSize: UiGlyph.Feature
+                    Layout.preferredWidth: 40
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 3
+                    Label {
+                        objectName: "localSyncStatus"
+                        text: sync.channel.busy ? qsTr("正在同步…") : sync.channel.error ? qsTr("同步需要处理") : qsTr("已开启双向同步")
+                        font.weight: Font.DemiBold
+                    }
+                    PathField {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        location: sync.channel.address
+                        plain: true
+                        Accessible.name: qsTr("WebDAV 同步目录")
+                    }
+                }
+                DialogAction {
+                    objectName: "synchronizeNow"
+                    text: qsTr("立即同步")
+                    actionIcon: ActionButton.RetryIcon
+                    enabled: !sync.channel.busy && !!sync.channel.address
+                    onClicked: sync.channel.synchronize()
+                }
+                DialogAction {
+                    objectName: "disconnectWebDav"
+                    text: qsTr("断开")
+                    actionIcon: 0xE785
+                    enabled: !sync.channel.busy
+                    onClicked: unlinkDialog.open()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!text && !localConnect.visible
+                text: sync.channel.error
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: palette.window.hslLightness < 0.5 ? "#ff9e91" : "#b23d31"
             }
 
             GridLayout {
@@ -187,14 +241,6 @@ BoundedScrollView {
                             detail: qsTr("恢复并打开新的本地保险库")
                         }
                         VaultCommand {
-                            objectName: "restoreRemoteVault"
-                            visible: !sync.remote
-                            operation: "restore"
-                            glyph: "\uE753"
-                            text: qsTr("恢复到 WebDAV")
-                            detail: qsTr("将当前库写入空的远端目录")
-                        }
-                        VaultCommand {
                             objectName: "recoveryVault"
                             operation: "recovery"
                             glyph: "\uE8D7"
@@ -215,6 +261,17 @@ BoundedScrollView {
         }
     }
     AISettingsDialog { id: aiSettings }
+    LocalWebDavDialog { id: localConnect }
+    ConfirmDialog {
+        id: unlinkDialog
+        title: qsTr("断开 WebDAV 同步？")
+        subject: sync.channel.address
+        explanation: qsTr("停止此设备的双向同步并移除连接授权。本地和远端数据都会保留。")
+        confirmName: "confirmUnlink"
+        confirmText: qsTr("断开同步")
+        confirmIcon: 0xE785
+        onAccepted: sync.channel.unlink()
+    }
     FluentDialog {
         id: vaultDialog
         objectName: "vaultOperation"
@@ -232,29 +289,8 @@ BoundedScrollView {
         onClosed: {
             secret.clear();
             again.clear();
-            server.clear();
-            url.clear();
-            user.clear();
         }
         contentItem: ColumnLayout {
-            FormField {
-                id: url
-                visible: vaultDialog.operation === "restore"
-                Layout.fillWidth: true
-                placeholderText: "https://example.com/dav/"
-            }
-            FormField {
-                id: user
-                visible: url.visible
-                Layout.fillWidth: true
-                placeholderText: qsTr("请输入服务器用户名")
-            }
-            PasswordField {
-                id: server
-                visible: url.visible
-                Layout.fillWidth: true
-                placeholderText: qsTr("请输入服务器密码")
-            }
             PasswordField {
                 id: secret
                 objectName: "vaultOperationSecret"
@@ -287,8 +323,6 @@ BoundedScrollView {
                     }
                     if (vaultDialog.operation === "recovery")
                         vault.recovery(secret.text);
-                    else if (vaultDialog.operation === "restore")
-                        vault.restoreRemote(url.text, user.text, server.text, secret.text);
                     else {
                         const file = systemUi.chooseVault(true, vaultDialog.title, vault.vaultPickerDirectory(""));
                         if (!file)

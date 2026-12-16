@@ -33,6 +33,12 @@ public:
     std::string putChunk(const std::string& digest,const Bytes& data) override;
     Bytes getChunk(const std::string& digest,const std::string& ref) const override;
     void visitHistory(const Visit& visit) const override;
+    // 双向同步仅比较当前指针。只对发生分歧的条目读取历史，不在网络请求期间持有数据库读锁。
+    using Heads = std::map<std::string, std::pair<bool, std::string>>;
+    Heads syncHeads() const;
+    std::vector<Json> itemHistory(const std::string& item) const;
+    // 远端可能包含并发分支；补齐历史与切换当前指针必须同一事务完成，本地有新编辑时整批重算。
+    void importRevisions(int64_t expected, const std::vector<Json>& missing, const Heads& winners);
     // 同一快照中的历史、获胜指针和附件写入新的加密库，核验后才发布到用户指定的备份路径。
     static void backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace);
     Json revision(bool bookmarks, std::string_view item) const override;

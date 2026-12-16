@@ -3,6 +3,7 @@
 #include "vault_wire.hpp"
 #include "remote_lookup.hpp"
 #include "sql_vault.hpp"
+#include "vault_sync.hpp"
 #include "attachment_blocks.hpp"
 #include "bookmark_roots.hpp"
 #include "vault_platform.hpp"
@@ -161,20 +162,34 @@ public:
     void visitHistory(const Visit& visit) const override {
         std::lock_guard guard(mutex_);
         refresh();
+        for(bool books:{true,false}) forEach(books,[&](const Json& row){ visitItem(books,row,visit); });
+    }
+    // 只在本地库绑定的专用会话中运行。远端版本变化时整次重新规划，不能把旧的获胜指针写回本地。
+    bool synchronize(SqlVault& local) {
+        check(local.identity()==id_,"该目录属于其他保险库，请更换目录。");
+        const auto localVersion=local.generation();
+        auto heads=local.syncHeads();
+        auto base=generation();
+        sync::Exchange exchange(local,*this);
         for(bool books:{true,false}) forEach(books,[&](const Json& row){
-            std::set<std::string> seen;
-            std::vector<std::string> pending=row.at("branches").get<std::vector<std::string>>();
-            const auto head=text(row,"hash"), id=text(row,"id");
-            pending.push_back(head);
-            while(!pending.empty()) {
-                auto ref=std::move(pending.back()); pending.pop_back();
-                if(!seen.insert(ref).second) continue;
-                auto value=block(ref,"entry/"+id);
-                check(value.at("revision").at("item").at("id")==id,"历史条目标识无效。");
-                visit(books,ref==head,value.at("revision"));
-                for(const auto& parent:value.at("previous")) pending.push_back(parent.get<std::string>());
-            }
+            const auto id=text(row,"id"), remoteHead=text(row,"revision");
+            auto found=heads.extract(id);
+            check(!found || found.mapped().first==books,"条目的所属库不一致。");
+            const auto localHead=found?found.mapped().second:std::string{};
+            if(localHead==remoteHead && row.at("branches").empty()) return;
+            std::vector<Json> history;
+            visitItem(books,row,[&](bool,bool,const Json& rev){ history.push_back(rev); });
+            exchange.compare(books,id,localHead,remoteHead,std::move(history));
         });
+        for(const auto& [id,head]:heads) exchange.compare(head.first,id,head.second,{},{});
+        check(local.generation()==localVersion,"本地保险库有新改动，将重新同步。");
+        for(bool books:{true,false}) {
+            if(exchange.uploads[books].empty()) continue;
+            save(books,base,exchange.uploads[books],false,true);
+            ++base;
+        }
+        check(generation()==base,"远端保险库有新改动，将重新同步。");
+        return exchange.apply(localVersion);
     }
     void commit(bool books, int64_t generation, std::span<const Json> rows) override {
         std::lock_guard lock(mutex_);
@@ -194,6 +209,21 @@ public:
     }
     std::vector<Entry> folders() const override { return query("folders",{},SIZE_MAX); }
 private:
+    // previous 是存储链，branches 保留并发写入的分支，备份与同步必须遍历相同的可达集合。
+    void visitItem(bool books,const Json& row,const Visit& visit) const {
+        std::set<std::string> seen;
+        auto pending=row.at("branches").get<std::vector<std::string>>();
+        const auto head=text(row,"hash"), id=text(row,"id");
+        pending.push_back(head);
+        while(!pending.empty()) {
+            auto ref=std::move(pending.back()); pending.pop_back();
+            if(!seen.insert(ref).second) continue;
+            auto value=block(ref,"entry/"+id);
+            check(value.at("revision").at("item").at("id")==id,"历史条目标识无效。");
+            visit(books,ref==head,value.at("revision"));
+            for(const auto& parent:value.at("previous")) pending.push_back(parent.get<std::string>());
+        }
+    }
     RemoteLookup lookup(Json& roots) const {
         return {roots, [this](const auto& ref,const auto& kind){return block(ref,kind);},
                        [this](const auto& data,const auto& kind){return store(data,kind);}};
@@ -298,7 +328,7 @@ private:
         conditions_ = true;
     }
     void restore(const SqlVault& source);
-    void save(bool books, int64_t base, std::span<const Json> rows, bool creating);
+    void save(bool books, int64_t base, std::span<const Json> rows, bool creating,bool syncing=false);
     std::shared_ptr<VaultTransport> dav_;
     std::string id_, name_;
     Bytes salt_, key_;
@@ -364,13 +394,14 @@ void Remote::restore(const SqlVault& source) {
     root_=std::move(next);
 }
 
-void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool creating) {
+void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool creating,bool syncing) {
     if (rows.empty()) return;
     verifyConditions();
     // 每次提交保留前一清单的不可变密文。客户端能据此核对丢失的提交回执和找回并发分支。
     for (int attempt=0; attempt<4; ++attempt) {
         if (!creating) {
             refresh();
+            check(!syncing || root_.at("generation")==base,"远端保险库有新改动，将重新同步。");
             check(!tag_.empty(), "服务未提供强 ETag，此保险库只读。");
         }
         auto next = root_;
@@ -392,12 +423,7 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
             if (!concurrent && old == page.end()) check(parents.empty(), "远端条目的父版本缺失。");
             if (concurrent) {
                 // 保留双方的版本引用，逻辑时钟相同时按设备 ID、修订 ID 决出一致的显示顺序。
-                auto oldTime = old->at("time");
-                auto newTime = revision.at("time");
-                auto priority = [](const Json& t, const std::string& device, const std::string& r) {
-                    return std::tuple(t.at("milliseconds").get<int64_t>(),t.at("counter").get<uint64_t>(),device,r);
-                };
-                if (priority(newTime,text(revision,"deviceID"),rev) < priority(oldTime,text(*old,"deviceID"),text(*old,"revision"))) {
+                if (sync::priority(revision) < sync::priority(*old,"revision")) {
                     (*old)["branches"].push_back(hash);
                     continue;
                 }
@@ -447,8 +473,13 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
 std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create, bool recovery) {
     return std::make_shared<Remote>(std::move(transport), password, create, recovery);
 }
-void restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source) {
-    Remote restored(std::move(target),password,true,false,&source);
+std::shared_ptr<RevisionStore> restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source) {
+    return std::make_shared<Remote>(std::move(target),password,true,false,&source);
+}
+bool synchronizeVault(SqlVault& local,RevisionStore& remote) {
+    auto peer=dynamic_cast<Remote*>(&remote);
+    check(peer!=nullptr,"同步目标必须是远端保险库。");
+    return peer->synchronize(local);
 }
 
 }

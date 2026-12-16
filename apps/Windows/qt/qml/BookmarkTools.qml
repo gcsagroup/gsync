@@ -7,6 +7,9 @@ FluentDialog {
     id: tools
     objectName: "bookmarkToolsDialog"
     modal: true
+    // 目录下拉层独立于弹窗缩放。快速切到 AI 标签时也应从第一帧就对齐选择框。
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 83 } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 83 } }
     anchors.centerIn: parent
     width: Math.min(aiMode ? 754 : 624, parent.width - 40)
     // 按整批条目数确定高度，过滤或改变勾选时窗口位置保持稳定。

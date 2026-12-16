@@ -120,21 +120,16 @@ ColumnLayout {
     ConfirmDialog {
         id: removal
         objectName: "removeAttachmentDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
         property var target: null
-        title: qsTr("删除附件？")
-        confirmText: qsTr("删除附件")
-        confirmIcon: ActionButton.CancelIcon
+        readonly property bool unsaved: !!target?.file.source
+        title: unsaved ? qsTr("确定移除待添加的附件吗？") : qsTr("确定删除附件吗？")
+        subject: target?.file.name || ""
+        explanation: unsaved ? qsTr("只取消本次添加，电脑上的原文件会保留。")
+                   : target?.draft ? qsTr("保存条目后附件才会删除，取消编辑可撤销。")
+                   : qsTr("附件将从密码条目中删除，无法从回收站恢复。")
+        confirmText: unsaved ? qsTr("移除附件") : qsTr("删除附件")
         confirmName: "confirmRemoveAttachment"
-        Label {
-            objectName: "removeAttachmentName"
-            text: removal.target?.file.name || ""
-            textFormat: Text.PlainText
-            wrapMode: Text.WrapAnywhere
-        }
-        onAccepted: { parts.acceptRemoval(target); target = null }
-        onRejected: target = null
+        onAccepted: parts.acceptRemoval(target)
+        onClosed: target = null
     }
 }

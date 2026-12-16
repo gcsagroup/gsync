@@ -15,10 +15,11 @@
 #include <QTimer>
 #include <QScopeGuard>
 #include <QScreen>
+#include <algorithm>
 
 namespace qtCheck {
 namespace {
-QObject *openedDialog(QObject *owner, const QString &name, int expectedActions = 1) {
+QObject *dialogWithHeader(QObject *owner, const QString &name) {
     QObject *dialog = nullptr;
     waitFor([&] {
         for (auto *candidate : owner->findChildren<QObject *>(name)) {
@@ -33,6 +34,11 @@ QObject *openedDialog(QObject *owner, const QString &name, int expectedActions =
     auto *close = header ? item(header, "dialogClose") : nullptr;
     require(close && close->isEnabled() && showsDialogHeader(header, dialog->property("title").toString()),
             "caption text and close button are not aligned");
+    return dialog;
+}
+// 普通表单只在标题栏提供关闭入口，二次确认才需要明确的取消操作。
+QObject *openedDialog(QObject *owner, const QString &name, int expectedActions = 1) {
+    auto *dialog = dialogWithHeader(owner, name);
     int actions = 0;
     for (const auto name : {"contentItem", "footer"}) {
         auto *part = dialog->property(name).value<QQuickItem *>();
@@ -53,17 +59,56 @@ void dismiss(QQuickWindow *window, QObject *dialog, bool escape = false) {
 }
 }
 
+QObject *checkRemovalDialog(QQuickWindow *window, const QString &name, const QString &actionName) {
+    auto *dialog = dialogWithHeader(window, name);
+    auto *target = visibleItem(window, "confirmationTarget");
+    auto *effect = visibleItem(window, "confirmationEffect");
+    auto *footer = dialog->property("footer").value<QQuickItem *>();
+    auto *cancel = visibleItem(window, "cancelRemoval");
+    auto *submit = visibleItem(window, actionName);
+    require(dialog->property("modal").toBool() && !target->property("text").toString().isEmpty()
+            && !effect->property("text").toString().isEmpty() && !effect->property("truncated").toBool(),
+            "confirmation missing target or consequences");
+    require(footer && dialogActionCount(footer) == 2 && cancel->hasFocus()
+            && cancel->property("text") == QStringLiteral("取消") && submit->property("highlighted").toBool()
+            && cancel->height() == submit->height() && cancel->x() + cancel->width() < submit->x()
+            && effect->mapToScene({0, effect->height()}).y() < submit->mapToScene({}).y(),
+            "confirmation actions overlapped, missing labels or unsafe default focus");
+    return dialog;
+}
+
 void checkGeneratorLayout(QQuickWindow *window, bool editing) {
     // 编辑器由 Loader 动态创建，弹窗对象属于密码框，视觉上才挂在主窗口的遮罩层。
     QObject *owner = window;
     if (editing)
         owner = visibleItem(window, "entryPassword");
-    auto *dialog = openedDialog(owner, "generatorDialog");
+    auto *dialog = openedDialog(owner, "generatorDialog", editing ? 2 : 1);
     auto *preview = visibleItem(window, "generatorPreview");
     auto *panel = visibleItem(window, "generatorPanel");
     auto *refresh = visibleItem(window, "regeneratePassword");
     auto *slider = visibleItem(window, "lengthSlider");
-    require((item(panel, "copyGeneratedPassword") != nullptr) == editing, "generator actions mismatch");
+    auto *copy = visibleItem(window, "copyGeneratedPassword");
+    auto *use = item(window->contentItem(), "useGeneratedPassword");
+    auto *option = visibleItem(window, "generatorGroup-0");
+    require(!item(panel, "copyGeneratedPassword") && item(panel, "regeneratePassword")
+            && copy->property("text") == QStringLiteral("复制密码") && copy->property("highlighted").toBool() == !editing
+            && copy->mapToScene({}).y() > option->mapToScene({0, option->height()}).y()
+            && bool(use) == editing, "generator copy action misplaced");
+    if (editing)
+        require(use->property("highlighted").toBool() && copy->y() == use->y() && copy->height() == use->height()
+                && copy->x() + copy->width() < use->x(), "editor generator actions overlapped");
+    // 字符组是独立多选项。只剩小写时不能再取消，重新选回其余组后恢复默认组合。
+    for (int i : {3, 2, 1})
+        click(window, "generatorGroup-" + QString::number(i));
+    const auto lower = dialog->property("candidate").toString();
+    click(window, "generatorGroup-0");
+    require(dialog->property("groups").toInt() == 1 && option->property("checked").toBool()
+            && !lower.isEmpty() && lower == dialog->property("candidate").toString()
+            && std::all_of(lower.cbegin(), lower.cend(), [](QChar c) { return c.isLower(); }),
+            "generator allowed zero groups or used unchecked characters");
+    for (int i : {1, 2, 3})
+        click(window, "generatorGroup-" + QString::number(i));
+    require(dialog->property("groups").toInt() == 15, "generator groups did not toggle back on");
     const auto origin = slider->mapToScene({});
     const auto size = panel->size();
     // 以排版后的文字尺寸为准，既不能溢出预览，也不能靠裁切隐藏最后几个字符。
@@ -95,18 +140,41 @@ void checkGeneratorLayout(QQuickWindow *window, bool editing) {
     check(64);
 }
 
-void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString &id) {
+void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString &id, const QString &previews) {
     const auto original = vault.detail(false, id);
-    auto *heading = visibleItem(window, "loginHeading");
-    QTest::mouseMove(window, heading->mapToScene(heading->boundingRect().center()).toPoint());
+    // 指针远离标题时仍能看见两个动作，中心线分别与下方打开网址、复制网址对齐。
+    auto center = [&](const QString &name) {
+        auto *control = visibleItem(window, name);
+        return control->mapToScene({control->width() / 2, control->height() / 2});
+    };
+    QTest::mouseMove(window, center("loginValue-url").toPoint());
+    waitFor([&] { return qAbs(center("editLogin").x() - center("openLoginWebsite").x()) <= 1
+                      && qAbs(center("removeLogin").x() - center("copyLogin-url").x()) <= 1; },
+            "login header actions not aligned with field actions");
+    require(visibleItem(window, "removeLogin")->opacity() == 1 && visibleItem(window, "editLogin")->opacity() == 1,
+            "login actions hidden until hover");
     click(window, "removeLogin");
-    auto *remove = openedDialog(window, "removeLoginDialog");
+    auto *remove = checkRemovalDialog(window, "removeLoginDialog", "confirmLoginRemoval");
     require(remove->property("entryId") == id && remove->property("entryTitle") == original["title"],
             "login removal did not identify its target");
-    dismiss(window, remove);
-    require(vault.detail(false, id) == original && vault.entries(false, true, "", "").isEmpty(), "close removed login");
+    // 只替换弹窗的显示名称。含标签的超长标题应按纯文本换行，不能盖住说明或把操作挤出窗口。
+    auto *target = visibleItem(window, "confirmationTarget");
+    const auto longTitle = QStringLiteral("<b>") + QString(360, 'W') + QStringLiteral("</b>");
+    remove->setProperty("entryTitle", longTitle);
+    waitFor([&] { return target->property("truncated").toBool(); }, "long confirmation name did not elide");
+    auto *submit = visibleItem(window, "confirmLoginRemoval");
+    require(target->property("text") == longTitle && target->property("textFormat").toInt() == Qt::PlainText
+            && target->property("lineCount").toInt() <= 3
+            && submit->mapToScene({submit->width(), submit->height()}).y() < window->height(),
+            "long confirmation name hid actions or used rich text");
+    // 删除图标打开确认框后，直接回车不能误删密码。
+    QTest::keyClick(window, Qt::Key_Return);
+    waitFor([&] { return !remove->property("visible").toBool(); }, "Enter did not cancel password removal");
+    require(vault.detail(false, id) == original && vault.entries(false, true, "", "").isEmpty(), "Enter removed login");
 
     click(window, "editLogin");
+    require(!item(window->contentItem(), "removeLogin") && !item(window->contentItem(), "editLogin"),
+            "view actions stayed visible while editing");
     const auto previous = visibleItem(window, "entryPassword")->property("text");
     // Loader 切换表单后等首帧布局，再按新位置点击输入框尾部的骰子。
     QSignalSpy rendered(window, &QQuickWindow::frameSwapped);
@@ -117,12 +185,18 @@ void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString
     require(showsDialogAction(use) && showsDialogHeader(window->contentItem(), QStringLiteral("密码生成器")),
             "entry generator caption or action missing");
     checkGeneratorLayout(window, true);
+    if (!previews.isEmpty())
+        require(window->grabWindow().save(previews + "/generator-editor.png"), "generator preview capture failed");
+    click(window, "copyGeneratedPassword");
+    require(visibleItem(window, "copyGeneratedPassword")->property("actionIcon").toInt() == 0xE73E
+            && visibleItem(window, "entryPassword")->property("text") == previous,
+            "copy closed the generator or applied a candidate");
     click(window, "dialogClose");
     waitFor([&] { return !item(window->contentItem(), "generatorPreview"); }, "entry generator did not close");
     require(visibleItem(window, "entryPassword")->property("text") == previous, "close applied generated password");
     // 独立验证确认路径，预览中的分行不能成为密码的一部分。
     click(window, "entryPasswordGenerator");
-    auto *generator = openedDialog(visibleItem(window, "entryPassword"), "generatorDialog");
+    auto *generator = openedDialog(visibleItem(window, "entryPassword"), "generatorDialog", 2);
     visibleItem(window, "lengthSlider")->setProperty("value", 64);
     const auto candidate = generator->property("candidate").toString();
     click(window, "useGeneratedPassword");
@@ -144,7 +218,7 @@ void exercisePasswordDialogs(QQuickWindow *window, Session &vault, const QString
 
 void exerciseConnectionDialogs(QQuickWindow *window, Session &vault) {
     const auto location = vault.location();
-    for (const auto button : {"backupVault", "restoreFileVault", "restoreRemoteVault", "recoveryVault"}) {
+    for (const auto button : {"backupVault", "restoreFileVault", "recoveryVault"}) {
         click(window, button);
         auto *dialog = openedDialog(window, "vaultOperation");
         auto *secret = visibleItem(window, "vaultOperationSecret");

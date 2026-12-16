@@ -187,17 +187,11 @@ Item {
         // 弹窗打开时固定条目，后台刷新选中项后也只能删除用户看到的目标。
         property string entryId
         property string entryTitle
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        title: qsTr("移到回收站？")
-        modal: true
+        title: qsTr("确定将密码条目移到回收站吗？")
+        subject: entryTitle
+        explanation: qsTr("可从密码库的回收站中恢复此条目。")
+        confirmName: "confirmLoginRemoval"
         confirmText: qsTr("移到回收站")
-        confirmIcon: ActionButton.DeleteIcon
-        Label {
-            text: remove.entryTitle
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-        }
         onAccepted: vault.itemAction(false, entryId, "remove")
     }
 }

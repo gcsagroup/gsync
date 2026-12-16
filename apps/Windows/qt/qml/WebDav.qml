@@ -303,13 +303,14 @@ DesktopWindow {
                                     enabled: service.directoriesReady && !service.stopping
                                     objectName: modelData.name ? "removeDavDirectory-" + modelData.name : "addDavDirectory"
                                     glyph: modelData.name ? "\uE711" : "\uE710"
-                                    label: modelData.name ? qsTr("移除目录") : qsTr("添加目录")
+                                    label: modelData.name ? qsTr("移除连接地址") : qsTr("添加目录")
                                     onClicked: {
                                         if (!modelData.name) {
                                             addRow.visible = true;
                                             directoryName.forceActiveFocus();
                                         } else {
                                             remove.name = modelData.name;
+                                            remove.routeUrl = modelData.url;
                                             remove.open();
                                         }
                                     }
@@ -366,15 +367,12 @@ DesktopWindow {
         id: remove
         objectName: "removeDavDialog"
         property string name
-        title: qsTr("移除连接地址？")
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        confirmText: qsTr("移除目录")
-        confirmIcon: ActionButton.DeleteIcon
-        Label {
-            text: remove.name
-        }
+        property string routeUrl
+        title: qsTr("确定移除连接地址吗？")
+        subject: remove.routeUrl
+        explanation: qsTr("该地址将无法连接，磁盘上的文件会保留。")
+        confirmName: "confirmDavRemoval"
+        confirmText: qsTr("移除地址")
         onAccepted: service.directory(remove.name, false)
     }
 }

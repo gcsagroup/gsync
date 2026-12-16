@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "vault.hpp"
 #include "vault_transport.hpp"
+#include "vault_wire.hpp"
 #include <windows.h>
 #include <winhttp.h>
 #include <shlwapi.h>
@@ -140,9 +141,15 @@ public:
     }
 
     // 清单缺失时仍需用目录请求区分可登录的服务器与无效地址。探测全程只读。
-    bool hasVault(bool requireEmpty) {
-        const auto status=fetch("manifest.pbv",{}).code;
-        if (status==200) return true;
+    bool hasVault(bool requireEmpty, std::string_view expectedIdentity) {
+        const auto response=fetch("manifest.pbv",{});
+        const auto status=response.code;
+        if (status==200) {
+            // 外层标识只用于提前提示。真正交换数据前仍须解密认证清单、核对双方身份。
+            if (!expectedIdentity.empty() && wire::decode(response.data).value("id",std::string{})!=expectedIdentity)
+                throw Fault("此目录属于其他保险库，请更换目录。");
+            return true;
+        }
         if (status!=404) {
             check(status);
             throw Fault("请检查 WebDAV 目录地址。");
@@ -271,8 +278,9 @@ private:
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
     return std::make_shared<Dav>(address, user, password);
 }
-bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password,bool requireEmpty) {
-    return Dav(address,user,password).hasVault(requireEmpty);
+bool inspectWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password, bool requireEmpty,
+                   std::string_view expectedIdentity) {
+    return Dav(address,user,password).hasVault(requireEmpty,expectedIdentity);
 }
 std::shared_ptr<VaultTransport> vaultWebDAV(std::wstring_view address, std::wstring_view user, std::wstring_view password) {
     return std::make_shared<Dav>(address, user, password);

@@ -37,7 +37,12 @@ FluentDialog {
         return {provider: providers[provider.currentIndex], endpoint: endpoint.text.trim(),
                 model: model.text.trim(), key: token.text}
     }
-    onAboutToHide: if (listing) vault.cancelAI()
+    // 本地模型服务可能在弹窗入场动画结束前返回，等表单定位完成再展开列表。
+    onOpened: if (models.length) choices.open()
+    onAboutToHide: {
+        choices.close()
+        if (listing) vault.cancelAI()
+    }
     onClosed: {
         listing = false
         token.clear()
@@ -54,7 +59,7 @@ FluentDialog {
             if (!dialog.visible || !dialog.listing) return
             dialog.models = names
             feedback.text = names.length ? "" : qsTr("服务没有返回可用模型，可手动输入")
-            if (names.length) choices.open()
+            if (names.length && dialog.opened) choices.open()
         }
     }
     component FieldLabel: Label {
@@ -136,50 +141,39 @@ FluentDialog {
                         enabled: !vault.busy
                         placeholderText: qsTr("输入模型名称或从列表选择")
                         rightPadding: dialog.models.length ? 36 : 12
+                        onTextEdited: choices.close()
                         GlyphButton {
+                            objectName: "aiChooseModel"
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             visible: dialog.models.length > 0
-                            glyph: "\uE70D"
+                            glyph: choices.visible ? "\uE70E" : "\uE70D"
                             glyphSize: UiGlyph.Indicator
                             label: qsTr("选择模型")
-                            onClicked: choices.open()
+                            onClicked: choices.visible ? choices.close() : choices.open()
                         }
-                        Popup {
+                        ChoicePopup {
                             id: choices
                             objectName: "aiModelChoices"
-                            y: model.height + 2
-                            width: model.width
-                            // Fluent Popup 分别设置了四边内距，按真实行高留足点击区域。
-                            height: Math.min(5, dialog.models.length) * 34 + topPadding + bottomPadding
-                            leftPadding: 4
-                            rightPadding: 4
-                            topPadding: 4
-                            bottomPadding: 4
-                            margins: 8
+                            field: model
                             focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                             onOpened: {
-                                modelList.currentIndex = Math.max(0, dialog.models.indexOf(model.text))
-                                modelList.forceActiveFocus()
+                                options.currentIndex = Math.max(0, dialog.models.indexOf(model.text))
+                                options.forceActiveFocus()
                             }
                             function choose(name) { model.text = name; close(); model.forceActiveFocus() }
-                            contentItem: ListView {
-                                boundsBehavior: Flickable.StopAtBounds
-                                id: modelList
-                                clip: true
-                                model: dialog.models
-                                keyNavigationEnabled: true
-                                Keys.onReturnPressed: if (currentIndex >= 0) choices.choose(dialog.models[currentIndex])
-                                ScrollBar.vertical: ScrollBar {}
-                                delegate: ItemDelegate {
-                                    required property string modelData
-                                    objectName: "aiModelChoice-" + modelData
-                                    width: modelList.width
-                                    height: 34
-                                    text: modelData
-                                    highlighted: ListView.isCurrentItem
-                                    onClicked: choices.choose(modelData)
-                                }
+                            options.model: dialog.models
+                            options.keyNavigationEnabled: true
+                            options.Keys.onReturnPressed: if (choices.options.currentIndex >= 0)
+                                choices.choose(dialog.models[choices.options.currentIndex])
+                            options.delegate: ChoiceItem {
+                                required property string modelData
+                                objectName: "aiModelChoice-" + modelData
+                                text: modelData
+                                selected: modelData === model.text
+                                highlighted: ListView.isCurrentItem
+                                onClicked: choices.choose(modelData)
                             }
                         }
                     }

@@ -347,6 +347,57 @@ void SqlVault::visitHistory(const Visit& visit) const {
     } catch(...) { sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr); throw; }
 }
 
+SqlVault::Heads SqlVault::syncHeads() const {
+    std::lock_guard guard(mutex_);
+    Statement items(db_,"SELECT id,bookmarks,revision FROM items");
+    Heads heads;
+    while(items.row()) heads.emplace(items.text(0),std::make_pair(items.number(1)!=0,items.text(2)));
+    return heads;
+}
+
+std::vector<Json> SqlVault::itemHistory(const std::string& item) const {
+    std::lock_guard guard(mutex_);
+    Statement versions(db_,"SELECT revision,body FROM versions WHERE item=?");
+    versions.bind(1,item);
+    std::vector<Json> result;
+    while(versions.row()) {
+        auto row=versions.data(1);
+        requireSql(row.at("id")==versions.text(0) && row.at("item").at("id")==item,"修订与索引标识不一致。");
+        result.push_back(std::move(row));
+    }
+    return result;
+}
+
+void SqlVault::importRevisions(int64_t expected,const std::vector<Json>& missing,const Heads& winners) {
+    if(missing.empty() && winners.empty()) return;
+    std::lock_guard guard(mutex_);
+    execute(db_,"BEGIN IMMEDIATE");
+    try {
+        Statement advance(db_,"UPDATE vault_info SET generation=generation+1 WHERE singleton=1 AND generation=?");
+        advance.bind(1,expected); advance.row();
+        requireSql(sqlite3_changes(db_)==1,"本地保险库有新改动，将重新同步。");
+        Statement insert(db_,"INSERT INTO versions(revision,item,body) VALUES(?,?,?)");
+        for(const auto& row:missing) {
+            auto body=wire::encode(row); Clean wipe{body};
+            insert.bind(1,row.at("id").get_ref<const std::string&>());
+            insert.bind(2,row.at("item").at("id").get_ref<const std::string&>());
+            insert.bind(3,body); insert.row(); insert.reset();
+        }
+        Statement find(db_,"SELECT body FROM versions WHERE item=? AND revision=?");
+        Statement current(db_,writeItemSQL);
+        for(const auto& [id,head]:winners) {
+            find.bind(1,id); find.bind(2,head.second);
+            requireSql(find.row(),"缺少同步条目的当前修订。");
+            writeItem(current,head.first,find.data(0));
+            find.reset();
+        }
+        execute(db_,"COMMIT");
+    } catch(...) {
+        sqlite3_exec(db_,"ROLLBACK",nullptr,nullptr,nullptr);
+        throw;
+    }
+}
+
 void SqlVault::backup(const RevisionStore& source,const Path& file,std::string_view password,bool replace) {
     requireSql(hasFileSuffix(file), "请使用默认的备份文件类型。");
     if(auto local=dynamic_cast<const SqlVault*>(&source); local && std::filesystem::exists(file) &&

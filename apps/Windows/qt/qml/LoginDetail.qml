@@ -9,6 +9,7 @@ ColumnLayout {
     required property var entry
     required property bool editing
     required property bool trash
+    readonly property int fieldInset: 16
     signal editRequested()
     signal removeRequested()
     signal finished(string savedId)
@@ -40,7 +41,6 @@ ColumnLayout {
     RowLayout {
         id: heading
         objectName: "loginHeading"
-        HoverHandler { id: headingHover }
         Layout.fillWidth: true
         Layout.minimumHeight: 48
         spacing: 8
@@ -108,9 +108,7 @@ ColumnLayout {
             onClicked: pane.save()
         }
         GlyphButton {
-            id: editButton
             objectName: "editLogin"
-            compact: false
             visible: !pane.editing && !pane.trash && !!pane.entry.editable
             glyph: "\uE70F"
             label: qsTr("编辑")
@@ -119,8 +117,8 @@ ColumnLayout {
         GlyphButton {
             visible: !pane.editing && !pane.trash
             objectName: "removeLogin"
-            compact: false
-            opacity: headingHover.hovered || editButton.visualFocus || visualFocus ? 1 : 0
+            // 常驻操作与下方的打开、复制按钮共用两列。
+            Layout.rightMargin: pane.fieldInset
             glyph: "\uE74D"
             label: qsTr("移到回收站")
             onClicked: pane.removeRequested()
@@ -140,7 +138,7 @@ ColumnLayout {
         radius: 12
         ColumnLayout {
             id: fieldGroup
-            x: 16; y: 14; width: parent.width - 32
+            x: pane.fieldInset; y: 14; width: parent.width - 2 * pane.fieldInset
             spacing: 8
             Repeater {
                 id: fields

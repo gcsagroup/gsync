@@ -25,11 +25,34 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     waitFor([&] { return !vault.busy(); }, "model request did not finish");
     require(models.count() == 1 && models.first().first().toStringList().contains("qa-z"), "model list missing");
     auto *choices = model->findChild<QObject *>("aiModelChoices");
-    waitFor([&] { return choices && choices->property("opened").toBool(); }, "model list did not finish opening");
+    checkChoicePopup(model, choices);
     screenshot("ai-model-list");
     click(window, "aiModelChoice-qa-z");
     waitFor([&] { return !choices->property("visible").toBool(); }, "model row click did not dismiss list");
     require(model->property("text") == "qa-z", "model row click did not fill the editable field");
+    // 长列表在靠近窗口下沿时朝上展开。末尾的已选模型应滚入视口，键盘确认不提交设置。
+    QObject *settings = nullptr;
+    for (auto *dialog : window->findChildren<QObject *>("aiSettingsDialog"))
+        if (dialog->property("opened").toBool())
+            settings = dialog;
+    QStringList names;
+    for (int i = 0; i < 16; ++i)
+        names << QString("qa-%1").arg(i);
+    names << "qa-z";
+    require(settings && settings->setProperty("models", names),
+            "failed to load long model list");
+    click(window, "aiChooseModel");
+    auto *longList = checkChoicePopup(model, choices);
+    waitFor([&] { return longList->property("contentY").toReal() > 0; }, "last model was not scrolled into view");
+    require(longList->mapToScene({0, longList->height()}).y() < model->mapToScene({}).y()
+            && longList->property("contentHeight").toReal() > longList->height()
+            && item(visibleItem(window, "aiModelChoice-qa-z"), "choiceCheck"), "long model list misplaced");
+    screenshot("ai-model-scroll");
+    QTest::keyClick(window, Qt::Key_Up);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
+    require(!choices->property("visible").toBool() && model->property("text") == "qa-z"
+            && model->hasActiveFocus(), "model keyboard confirmation did not return to editing");
     screenshot("ai-settings");
     click(window, "aiSaveProfile");
     waitFor([&] { return !item(window->contentItem(), "aiEndpoint"); }, "model settings did not save");
@@ -59,7 +82,16 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     click(window, "folderTree-" + folder);
     click(window, "openWebTools");
     click(window, "webToolTab-ai");
-    require(visibleItem(window, "aiScope")->property("currentIndex").toInt() == 1, "wrong initial AI scope");
+    auto *scope = visibleItem(window, "aiScope");
+    require(scope->property("currentIndex").toInt() == 1, "wrong initial AI scope");
+    // 弹窗内的下拉框同样保留已选值；Esc 只收起列表，不关闭网页工具。
+    click(window, "aiScope");
+    checkChoicePopup(scope, scope->property("popup").value<QObject *>());
+    QTest::keyClick(window, Qt::Key_Down);
+    require(scope->property("highlightedIndex").toInt() == 2
+            && item(visibleItem(window, "aiScope-option-1"), "choiceCheck"), "AI scope selection followed keyboard hover");
+    QTest::keyClick(window, Qt::Key_Escape);
+    require(scope->isVisible() && scope->property("currentIndex").toInt() == 1, "Escape committed AI scope");
     screenshot("ai-scope");
     // 单独修改设置不触发读取；已配置的模型从范围页一次确认即可开始。
     click(window, "aiEditSettings");
@@ -83,6 +115,13 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
     click(window, "aiMove-" + first);
     if (item(window->contentItem(), "aiNewFolder"))
         checkFormRow(window, {"aiDestination", "aiNewFolder"});
+    auto *destination = visibleItem(window, "aiDestination");
+    click(window, "aiDestination");
+    checkChoicePopup(destination, destination->property("popup").value<QObject *>());
+    const auto option = "aiDestination-option-" + destination->property("currentIndex").toString();
+    require(visibleItem(window, option)->property("text") == destination->property("currentText"),
+            "folder selection lost its display role");
+    QTest::keyClick(window, Qt::Key_Escape);
     click(window, "aiToggleEvidence");
     require(visibleItem(window, "aiToggleEvidence")->property("text") == QStringLiteral("收起原文"),
             "article evidence did not expand");

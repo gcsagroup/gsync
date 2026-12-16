@@ -8,6 +8,7 @@
     <file alias="Gsync.ico">../Gsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
+    <file>qml/ChoicePopup.qml</file><file>qml/ChoiceItem.qml</file>
     <file>qml/UiSize.qml</file><file>qml/FormField.qml</file><file>qml/ActionButton.qml</file>
     <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
     <file>qml/VaultLocation.qml</file>
@@ -31,4 +32,5 @@
     <file>qml/PasswordLibrary.qml</file>
     <file>qml/EntryAttachments.qml</file><file>qml/AttachmentTile.qml</file><file>qml/BookmarkMoveEditor.qml</file>
     <file>qml/LoginDetail.qml</file><file>qml/LoginFieldRow.qml</file><file>qml/SyncPage.qml</file>
+    <file>qml/LocalWebDavDialog.qml</file>
 </qresource></RCC>

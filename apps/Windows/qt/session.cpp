@@ -37,6 +37,8 @@ QString vaultParent(const QString &file) {
 }
 } // namespace
 Session::Session(pb::Path profile) : profile_(std::move(profile)) {
+    connect(this, &Session::contentsChanged, &webDavSync_, &WebDavSync::edited);
+    connect(&webDavSync_, &WebDavSync::imported, this, &Session::contentsChanged);
     previewPool_.setMaxThreadCount(2);
     try {
         location_ = readLocation(profile_ / L"last-location");
@@ -81,6 +83,7 @@ QString Session::vaultPickerDirectory(const QString &selectedFile) const {
     return !documents.isEmpty() && QDir(documents).exists() ? documents : QDir::homePath();
 }
 Session::~Session() {
+    webDavSync_.reset();
     cancelled_ = true;
     previewPool_.clear();
     previewPool_.waitForDone();
@@ -115,6 +118,7 @@ void Session::run(std::function<Done()> task) {
 }
 void Session::lock() {
     ++generation_;
+    webDavSync_.reset();
     previewPool_.clear();
     cancelled_ = true;
     if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
@@ -157,6 +161,7 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
     ++generation_;
     const auto previousDirectory = vaultParent(location_);
     location_ = path;
+    webDavSync_.attach(profile_, books_, location_);
     previewPool_.clear();
     leaveConnection();
     auto bytes = path.toUtf8();
@@ -211,7 +216,8 @@ bool Session::resumeRemote() {
     }
 }
 void Session::inspect(const QString &address, const QString &user, const QString &pass) {
-    if (busy_)
+    // 已打开本地库时只允许走独立的绑定流程，不能经首页回调切换到直连会话。
+    if (busy_ || (opened() && std::dynamic_pointer_cast<pb::SqlVault>(books_->storage())))
         return;
     leaveConnection();
     auto access = std::make_shared<pb::DavCredentials>();
@@ -223,7 +229,7 @@ void Session::inspect(const QString &address, const QString &user, const QString
         const bool exists = pb::inspectWebDAV(url.toStdWString(), access->user, access->password, home);
         return [=, this] {
             if (!exists && !home) {
-                fail(tr("目录为空。可在备份与恢复中将当前库恢复到此目录。"));
+                fail(tr("此目录没有保险库，请选择已有保险库的目录。"));
                 return;
             }
             address_ = url;
@@ -327,26 +333,5 @@ void Session::backup(const QString &file, const QString &password, bool restore)
             return [=, this] { openStore(store, file, false); };
         }
         return [this] { Q_EMIT notice(tr("备份已保存")); };
-    });
-}
-void Session::restoreRemote(const QString &url, const QString &user, const QString &password,
-                            const QString &master) {
-    if (!opened())
-        return;
-    auto source = std::dynamic_pointer_cast<pb::SqlVault>(books_->storage());
-    if (!source || master.isEmpty()) {
-        fail(tr("请选择本地保险库并设置远端主密码"));
-        return;
-    }
-    auto access = std::make_shared<pb::DavCredentials>();
-    access->user = user.toStdWString();
-    access->password = password.toStdWString();
-    auto key = std::make_shared<Secret>(master);
-    run([=, this] {
-        if (pb::inspectWebDAV(url.toStdWString(), access->user, access->password, true))
-            throw pb::RemoteVaultExists();
-        pb::restoreRemoteVault(pb::vaultWebDAV(url.toStdWString(), access->user, access->password), key->value,
-                               *source);
-        return [this] { Q_EMIT notice(tr("已恢复到 WebDAV")); };
     });
 }

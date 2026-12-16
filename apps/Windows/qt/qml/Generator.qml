@@ -8,7 +8,6 @@ FluentDialog {
     objectName: "generatorDialog"
     property bool editing: false
     property string candidate
-    property bool copied: false
     property int groups: 15
     signal usePassword(string value)
     title: qsTr("密码生成器")
@@ -18,7 +17,7 @@ FluentDialog {
     closePolicy: Popup.CloseOnEscape
     function make() {
         candidate = systemUi.password(Math.round(lengthSlider.value), groups);
-        copied = false;
+        copied.stop();
         feedback.text = "";
     }
     function begin(inEditor) {
@@ -29,10 +28,18 @@ FluentDialog {
         open();
     }
     function copyValue() {
-        copied = systemUi.copy(candidate);
-        feedback.text = copied ? "" : qsTr("复制失败，请重试");
+        if (systemUi.copy(candidate)) {
+            feedback.text = "";
+            copied.restart();
+        } else {
+            copied.stop();
+            feedback.text = qsTr("复制失败，请重试");
+        }
     }
+    // 复制只短暂切换图标，不改变按钮宽度，也不将候选密码写回编辑框。
+    Timer { id: copied; interval: 1600 }
     onClosed: {
+        copied.stop();
         candidate = "";
         feedback.text = "";
         editing = false;
@@ -79,17 +86,11 @@ FluentDialog {
                     label: qsTr("重新生成")
                     onClicked: dialog.make()
                 }
-                GlyphButton {
-                    objectName: "copyGeneratedPassword"
-                    visible: dialog.editing
-                    glyph: dialog.copied ? "\uE73E" : "\uE8C8"
-                    label: qsTr("复制密码")
-                    onClicked: dialog.copyValue()
-                }
             }
         }
         RowLayout {
             Layout.fillWidth: true
+            spacing: 8
             Label {
                 text: qsTr("长度")
                 Layout.preferredWidth: 48
@@ -136,47 +137,91 @@ FluentDialog {
             }
         }
         RowLayout {
+            spacing: 8
             Label {
                 text: qsTr("字符")
                 Layout.preferredWidth: 48
             }
             Repeater {
                 model: ["a–z", "A–Z", "0–9", "@#%"]
-                ActionButton {
+                CheckBox {
+                    id: option
                     required property int index
                     required property string modelData
+                    readonly property int mask: 1 << index
+                    objectName: "generatorGroup-" + index
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 88
+                    implicitHeight: 34
+                    padding: 0
+                    topInset: 0
+                    bottomInset: 0
                     text: modelData
-                    highlighted: (dialog.groups & (1 << index)) !== 0
+                    checked: (dialog.groups & mask) !== 0
+                    // 至少留一组字符，最后一项不能短暂取消勾选或触发重新生成。
+                    nextCheckState: () => !checked || dialog.groups === mask ? Qt.Checked : Qt.Unchecked
                     onClicked: {
-                        let next = dialog.groups ^ (1 << index);
-                        if (next) {
+                        const next = checked ? dialog.groups | mask : dialog.groups & ~mask;
+                        if (next !== dialog.groups) {
                             dialog.groups = next;
                             dialog.make();
                         }
+                    }
+                    indicator: UiGlyph {
+                        visible: option.checked
+                        x: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        font.pixelSize: UiGlyph.Indicator
+                        text: "\uE73E"
+                        color: option.palette.accent
+                    }
+                    contentItem: Text {
+                        text: option.text
+                        // 给对勾留出独立空间，较宽的符号组也与勾选图标保持间隔。
+                        leftPadding: option.checked ? 20 : 0
+                        color: option.checked ? option.palette.accent : option.palette.buttonText
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle {
+                        radius: height / 2
+                        color: Qt.alpha(option.palette.accent, (option.checked ? 0.10 : 0)
+                                        + (option.down ? 0.10 : option.hovered ? 0.05 : 0))
+                        border.color: option.checked ? Qt.alpha(option.palette.accent, 0.30)
+                                                     : Qt.alpha(option.palette.text, 0.16)
                     }
                 }
             }
         }
         RowLayout {
             Layout.fillWidth: true
+            spacing: 8
             Label {
                 id: feedback
+                objectName: "generatorFeedback"
                 Layout.fillWidth: true
                 color: palette.window.hslLightness < 0.5 ? "#ffaaa1" : "#ad342a"
             }
             DialogAction {
+                objectName: "copyGeneratedPassword"
+                enabled: !!dialog.candidate
+                highlighted: !dialog.editing
+                actionIcon: copied.running ? ActionButton.ConfirmIcon : ActionButton.CopyIcon
+                text: qsTr("复制密码")
+                onClicked: dialog.copyValue()
+            }
+            DialogAction {
                 objectName: "useGeneratedPassword"
+                visible: dialog.editing
                 enabled: !!dialog.candidate
                 highlighted: true
-                actionIcon: dialog.editing || dialog.copied ? ActionButton.ConfirmIcon : ActionButton.CopyIcon
-                text: dialog.editing ? qsTr("确认使用") : dialog.copied ? qsTr("已复制") : qsTr("复制密码")
+                actionIcon: ActionButton.ConfirmIcon
+                text: qsTr("确认使用")
                 onClicked: {
-                    if (dialog.editing) {
-                        dialog.usePassword(dialog.candidate);
-                        dialog.close();
-                    } else
-                        dialog.copyValue();
+                    dialog.usePassword(dialog.candidate);
+                    dialog.close();
                 }
             }
         }

@@ -9,7 +9,8 @@ Control {
     required property int position
     required property bool readOnly
     readonly property bool hasExport: !!file.id && !file.source
-    readonly property bool showRemove: !readOnly && (pointer.hovered || visualFocus || download.visualFocus || remove.visualFocus)
+    // 卡片和按钮共用一个显隐条件，键盘移入按钮时也保留整组操作。
+    readonly property bool showActions: pointer.hovered || visualFocus || download.visualFocus || remove.visualFocus
     property double request: 0
     property string artwork: ""
     property bool thumbnail: false
@@ -45,7 +46,7 @@ Control {
 
     background: Rectangle {
         radius: 10
-        color: Qt.tint(palette.base, tile.showRemove ? Qt.alpha(palette.accent, 0.08) : Qt.alpha(palette.text, 0.028))
+        color: Qt.tint(palette.base, tile.showActions ? Qt.alpha(palette.accent, 0.08) : Qt.alpha(palette.text, 0.028))
     }
     contentItem: Item {
         // 图片与文件图标共享预览区域，每张卡片的文件名固定在同一基线上。
@@ -69,57 +70,54 @@ Control {
                 text: "\uE8A5"
             }
         }
-        Item {
+        Label {
             id: footer
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 4 }
+            objectName: "attachmentName-" + tile.position
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 7; bottomMargin: 4 }
             height: 26
-            Label {
-                objectName: "attachmentName-" + tile.position
-                anchors.left: parent.left
-                anchors.leftMargin: 3
-                anchors.right: download.visible ? download.left : parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                horizontalAlignment: download.visible ? Text.AlignLeft : Text.AlignHCenter
-                text: tile.file.name
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                font.pixelSize: 13
-            }
-            GlyphButton {
-                id: download
-                objectName: "downloadAttachment-" + tile.position
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: 26; height: 26
-                visible: tile.hasExport
-                glyph: "\uE896"
-                label: qsTr("下载附件") + " · " + tile.file.name
-                onClicked: tile.exportRequested()
-            }
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: tile.file.name
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            font.pixelSize: 13
         }
     }
-    GlyphButton {
-        id: remove
-        objectName: "removeAttachment-" + tile.position
-        anchors.right: parent.right
-        anchors.rightMargin: 3
+    // 操作浮在预览上，不挤压图片或文件名。圆底隔开图片底色，点击范围比圆底稍大。
+    component TileAction: GlyphButton {
+        id: action
         width: 28; height: 28
-        leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
-        anchors.top: parent.top
-        anchors.topMargin: 3
-        visible: tile.showRemove
-        glyph: "\uE711"
-        glyphSize: UiGlyph.Micro
-        label: qsTr("删除附件") + " · " + tile.file.name
-        onClicked: tile.removeRequested()
-        // 缩略图上只画小圆底，实际点击区域仍覆盖整个角落。
+        padding: 0
+        glyphSize: UiGlyph.Indicator
+        focusPolicy: Qt.TabFocus
         background: Item {
             Rectangle {
                 anchors.centerIn: parent
-                width: 18; height: width; radius: width / 2
-                color: remove.hovered ? Qt.tint(remove.palette.base, Qt.alpha(remove.palette.text, 0.09)) : remove.palette.base
-                border.color: Qt.alpha(remove.palette.text, 0.12)
+                width: 22; height: width; radius: width / 2
+                color: Qt.tint(action.palette.base, Qt.alpha(action.palette.accent,
+                               action.down ? 0.22 : action.hovered || action.visualFocus ? 0.12 : 0))
+                border.color: Qt.alpha(action.palette.text, 0.12)
             }
+        }
+    }
+    Row {
+        anchors { right: parent.right; top: parent.top; margins: 2 }
+        visible: tile.showActions
+        TileAction {
+            id: download
+            objectName: "downloadAttachment-" + tile.position
+            visible: tile.hasExport
+            glyph: "\uE896"
+            label: qsTr("下载附件") + " · " + tile.file.name
+            onClicked: tile.exportRequested()
+        }
+        TileAction {
+            id: remove
+            objectName: "removeAttachment-" + tile.position
+            visible: !tile.readOnly
+            glyph: "\uE711"
+            label: qsTr("删除附件") + " · " + tile.file.name
+            onClicked: tile.removeRequested()
         }
     }
 }

@@ -156,20 +156,32 @@ RowLayout {
             host: workspace.host
         }
     }
-    ConfirmDialog {
+    // Windows Hello 只校验主密码，沿用普通表单的单个提交按钮。
+    FluentDialog {
         id: helloPrompt
         objectName: "helloPrompt"
         parent: Overlay.overlay
         anchors.centerIn: parent
+        width: Math.min(380, parent.width - 32)
         modal: true
         title: "Windows Hello"
-        confirmText: qsTr("启用")
         onAccepted: vault.windowsHello(verify.text)
         onClosed: verify.clear()
-        PasswordField {
-            id: verify
-            objectName: "helloPassword"
-            placeholderText: qsTr("请输入保险库主密码")
+        contentItem: ColumnLayout {
+            spacing: 20
+            PasswordField {
+                id: verify
+                objectName: "helloPassword"
+                Layout.fillWidth: true
+                placeholderText: qsTr("请输入保险库主密码")
+            }
+            DialogAction {
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("启用")
+                actionIcon: ActionButton.ConfirmIcon
+                highlighted: true
+                onClicked: helloPrompt.accept()
+            }
         }
     }
 }

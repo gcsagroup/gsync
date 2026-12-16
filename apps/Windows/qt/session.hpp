@@ -12,6 +12,7 @@
 #include "browser_setup.hpp"
 #include "browser_bridge.hpp"
 #include "browser_extension_picker.hpp"
+#include "webdav_sync.hpp"
 
 class Session final : public QObject {
     Q_OBJECT
@@ -23,6 +24,9 @@ class Session final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY changed)
   public:
     Q_PROPERTY(SiteIcons *siteIcons READ siteIcons CONSTANT)
+    Q_PROPERTY(WebDavSync *webDavSync READ webDavSync CONSTANT)
+    // 本地双向同步与首页直连分别持有凭据和探测结果。
+    WebDavSync *webDavSync() { return &webDavSync_; }
     // 站点图标共享当前会话的内存缓存。
     SiteIcons *siteIcons() { return &icons_; }
     explicit Session(pb::Path profile);
@@ -55,9 +59,6 @@ class Session final : public QObject {
     Q_INVOKABLE void recovery(const QString &password);
     // 完整备份和恢复到新文件共用加密快照，恢复后切换到新库。
     Q_INVOKABLE void backup(const QString &file, const QString &password, bool restore);
-    // 仅向空远端目录恢复本地库，有并发写入时由存储层拒绝覆盖。
-    Q_INVOKABLE void restoreRemote(const QString &address, const QString &user, const QString &serverPassword,
-                                   const QString &master);
     // 列表与搜索返回条目摘要，明文密码限于选定条目的详情。
     Q_INVOKABLE QVariantList entries(bool bookmarks, bool trash, const QString &folder, const QString &query);
     // 目录游标仅限当前目录与存储代次，排序键以字符串往返 QML，避免整数精度损失。
@@ -122,6 +123,7 @@ class Session final : public QObject {
     void fail(const QString &error);
     std::shared_ptr<pb::Vault> view(bool bookmarks) const;
     SiteIcons icons_;
+    WebDavSync webDavSync_;
     pb::Path profile_;
     QWindow *owner_{};
     std::shared_ptr<pb::Vault> books_, logins_;

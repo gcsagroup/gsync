@@ -12,7 +12,6 @@ Item {
     property var cursor: ({})
     property var draft: null
     readonly property bool editing: draft !== null
-    property var target: ({})
     property string feedback: ""
     readonly property string query: layout.search.text.trim()
     function clearFeedback() {
@@ -207,7 +206,7 @@ Item {
                 onRelocate: row => page.edit(row, true)
                 onRemoveRow: row => {
                     page.clearFeedback();
-                    page.target = row;
+                    remove.target = row;
                     remove.open();
                 }
                 onCopyUrl: row => { if (!systemUi.copy(row.url)) page.feedback = qsTr("复制失败，请重试"); }
@@ -281,19 +280,15 @@ Item {
     ConfirmDialog {
         id: remove
         objectName: "bookmarkRemoveDialog"
-        implicitWidth: 380
-        width: Math.min(implicitWidth,page.width-32)
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        title: qsTr("移到回收站？")
+        // 固定弹窗打开时的条目，搜索或同步刷新列表时不随当前选中行改变。
+        property var target: ({})
+        readonly property bool folder: target.kind === "folder"
+        title: folder ? qsTr("确定将文件夹移到回收站吗？") : qsTr("确定将书签移到回收站吗？")
+        subject: target.title || target.url || ""
+        explanation: folder ? qsTr("书签和子文件夹会一同移入，可稍后恢复。")
+                            : qsTr("可从收藏夹的回收站中恢复此书签。")
         confirmName: "confirmBookmarkRemoval"
         confirmText: qsTr("移到回收站")
-        confirmIcon: ActionButton.DeleteIcon
-        Label {
-            text: page.target.title || ""
-            textFormat: Text.PlainText
-        }
-        onAccepted: vault.itemAction(true, page.target.id, "remove")
+        onAccepted: vault.itemAction(true, target.id, "remove")
     }
 }

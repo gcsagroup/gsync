@@ -19,7 +19,8 @@ class UiTools : public QObject {
     // 用户取消时返回空路径，调用方仅在选定目录后提交操作；验收时可提供隔离目录。
     Q_INVOKABLE virtual QString chooseFolder(const QString &current);
     Q_INVOKABLE QString fileName(const QString &path) const;
-    Q_INVOKABLE bool copy(const QString &text);
+    // 仅在私有剪贴板写入成功后返回 true。界面验收可替换为内存接收端，避免覆盖用户剪贴板。
+    Q_INVOKABLE virtual bool copy(const QString &text);
     Q_INVOKABLE bool openWeb(const QString &address);
     // 将用户选择的导出目录作为文件 URL 交给系统，只打开已存在的目录。
     Q_INVOKABLE bool openFolder(const QString &directory);

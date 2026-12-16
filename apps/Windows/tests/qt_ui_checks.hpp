@@ -40,6 +40,28 @@ inline void click(QQuickWindow *w, const QString &name) {
     const auto center = QPointF(control->width() / 2, control->height() / 2);
     QTest::mouseClick(w, Qt::LeftButton, {}, control->mapToScene(center).toPoint());
 }
+// 按弹层在窗口中的实际可见范围验收，防止样式定位或滚动容器让列表盖住选择框。
+inline QQuickItem *checkChoicePopup(QQuickItem *field, QObject *popup) {
+    require(popup, "missing dropdown");
+    waitFor([&] { return popup->property("opened").toBool(); }, "dropdown did not open");
+    auto *list = popup->property("contentItem").value<QQuickItem *>();
+    require(list && list->property("boundsBehavior").isValid() && list->property("boundsBehavior").toInt() == 0,
+            "dropdown list allowed overscroll");
+    auto rect = [](QQuickItem *part) { return part->mapRectToScene(QRectF(QPointF{}, part->size())); };
+    // Fluent 弹窗入场时会缩放控件，但浮层挂在独立的窗口遮罩上。等两者回到同一比例再比较。
+    waitFor([&] { return list->height() > 0 && list->width() > 0 && qAbs(rect(field).width() - field->width()) < 0.01; },
+            "dropdown layout did not settle");
+    const auto box = rect(field);
+    const auto panel = rect(list).adjusted(-popup->property("leftPadding").toReal(), -popup->property("topPadding").toReal(),
+                                           popup->property("rightPadding").toReal(), popup->property("bottomPadding").toReal());
+    require(qAbs(panel.left() - box.left()) <= 1 && qAbs(panel.right() - box.right()) <= 1
+            && (panel.top() >= box.bottom() + 4 || panel.bottom() <= box.top() - 4)
+            && panel.top() >= 0 && panel.bottom() <= field->window()->height(),
+            qPrintable(QString("%1 dropdown bounds %2,%3 %4x%5 versus field %6,%7 %8x%9")
+                       .arg(field->objectName()).arg(panel.x()).arg(panel.y()).arg(panel.width()).arg(panel.height())
+                       .arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height())));
+    return list;
+}
 // 以窗口内的实际上下边界验证对齐。按钮可能是图标或文字，输入框也可能经 Loader 或另一层布局承载。
 inline void checkFormRow(QQuickWindow *window, const QStringList &names) {
     auto *first = visibleItem(window, names.first());

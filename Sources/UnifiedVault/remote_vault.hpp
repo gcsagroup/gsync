@@ -8,5 +8,7 @@ struct RemoteVaultExists : Fault { RemoteVaultExists() : Fault("此目录已有�
 std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> transport, std::string_view password, bool create, bool recovery = false);
 class SqlVault;
 // 恢复仅在目标目录没有保险库时发布清单。所有正文和历史均以目标主密码重新加密。
-void restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source);
+std::shared_ptr<RevisionStore> restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source);
+// 对同一身份的两个已解锁库交换增量。调用方独占远端会话，返回值表示是否有本地可见条目改变。
+bool synchronizeVault(SqlVault& local, RevisionStore& remote);
 }
