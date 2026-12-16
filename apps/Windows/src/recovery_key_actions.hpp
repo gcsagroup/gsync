@@ -41,11 +41,13 @@ inline void writeRecoveryDocument(const Path& path, const RecoveryKeySource& sou
         for (auto& ch : value) if (ch < L' ') ch = L' ';
         return value;
     };
-    const auto heading = utf8(L"Gsync 保险库恢复信息\r\n\r\n保险库名称：" + singleLine(source.name) +
-        (source.remote ? L"\r\nWebDAV 地址：" : L"\r\n保险库文件位置：") + singleLine(source.location) +
+    // 旧远程库可能沿用系统默认名称。仅在导出说明中转换，保留用户命名和已有清单。
+    const auto name = source.remote && source.name == L"WebDAV 保险库" ? L"远程保险库" : singleLine(source.name);
+    const auto heading = utf8(L"Gsync 保险库恢复信息\r\n\r\n保险库名称：" + name +
+        (source.remote ? L"\r\n服务器地址：" : L"\r\n保险库文件位置：") + singleLine(source.location) +
         L"\r\n导出时间（UTC）：" + stamp + L"\r\n\r\n恢复密钥\r\n");
     const std::string_view instructions = source.remote
-        ? "\r\n\r\n使用方法：连接上述 WebDAV 地址，输入服务器访问凭据，再将上方完整密钥粘贴到保险库解锁框。"
+        ? "\r\n\r\n使用方法：在 Gsync 中选择「连接服务器」，输入上述地址、用户名和密码，再将上方完整密钥粘贴到保险库解锁框。"
         : "\r\n\r\n使用方法：在 Gsync 中打开上述保险库文件，将上方完整密钥粘贴到解锁框。";
     constexpr std::string_view warning = "\r\n请勿分享此明文文件，请将它与保险库分开保管。\r\n";
     Bytes text;

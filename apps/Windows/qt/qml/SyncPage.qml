@@ -84,7 +84,7 @@ BoundedScrollView {
                 Label {
                     objectName: "syncHeading"
                     Layout.fillWidth: true
-                    text: qsTr("连接与备份")
+                    text: qsTr("同步与备份")
                     font.pixelSize: 24
                     font.bold: true
                 }
@@ -124,7 +124,7 @@ BoundedScrollView {
                             objectName: "syncVaultName"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            text: sync.remote ? qsTr("WebDAV 保险库") : systemUi.fileName(vault.location)
+                            text: sync.remote ? qsTr("远程保险库") : systemUi.fileName(vault.location)
                             textFormat: Text.PlainText
                             font.pixelSize: 17
                             font.weight: Font.DemiBold
@@ -144,7 +144,7 @@ BoundedScrollView {
                         visible: !sync.channel.linked
                         compact: false
                         highlighted: true
-                        text: sync.remote ? qsTr("切换 WebDAV") : qsTr("开启 WebDAV 同步")
+                        text: sync.remote ? qsTr("切换服务器") : qsTr("开启同步")
                         actionIcon: sync.remote ? ActionButton.LinkIcon : 0xE895
                         enabled: !vault.busy
                         onClicked: sync.remote ? sync.host.connectPage() : localConnect.open()
@@ -177,7 +177,7 @@ BoundedScrollView {
                         Layout.minimumWidth: 0
                         location: sync.channel.address
                         plain: true
-                        Accessible.name: qsTr("WebDAV 同步目录")
+                        Accessible.name: qsTr("服务器地址")
                     }
                 }
                 DialogAction {
@@ -189,7 +189,7 @@ BoundedScrollView {
                 }
                 DialogAction {
                     objectName: "disconnectWebDav"
-                    text: qsTr("断开")
+                    text: qsTr("断开同步")
                     actionIcon: 0xE785
                     enabled: !sync.channel.busy
                     onClicked: unlinkDialog.open()
@@ -264,12 +264,10 @@ BoundedScrollView {
     LocalWebDavDialog { id: localConnect }
     ConfirmDialog {
         id: unlinkDialog
-        title: qsTr("断开 WebDAV 同步？")
+        title: qsTr("断开同步？")
         subject: sync.channel.address
         explanation: qsTr("停止此设备的双向同步并移除连接授权。本地和远端数据都会保留。")
         confirmName: "confirmUnlink"
-        confirmText: qsTr("断开同步")
-        confirmIcon: 0xE785
         onAccepted: sync.channel.unlink()
     }
     FluentDialog {

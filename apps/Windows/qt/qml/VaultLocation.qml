@@ -51,7 +51,7 @@ Rectangle {
                 objectName: "vaultName"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: row.remote ? qsTr("WebDAV") : row.location ? systemUi.fileName(row.location) : qsTr("保存位置")
+                text: row.remote ? qsTr("远程保险库") : row.location ? systemUi.fileName(row.location) : qsTr("保存位置")
                 textFormat: Text.PlainText
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
@@ -66,7 +66,7 @@ Rectangle {
                 enabled: !!location
                 placeholderText: qsTr("设置文件名和保存目录")
                 placeholderTextColor: Qt.alpha(row.palette.text, 0.65)
-                Accessible.name: row.remote ? qsTr("远端目录") : row.creating ? qsTr("保存位置") : qsTr("保险库路径")
+                Accessible.name: row.remote ? qsTr("服务器地址") : row.creating ? qsTr("保存位置") : qsTr("保险库路径")
             }
         }
         Row {

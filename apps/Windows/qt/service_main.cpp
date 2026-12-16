@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     if (fixture)
         return pb::davhost::runFixture();
     QApplication app(argc, argv);
-    app.setApplicationName("Gsync WebDAV");
+    app.setApplicationName(QStringLiteral("Gsync 同步服务"));
     app.setOrganizationName("GCSA");
     UiTools::configure(app);
     DavService service;

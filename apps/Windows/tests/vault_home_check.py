@@ -49,7 +49,7 @@ def verify_landing(window, recent, screenshots=None):
     buttons = [control(window, i) for i in (122, 130, 117)]
     cards = [rect(button) for button in (buttons[1:] if recent else buttons)]
     assert [window_text(button) for button in buttons] == [
-        "更换文件" if recent else "打开保险库", "新建保险库", "连接 WebDAV"]
+        "更换文件" if recent else "打开保险库", "新建保险库", "连接服务器"]
     assert all(abs((r-x)-(cards[0][2]-cards[0][0]))<=1 and b-y==cards[0][3]-cards[0][1] for x,y,r,b in cards)
     horizontal = all(y == cards[0][1] for _,y,_,_ in cards)
     for first, second in zip(cards,cards[1:]):
@@ -119,7 +119,7 @@ def verify_management(window, *, remote=False):
     """从已解锁的资料库进入管理页，走真实备份表单的取消路径，并检查宿主恢复输入。"""
     assert not user.IsWindowVisible(control(window, 132))
     verify_sync_view(window)
-    assert window_text(control(window, 102)) == "连接与备份"
+    assert window_text(control(window, 102)) == "同步与备份"
     command(window,117)
     wait_dav_page(window)
     wait("进入连接页后收起侧栏", lambda: not user.IsWindowVisible(control(window,102)))
@@ -128,7 +128,7 @@ def verify_management(window, *, remote=False):
     command(window, 132)
     dialog = window_for(window, "PBsyncForm")
     wait("备份目标选择就绪", lambda: control(dialog, 500) and not user.IsWindowEnabled(window))
-    # 仅本地备份可以恢复到空 WebDAV 目录。
+    # 仅本地备份可以恢复到服务器空目录。
     assert window_text(dialog) == "备份与恢复" and send(control(dialog, 500), 0x0146, 0, 0) == (2 if remote else 3)
     command(dialog, 2)
     wait("取消后返回管理页", lambda: not user.IsWindow(dialog) and user.IsWindowEnabled(window))
@@ -167,7 +167,7 @@ def verify_recovery_document(path, key, location, *, remote=False):
     assert lines[0] == "Gsync 保险库恢复信息"
     if remote:
         assert any(line.startswith("保险库名称：") and line.removeprefix("保险库名称：") for line in lines)
-        assert "WebDAV 地址：" + location in lines
+        assert "服务器地址：" + location in lines
     else:
         assert "保险库名称：" + Path(location).stem in lines
         # 系统文件选择器可将临时目录的 8.3 别名展开为长路径，按实际文件身份核对来源。
@@ -523,7 +523,7 @@ def verify_remote_recovery_export(window, address, remote, target):
     wait_dav_page(window)
     set_text(control(window,1500),"invalid-address")
     command(window,1720)
-    wait("地址有误时就地重试",lambda: window_text(control(window,1719))=="请输入完整的 WebDAV 地址。")
+    wait("地址有误时就地重试",lambda: window_text(control(window,1719))=="请输入完整的服务器地址。")
     for field,value in ((1500,address),(1501,"fixture"),(1502,"wrong-fixture")):
         set_text(control(window,field),value)
     visible=lambda i: bool(user.IsWindowVisible(control(window,i)))
@@ -563,7 +563,7 @@ def verify_remote_recovery_export(window, address, remote, target):
     for field in (501,502): type_masked_password(backup,field,"remote-export-test")
     command(backup,1)
     server=wait("远端恢复目标",lambda: (f if (f:=user.GetLastActivePopup(window))!=window and
-                                  window_text(f)=="恢复到空 WebDAV 目录" and control(f,502) else None))
+                                  window_text(f)=="恢复到服务器空目录" and control(f,502) else None))
     for field,value in ((500,address),(501,"fixture")): set_text(control(server,field),value)
     type_masked_password(server,502,"fixture-only")
     command(server,1)

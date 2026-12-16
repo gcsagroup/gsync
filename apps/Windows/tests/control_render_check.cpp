@@ -128,7 +128,7 @@ void checkControls(HDC dc, int dpi) {
     }
 
     // 黑底白字的灰阶应有中间亮度，RGB 三个通道必须一致，避免文字和符号边缘出现彩边。
-    for (const auto& [font, label] : {std::pair{fonts.bodyBold, L"定时同步"}, std::pair{fonts.body, L"WebDAV"},
+    for (const auto& [font, label] : {std::pair{fonts.bodyBold, L"定时同步"}, std::pair{fonts.body, L"连接服务器"},
                                       std::pair{fonts.icons, L"\uE72E\uE721"}, std::pair{fonts.captionSymbols, L"\uE922"}}) {
         fill(dc, area, RGB(0,0,0));
         draw(dc, label, area, font, white);
@@ -455,7 +455,7 @@ void checkLandingLayout(int dpi) {
     require(card.vaultName(LR"(C:\工作\资料.gsync)", false) == L"资料" &&
             card.vaultName(L"资料.gsync", false) == L"资料" &&
             card.vaultName(L"工作.去年.GSYNC",false)==L"工作.去年" && card.vaultName(L".hidden",false)==L".hidden" &&
-            card.vaultName(L"工作",false)==L"工作" && card.vaultName(L"https://example.test/vault/", true) == L"WebDAV 保险库", "local and remote identity");
+            card.vaultName(L"工作",false)==L"工作" && card.vaultName(L"https://example.test/vault/", true) == L"远程保险库", "local and remote identity");
     for (SIZE size : {SIZE{1160,742}, SIZE{980,590}, SIZE{631,460}, SIZE{480,360}}) {
         const RECT frame{0,0,f.px(size.cx),f.px(size.cy)};
         card.arrange(frame,f,true,f.px(200));

@@ -22,7 +22,7 @@ inline std::shared_ptr<DavCredentials> rememberedAccess(std::wstring_view addres
     } } release{raw};
     auto value = std::make_shared<DavCredentials>();
     if (raw->UserName) value->user = raw->UserName;
-    if (raw->CredentialBlobSize % sizeof(wchar_t)) throw Fault("已保存的 WebDAV 凭据无效。");
+    if (raw->CredentialBlobSize % sizeof(wchar_t)) throw Fault("已保存的服务器登录信息无效。");
     if (raw->CredentialBlobSize) value->password.assign(reinterpret_cast<const wchar_t*>(raw->CredentialBlob),raw->CredentialBlobSize/sizeof(wchar_t));
     return value;
 }

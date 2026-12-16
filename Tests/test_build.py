@@ -51,11 +51,12 @@ class WindowsPublishTests(unittest.TestCase):
         # 改名后 EXE 元数据必须跟随发布入口，浏览器扩展资源仍由客户端携带。
         windows = importlib.import_module('build-windows')
         with tempfile.TemporaryDirectory() as tmp:
-            for filename, description in [('Gsync.exe', 'Gsync Windows'), ('Gsync-WebDAV.exe', 'Gsync WebDAV')]:
+            for filename, description in [('Gsync.exe', 'Gsync Windows'), ('Gsync-Server.exe', 'Gsync 同步服务')]:
                 with self.subTest(filename=filename):
                     resource = windows.write_resource(filename, description, '5.5', 1, Path(tmp))
                     text = resource.read_text(encoding='utf-8')
                     self.assertEqual(resource.stem, Path(filename).stem)
+                    self.assertIn(f'VALUE "FileDescription", "{description}"', text)
                     self.assertIn(f'VALUE "OriginalFilename", "{filename}"', text)
                     self.assertEqual('310 RCDATA' in text, filename == 'Gsync.exe')
 

@@ -90,7 +90,7 @@ DirectoryList loadDirectories(const Path& root) {
         for (const auto& row : rows)
             appendDirectory(result,wide(row.get<std::string>()));
         return result;
-    } catch (const std::exception&) { throw Fault("无法读取数据目录中的 webdav-directories.json。"); }
+    } catch (const std::exception&) { throw Fault("无法读取数据目录中的连接地址配置。"); }
 }
 
 void saveDirectories(const Path& root,const DirectoryList& previous,const DirectoryList& next) {

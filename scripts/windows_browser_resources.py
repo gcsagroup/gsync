@@ -24,7 +24,7 @@ def write_browser_resources(output: Path) -> list[Path]:
     result = []
     for browser, title in [('edge', 'Edge'), ('chrome', 'Chrome'), ('firefox', 'Firefox')]:
         manifest = {'manifest_version': 3, 'version': '2.0.0', 'name': f'Gsync 保险库 · {title}',
-                    'description': '通过本机配对或 WebDAV 读写收藏夹与网站凭据。',
+                    'description': '通过本机配对或连接服务器读写收藏夹与网站凭据。',
                     'permissions': ['bookmarks', 'storage', 'alarms', 'nativeMessaging','activeTab','scripting'],
                     'optional_host_permissions':['https://*/*','http://*/*'],
                     'icons': icons, 'action': {'default_popup': 'popup.html', 'default_title': 'Gsync 保险库', 'default_icon': icons}}

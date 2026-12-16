@@ -15,7 +15,8 @@ const extension = directory?resolve(resource):join(temp, 'extension'), profile =
 if(!directory) await mkdir(extension);
 for (const [name, contents] of Object.entries(bundle?.files??{})) {
   assert.equal(dirname(name), '.');
-  await writeFile(join(extension, name), contents);
+  // 按桌面安装器的规则还原图标，避免把 Base64 文本当作 PNG 交给浏览器。
+  await writeFile(join(extension, name), name.endsWith('.png') ? Buffer.from(contents, 'base64') : contents);
 }
 const child = spawn(program, ['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check',
   '--disable-background-networking','--disable-sync','--remote-debugging-pipe','--enable-unsafe-extension-debugging',

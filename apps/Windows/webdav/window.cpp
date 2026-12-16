@@ -202,7 +202,7 @@ public:
         const int left = view_.settings.left, heading = px(frameContentTop);
         auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd, GCLP_HICON));
         DrawIconEx(dc, left, heading + px(2), headingIcon_.get(icon), px(38), px(38), 0, nullptr, DI_NORMAL);
-        draw(dc, L"Gsync WebDAV 服务", {left + px(50), heading, view_.status.left-px(12), heading + px(40)}, fonts.title, ink);
+        draw(dc, L"Gsync 同步服务", {left + px(50), heading, view_.status.left-px(12), heading + px(40)}, fonts.title, ink);
         for (const RECT& card : {view_.settings, view_.links}) roundBox(dc, card, px(26), white, border);
         draw(dc, L"服务设置", view_.settingsTitle, fonts.bodyBold, ink);
         draw(dc,L"连接地址",view_.linksTitle,fonts.bodyBold,ink);
@@ -347,7 +347,7 @@ public:
             update();
             server_->requestStop();
         } else if (id == browseButton && !server_) {
-            auto path=pickServiceDirectory(hwnd,L"选择 WebDAV 数据目录");
+            auto path=pickServiceDirectory(hwnd,L"选择数据目录");
             if (!path.empty()) SetWindowTextW(control(directoryBox),path.c_str());
         } else if ((ConnectionList::isCopy(id) || id==copyDefaultAddress) && running()) {
             // 托盘始终复制默认地址；行按钮复制本行只读框里的完整 URL。
@@ -835,7 +835,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&cls)) return 1;
     // 在系统选定初始显示器后按其 DPI 调整客户区，首次显示时输入框和托盘操作均可见。
-    HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, cls.lpszClassName, L"Gsync WebDAV 服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, cls.lpszClassName, L"Gsync 同步服务", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 844, 650, nullptr, nullptr, instance, &app);
     if (!hwnd || !pb::prepareMainFrame(hwnd)) return 1;
     // 低完整性级别的再次启动也可请求显示窗口；不开放配置、剪贴板或服务控制消息。

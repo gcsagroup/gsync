@@ -17,7 +17,7 @@ FluentDialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(514, parent.width - 32)
-    title: !checkedTarget ? qsTr("开启 WebDAV 同步") : existing ? qsTr("连接已有保险库") : qsTr("将当前保险库同步到空目录？")
+    title: !checkedTarget ? qsTr("开启同步") : existing ? qsTr("连接已有保险库") : qsTr("将当前保险库同步到空目录？")
     modal: true
     closeEnabled: !channel.busy
     closePolicy: channel.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
@@ -41,7 +41,7 @@ FluentDialog {
             else
                 channel.confirm(master.text);
         } else if (!url.text.trim()) {
-            warning = qsTr("请输入 WebDAV 目录地址");
+            warning = qsTr("请输入服务器地址");
         } else {
             channel.inspect(url.text, user.text, server.text);
         }
@@ -114,7 +114,7 @@ FluentDialog {
             uniformCellWidths: true
             rowSpacing: 7
             columnSpacing: 12
-            FieldLabel { text: qsTr("WebDAV 目录地址"); Layout.columnSpan: 2 }
+            FieldLabel { text: qsTr("服务器地址"); Layout.columnSpan: 2 }
             FormField {
                 id: url
                 objectName: "syncUrl"
@@ -208,8 +208,8 @@ FluentDialog {
             DialogAction {
                 objectName: "submitLocalSync"
                 highlighted: true
-                actionIcon: dialog.checkedTarget ? 0xE895 : ActionButton.LinkIcon
-                text: dialog.checkedTarget ? qsTr("确认同步") : qsTr("连接")
+                actionIcon: dialog.checkedTarget ? ActionButton.ConfirmIcon : ActionButton.LinkIcon
+                text: dialog.checkedTarget ? qsTr("确认") : qsTr("连接")
                 onClicked: dialog.submit()
                 contentItem.opacity: dialog.channel.busy ? 0 : 1
                 background: Rectangle { radius: 7; color: parent.palette.accent; opacity: parent.down ? 0.8 : parent.hovered ? 0.9 : 1 }

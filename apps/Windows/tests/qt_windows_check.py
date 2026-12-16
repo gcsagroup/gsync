@@ -43,7 +43,7 @@ def check(package, previews, runner, client_only):
         # 仅更新客户端时保留现有托盘服务；全量构建仍验证两个发布程序。
         programs = [("Gsync.exe", "Gsync", "Client", "GsyncMainWindow")]
         if not client_only:
-            programs.append(("Gsync-WebDAV.exe", "Gsync WebDAV 服务", "WebDAV", "GsyncWebDavWindow"))
+            programs.append(("Gsync-Server.exe", "Gsync 同步服务", "WebDAV", "GsyncWebDavWindow"))
         user = ctypes.windll.user32
         user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
         user.FindWindowW.restype = wintypes.HWND

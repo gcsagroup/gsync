@@ -72,6 +72,14 @@ ColumnLayout {
         }
     }
     Connections {
+        // 安装或卸载后回到本页即可刷新可用性，检测本身不会创建配对邀请。
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive)
+                browsers.states = vault.browserStates();
+        }
+    }
+    Connections {
         target: vault
         function onBrowserChanged() {
             browsers.states = vault.browserStates();
@@ -94,16 +102,23 @@ ColumnLayout {
         property string step
         property string path
         property string browser
+        readonly property bool connecting: step === "resume" || step === "direct" || step === "wait"
+        readonly property string manualSync: qsTr("在 %1 中打开 Gsync 扩展，选择「本机配对」，点击「同步收藏夹」。").arg(browser)
+        readonly property string reloadHint: browser === "Firefox" ? qsTr("重启 Firefox 后需重新临时加载扩展。") : ""
         title: qsTr("连接 ") + browser
         onClosed: vault.guideAction("close")
         contentItem: ColumnLayout {
             Label {
+                objectName: "browserGuideHint"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: ({
-                        start: qsTr("在需要同步的浏览器配置中打开扩展管理页。"),
+                        start: qsTr("首次使用请打开管理页，加载 Gsync 扩展。"),
                         load: guide.browser === "Firefox" ? qsTr("点「临时加载附加组件」，选择下方清单文件。") : qsTr("开启开发者模式，加载下方的已解压扩展目录。"),
-                        wait: qsTr("等待扩展完成首次同步…"),
+                        wait: qsTr("等待首次同步。若没有响应，请") + guide.manualSync,
+                        direct: guide.manualSync + guide.reloadHint,
+                        resume: qsTr("打开上次配对的浏览器配置后，扩展会自动同步。要立即同步，请") + guide.manualSync + guide.reloadHint,
+                        paired: qsTr("已配对，正在同步收藏夹。请保持保险库解锁。"),
                         done: qsTr("书签同步完成"),
                         expired: qsTr("连接邀请已过期")
                     })[guide.step] || ""
@@ -118,17 +133,25 @@ ColumnLayout {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 DialogAction {
-                    visible: guide.step === "start" || guide.step === "wait"
+                    visible: guide.step === "start" || guide.connecting
                     actionIcon: ActionButton.BrowserIcon
                     text: qsTr("打开管理页")
+                    highlighted: guide.step === "start"
                     onClicked: vault.guideAction("manager")
                 }
                 DialogAction {
-                    visible: guide.step === "start" || guide.step === "wait"
+                    objectName: "browserDirect"
+                    visible: guide.step === "start"
                     actionIcon: ActionButton.LinkIcon
-                    text: qsTr("直接连接")
-                    highlighted: true
+                    text: qsTr("已安装，直接连接")
                     onClicked: vault.guideAction("direct")
+                }
+                DialogAction {
+                    objectName: "openBrowser"
+                    visible: guide.connecting
+                    actionIcon: ActionButton.StartIcon
+                    text: qsTr("打开 %1").arg(guide.browser)
+                    onClicked: vault.guideAction("open")
                 }
                 DialogAction {
                     visible: guide.step === "load"

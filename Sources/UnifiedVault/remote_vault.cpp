@@ -72,7 +72,7 @@ public:
             auto unique = hex(sha256(salt_));
             id_ = unique.substr(0,8)+"-"+unique.substr(8,4)+"-"+unique.substr(12,4)+"-"+unique.substr(16,4)+"-"+unique.substr(20,12);
             key_ = remotePasswordKey(password, salt_);
-            root_ = {{"generation",0}, {"name","WebDAV 保险库"}, {"pages",Json::object()}, {"lookup",Json::object()}, {"max", {0,0}}};
+            root_ = {{"generation",0}, {"name","远程保险库"}, {"pages",Json::object()}, {"lookup",Json::object()}, {"max", {0,0}}};
             if(source) {
                 id_=source->identity(); root_["name"]=source->name(); restore(*source);
             } else {
@@ -322,9 +322,9 @@ private:
         const auto name = objectId(probe);
         auto first = dav_->publish(name, probe).code;
         check(first == 201 || first == 204 || first == 412, "服务拒绝写入条件探针。");
-        check(dav_->publish(name,probe).code == 412, "此 WebDAV 未执行仅创建条件，无法安全写入。");
+        check(dav_->publish(name,probe).code == 412, "服务器未阻止覆盖已有文件，无法安全写入。");
         auto status = dav_->publish(name,probe,"\"pbsync-impossible-probe-tag\"").code;
-        check(status == 412 || status == 428, "此 WebDAV 未拒绝过期写入，无法安全写入。");
+        check(status == 412 || status == 428, "服务器未拒绝过期版本，无法安全写入。");
         conditions_ = true;
     }
     void restore(const SqlVault& source);

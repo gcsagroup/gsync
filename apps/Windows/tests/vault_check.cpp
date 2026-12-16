@@ -32,7 +32,7 @@ void verifyDavPolicy() {
         try { (void)webdav(url, L"qa", L""); return true; }
         catch (const Fault& error) {
             const std::string_view reason = error.what();
-            if (reason != "此 WebDAV 地址需要 HTTPS。" && reason != "请输入完整的 WebDAV 目录地址。") throw;
+            if (reason != "此服务器地址需要使用 HTTPS。" && reason != "请输入完整的服务器地址。") throw;
             return false;
         }
     };
@@ -189,9 +189,14 @@ int wmain(int argc, wchar_t** argv) {
             regenerateDemo(argv[2], argv[3]);
             return 0;
         }
-        if (argc == 3 && std::wstring_view(argv[1]) == L"--browser-setup") {
-            browser_tests::check(argv[2]);
-            std::cout << "Edge, Chrome and Firefox native setup passed\n";
+        if ((argc == 3 || argc == 4) && std::wstring_view(argv[1]) == L"--browser-setup") {
+            // 只给启动本次合成测试的父进程交付临时通道密钥，正常运行不向终端或文件打印。
+            const bool pipe = argc == 4 && std::wstring_view(argv[3]) == L"--test-keys" &&
+                              GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE;
+            if (argc == 4 && !pipe) return 2;
+            const auto keys = browser_tests::check(argv[2]);
+            if (pipe) std::cout << keys.dump();
+            else std::cout << "Edge, Chrome and Firefox native setup passed\n";
             return 0;
         }
         verifyDavPolicy();

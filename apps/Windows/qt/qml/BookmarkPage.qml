@@ -288,7 +288,6 @@ Item {
         explanation: folder ? qsTr("书签和子文件夹会一同移入，可稍后恢复。")
                             : qsTr("可从收藏夹的回收站中恢复此书签。")
         confirmName: "confirmBookmarkRemoval"
-        confirmText: qsTr("移到回收站")
         onAccepted: vault.itemAction(true, target.id, "remove")
     }
 }

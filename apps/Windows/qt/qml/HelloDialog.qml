@@ -16,7 +16,9 @@ FluentDialog {
     readonly property bool credentialsVisible: phase === "ready" || phase === "verifying"
     property string warning: ""
     property bool showSettings: false
+    property bool recheckOnReturn: false
     function check() {
+        recheckOnReturn = false;
         phase = "checking";
         warning = "";
         showSettings = false;
@@ -34,8 +36,18 @@ FluentDialog {
     onOpened: if (phase === "ready") verify.forceActiveFocus()
     // 退出动画开始即撤销，防止用户关窗后才收到系统验证成功的回执。
     onAboutToHide: {
+        recheckOnReturn = false;
         vault.cancelHelloSetup();
         verify.clear();
+    }
+    // 仅消费从本弹窗打开设置后的首次回到前台。普通切窗和系统验证返回时不能打断主密码输入。
+    Connections {
+        target: verify.Window.window
+        enabled: dialog.recheckOnReturn
+        function onActiveChanged() {
+            if (target.active && dialog.visible && dialog.phase === "unavailable")
+                dialog.check();
+        }
     }
     Connections {
         target: vault
@@ -104,12 +116,15 @@ FluentDialog {
                 objectName: "helloSignInOptions"
                 visible: dialog.showSettings
                 highlighted: true
-                text: qsTr("打开登录选项")
+                text: qsTr("设置 Windows Hello")
                 actionIcon: 0xE713
                 onClicked: {
-                    // 只在明确点击时打开系统设置，不传入库路径或凭据，也不启动注册向导。
-                    if (!Qt.openUrlExternally("ms-settings:signinoptions"))
+                    // 由用户在登录选项里选择认证方式。启动前先标记，以免错过系统切换窗口的通知。
+                    dialog.recheckOnReturn = true;
+                    if (!Qt.openUrlExternally("ms-settings:signinoptions")) {
+                        dialog.recheckOnReturn = false;
                         dialog.warning = qsTr("无法打开登录选项。请前往 Windows 设置 → 账户 → 登录选项。");
+                    }
                 }
             }
             DialogAction {

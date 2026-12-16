@@ -13,7 +13,7 @@ namespace pb {
 enum class GuideResult { closed, renew };
 
 namespace install_guide {
-enum class Page { start, load, wait, paired, done, expired };
+enum class Page { start, load, wait, direct, resume, paired, done, expired };
 
 // 仅按用户点击复制公开的管理页地址或本地目录；系统取得内存所有权后，调用方不再释放该内存。
 inline bool copyPublicText(HWND owner, const std::wstring& text) {
@@ -38,9 +38,8 @@ struct Guide {
     const BrowserTarget& target;
     const Path& exe;
     Path selection;
-    std::wstring popup;
     const std::function<BrowserProgress()>& progress;
-    const std::function<void()>& resumeFirefox;
+    const std::function<bool(bool)>& setDirect;
     const bool firefox = std::string_view(target.channel) == "firefox";
     ExtensionPicker picker{exe, firefox};
     std::wstring name{target.name};
@@ -72,14 +71,17 @@ struct Guide {
             content.actions[1] = {copyFolder,firefox ? L"复制清单路径" : L"复制扩展目录"};
             content.actions[2] = {openManager,L"重新打开管理页"};
             break;
-        case Page::wait: case Page::paired:
+        case Page::wait: case Page::direct: case Page::resume: case Page::paired:
             content.step = 3;
             content.heading = page == Page::paired ? L"已配对，正在同步书签" : L"等待 " + name + L" 连接";
-            content.body = L"保持保险库解锁。扩展会保存首次合并快照，并在书签同步完成后通知这里。";
-            if (page == Page::wait) content.body += firefox
-                ? L" 可在上次配对的 Firefox 配置中点「立即同步」。如已重启浏览器，请重新临时加载扩展。"
-                : L" 可打开目标配置中的 Gsync 扩展，点击「立即同步」。";
-            content.actions[0] = {directConnect,L"打开扩展并重试"};
+            if (page == Page::resume) content.body = L"保持上次配对的浏览器配置打开，等待自动同步。";
+            if (page == Page::wait) content.body = L"正在等待扩展首次同步。";
+            if (page == Page::paired) content.body = L"请保持保险库解锁，等待书签同步完成。";
+            else {
+                content.body += L"在目标配置中打开 Gsync 扩展，选择「本机配对」，点击「同步收藏夹」。";
+                if (firefox) content.body += L" 重启 Firefox 后请重新临时加载扩展。";
+            }
+            content.actions[0] = {openBrowser,L"打开 " + name};
             content.actions[1] = {back,L"查看安装步骤"};
             break;
         case Page::done:
@@ -99,13 +101,13 @@ struct Guide {
         view.show(std::move(content));
     }
 
-    // 仅启动目标浏览器的已知管理页或随包扩展；启动失败保留当前步骤并就地提示。
-    bool launch(const wchar_t* url, Page next) {
+    // 仅允许普通启动或打开固定管理页，扩展自身的页面不能从桌面直接导航。
+    bool launch(bool manager) {
+        const auto url = manager ? target.managementPage : nullptr;
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(view.window,L"open",exe.c_str(),url,nullptr,SW_SHOWNORMAL)) <= 32) {
             SetDlgItemTextW(view.window,GuideView::feedbackLabel,L"无法打开浏览器，请确认能正常启动后重试。");
             return false;
         }
-        display(next);
         return true;
     }
 
@@ -113,22 +115,25 @@ struct Guide {
         switch (chosen) {
         case openManager: {
             const bool copied = copyPublicText(view.window,target.managementPage);
-            if (launch(target.managementPage,Page::load) && !copied) {
+            if (!launch(true)) break;
+            setDirect(false);
+            display(Page::load);
+            if (!copied) {
                 const auto hint = std::wstring(L"剪贴板正忙，可手动输入 ") + target.managementPage;
                 SetDlgItemTextW(view.window,GuideView::feedbackLabel,hint.c_str());
             }
             break;
         }
         case directConnect:
-            if (firefox) resumeFirefox();
-            launch(firefox ? target.managementPage : popup.c_str(),Page::wait);
+            display(setDirect(true) ? Page::resume : Page::direct);
             break;
+        case openBrowser: launch(false); break;
         case copyFolder:
             SetDlgItemTextW(view.window,GuideView::feedbackLabel,copyPublicText(view.window,selection.native())
                 ? L"路径已复制，可粘贴到浏览器的选择框。" : L"剪贴板正忙，可选择上方路径手动复制。");
             break;
         case selectedFolder: display(Page::wait); break;
-        case back: display(Page::load); break;
+        case back: setDirect(false); display(Page::load); break;
         case renew: case closeGuide: EndDialog(view.window,chosen); break;
         }
     }
@@ -210,9 +215,9 @@ struct Guide {
 
 // 系统对话框负责禁用和恢复宿主。无菜单、默认对话框类和空标题分别由模板末尾的三个零字表示。
 inline GuideResult showBrowserInstallGuide(HWND owner, const BrowserTarget& target, const Path& exe, const Path& directory,
-        const std::wstring& origin, const std::function<BrowserProgress()>& progress, const std::function<void()>& resumeFirefox) {
+        const std::function<BrowserProgress()>& progress, const std::function<bool(bool)>& setDirect) {
     const auto path = std::string_view(target.channel) == "firefox" ? directory / L"manifest.json" : directory;
-    install_guide::Guide guide{owner,target,exe,path,origin + L"popup.html#connect",progress,resumeFirefox};
+    install_guide::Guide guide{owner,target,exe,path,progress,setDirect};
     struct alignas(DWORD) Template { DLGTEMPLATE dialog; WORD menu, windowClass, title; };
     Template form{};
     form.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | DS_MODALFRAME;

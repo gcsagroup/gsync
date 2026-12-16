@@ -37,65 +37,60 @@ void Session::attach(QWindow *window, HWND receiver) {
     }
 }
 namespace {
-// 只从本机常用安装目录提取图标，不运行程序或注册宿主。找不到时界面使用通用图标。
-QString installedBrowserIcon(const pb::BrowserTarget &target) {
-    for (auto variable : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"}) {
-        const auto base = _wgetenv(variable);
-        if (!base)
-            continue;
-        const auto path = pb::Path(base) / target.programPath;
-        if (!path.is_absolute() || path.native().starts_with(L"\\\\")
-            || GetDriveTypeW(path.root_path().c_str()) != DRIVE_FIXED)
-            continue;
-        HICON handle{};
-        ExtractIconExW(path.c_str(), 0, &handle, nullptr, 1);
-        if (!handle)
-            continue;
-        const auto image = QImage::fromHICON(handle);
-        DestroyIcon(handle);
-        const auto icon = pngDataUrl(image);
-        if (!icon.isEmpty())
-            return icon;
-    }
-    return {};
+// 只提取检测过的本机程序图标。图标缺失时仍可启动该浏览器，界面使用通用图标。
+QString installedBrowserIcon(const pb::Path &path) {
+    HICON handle{};
+    ExtractIconExW(path.c_str(), 0, &handle, nullptr, 1);
+    if (!handle)
+        return {};
+    const auto image = QImage::fromHICON(handle);
+    DestroyIcon(handle);
+    return pngDataUrl(image);
 }
 } // namespace
 
 QVariantList Session::browserStates() const {
-    // 系统图标与保险库无关，跨页面缓存。连接回执和可用性每次按当前会话读取。
-    static const QStringList icons = [] {
-        QStringList result;
-        for (const auto &target : pb::browserTargets)
-            result.append(installedBrowserIcon(target));
-        return result;
-    }();
-    const bool available = setup_ && bridge_;
+    // 只缓存每个通道当前路径的图标，切回应用时重新检测安装和卸载，不沿用失效的启动路径。
+    struct Icon { pb::Path path; QString url; };
+    static std::array<Icon, pb::browserTargets.size()> icons;
+    const bool ready = setup_ && bridge_;
     QVariantList result;
     for (size_t i = 0; i < pb::browserTargets.size(); ++i) {
+        const auto &target = pb::browserTargets[i];
+        const auto path = pb::browserExecutable(target);
+        auto &icon = icons[i];
+        if (icon.path != path)
+            icon = {path, path.empty() ? QString{} : installedBrowserIcon(path)};
+        const bool available = ready && !path.empty();
+        const auto status = available ? QString::fromStdWString(setup_->status(i))
+                                      : ready ? tr("未检测到浏览器") : tr("不可用");
         result.append(QVariantMap{
-            {"name", QString::fromWCharArray(pb::browserTargets[i].name)},
-            {"icon", icons.at(i)},
+            {"name", QString::fromWCharArray(target.name)},
+            {"icon", icon.url},
             {"available", available},
             {"synced", available && setup_->hasSynced(i)},
-            {"status", available ? QString::fromStdWString(setup_->status(i)) : tr("不可用")}
+            {"status", status}
         });
     }
     return result;
 }
 void Session::pairBrowser(int index) {
-    if (!opened() || !bridge_ || !setup_ || index < 0 || index >= 3 || busy())
+    if (!opened() || !bridge_ || !setup_ || index < 0 || size_t(index) >= pb::browserTargets.size() || busy())
         return;
     try {
         guideAction("close");
-        install_ = setup_->begin(index);
-        guideIndex_ = index;
-        Q_EMIT guideStep(index, "start", QString::fromWCharArray(pb::browserTargets[index].managementPage));
+        clearError();
+        if (auto install = setup_->begin(index)) {
+            install_ = std::move(*install);
+            guideIndex_ = index;
+            Q_EMIT guideStep(index, "start", QString::fromWCharArray(pb::browserTargets[index].managementPage));
+        }
     } catch (const std::exception &e) {
         fail(QString::fromUtf8(e.what()));
     }
     Q_EMIT browserChanged();
 }
-// 只启动由 BrowserSetup 解析的浏览器和随包扩展，QML 只能选择预定义动作。
+// 直连在原窗口等待已认证的回执，避免从桌面导航到浏览器私有的扩展页。
 void Session::guideAction(const QString &action) {
     if (guideIndex_ < 0 || !setup_)
         return;
@@ -116,23 +111,31 @@ void Session::guideAction(const QString &action) {
         Q_EMIT guideStep(index, "wait", {});
         return;
     }
-    if (action != "manager" && action != "direct")
+    if (action == "direct") {
+        picker_.reset();
+        const bool resume = setup_->setDirect(index, true);
+        Q_EMIT guideStep(index, resume ? "resume" : "direct", {});
+        return;
+    }
+    if (action != "manager" && action != "open")
         return;
     try {
-        bool manager = action == "manager", firefox = index == 2;
+        const bool manager = action == "manager", firefox = index == 2;
         const auto management = QString::fromWCharArray(pb::browserTargets[index].managementPage);
-        auto url =
-            manager || firefox ? management : QString::fromStdWString(install_.origin) + "popup.html#connect";
+        // “打开浏览器”只启动程序，不附带网址、邀请或用户输入。
+        QStringList arguments;
         if (manager) {
             QApplication::clipboard()->setText(management);
             picker_ = std::make_unique<pb::install_guide::ExtensionPicker>(install_.executable, firefox);
-        } else if (firefox)
-            setup_->resumeFirefox();
-        if (!QProcess::startDetached(QString::fromStdWString(install_.executable.native()), {url}))
+            arguments.append(management);
+        }
+        if (!QProcess::startDetached(QString::fromStdWString(install_.executable.native()), arguments))
             throw pb::Fault("无法打开浏览器，请重试");
-        Q_EMIT guideStep(index, manager ? "load" : "wait",
-                         QString::fromStdWString(
-                             (firefox ? install_.directory / L"manifest.json" : install_.directory).native()));
+        if (manager) {
+            setup_->setDirect(index, false);
+            const auto path = firefox ? install_.directory / L"manifest.json" : install_.directory;
+            Q_EMIT guideStep(index, "load", QString::fromStdWString(path.native()));
+        }
     } catch (const std::exception &e) {
         picker_.reset();
         fail(QString::fromUtf8(e.what()));
@@ -153,6 +156,10 @@ void Session::receiveBrowser() {
                 setup_->claim(pb::browserIndex(channel), request.at("installationId").get<std::string>());
                 auto key = books_->browserPairingKey(true, channel);
                 pb::ui::WipeBuffer wipe{key};
+                if (guideIndex_ == int(pb::browserIndex(channel))) {
+                    picker_.reset();
+                    Q_EMIT guideStep(guideIndex_, "paired", {});
+                }
                 Q_EMIT browserChanged();
                 return {{"token", pb::base64(key)}};
             }
@@ -178,8 +185,10 @@ void Session::receiveBrowser() {
             if (command == "browser.synced" && !channel.empty()) {
                 setup_->connected(pb::browserIndex(channel), request.at("installationId").get<std::string>());
                 if (guideIndex_ == int(pb::browserIndex(channel)) &&
-                    setup_->progress(guideIndex_) == pb::BrowserProgress::synced)
+                    setup_->progress(guideIndex_) == pb::BrowserProgress::synced) {
+                    picker_.reset();
                     Q_EMIT guideStep(guideIndex_, "done", {});
+                }
                 Q_EMIT browserChanged();
                 return pb::Json::object();
             }

@@ -15,7 +15,7 @@ export function endpoint(address) {
   const url=new URL(address);
   expect(!url.username && !url.password && !url.search && !url.hash &&
     (url.protocol==='https:' || (url.protocol==='http:' && ['127.0.0.1','localhost','[::1]'].includes(url.hostname))),
-    '请输入 HTTPS WebDAV 目录，或本机回环地址');
+    '请输入使用 HTTPS 的服务器地址或本机回环地址');
   if(!url.pathname.endsWith('/')) url.pathname+='/';
   return url;
 }
@@ -51,7 +51,7 @@ export class RemoteVault {
     vault.controller=new AbortController();
     vault.fetcher=fetcher;
     const credential=utf8.encode(user+':'+password);
-    expect(credential.length<=8192,'WebDAV 访问凭据过长');
+    expect(credential.length<=8192,'服务器登录信息过长');
     vault.auth='Basic '+btoa(String.fromCharCode(...credential));
     credential.fill(0);
     vault.cache=new Map(); vault.indexBytes=new Map(); vault.indexSize=0;

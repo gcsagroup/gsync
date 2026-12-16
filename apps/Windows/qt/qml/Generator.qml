@@ -9,6 +9,8 @@ FluentDialog {
     property bool editing: false
     property string candidate
     property int groups: 15
+    readonly property bool dark: palette.window.hslLightness < 0.5
+    readonly property color actionInk: dark ? "#86dac7" : "#00695b"
     signal usePassword(string value)
     title: qsTr("密码生成器")
     modal: true
@@ -81,9 +83,16 @@ FluentDialog {
                     verticalAlignment: Text.AlignVCenter
                 }
                 GlyphButton {
+                    id: refresh
                     objectName: "regeneratePassword"
                     glyph: "\uE72C"
                     label: qsTr("重新生成")
+                    palette.buttonText: dialog.actionInk
+                    background: Rectangle {
+                        radius: height / 2
+                        color: refresh.down ? Qt.alpha(dialog.actionInk, 0.18)
+                             : refresh.hovered ? Qt.alpha(dialog.actionInk, 0.1) : dialog.palette.base
+                    }
                     onClicked: dialog.make()
                 }
             }
@@ -153,12 +162,17 @@ FluentDialog {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 88
                     implicitHeight: 34
-                    padding: 0
+                    // Fluent 的复选框分别设置四边留白，移除指示器后需要逐边清零才能居中。
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
                     topInset: 0
                     bottomInset: 0
                     text: modelData
                     checked: (dialog.groups & mask) !== 0
-                    // 至少留一组字符，最后一项不能短暂取消勾选或触发重新生成。
+                    // 保留多选和读屏语义。仅用底色切换状态，最后一组不能取消或触发重新生成。
+                    indicator: null
                     nextCheckState: () => !checked || dialog.groups === mask ? Qt.Checked : Qt.Unchecked
                     onClicked: {
                         const next = checked ? dialog.groups | mask : dialog.groups & ~mask;
@@ -167,47 +181,49 @@ FluentDialog {
                             dialog.make();
                         }
                     }
-                    indicator: UiGlyph {
-                        visible: option.checked
-                        x: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        font.pixelSize: UiGlyph.Indicator
-                        text: "\uE73E"
-                        color: option.palette.accent
-                    }
                     contentItem: Text {
                         text: option.text
-                        // 给对勾留出独立空间，较宽的符号组也与勾选图标保持间隔。
-                        leftPadding: option.checked ? 20 : 0
-                        color: option.checked ? option.palette.accent : option.palette.buttonText
+                        color: option.checked ? "white" : dialog.dark ? "#e5edeb" : "#475b57"
                         font.pixelSize: 14
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
                     background: Rectangle {
+                        readonly property color fill: option.checked ? (dialog.dark ? "#10493f" : "#23473f")
+                                                                    : (dialog.dark ? "#465451" : "#edf2f1")
                         radius: height / 2
-                        color: Qt.alpha(option.palette.accent, (option.checked ? 0.10 : 0)
-                                        + (option.down ? 0.10 : option.hovered ? 0.05 : 0))
-                        border.color: option.checked ? Qt.alpha(option.palette.accent, 0.30)
-                                                     : Qt.alpha(option.palette.text, 0.16)
+                        color: option.down ? Qt.tint(fill, Qt.alpha("black", 0.12))
+                             : option.hovered ? Qt.tint(fill, Qt.alpha(option.checked ? "white" : dialog.actionInk, 0.09))
+                             : fill
+                        border.width: dialog.dark && option.checked ? 1 : 0
+                        border.color: dialog.actionInk
                     }
                 }
             }
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            Layout.topMargin: 4
+            spacing: 10
             Label {
                 id: feedback
                 objectName: "generatorFeedback"
                 Layout.fillWidth: true
-                color: palette.window.hslLightness < 0.5 ? "#ffaaa1" : "#ad342a"
+                color: dialog.dark ? "#ffaaa1" : "#ad342a"
             }
             DialogAction {
+                id: copyButton
                 objectName: "copyGeneratedPassword"
                 enabled: !!dialog.candidate
-                highlighted: !dialog.editing
+                horizontalPadding: 18
+                font.weight: Font.DemiBold
+                palette.buttonText: dialog.actionInk
+                background: Rectangle {
+                    radius: 8
+                    color: Qt.alpha(dialog.actionInk, copyButton.down ? 0.18 : copyButton.hovered ? 0.12 : 0.065)
+                    border.color: Qt.alpha(dialog.actionInk, copyButton.hovered ? 0.44 : 0.24)
+                }
                 actionIcon: copied.running ? ActionButton.ConfirmIcon : ActionButton.CopyIcon
                 text: qsTr("复制密码")
                 onClicked: dialog.copyValue()
@@ -216,9 +232,10 @@ FluentDialog {
                 objectName: "useGeneratedPassword"
                 visible: dialog.editing
                 enabled: !!dialog.candidate
+                horizontalPadding: 18
                 highlighted: true
                 actionIcon: ActionButton.ConfirmIcon
-                text: qsTr("确认使用")
+                text: qsTr("确认")
                 onClicked: {
                     dialog.usePassword(dialog.candidate);
                     dialog.close();

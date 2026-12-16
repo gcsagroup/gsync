@@ -1,4 +1,4 @@
-// 删除和移除共用二次确认。调用方固定目标身份并说明后果，只有显式确认才提交。
+// 二次确认统一使用「取消 / 确认」。调用方在标题中说明操作，正文固定目标和后果。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -8,8 +8,6 @@ FluentDialog {
     required property string subject
     required property string explanation
     required property string confirmName
-    required property string confirmText
-    property int confirmIcon: ActionButton.DeleteIcon
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
@@ -82,8 +80,8 @@ FluentDialog {
             }
             DialogAction {
                 objectName: dialog.confirmName
-                text: dialog.confirmText
-                actionIcon: dialog.confirmIcon
+                text: qsTr("确认")
+                actionIcon: ActionButton.ConfirmIcon
                 highlighted: true
                 palette.accent: "#c42b1c"
                 onClicked: dialog.accept()

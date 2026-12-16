@@ -82,24 +82,31 @@ await resumed.pair();
 await resumed.request({command:'bookmarks.pull'});
 assert.equal(attempts, 2);
 
-// 一键重连要消费新的有效邀请；已配对或其他页面发来的消息都不能冒充本轮安装成功。
-await assert.rejects(resumed.pair(true, true), /不应读取邀请/);
-if (channel !== 'firefox') {
-  const connect = (sender, reply) => runtime.onMessage.callback({action:'connect'}, sender, reply);
-  assert.equal(connect({id:runtime.id, url:'https://example.invalid/'}, () => {}), false);
-  const before = attempts;
-  const response = await new Promise(resolve => {
-    const sender = {id:runtime.id, url:runtime.getURL('popup.html') + '#connect'};
-    assert.equal(connect(sender, resolve), true);
-  });
-  assert.deepEqual(response, {ok:true});
-  assert.equal(attempts, before + 1);
-  assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
-} else {
+// 已配对的配置自动同步时发送认证回执，不读取本轮邀请或重新配对。
+const before = commands.length;
+browser.alarms.onAlarm.callback({name:'pbsync-windows-bookmarks'});
+for (let i = 0; i < 100 && !commands.slice(before).includes('browser.synced'); ++i) await pause(50);
+assert.deepEqual(commands.slice(before), ['bookmarks.apply', 'browser.synced']);
+assert.equal(attempts, 2);
+
+// 外部网页、旧直连地址及仅打开弹窗均不能领取邀请。只允许当前扩展弹窗的手动同步。
+const popup = {id:runtime.id, url:runtime.getURL('popup.html')};
+const message = action => new Promise(resolve => {
+  assert.equal(runtime.onMessage.callback({action}, popup, resolve), true);
+});
+for (const url of ['https://example.invalid/', popup.url + '#connect'])
+  assert.equal(runtime.onMessage.callback({action:'sync'}, {...popup, url}, () => {}), false);
+assert.equal((await message('state')).payload.mode, 'local');
+assert.match((await message('connect')).error, /操作无效/);
+assert.equal(attempts, 2);
+assert.deepEqual(await message('sync'), {ok:true});
+assert.equal(attempts, 3);
+assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
+if (channel === 'firefox') {
   // 重启后重新临时加载，仍可复用原书签映射，但须重新领取此次安装的邀请。
   await runtime.onInstalled.callback({reason:'install'});
   for (let i = 0; i < 100 && saved.installRetryUntil; ++i) await pause(50);
   assert.equal(saved.installRetryUntil, undefined);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 4);
   assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
 }

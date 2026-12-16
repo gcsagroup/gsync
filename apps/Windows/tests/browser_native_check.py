@@ -1,8 +1,6 @@
 """用合成保险库启动实际 Windows 客户端，检查三个按钮及对应浏览器宿主的加密消息往返。"""
 import base64
 import ctypes
-import hashlib
-import hmac
 import json
 import os
 from pathlib import Path
@@ -14,7 +12,7 @@ import time
 import uuid
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from silent_sync_check import (Fixture, ROOT, command, control, find, password, send, set_text,
+from silent_sync_check import (ROOT, command, control, find, password, send, set_text,
                                user, verify_sync_view, wait)
 
 
@@ -41,9 +39,16 @@ def native(exe, env, args, channel, key, command_name, enroll=False, **body):
 
 def run(exe, temp):
     root = temp / 'Gsync'
-    fixture = Fixture(root / 'seed/space.gsync', 'bookmarks')
-    # 原生测试准备独立授权，并验证邀请过期/锁定。真实浏览器注册表和日常配置不参与。
-    subprocess.run([exe.with_name('VaultCheck.exe'), '--browser-setup', root], check=True)
+    root.mkdir()
+    # 与客户端共用当前统一库格式。一次性测试密钥仅通过管道读取，不写入测试目录或日志。
+    keys = json.loads(subprocess.check_output([exe.with_name('VaultCheck.exe'), '--browser-setup', root, '--test-keys']))
+    (root / 'last-location').write_text(str(root / 'bookmarks.gsync'), encoding='utf-8')
+    # 入口可用性依赖本地安装。只为临时用户目录提供占位文件，验收不启动任何浏览器。
+    for relative in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe',
+                     'Mozilla Firefox/firefox.exe'):
+        path = temp / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     env = dict(os.environ, LOCALAPPDATA=str(temp))
     app = subprocess.Popen([exe], env=env)
     try:
@@ -51,23 +56,19 @@ def run(exe, temp):
         verify_sync_view(hwnd)
         buttons = (124, 128, 129)
         assert all(not user.IsWindowEnabled(control(hwnd, button)) for button in buttons)
-        command(hwnd, 100)
+        set_text(control(hwnd, 131), password)
         command(hwnd, 106)
-        form = wait('解锁合成收藏夹', lambda: find(app.pid, 'PBsyncForm'))
-        set_text(control(form, 500), password)
-        command(form, 1)
-        wait('显示合成条目', lambda: send(control(hwnd, 105), 0x018B, 0, 0) == 24)
+        wait('解锁合成收藏夹', lambda: user.IsWindowVisible(control(hwnd, 104)))
         command(hwnd, 102)
         wait('三个浏览器入口可用', lambda: all(user.IsWindowEnabled(control(hwnd, button)) and
                                          user.IsWindowVisible(control(hwnd, button)) for button in buttons))
-        device = (root / 'device-id').read_bytes().lower()
         for channel, button in zip(('edge', 'chrome', 'firefox'), buttons):
             caption = ctypes.create_unicode_buffer(64)
             user.GetWindowTextW(control(hwnd, button), caption, len(caption))
             assert caption.value == '连接 ' + {'edge':'Edge', 'chrome':'Chrome', 'firefox':'Firefox'}[channel]
             metadata = json.loads((exe.parent / f'browser-{channel}.json').read_text(encoding='utf-8'))
             args = [metadata['identity']] if channel != 'firefox' else [str(root / 'host.json'), metadata['identity']]
-            key = hmac.digest(fixture.key, fixture.prefix + f'browser-pairing-{channel}|'.encode() + device, hashlib.sha256)
+            key = base64.b64decode(keys[channel], validate=True)
             response = native(exe, env, args, channel, key, 'bookmarks.pull')
             assert response['ok']
             entries = response['payload']['items']

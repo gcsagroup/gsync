@@ -17,7 +17,8 @@ inline void checkBrowserGuide() {
                                    L"",L"",L"",firefox ? L"about:debugging#/runtime/this-firefox" :
                                    edge ? L"edge://extensions/" : L"chrome://extensions/",0};
         int tick = 0;
-        const auto result = showBrowserInstallGuide(owner,target,{},directory,L"",[&]() {
+        bool direct = false;
+        const auto result = showBrowserInstallGuide(owner,target,{},directory,[&]() {
             HWND dialog = GetLastActivePopup(owner);
             const auto text = [&](int id) { return ui::textOf(GetDlgItem(dialog,id)); };
             if (IsWindowEnabled(owner) || dialog == owner) throw std::runtime_error("modal guide ownership");
@@ -33,12 +34,18 @@ inline void checkBrowserGuide() {
                     throw std::runtime_error("browser guide window corners");
                 if (text(GuideView::stepLabel) != L"步骤 1 / 3" || text(GuideView::pathField) != target.managementPage ||
                     text(GuideView::secondButton) != L"已安装，直接连接") throw std::runtime_error("guide start");
+                // 不提供可启动的程序。直连应留在向导，根据有无历史配置给出不同的操作说明。
+                SendDlgItemMessageW(dialog,GuideView::secondButton,BM_CLICK,0,0);
+                const auto hint = text(GuideView::bodyLabel);
+                if (!direct || text(IDOK) != L"打开 " + std::wstring(target.name) ||
+                    hint.find(L"同步收藏夹") == std::wstring::npos || (hint.find(L"自动同步") != std::wstring::npos) != edge)
+                    throw std::runtime_error("direct connection must wait in place");
                 return BrowserProgress::paired;
             }
             case 1:
                 if (text(GuideView::headingLabel) != L"已配对，正在同步书签") throw std::runtime_error("pair receipt");
                 SendDlgItemMessageW(dialog,GuideView::secondButton,BM_CLICK,0,0);
-                if (text(GuideView::pathField) != (firefox ? directory / L"manifest.json" : directory).native() ||
+                if (direct || text(GuideView::pathField) != (firefox ? directory / L"manifest.json" : directory).native() ||
                     text(GuideView::stepLabel) != L"步骤 2 / 3") throw std::runtime_error("browser-specific installation path");
                 SendDlgItemMessageW(dialog,IDOK,BM_CLICK,0,0);
                 if (text(GuideView::stepLabel) != L"步骤 3 / 3" || text(GuideView::headingLabel).find(L"等待") != 0)
@@ -51,12 +58,12 @@ inline void checkBrowserGuide() {
                 return BrowserProgress::synced;
             default: throw std::runtime_error("guide did not finish");
             }
-        },[] {});
+        },[&](bool enabled) { direct = enabled; return enabled && edge; });
         if (result != GuideResult::closed || tick != 3 || !IsWindowEnabled(owner)) throw std::runtime_error("guide close");
     }
     const BrowserTarget target{"edge",L"Edge",L"",L"",L"",L"test-management-page",0};
     bool expired = false;
-    const auto result = showBrowserInstallGuide(owner,target,{},directory,L"",[&]() {
+    const auto result = showBrowserInstallGuide(owner,target,{},directory,[&]() {
         if (expired) {
             HWND dialog = GetLastActivePopup(owner);
             if (ui::textOf(GetDlgItem(dialog,IDOK)) != L"重新连接") throw std::runtime_error("expired invitation");
@@ -64,9 +71,9 @@ inline void checkBrowserGuide() {
         }
         expired = true;
         return BrowserProgress::expired;
-    },[] {});
-    if (result != GuideResult::renew || showBrowserInstallGuide(owner,target,{},directory,L"",
-        [] { return BrowserProgress::idle; },[] {}) != GuideResult::closed || !IsWindowEnabled(owner))
+    },[](bool) { return false; });
+    if (result != GuideResult::renew || showBrowserInstallGuide(owner,target,{},directory,
+        [] { return BrowserProgress::idle; },[](bool) { return false; }) != GuideResult::closed || !IsWindowEnabled(owner))
         throw std::runtime_error("renew or lock cancellation");
 }
 }

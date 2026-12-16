@@ -47,13 +47,13 @@ void SyncBinding::save(const SyncAccess &access) const {
     ProtectedBlob sealed;
     auto extra = entropy(entropy_);
     if (writer.status() != QDataStream::Ok || bytes.size() > 128 * 1024 ||
-        !CryptProtectData(&input, L"Gsync WebDAV", &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &sealed))
+        !CryptProtectData(&input, L"Gsync 同步服务", &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &sealed))
         throw pb::Fault("无法在此 Windows 账号下保存同步授权。");
     pb::writeAtomic(path_, pb::Bytes(sealed.pbData, sealed.pbData + sealed.cbData));
 }
 std::shared_ptr<SyncAccess> SyncBinding::read() const {
     if (std::filesystem::file_size(path_) > 256 * 1024)
-        throw pb::Fault("请断开后重新连接 WebDAV。");
+        throw pb::Fault("请断开同步后重新连接服务器。");
     auto bytes = pb::readFile(path_);
     DATA_BLOB input{static_cast<DWORD>(bytes.size()), bytes.data()};
     auto extra = entropy(entropy_);

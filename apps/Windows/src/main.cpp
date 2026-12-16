@@ -596,7 +596,7 @@ public:
             {upButton, L"上移"}, {downButton, L"下移"}, {restoreButton, L"恢复条目"},
             {revealButton, L"显示密码"}, {openFolderButton, L"打开目录"},
             {helloButton, L"启用 Windows Hello"}, {fileButton, L"打开保险库"}, {createButton, L"新建保险库"},
-            {connectBooksButton, L"连接 WebDAV"}, {detailButton, L"查看"},
+            {connectBooksButton, L"连接服务器"}, {detailButton, L"查看"},
             {attachmentButton,L"附件"}, {moreEntryButton,L"更多操作"}, {generatorTool,L"密码生成器"}, {webButton, L"网页工具…"}, {webCancelButton, L"取消网页任务"},
             // 可见按钮的创建次序同时决定 Tab 顺序，与管理页从上到下、从左到右的操作次序一致。
             {edgeButton, L"连接 Edge"}, {chromeButton, L"连接 Chrome"}, {firefoxButton, L"连接 Firefox"},
@@ -830,8 +830,10 @@ public:
                 enabled=enabled && id>=LoginEditor::title && id<=LoginEditor::message &&
                     (!loginEditor.pending || id==LoginEditor::save || id==LoginEditor::cancel || id==LoginEditor::message);
             }
-            if (std::ranges::find(browserButtons, id) != browserButtons.end())
-                enabled = enabled && browserSetup && spaces[0].vault && !locking;
+            const auto browserButton = std::ranges::find(browserButtons, id);
+            if (browserButton != browserButtons.end())
+                enabled = enabled && browserSetup && spaces[0].vault && !locking &&
+                          installedBrowsers[browserButton - browserButtons.begin()];
             EnableWindow(handle, enabled);
         }
         if (!placements.empty()) {
@@ -859,6 +861,11 @@ public:
     void refresh(bool animate = false) {
         const auto& space = spaces[dataIndex()];
         const bool opened = space.vault && !locking;
+        // 进入同步页再检测，避免在绘制、鼠标悬停和调整窗口大小时反复访问磁盘与注册表。
+        if (opened && page == Page::sync && browserSetup) {
+            for (size_t i = 0; i < browserTargets.size(); ++i)
+                installedBrowsers[i] = !browserExecutable(browserTargets[i]).empty();
+        }
         updateLists(animate);
         auto label = [&](int id, LPCWSTR text) {
             const HWND handle = control(id);
@@ -868,7 +875,7 @@ public:
         label(fileButton, onLanding() && !choosingVault() ? VaultLanding::changeFileLabel : L"打开保险库");
         label(createButton,L"新建保险库");
         label(VaultSetupPanel::createSubmit,L"创建保险库");
-        label(connectBooksButton,L"连接 WebDAV");
+        label(connectBooksButton,L"连接服务器");
         label(trashButton, space.trash ? L"返回条目" : L"回收站");
         label(revealButton, reveal ? L"隐藏密码" : L"显示密码");
         label(helloButton, !opened ? L"用 Windows Hello 解锁" :
@@ -928,7 +935,9 @@ public:
         if (page == Page::sync) {
             std::array<SyncView::BrowserRow, 3> browsers;
             for (size_t i = 0; i < browsers.size(); ++i) {
-                browsers[i] = {browserTargets[i].name, browserSetup ? std::wstring_view(browserSetup->status(i)) : L"本机连接不可用"};
+                const std::wstring_view status = !browserSetup ? L"本机连接不可用" :
+                    !installedBrowsers[i] ? L"未检测到浏览器" : std::wstring_view(browserSetup->status(i));
+                browsers[i] = {browserTargets[i].name, status};
             }
             auto path = compactLocation(dc, recent, syncView.location.right - syncView.location.left, fonts.small);
             syncView.paint(dc, fonts, isRemoteLocation(), path, browsers, space.status);
@@ -1444,7 +1453,7 @@ public:
             if (browserSetup && spaces[0].vault && !locking) {
                 const auto target = std::ranges::find(browserButtons, id) - browserButtons.begin();
                 browserSetup->start(static_cast<size_t>(target), window);
-                InvalidateRect(window, nullptr, FALSE);
+                refresh();
             }
             break;
         case searchBox:
@@ -1829,6 +1838,7 @@ private:
     std::set<std::pair<std::string,std::string>> credentialGrants;
     std::unique_ptr<BrowserBridge> browser;
     std::unique_ptr<BrowserSetup> browserSetup;
+    std::array<bool, browserButtons.size()> installedBrowsers{};
     RECT frame{};
     // 仅缓存当前空间的列表摘要，搜索期间不重复遍历修订或重建目录，锁定时一并清空。
     std::vector<Entry> listedEntries;
@@ -2109,20 +2119,20 @@ private:
         std::vector<Field> fields{{L"操作",{}},{L"目标保险库主密码",{},true,L"请设置主密码"},{L"再次输入主密码",{},true,L"请再次输入主密码"}};
         fields[0].choices={L"导出当前保险库的完整备份",L"把当前打开的备份恢复到新文件"};
         auto local=std::dynamic_pointer_cast<SqlVault>(view->storage());
-        if(local) fields[0].choices.push_back(L"把当前打开的备份恢复到空 WebDAV 目录");
+        if(local) fields[0].choices.push_back(L"把当前打开的备份恢复到服务器空目录");
         if(!form(L"备份与恢复",L"选择目标",fields,FormKind::maskedCredentials)) return;
         if(fields[1].value.empty() || fields[1].value!=fields[2].value) throw Fault("两次输入的主密码须相同且非空。");
         const bool replace=fields[0].index==0;
         auto secret=std::make_shared<Secret>(fields[1].value);
         if(fields[0].index==2) {
-            std::vector<Field> server{{L"目标 WebDAV 地址",{},false,davAddressHint},{L"用户名",{},false,L"请输入用户名"},{L"WebDAV 访问密码",{},true,L"请输入密码"}};
-            if(!form(L"恢复到空 WebDAV 目录",L"恢复",server,FormKind::maskedCredentials)) return;
+            std::vector<Field> server{{L"目标服务器地址",{},false,davAddressHint},{L"用户名",{},false,L"请输入用户名"},{L"服务器密码",{},true,L"请输入密码"}};
+            if(!form(L"恢复到服务器空目录",L"恢复",server,FormKind::maskedCredentials)) return;
             auto address=server[0].value;
             auto access=std::make_shared<DavCredentials>();
             access->user=server[1].value; access->password=std::move(server[2].value);
             begin(index,[local,address,access,secret]{
                 restoreRemoteVault(vaultWebDAV(address,access->user,access->password),secret->value,*local);
-                Result result{}; result.status=L"已恢复到 WebDAV"; return result;
+                Result result{}; result.status=L"已恢复到服务器"; return result;
             });
             return;
         }

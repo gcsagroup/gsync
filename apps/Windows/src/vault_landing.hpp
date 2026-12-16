@@ -79,7 +79,7 @@ struct VaultLanding {
 
     // 本地标题只截取文件名；远端地址作为完整位置单独展示，不将 URL 当作 Windows 路径解析。
     static std::wstring_view vaultName(std::wstring_view path, bool remote) {
-        if (remote) return L"WebDAV 保险库";
+        if (remote) return L"远程保险库";
         const auto split = path.find_last_of(L"/\\");
         const auto filename=split==path.npos ? path : path.substr(split+1);
         const auto dot=filename.find_last_of(L'.');

@@ -1207,7 +1207,7 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 Gsync 的「连接与备份」页连接此浏览器。");
+            "请在 Gsync 的「同步与备份」页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
     return localPurposeKey("browser-pairing" + scope);
@@ -1325,7 +1325,7 @@ SyncResult Vault::sync(Storage& storage) {
 void Vault::sync(Storage& storage, SyncResult& committed) { exchange(storage, true, committed); }
 
 void Vault::exchange(Storage& storage, bool upload, SyncResult& committed) {
-    require(!store_, "请在首屏单独打开 WebDAV 保险库。");
+    require(!store_, "请从首页连接服务器后打开远程保险库。");
     committed = {};
     auto remote = state(storage.read("space.gsync"));
     const bool bookmarks = remote["kind"] == "bookmarks";

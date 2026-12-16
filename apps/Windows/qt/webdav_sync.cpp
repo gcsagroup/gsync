@@ -94,7 +94,7 @@ void WebDavSync::attach(const pb::Path &profile, const std::shared_ptr<pb::Vault
         synchronize();
     } catch (const std::exception &) {
         // 本机授权失效只影响自动同步，不能阻止本地解锁，也不自动替换旧绑定。
-        error_ = tr("无法读取本机同步授权，请重新连接 WebDAV。");
+        error_ = tr("无法读取本机同步授权，请断开同步后重新连接服务器。");
         Q_EMIT changed();
     }
 }

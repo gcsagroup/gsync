@@ -128,7 +128,7 @@ public:
             fill(dc,r,white);
             RECT label=r;
             label.bottom=(r.top+r.bottom)/2;
-            draw(dc,L"WebDAV 目录",label,f.bodyBold,ink);
+            draw(dc,L"服务器地址",label,f.bodyBold,ink);
             r.top=label.bottom;
             draw(dc,compactLocation(dc,textOf(item.hwndItem),r.right-r.left,f.small),r,f.small,secondary);
         } else if (id>=700 && id<706) {
@@ -210,7 +210,7 @@ public:
         if (serverFields()) {
             const auto address=textOf(widget(window,500));
             if (!address.starts_with(L"https://") && !address.starts_with(L"http://"))
-                return reject(0,L"请输入完整的 WebDAV 地址。");
+                return reject(0,L"请输入完整的服务器地址。");
             return true;
         }
         if (step==SetupStep::unlock) {

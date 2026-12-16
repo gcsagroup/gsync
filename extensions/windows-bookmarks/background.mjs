@@ -22,7 +22,7 @@ let timer;
 const autoFill = new Map();
 async function credential(message) {
   const generation=session, isRemote=await mode()==='webdav', current=remote;
-  if(isRemote && !current) throw new Error('请先解锁 WebDAV 保险库');
+  if(isRemote && !current) throw new Error('请先解锁远程保险库');
   return manualCredential(api,message,async payload=>{
     if(generation!==session) throw new Error('保险库已锁定或切换');
     const result=await (isRemote?current.requestCredential(payload.command,payload):connection.request(payload));
@@ -39,13 +39,13 @@ api.tabs?.onUpdated?.addListener(async (tabId, change, tab)=>{
 });
 
 // 同一后台实例只运行一次配对和合并。首次合并由客户端的「连接」操作授权，共用引擎先保存本地快照。
-function synchronize(explicit = false, requireInvitation = false) {
-  // 用户指定配置的连接必须领取本轮邀请；正在进行的定时同步只能串行在它之前完成。
-  if (active) return explicit ? active.catch(() => {}).then(() => synchronize(true, requireInvitation)) : active;
+function synchronize(explicit = false) {
+  // 用户选择配置后需重新读取邀请，不能把正在进行的定时同步当作这次点击的结果。
+  if (active) return explicit ? active.catch(() => {}).then(() => synchronize(true)) : active;
   active = (async () => {
     if (await mode()==='webdav') {
       if (!remoteSync) {
-        if (explicit) throw new Error('请先解锁 WebDAV 保险库');
+        if (explicit) throw new Error('请先解锁远程保险库');
         return;
       }
       if (!explicit && !(await api.storage.local.get('remoteBookmarksEnabled')).remoteBookmarksEnabled) return;
@@ -56,7 +56,7 @@ function synchronize(explicit = false, requireInvitation = false) {
       if(explicit) await api.storage.local.set({remoteBookmarksEnabled:true});
       return;
     }
-    await connection.pair(explicit, requireInvitation);
+    await connection.pair(explicit);
     await sync.sync({firstConfirmed: true});
     await connection.request({command: 'browser.synced'});
     await api.storage.local.remove('installRetryUntil');
@@ -93,8 +93,8 @@ api.alarms.create('pbsync-windows-bookmarks', {periodInMinutes: 1});
 api.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'pbsync-windows-bookmarks') schedule(); });
 api.runtime.onMessage.addListener((message, sender, respond) => {
   const popup = api.runtime.getURL('popup.html');
-  const direct = message.action === 'connect' && channel !== 'firefox';
-  if (sender.id !== api.runtime.id || (sender.url !== popup && sender.url !== popup + '#connect')) return false;
+  // 只受理扩展自身的普通弹窗，导航到带片段的旧地址不能发起配对。
+  if (sender.id !== api.runtime.id || sender.url !== popup) return false;
   async function perform() {
     if (['unlockRemote','local','lockRemote','chooseRemote'].includes(message.action)) {
       const generation=++session;
@@ -134,8 +134,8 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
       if(message.action==='accounts') result.auto=autoFill.get(result.origin)??'';
       return result;
     }
-    if(!direct && message.action!=='sync') throw new Error('操作无效');
-    return synchronize(true,direct);
+    if (message.action !== 'sync') throw new Error('操作无效');
+    return synchronize(true);
   }
   perform().then(payload=>respond(payload===undefined?{ok:true}:{ok:true,payload}),error=>respond({error:error.message}));
   return true;

@@ -1,11 +1,11 @@
 #pragma once
-// Windows「连接与备份」页共用的绘制与布局。操作仍由原生按钮分发，视图只读宿主传入的状态。
+// Windows「同步与备份」页共用的绘制与布局。操作仍由原生按钮分发，视图只读宿主传入的状态。
 #include "window_controls.hpp"
 #include <array>
 
 namespace pb::ui {
 struct SyncView {
-    static constexpr auto title = L"连接与备份";
+    static constexpr auto title = L"同步与备份";
     static constexpr COLORREF vaultSurface = RGB(229, 240, 234);
     struct BrowserRow { std::wstring_view name, status; };
     RECT vault{}, location{}, connect{}, browserTitle{}, browsers{}, backupTitle{}, backup{}, recovery{}, feedback{};
@@ -45,7 +45,7 @@ struct SyncView {
         RECT icon{vault.left + px(16), mid - px(20), vault.left + px(56), mid + px(20)};
         roundBox(dc, icon, px(14), white, white);
         draw(dc, L"\uE72E", icon, f.icons, greenDark, DT_CENTER);
-        draw(dc, remote ? L"WebDAV 保险库" : L"本地保险库",
+        draw(dc, remote ? L"远程保险库" : L"本地保险库",
              {location.left, mid - px(25), location.right, mid}, f.section, ink);
         draw(dc, path, location, f.small, secondary);
 

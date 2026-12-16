@@ -414,7 +414,7 @@ def verify_sync_view(hwnd):
     if not user.IsWindowVisible(control(hwnd, 102)):
         assert not any(user.IsWindowVisible(control(hwnd, i)) for i in (124, 128, 129, 132, 136))
         return
-    wait('连接与备份页', lambda: user.IsWindowVisible(control(hwnd, 132)))
+    wait('同步与备份页', lambda: user.IsWindowVisible(control(hwnd, 132)))
     buttons = [control(hwnd, i) for i in (117, 124, 128, 129, 132, 136)]
     actions = [rect(button) for button in buttons]
     left, top, right, bottom = rect(hwnd)

@@ -87,5 +87,5 @@ if __name__ == "__main__":
     parser.add_argument("--adb", required=True, type=Path)
     parser.add_argument("--local", type=Path, default=Path("build/windows/UnifiedVaultCheck.exe"))
     parser.add_argument("--remote", type=Path, default=Path("build/windows/RemoteVaultCheck.exe"))
-    parser.add_argument("--service", type=Path, default=Path("build/windows/Gsync-WebDAV.exe"))
+    parser.add_argument("--service", type=Path, default=Path("build/windows/Gsync-Server.exe"))
     verify(parser.parse_args())

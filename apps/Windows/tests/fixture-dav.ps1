@@ -24,8 +24,8 @@ if ($PSCmdlet.ParameterSetName -ne 'Loopback') {
     $user = $credential.UserName
     $password = $credential.GetNetworkCredential().Password
 }
-$exe = Join-Path $PSScriptRoot 'Gsync-WebDAV.exe'
-if (!(Test-Path -LiteralPath $exe)) { $exe = Join-Path $PSScriptRoot '../../../build/windows/Gsync-WebDAV.exe' }
+$exe = Join-Path $PSScriptRoot 'Gsync-Server.exe'
+if (!(Test-Path -LiteralPath $exe)) { $exe = Join-Path $PSScriptRoot '../../../build/windows/Gsync-Server.exe' }
 $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $exe).Path, '--fixture')
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true

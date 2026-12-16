@@ -169,6 +169,10 @@ void capture(QQuickWindow *window, const QString &path) {
 // 两列在最小窗口也不能互相覆盖。切换远端和开启本地同步是不同的入口，备份区不再提供远端恢复。
 void checkConnections(QQuickWindow *window, const QString &location, bool remote) {
     checkFormRow(window, {"configureAI"});
+    // 切换本地库或远程库后，侧栏和当前页面仍使用同一个功能名称。
+    const auto title = QStringLiteral("同步与备份");
+    require(visibleItem(window, "nav2Label")->property("text") == title
+            && visibleItem(window, "syncHeading")->property("text") == title, "sync navigation title mismatch");
     const auto bounds = [&](const QString &name) {
         auto *control = visibleItem(window, name);
         return control->mapRectToScene(QRectF(QPointF{}, control->size()));
@@ -178,7 +182,7 @@ void checkConnections(QQuickWindow *window, const QString &location, bool remote
     require(path->property("text") == (remote ? location : QDir::toNativeSeparators(location))
             && path->property("selectByMouse").toBool()
             && visibleItem(window, "syncVaultName")->property("text")
-                == (remote ? QStringLiteral("WebDAV 保险库") : QFileInfo(location).completeBaseName()),
+                == (remote ? QStringLiteral("远程保险库") : QFileInfo(location).completeBaseName()),
             "connection page lost the vault name or selectable path");
     require(bounds("syncLocation").right() < bounds("connectWebDav").left()
             && surface.contains(bounds("connectWebDav")) && surface.contains(bounds("configureAI"))
@@ -187,7 +191,7 @@ void checkConnections(QQuickWindow *window, const QString &location, bool remote
     const auto backup = bounds("backupVault");
     require(!item(window->contentItem(), "restoreRemoteVault")
             && visibleItem(window, "connectWebDav")->property("text") ==
-                (remote ? QStringLiteral("切换 WebDAV") : QStringLiteral("开启 WebDAV 同步"))
+                (remote ? QStringLiteral("切换服务器") : QStringLiteral("开启同步"))
             && surface.contains(backup) && surface.contains(bounds("recoveryVault"))
             && bounds("restoreFileVault").top() >= backup.bottom(), "wrong restore actions for vault type");
     for (int index = 0; index < 3; ++index) {
@@ -395,6 +399,8 @@ void checkStartPage(const pb::Path &root, const QString &file, const QString &pr
     auto *open = visibleItem(window, "startOpen");
     auto *create = visibleItem(window, "startCreate");
     auto *connect = visibleItem(window, "startConnect");
+    // 主页直接打开远程库，已解锁本地库才提供双向同步入口。
+    require(connect->property("text") == QStringLiteral("连接服务器"), "wrong remote vault entry on home page");
     auto *generate = visibleItem(window, "homeGenerator");
     auto checkLayout = [&] {
         // 主页中央和标题栏同时显示品牌，标题栏标记不能误由居中图标代替。
@@ -1042,6 +1048,10 @@ int main(int argc, char **argv) {
         shot(window, "unlock");
         click(window, "homeGenerator");
         auto slider = visibleItem(window, "lengthSlider");
+        // 在默认长度下同时保留选中和未选中的样例，便于检查字符组与复制按钮的区分。
+        click(window, "generatorGroup-3");
+        shot(window, "generator-options");
+        click(window, "generatorGroup-3");
         auto from = slider->mapToScene(QPointF(slider->width() * 0.3, slider->height() / 2)).toPoint();
         auto to = slider->mapToScene(QPointF(slider->width() * 0.9, slider->height() / 2)).toPoint();
         QTest::mousePress(window, Qt::LeftButton, {}, from);
@@ -1338,23 +1348,29 @@ int main(int argc, char **argv) {
         click(window, "nav2");
         // 隔离桌面不注册真实浏览器宿主。模拟连接回执与较长的安装提示，再从会话刷新。
         auto *browsers = visibleItem(window, "browserConnections");
-        auto simulateConnections = [&](const QStringList &labels, bool synced) {
+        auto simulateConnections = [&](const QStringList &labels, bool synced, int missing = -1) {
             auto states = vault.browserStates();
             require(states.size() == labels.size(), "unexpected browser count");
             for (qsizetype i = 0; i < states.size(); ++i) {
                 auto channel = states.at(i).toMap();
                 channel["status"] = labels.at(i);
-                channel["available"] = true;
+                channel["available"] = i != missing;
                 channel["synced"] = synced && i == 0;
                 states[i] = channel;
             }
             browsers->setProperty("states", states);
         };
-        simulateConnections({"已连接", "等待扩展连接", "等待扩展连接"}, true);
+        simulateConnections({"已连接", "等待扩展连接", "未检测到浏览器"}, true, 2);
         checkConnections(window, vault.location(), false);
         require(visibleItem(window, "connectBrowser0")->property("text") == QStringLiteral("重新连接")
                 && visibleItem(window, "connectBrowser1")->property("text") == QStringLiteral("连接"),
                 "browser connection action ignored the sync receipt");
+        // 未检测到安装的浏览器仅在本行提示，禁止触发连接或向页面底部写入错误。
+        require(visibleItem(window, "connectBrowser1")->isEnabled() && !visibleItem(window, "connectBrowser2")->isEnabled()
+                && visibleItem(window, "browserStatus2")->property("text") == QStringLiteral("未检测到浏览器"),
+                "missing browser still offered pairing");
+        click(window, "connectBrowser2");
+        require(vault.error().isEmpty() && !item(window->contentItem(), "browserGuideHint"), "disabled browser opened guide");
         shot(window, "connections");
         const auto normalSize = window->size();
         window->resize(window->minimumSize());
@@ -1457,7 +1473,7 @@ int main(int argc, char **argv) {
         auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
         const auto stoppedIcon = server.statusIcon();
         const auto idleTray = tray.icon().pixmap(32).toImage();
-        require(davWindow->title() == QStringLiteral("Gsync WebDAV 服务") &&
+        require(davWindow->title() == QStringLiteral("Gsync 同步服务") &&
                 visibleItem(davWindow, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
                 && !idleTray.isNull(), "WebDAV branding missing");
         require(dot && !dot->isVisible() && pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&

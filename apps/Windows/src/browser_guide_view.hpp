@@ -4,7 +4,7 @@
 #include <array>
 
 namespace pb::install_guide {
-enum Action { closeGuide, openManager, directConnect, copyFolder, selectedFolder, back, renew };
+enum Action { closeGuide, openManager, directConnect, openBrowser, copyFolder, selectedFolder, back, renew };
 struct GuideButton { Action action = closeGuide; std::wstring label{}; };
 // actions[0] 是默认操作；次要操作只在相应步骤出现。
 struct GuidePage {

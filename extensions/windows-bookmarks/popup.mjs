@@ -29,16 +29,15 @@ async function refresh() {
   status.textContent = state.bookmarkLastError || (state.lastSync
     ? '最近同步 ' + new Date(state.lastSync).toLocaleString() : '等待 Gsync 完成连接');
 }
-async function synchronize(action) {
+// 首次配对或切换配置须由用户主动点击，打开弹窗仅查看状态。
+button.onclick = async () => {
   button.disabled = true;
   try {
-    const result = await api.runtime.sendMessage({action});
-    if (!result.ok) throw new Error(result.error);
+    await command('sync');
     await refresh();
   } catch (error) { status.textContent = error.message; }
   finally { button.disabled = false; }
-}
-button.onclick = () => synchronize('sync');
+};
 $('mode').onchange=async()=>{
   $('remote').hidden=$('mode').value!=='webdav';
   $('items').replaceChildren(new Option('新账号',''));
@@ -49,13 +48,13 @@ $('mode').onchange=async()=>{
     await command('chooseRemote');
     const state=await api.storage.local.get('remoteAddress');
     $('address').value=state.remoteAddress??'';
-    status.textContent='请输入 WebDAV 访问凭据，以及保险库主密码或恢复密钥';
+    status.textContent='请输入服务器用户名和密码，以及保险库主密码或恢复密钥';
   }
 };
 bind('unlock',async()=>{
   const address=$('address').value.trim(), url=endpoint(address);
   // 只有用户点击后才申请所选端点的主机权限。主密码只交给扩展后台派生密钥。
-  if(!await api.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']})) throw new Error('尚未允许访问该 WebDAV 主机');
+  if(!await api.permissions.request({origins:[url.protocol+'//'+url.hostname+'/*']})) throw new Error('尚未允许访问该服务器');
   const access={address,user:$('user').value,password:$('access').value,master:$('master').value};
   $('access').value=''; $('master').value='';
   await command('unlockRemote',{access}); await refresh();
@@ -87,6 +86,4 @@ bind('save',async()=>{
   await command('saveCredential',{itemID:$('items').value}); status.textContent='已保存网站账号';
 });
 api.storage.onChanged.addListener(refresh);
-// 桌面向导打开本扩展专用页面时直接连接；后台仍要求有效邀请，地址中不含授权材料。
-if (location.hash === '#connect') synchronize('connect');
-else refresh();
+refresh();

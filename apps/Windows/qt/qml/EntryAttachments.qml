@@ -127,7 +127,6 @@ ColumnLayout {
         explanation: unsaved ? qsTr("只取消本次添加，电脑上的原文件会保留。")
                    : target?.draft ? qsTr("保存条目后附件才会删除，取消编辑可撤销。")
                    : qsTr("附件将从密码条目中删除，无法从回收站恢复。")
-        confirmText: unsaved ? qsTr("移除附件") : qsTr("删除附件")
         confirmName: "confirmRemoveAttachment"
         onAccepted: parts.acceptRemoval(target)
         onClosed: target = null

@@ -85,7 +85,7 @@ RowLayout {
             anchors.bottomMargin: 30
             spacing: 5
             Repeater {
-                model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("连接与备份")]
+                model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("同步与备份")]
                 SidebarButton {
                     required property int index
                     required property string modelData

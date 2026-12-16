@@ -30,7 +30,7 @@ DialogPage {
             objectName: "allowWebsite"
             Layout.alignment: Qt.AlignRight
             actionIcon: ActionButton.ConfirmIcon
-            text: qsTr("允许访问")
+            text: qsTr("确认")
             highlighted: true
             onClicked: {
                 prompt.approved = true;

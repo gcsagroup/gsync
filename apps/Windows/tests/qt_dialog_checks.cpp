@@ -1,5 +1,6 @@
 // 在真实 Qt 窗口中检查各业务弹窗。连接向导使用配对层的状态信号，不操作本机浏览器配置。
 #include "session.hpp"
+#include "browser_test_registry.hpp"
 #include "credential_prompt.hpp"
 #include "dialog_window.hpp"
 #include "recovery_view.hpp"
@@ -7,6 +8,7 @@
 #include "qt_ui_checks.hpp"
 #include "ui_tools.hpp"
 #include <commctrl.h>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -69,8 +71,10 @@ QObject *checkRemovalDialog(QQuickWindow *window, const QString &name, const QSt
     require(dialog->property("modal").toBool() && !target->property("text").toString().isEmpty()
             && !effect->property("text").toString().isEmpty() && !effect->property("truncated").toBool(),
             "confirmation missing target or consequences");
+    // 具体动作由标题和正文说明。客户端和服务端均默认聚焦取消，右侧固定为对勾和「确认」。
     require(footer && dialogActionCount(footer) == 2 && cancel->hasFocus()
             && cancel->property("text") == QStringLiteral("取消") && submit->property("highlighted").toBool()
+            && submit->property("text") == QStringLiteral("确认") && submit->property("actionIcon").toInt() == 0xE73E
             && cancel->height() == submit->height() && cancel->x() + cancel->width() < submit->x()
             && effect->mapToScene({0, effect->height()}).y() < submit->mapToScene({}).y(),
             "confirmation actions overlapped, missing labels or unsafe default focus");
@@ -91,15 +95,34 @@ void checkGeneratorLayout(QQuickWindow *window, bool editing) {
     auto *use = item(window->contentItem(), "useGeneratedPassword");
     auto *option = visibleItem(window, "generatorGroup-0");
     require(!item(panel, "copyGeneratedPassword") && item(panel, "regeneratePassword")
-            && copy->property("text") == QStringLiteral("复制密码") && copy->property("highlighted").toBool() == !editing
+            && copy->property("text") == QStringLiteral("复制密码") && !copy->property("highlighted").toBool()
+            && showsDialogAction(copy)
             && copy->mapToScene({}).y() > option->mapToScene({0, option->height()}).y()
             && bool(use) == editing, "generator copy action misplaced");
     if (editing)
-        require(use->property("highlighted").toBool() && copy->y() == use->y() && copy->height() == use->height()
+        require(use->property("text") == QStringLiteral("确认") && use->property("highlighted").toBool()
+                && copy->y() == use->y() && copy->height() == use->height()
                 && copy->x() + copy->width() < use->x(), "editor generator actions overlapped");
-    // 字符组是独立多选项。只剩小写时不能再取消，重新选回其余组后恢复默认组合。
-    for (int i : {3, 2, 1})
-        click(window, "generatorGroup-" + QString::number(i));
+    // 两个入口都用深色表示选中。取消任意组后，文字仍居中，不能为勾选图标预留位置。
+    auto groupColor = [](QQuickItem *group) {
+        auto *background = group->property("background").value<QQuickItem *>();
+        auto *label = group->property("contentItem").value<QQuickItem *>();
+        require(background && label && !group->property("indicator").value<QQuickItem *>()
+                && qAbs(label->x() + label->width() / 2 - group->width() / 2) < 1
+                && qAbs(label->y() + label->height() / 2 - group->height() / 2) < 1
+                && label->property("leftPadding") == label->property("rightPadding"),
+                "generator group has an indicator or an off-center label");
+        return background->property("color").value<QColor>();
+    };
+    const auto selected = groupColor(option);
+    for (int i : {3, 2, 1}) {
+        const auto name = "generatorGroup-" + QString::number(i);
+        auto *group = visibleItem(window, name);
+        click(window, name);
+        require(!group->property("checked").toBool() && groupColor(group).lightness() > selected.lightness(),
+                "unchecked generator group should be lighter");
+    }
+    // 只剩小写时不能再取消，重新选回其余组后恢复默认组合。
     const auto lower = dialog->property("candidate").toString();
     click(window, "generatorGroup-0");
     require(dialog->property("groups").toInt() == 1 && option->property("checked").toBool()
@@ -237,8 +260,31 @@ void exerciseHelloDialog(QQuickWindow *window, Session &vault, const QString &pr
             "Hello setup instructions were clipped");
     if (!previews.isEmpty())
         require(window->grabWindow().save(previews + "/hello-setup.png"), "Hello setup preview failed");
-    click(window, "helloSignInOptions");
+    // 设置地址由测试进程拦截。用另一个真实顶层窗口模拟离开和返回，只允许返回时预检一次。
+    QWindow other;
+    other.resize(240, 120);
+    auto switchAwayAndBack = [&] {
+        other.show();
+        other.requestActivate();
+        waitFor([&] { return other.isActive() && !window->isActive(); }, "Hello window did not lose focus");
+        require(results.isEmpty(), "Hello checked before returning from settings");
+        other.hide();
+        window->requestActivate();
+        waitFor([&] { return window->isActive(); }, "Hello window did not regain focus");
+        frame();
+    };
     results.clear();
+    click(window, "helloSignInOptions");
+    switchAwayAndBack();
+    const bool needsSetup = waitForCheck();
+    require(results.isEmpty() && hello->property("opened").toBool(), "Hello rechecked twice or closed on return");
+    // 已配置的机器也要覆盖用户取消设置后仍能手动重试，且普通切窗不会再次预检。
+    if (!needsSetup)
+        vault.helloSetupFinished(QStringLiteral("请先在登录选项中设置 Windows Hello。"), true);
+    results.clear();
+    switchAwayAndBack();
+    require(results.isEmpty() && hello->property("phase").toString() == "unavailable",
+            "normal focus change retriggered Hello setup");
     click(window, "helloRetry");
     // 在新的检查结束前撤销真实请求，只给当前弹窗投递策略限制。随后重试须收到一次新的真实结果。
     vault.cancelHelloSetup();
@@ -279,6 +325,28 @@ void exerciseHelloDialog(QQuickWindow *window, Session &vault, const QString &pr
     dismiss(window, hello);
 }
 
+// 用不可执行的占位文件模拟已安装的 Chrome。直连若尝试启动浏览器或导航扩展地址，会报错且无法进入等待页。
+static void checkChromeDirect(QQuickWindow *window, Session &vault) {
+    QTemporaryDir temp;
+    require(temp.isValid(), "browser fixture unavailable");
+    const auto program = pb::Path(temp.path().toStdWString()) / L"chrome.exe";
+    pb::writeAtomic(program, pb::Bytes{'Q', 'A'});
+    browser_tests::TestRegistry registry;
+    registry.mapCurrentUser();
+    const auto &chrome = pb::browserTargets[pb::browserIndex("chrome")];
+    registry.registerApp(chrome, program);
+    require(pb::browserExecutable(chrome) == program, "browser test selected real Chrome");
+    vault.attach(window, reinterpret_cast<HWND>(window->winId()));
+    vault.browserChanged();
+    require(visibleItem(window, "connectBrowser1")->isEnabled(), "missing icon disabled installed Chrome");
+    click(window, "connectBrowser1");
+    auto *guide = openedDialog(window, "browserGuide", 2);
+    click(window, "browserDirect");
+    require(guide->property("step") == QStringLiteral("direct") && guide->property("path").toString().isEmpty()
+            && vault.error().isEmpty(), "Chrome direct connection opened a private URL or failed");
+    dismiss(window, guide);
+}
+
 void exerciseConnectionDialogs(QQuickWindow *window, Session &vault) {
     const auto location = vault.location();
     for (const auto button : {"backupVault", "restoreFileVault", "recoveryVault"}) {
@@ -293,15 +361,24 @@ void exerciseConnectionDialogs(QQuickWindow *window, Session &vault) {
                 "dismissal started an operation or retained a password");
     }
     for (int browser = 0; browser < 3; ++browser) {
-        for (const auto step : {"start", "load", "wait", "done", "expired"}) {
+        for (const auto step : {"start", "load", "wait", "direct", "resume", "paired", "done", "expired"}) {
             vault.guideStep(browser, step, QStringLiteral("test-extension"));
             const auto state = QString::fromLatin1(step);
-            const int actions = state == "done" ? 0 : state == "expired" ? 1 : 2;
+            const int actions = state == "done" || state == "paired" ? 0 : state == "expired" ? 1 : 2;
             auto *guide = openedDialog(window, "browserGuide", actions);
             require(guide->property("step").toString() == step, "browser wizard displayed wrong step");
+            // 未记录配置时要指明扩展内的操作，只有已记录的配置才能等待自动同步。
+            if (state == "direct" || state == "resume" || state == "wait") {
+                const auto hint = visibleItem(window, "browserGuideHint")->property("text").toString();
+                require(hint.contains("本机配对") && hint.contains("同步收藏夹")
+                        && hint.contains("自动同步") == (state == "resume")
+                        && !item(window->contentItem(), "browserDirect") && item(window->contentItem(), "openBrowser"),
+                        "browser guide did not explain how to finish pairing");
+            }
             dismiss(window, guide, browser == 2);
         }
     }
+    checkChromeDirect(window, vault);
     vault.notice(QStringLiteral("测试操作完成"));
     auto *report = openedDialog(window, "operationReport", 0);
     dismiss(window, report);
@@ -320,7 +397,8 @@ void exerciseWebsitePermission(QQuickWindow *window, Session &vault) {
                 return;
             probe.stop();
             auto *button = item(dialog->contentItem(), "allowWebsite");
-            checked = button && showsDialogAction(button) && showsDialogHeader(dialog->contentItem(), dialog->title())
+            checked = button && button->property("text") == QStringLiteral("确认")
+                      && showsDialogAction(button) && showsDialogHeader(dialog->contentItem(), dialog->title())
                       && !hasDismissAction(dialog->contentItem());
             // 窗口初始焦点不能让 Enter 误授权；只有主动点击对勾才返回允许。
             QTest::keyClick(dialog, Qt::Key_Return);

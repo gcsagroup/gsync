@@ -99,7 +99,8 @@ void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server,
     const auto configure = [&](const QString &target) {
         click(window,"connectWebDav");
         checkFormRow(window, {"syncUser","syncServerPassword"});
-        require(visibleItem(window,"syncServerPassword")->property("text").toString().isEmpty() &&
+        require(visibleItem(window,"submitLocalSync")->property("text") == QStringLiteral("连接") &&
+                visibleItem(window,"syncServerPassword")->property("text").toString().isEmpty() &&
                 !item(window->contentItem(),"davUrl") && window->property("route") == "workspace",
                 "local connect reused home or retained a password");
         field("syncUrl",target);
@@ -108,6 +109,12 @@ void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server,
         QTest::qWait(190);
     };
 
+    // 表单以服务器地址引导用户，空地址在本地提示，不进入网络探测。
+    configure({});
+    submit();
+    require(visibleItem(window,"syncWarning")->property("text") == QStringLiteral("请输入服务器地址")
+            && !sync->linked() && untouched(), "empty server address did not stay on the connection form");
+    close();
     // 只读探测和取消不能建库。连接其他库时在请求其主密码前即应拦截。
     configure(different);
     submit();
@@ -135,7 +142,10 @@ void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server,
     require(!sync->error().isEmpty() && !item(window->contentItem(),"syncMaster"), "invalid login treated as empty");
     field("syncServerPassword","test-server");
     submit();
-    require(visibleItem(window,"syncTarget")->property("text")==url, "confirmation showed a different target");
+    // 服务器探测通过后才能进入确认步骤，提交按钮和目标必须同时切换。
+    require(visibleItem(window,"syncTarget")->property("text")==url &&
+            visibleItem(window,"submitLocalSync")->property("text")==QStringLiteral("确认"),
+            "sync confirmation missing target or action");
     require(untouched(), "probe wrote a remote object");
     shot("sync-confirm");
     close();
@@ -226,6 +236,8 @@ void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server,
             "unlock did not resume or pull deletion");
     click(window,"disconnectWebDav");
     QTest::qWait(200);
+    require(visibleItem(window,"confirmUnlink")->property("text")==QStringLiteral("确认"),
+            "unlink did not use the standard confirmation action");
     click(window,"confirmUnlink");
     waitFor([&] { return !sync->linked(); }, "unlink failed");
     vault.lock();

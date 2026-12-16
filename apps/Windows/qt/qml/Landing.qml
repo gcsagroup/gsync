@@ -55,7 +55,7 @@ Item {
             Label {
                 Layout.alignment: Qt.AlignHCenter
                 text: host.route === "create" ? qsTr("新建保险库")
-                    : host.route === "connect" ? qsTr("连接 WebDAV")
+                    : host.route === "connect" ? qsTr("连接服务器")
                     : host.route === "unlock" ? qsTr("解锁保险库") : host.title
                 font.family: landing.starting ? "Segoe UI" : host.font.family
                 font.pixelSize: landing.starting ? 32 : 26
@@ -86,7 +86,7 @@ Item {
             VaultAction {
                 objectName: "homeConnect"
                 artwork: "qrc:/icons/vault-cloud.svg"
-                text: qsTr("连接 WebDAV")
+                text: qsTr("连接服务器")
                 onClicked: host.connectPage()
             }
         }
@@ -118,7 +118,7 @@ Item {
             VaultAction {
                 objectName: "startConnect"
                 artwork: "qrc:/icons/vault-cloud.svg"
-                text: qsTr("连接 WebDAV")
+                text: qsTr("连接服务器")
                 description: qsTr("访问服务器上的保险库")
                 onClicked: host.connectPage()
             }
@@ -323,7 +323,7 @@ Item {
             spacing: 18
             ColumnLayout {
                 spacing: 7
-                FieldLabel { text: qsTr("目录地址") }
+                FieldLabel { text: qsTr("服务器地址") }
                 FormField {
                     id: url
                     objectName: "davUrl"
@@ -369,7 +369,7 @@ Item {
                 onSubmit: {
                     validation = "";
                     if (!url.text.trim())
-                        validation = qsTr("请输入目录地址");
+                        validation = qsTr("请输入服务器地址");
                     else
                         vault.inspect(url.text, user.text, serverPassword.text);
                 }

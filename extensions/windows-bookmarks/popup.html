@@ -5,11 +5,11 @@
 <link rel="stylesheet" href="style.css">
 <main>
   <div class="brand"><img class="mark" src="gsync-48.png" alt=""><h1 id="title">Gsync 保险库</h1></div>
-  <label>打开方式 <select id="mode"><option value="local">本机配对</option><option value="webdav">WebDAV 直连</option></select></label>
+  <label>打开方式 <select id="mode"><option value="local">本机配对</option><option value="webdav">连接服务器</option></select></label>
   <section id="remote" hidden>
-    <label>WebDAV 目录 <input type="url" id="address" autocomplete="off"></label>
-    <label>WebDAV 用户名 <input id="user" autocomplete="off"></label>
-    <label>WebDAV 密码 <input type="password" id="access" autocomplete="off"></label>
+    <label>服务器地址 <input type="url" id="address" autocomplete="off"></label>
+    <label>用户名 <input id="user" autocomplete="off"></label>
+    <label>服务器密码 <input type="password" id="access" autocomplete="off"></label>
     <label>主密码或恢复密钥 <input type="password" id="master" autocomplete="off"></label>
     <button id="unlock">连接并解锁</button><button id="lock">锁定</button>
   </section>

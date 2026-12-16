@@ -8,7 +8,7 @@ import QtQuick.Layouts
 DesktopWindow {
     id: root
     objectName: "serviceWindow"
-    title: qsTr("Gsync WebDAV 服务")
+    title: qsTr("Gsync 同步服务")
     width: 850
     height: 660
     minimumWidth: 660
@@ -372,7 +372,6 @@ DesktopWindow {
         subject: remove.routeUrl
         explanation: qsTr("该地址将无法连接，磁盘上的文件会保留。")
         confirmName: "confirmDavRemoval"
-        confirmText: qsTr("移除地址")
         onAccepted: service.directory(remove.name, false)
     }
 }

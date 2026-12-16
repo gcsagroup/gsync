@@ -191,7 +191,6 @@ Item {
         subject: entryTitle
         explanation: qsTr("可从密码库的回收站中恢复此条目。")
         confirmName: "confirmLoginRemoval"
-        confirmText: qsTr("移到回收站")
         onAccepted: vault.itemAction(false, entryId, "remove")
     }
 }

@@ -21,6 +21,6 @@ def measure(node, executable):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--node", type=Path, required=True)
-    parser.add_argument("--service", type=Path, default=Path("build/windows/Gsync-WebDAV.exe"))
+    parser.add_argument("--service", type=Path, default=Path("build/windows/Gsync-Server.exe"))
     args = parser.parse_args()
     measure(args.node, args.service.resolve())

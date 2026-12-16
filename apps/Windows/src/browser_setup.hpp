@@ -3,6 +3,7 @@
 #include "vault.hpp"
 #include <windows.h>
 #include <array>
+#include <optional>
 
 namespace pb {
 // 每个受支持的浏览器固定一个程序、注册表宿主命名空间和内嵌扩展资源。
@@ -18,11 +19,13 @@ struct BrowserTarget {
 extern const std::array<BrowserTarget, 3> browserTargets;
 // 通道来自本机消息，必须先按固定列表校验，不能直接作为路径或注册表名。
 size_t browserIndex(std::string_view channel);
+// 列表和启动共用本机检测，找不到可用程序时返回空路径。检测不注册宿主、不创建邀请。
+Path browserExecutable(const BrowserTarget& target);
 
-// 一轮邀请的进度独立于历史连接；向导只以本轮领取者的首次同步回执判定完成。
+// 本轮领取者或用户选择重连的上次配置，均须通过认证同步回执才能完成向导。
 enum class BrowserProgress { idle, waiting, paired, synced, expired };
-// 展示层只收到受支持浏览器的程序路径、扩展目录和已验证的扩展来源。
-struct BrowserInstallation { Path executable, directory; std::wstring origin; };
+// 展示层只需程序路径与扩展目录。扩展来源仅用于本机宿主白名单。
+struct BrowserInstallation { Path executable, directory; };
 
 // 仅用于当前 Windows 用户的本机书签连接；短期邀请的权威状态属于此实例。
 class BrowserSetup {
@@ -31,8 +34,8 @@ public:
     ~BrowserSetup();
     // 仅在用户点击目标浏览器时注册宿主并打开安装界面。安装目录稳定，浏览器升级可复用。
     void start(size_t index, HWND owner);
-    // 为指定浏览器注册本机宿主并准备有时限的邀请，由调用方显示安装界面。
-    BrowserInstallation begin(size_t index);
+    // 点击时重新检测安装状态。程序已卸载时不创建邀请，调用方刷新列表即可。
+    std::optional<BrowserInstallation> begin(size_t index);
     // 关闭向导时撤销未完成的当前邀请，已同步的状态保留。
     void finish(size_t index);
     // 准备指定包和当前用户宿主并创建短期邀请，返回浏览器可以加载的目录。
@@ -41,8 +44,8 @@ public:
     Bytes invitation(size_t index);
     // 消息认证通过后绑定本轮领取者，允许同一扩展配置在响应丢失时重试。
     void claim(size_t index, const std::string& installation);
-    // Firefox 的扩展页地址按配置随机分配。用户明确选择重连后，仅接受上次成功配对的配置的认证同步回执。
-    void resumeFirefox();
+    // 显式选择直连才允许上次配置的自动同步完成向导，返回是否能自动重连。切回安装时撤销此选择。
+    bool setDirect(size_t index, bool direct);
     // 扩展在合并与本地保存均成功后回执。其他配置的定时同步不能消费本轮邀请。
     void connected(size_t index, std::string_view installation);
     // 清除超时材料；返回值通知 UI 是否需要重绘。时间基于单调计数器。
@@ -60,7 +63,6 @@ private:
         std::string claimant;
         bool hasSynced{};
         BrowserProgress progress = BrowserProgress::idle;
-        std::wstring extensionOrigin;
         std::string previousProfile;
         bool resuming{};
         std::wstring status = L"等待连接";

@@ -496,7 +496,7 @@ def check(exe, root, screenshot=None, lan=False):
     app = subprocess.Popen([exe])
     try:
         hwnd = wait('显示 WebDAV 窗体', lambda: window(app.pid, 'GsyncWebDavWindow'))
-        assert user.FindWindowExW(None, None, 'GsyncWebDavWindow', 'Gsync WebDAV 服务') == hwnd
+        assert user.FindWindowExW(None, None, 'GsyncWebDavWindow', 'Gsync 同步服务') == hwnd
         wait('创建编辑控件', lambda: control(hwnd, 303))
         wait('显示无边框窗体', lambda: user.IsWindowVisible(hwnd) and not user.GetWindowLongW(hwnd, -16) & 0x00c00000)
         idle_icon = wait('初始停止图标', lambda: send(hwnd, 0x7f, 0, 0))
@@ -691,7 +691,7 @@ def check(exe, root, screenshot=None, lan=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/Gsync-WebDAV.exe')
+    parser.add_argument('--exe', type=Path, default=ROOT / 'build/windows/Gsync-Server.exe')
     parser.add_argument('--screenshot', type=Path, help='可选，保存尚未输入凭据的初始窗体')
     parser.add_argument('--legacy-fixture', action='store_true', help='额外验证已有脚本命令与原生 EXE 的兼容性')
     parser.add_argument('--lan', action='store_true', help='在本机私网网卡上短时验证自定义 HTTP 端口')

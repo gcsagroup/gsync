@@ -17,13 +17,13 @@ class WindowsQtPackage(unittest.TestCase):
                 app, staged = Path(tmp) / "app", Path(tmp) / "staged"
                 for folder in (app, staged):
                     folder.mkdir()
-                    for exe in ("Gsync.exe", "Gsync-WebDAV.exe"):
+                    for exe in ("Gsync.exe", "Gsync-Server.exe"):
                         (folder / exe).write_text(folder.name)
                     (folder / "Qt6Core.dll").write_text(folder.name if mode == "changed" else "same")
                 replace = Path.replace
 
                 def replace_entry(source, destination):
-                    if mode == "locked" and destination == app / "Gsync-WebDAV.exe":
+                    if mode == "locked" and destination == app / "Gsync-Server.exe":
                         raise PermissionError
                     return replace(source, destination)
 
@@ -33,7 +33,7 @@ class WindowsQtPackage(unittest.TestCase):
                     else:
                         with self.assertRaises(PermissionError):
                             publish_qt(staged, app)
-                for exe in ("Gsync.exe", "Gsync-WebDAV.exe"):
+                for exe in ("Gsync.exe", "Gsync-Server.exe"):
                     self.assertEqual((app / exe).read_text(), "staged" if mode == "same" else "app")
 
     def test_reject_other_directory(self):

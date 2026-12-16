@@ -14,7 +14,7 @@ namespace {
 struct Http {
     HINTERNET value{};
     explicit Http(HINTERNET handle) : value(handle) {
-        if (!value) throw Fault("无法连接 WebDAV。");
+        if (!value) throw Fault("无法连接服务器。");
     }
     ~Http() { WinHttpCloseHandle(value); }
     Http(const Http&) = delete;
@@ -56,12 +56,12 @@ Address parseURL(const std::wstring& url) {
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &c) ||
         (c.nScheme != INTERNET_SCHEME_HTTPS && c.nScheme != INTERNET_SCHEME_HTTP) ||
         !c.dwHostNameLength || !c.nPort || c.dwUserNameLength || c.dwPasswordLength || c.dwExtraInfoLength) {
-        throw Fault("请输入完整的 WebDAV 目录地址。");
+        throw Fault("请输入完整的服务器地址。");
     }
     Address address{std::wstring(c.lpszHostName, c.dwHostNameLength),
         c.dwUrlPathLength ? std::wstring(c.lpszUrlPath, c.dwUrlPathLength) : L"/",
         c.nPort, c.nScheme == INTERNET_SCHEME_HTTPS};
-    if (!address.secure && !allowsPlainHttp(address)) throw Fault("此 WebDAV 地址需要 HTTPS。");
+    if (!address.secure && !allowsPlainHttp(address)) throw Fault("此服务器地址需要使用 HTTPS。");
     return address;
 }
 
@@ -75,7 +75,7 @@ std::wstring decodePath(const std::wstring& path) {
     wchar_t buffer[8192]{};
     DWORD length = static_cast<DWORD>(std::size(buffer));
     if (FAILED(UrlUnescapeW(const_cast<wchar_t*>(path.c_str()), buffer, &length, URL_UNESCAPE_AS_UTF8)) ||
-        std::wstring_view(buffer, length).find(L'\0') != std::wstring_view::npos) throw Fault("WebDAV 目录格式无效。");
+        std::wstring_view(buffer, length).find(L'\0') != std::wstring_view::npos) throw Fault("服务器目录格式无效。");
     return {buffer, length};
 }
 
@@ -105,7 +105,7 @@ public:
         if (!raw.empty()) SecureZeroMemory(raw.data(), raw.size());
         SecureZeroMemory(credentials.data(), credentials.size());
         SecureZeroMemory(encoded.data(), encoded.size());
-        if (!WinHttpSetTimeouts(session_.value, 10000, 10000, 15000, 20000)) throw Fault("WebDAV 连接初始化失败。");
+        if (!WinHttpSetTimeouts(session_.value, 10000, 10000, 15000, 20000)) throw Fault("无法初始化服务器连接。");
     }
 
     ~Dav() override {
@@ -136,7 +136,7 @@ public:
         auto response = send(L"PUT", name, L"If-None-Match: *\r\nContent-Type: application/octet-stream\r\n", data, 65536);
         if (response.code == 409 || response.code == 412) return false;
         check(response.code);
-        if (read(name) != data) throw Fault("WebDAV 写入回读校验失败。");
+        if (read(name) != data) throw Fault("写入服务器后数据校验失败。");
         return true;
     }
 
@@ -152,7 +152,7 @@ public:
         }
         if (status!=404) {
             check(status);
-            throw Fault("请检查 WebDAV 目录地址。");
+            throw Fault("请检查服务器地址。");
         }
         readDirectory(requireEmpty);
         return false;
@@ -168,7 +168,7 @@ private:
         auto response = send(L"PROPFIND", "", L"Depth: 1\r\nContent-Type: application/xml; charset=utf-8\r\n",
             Bytes(body.begin(), body.end()), 8 * 1024 * 1024);
         check(response.code);
-        if (response.code!=207) throw Fault("请检查 WebDAV 目录地址。");
+        if (response.code!=207) throw Fault("请检查服务器地址。");
 
         Com<IStream> stream;
         stream.value = SHCreateMemStream(response.data.data(), static_cast<UINT>(response.data.size()));
@@ -176,7 +176,7 @@ private:
         if (!stream.value || FAILED(CreateXmlReader(__uuidof(IXmlReader), reinterpret_cast<void**>(&reader.value), nullptr)) ||
             FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
             FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth, 32)) ||
-            FAILED(reader->SetInput(stream.value))) throw Fault("WebDAV 目录清单无效。");
+            FAILED(reader->SetInput(stream.value))) throw Fault("服务器返回的目录清单无效。");
 
         std::set<std::string> names;
         XmlNodeType type{};
@@ -186,7 +186,7 @@ private:
         while ((result = reader->Read(&type)) == S_OK) {
             if (type == XmlNodeType_Element) {
                 const wchar_t *name{}, *ns{};
-                if (FAILED(reader->GetLocalName(&name,nullptr)) || FAILED(reader->GetNamespaceUri(&ns,nullptr))) throw Fault("WebDAV 目录清单无效。");
+                if (FAILED(reader->GetLocalName(&name,nullptr)) || FAILED(reader->GetNamespaceUri(&ns,nullptr))) throw Fault("服务器返回的目录清单无效。");
                 if (std::wstring_view(ns)!=L"DAV:") continue;
                 if (std::wstring_view(name)==L"multistatus") multistatus=true;
                 if (std::wstring_view(name)==L"href" && !reader->IsEmptyElement()) {
@@ -205,7 +205,7 @@ private:
                 if (name && objectName(*name)) names.insert(std::move(*name));
             }
         }
-        if (result != S_FALSE || !multistatus) throw Fault("WebDAV 目录清单无效。");
+        if (result != S_FALSE || !multistatus) throw Fault("服务器返回的目录清单无效。");
         return names;
     }
 
@@ -213,7 +213,7 @@ private:
         if (code==401) throw Fault("请核对用户名和密码。");
         if (code==403) throw Fault("当前账号无权访问此目录。");
         if (code==404) throw Fault("找不到目录，请检查地址。");
-        if (code < 200 || code >= 300) throw Fault("WebDAV 请求失败（" + std::to_string(code) + "）。");
+        if (code < 200 || code >= 300) throw Fault("服务器请求失败（" + std::to_string(code) + "）。");
     }
 
     std::optional<std::string> child(const std::wstring& href) const {
@@ -235,7 +235,7 @@ private:
     }
 
     ObjectResponse send(LPCWSTR method, std::string_view name, std::wstring_view extra, const Bytes& body, size_t limit) {
-        if (!name.empty() && !objectName(name) && !unifiedName(name)) throw Fault("WebDAV 对象名称无效。");
+        if (!name.empty() && !objectName(name) && !unifiedName(name)) throw Fault("服务器文件名无效。");
         auto path = address_.path + wide(name);
         Http request(WinHttpOpenRequest(server_.value, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
             WINHTTP_DEFAULT_ACCEPT_TYPES, address_.secure ? WINHTTP_FLAG_SECURE : 0));
@@ -245,12 +245,12 @@ private:
         BOOL sent = WinHttpSetOption(request.value, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) &&
             WinHttpSendRequest(request.value, headers.c_str(), static_cast<DWORD>(headers.size()), const_cast<PUCHAR>(body.data()), size, size, 0);
         SecureZeroMemory(headers.data(), headers.size() * sizeof(wchar_t));
-        if (!sent || !WinHttpReceiveResponse(request.value, nullptr)) throw Fault("WebDAV 连接失败，请检查网络或证书。");
+        if (!sent || !WinHttpReceiveResponse(request.value, nullptr)) throw Fault("连接服务器失败，请检查网络或证书。");
 
         ObjectResponse response{};
         DWORD length = sizeof(response.code);
         if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &response.code, &length, WINHTTP_NO_HEADER_INDEX)) throw Fault("WebDAV 响应无效。");
+            WINHTTP_HEADER_NAME_BY_INDEX, &response.code, &length, WINHTTP_NO_HEADER_INDEX)) throw Fault("服务器响应无效。");
         if (response.code < 200 || response.code >= 300) return response;
         wchar_t tag[2049]{};
         DWORD tagLength = sizeof(tag);
@@ -261,9 +261,9 @@ private:
         unsigned char buffer[16384];
         for (;;) {
             DWORD read{};
-            if (!WinHttpReadData(request.value, buffer, sizeof(buffer), &read)) throw Fault("WebDAV 读取失败。");
+            if (!WinHttpReadData(request.value, buffer, sizeof(buffer), &read)) throw Fault("读取服务器数据失败。");
             if (!read) break;
-            if (read > limit - response.data.size()) throw Fault("WebDAV 对象超过大小上限。");
+            if (read > limit - response.data.size()) throw Fault("服务器文件超过大小上限。");
             response.data.insert(response.data.end(), buffer, buffer + read);
         }
         return response;

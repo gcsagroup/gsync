@@ -27,6 +27,10 @@ class WindowsBrowsers(unittest.TestCase):
                     title = {'edge':'Edge','chrome':'Chrome','firefox':'Firefox'}[channel]
                     self.assertEqual(manifest['name'], f'Gsync 保险库 · {title}')
                     self.assertIn('<title>Gsync 保险库</title>', package['files']['popup.html'])
+                    # 可见名称与客户端一致，保留旧模式值以复用已有的连接设置。
+                    self.assertIn('<option value="webdav">连接服务器</option>', package['files']['popup.html'])
+                    self.assertIn('服务器地址', package['files']['popup.html'])
+                    self.assertNotIn('WebDAV', manifest['description'])
                     # 清单和图像字节都来自同一套品牌资源，浏览器按实际尺寸选用图层。
                     self.assertEqual(manifest['action']['default_icon'], manifest['icons'])
                     self.assertEqual(set(manifest['icons']), {'16', '32', '48', '128'})
@@ -44,6 +48,8 @@ class WindowsBrowsers(unittest.TestCase):
                     self.assertEqual(set(manifest['permissions']),
                                      {'bookmarks','storage','alarms','nativeMessaging','activeTab','scripting'})
                     self.assertFalse(manifest.get('host_permissions'))
+                    # 重连走本机认证回执，不能为桌面跳转公开扩展页面或邀请文件。
+                    self.assertFalse(manifest.get('web_accessible_resources'))
                     self.assertEqual(set(manifest['optional_host_permissions']),{'https://*/*','http://*/*'})
                     self.assertIn('remote-lookup.mjs',package['files'])
                     directory = root / channel

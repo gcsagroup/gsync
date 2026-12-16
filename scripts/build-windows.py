@@ -61,7 +61,9 @@ def write_resource(exe_name: str, description: str, version: str, number: int, t
             navigation += f'\n{resource_id} RCDATA {rc_path(package)}'
         for resource_id, license_name in ((204, 'LICENSE.txt'), (205, 'OpenSSL-LICENSE.txt'), (206, 'zlib-LICENSE.txt')):
             navigation += f'\n{resource_id} RCDATA {rc_path(ROOT / "Sources/SQLCipher" / license_name)}'
+    # 服务端描述包含中文，资源编译器需按 UTF-8 读取，不依赖构建机的区域设置。
     resource.write_text(f'''
+#pragma code_page(65001)
 1 RT_MANIFEST {rc_path(SOURCE / 'app.manifest')}
 101 ICON {rc_path(SOURCE / 'Gsync.ico')}
 {navigation}
@@ -192,8 +194,8 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
          *libraries, '-o', str(staged)], logs / f'link-{number}.log')
 
     imports = verify_imports(objdump, staged, set())
-    dav_name = 'Gsync-WebDAV.exe'
-    dav_resource = write_resource(dav_name, 'Gsync WebDAV', version, number)
+    dav_name = 'Gsync-Server.exe'
+    dav_resource = write_resource(dav_name, 'Gsync 同步服务', version, number)
     dav_res_obj = target / 'webdav-resource.o'
     run([windres, '--input', str(dav_resource), '--output', str(dav_res_obj)], logs / f'webdav-resource-{number}.log')
     dav_objects = []
@@ -231,7 +233,9 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
         run([prefix + 'g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static',
              str(SOURCE / 'tests' / 'webdav_address_check.cpp'), '-o', str(target / 'WebDavAddressCheck.exe')],
             logs / f'webdav-address-tests-{number}.log')
+        # 浏览器往返验收须生成当前客户端可实际解锁的统一保险库。
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'vault_check.cpp'), *objects[:2],
+             str(target / 'sql_vault.o'), str(target / 'vault_wire.o'), str(target / 'browser_credentials.o'),
              str(target / 'windows_hello.o'), str(target / 'browser_setup.o'), str(target / 'resource.o'),
              *libraries, '-o', str(target / 'VaultCheck.exe')], logs / f'tests-{number}.log')
         run([prefix + 'g++', *flags, str(SOURCE / 'tests' / 'bookmark_web_check.cpp'),
@@ -247,7 +251,7 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
     (target / 'imports.txt').write_text('\n'.join(sorted(imports)) + '\n', encoding='utf-8')
     print(f'Windows Ver {version} ({number}) {destination}')
     (target / 'webdav-imports.txt').write_text('\n'.join(sorted(dav_imports)) + '\n', encoding='utf-8')
-    print(f'WebDAV Ver {version} ({number}) {dav_destination}')
+    print(f'Gsync Server Ver {version} ({number}) {dav_destination}')
 
 
 if __name__ == '__main__':

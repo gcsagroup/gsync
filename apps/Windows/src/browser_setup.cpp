@@ -20,27 +20,39 @@ size_t browserIndex(std::string_view channel) {
     throw Fault("未知浏览器通道。");
 }
 
-namespace {
-Path application(const BrowserTarget& target) {
+Path browserExecutable(const BrowserTarget& target) {
+    // App Paths 可能来自当前用户。限制到本机固定盘和对应程序名，不能把参数、网络路径或其他程序交给启动器。
+    const auto usable = [&](const Path& path) {
+        std::error_code error;
+        return path.is_absolute() && !path.native().starts_with(L"\\\\") &&
+               _wcsicmp(path.filename().c_str(), target.executable) == 0 &&
+               GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED &&
+               std::filesystem::is_regular_file(path, error);
+    };
     const std::wstring key = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + target.executable;
     for (auto hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-        wchar_t value[32768]{};
-        DWORD size = sizeof(value);
-        if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS) {
-            Path path(value);
-            if (path.is_absolute() && _wcsicmp(path.filename().c_str(), target.executable) == 0 &&
-                std::filesystem::is_regular_file(path)) return path;
+        // 兼容 32 位安装器和带双引号的完整路径，失效注册不妨碍查找默认安装位置。
+        for (DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
+            wchar_t value[32768]{};
+            DWORD size = sizeof(value);
+            if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ | view, nullptr, value, &size) != ERROR_SUCCESS)
+                continue;
+            std::wstring_view path(value);
+            if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"')
+                path = path.substr(1, path.size() - 2);
+            if (usable(path)) return Path(path);
         }
     }
     for (auto variable : {L"ProgramFiles", L"ProgramFiles(x86)", L"LOCALAPPDATA"}) {
         if (auto base = _wgetenv(variable)) {
             auto path = Path(base) / target.programPath;
-            if (std::filesystem::is_regular_file(path)) return path;
+            if (usable(path)) return path;
         }
     }
-    throw Fault("未找到 " + utf8(target.name) + "，请先安装此浏览器。");
+    return {};
 }
 
+namespace {
 void writeText(const Path& file, const std::string& text) {
     writeAtomic(file, Bytes(text.begin(), text.end()));
 }
@@ -95,10 +107,10 @@ Path BrowserSetup::directory(size_t index) const {
     return root_ / L"BrowserConnections" / browserTargets.at(index).channel;
 }
 
-BrowserInstallation BrowserSetup::begin(size_t index) {
-    auto exe=application(browserTargets.at(index));
-    auto directory=prepare(index);
-    return {std::move(exe),std::move(directory),slots_[index].extensionOrigin};
+std::optional<BrowserInstallation> BrowserSetup::begin(size_t index) {
+    auto exe = browserExecutable(browserTargets.at(index));
+    if (exe.empty()) return std::nullopt;
+    return BrowserInstallation{std::move(exe), prepare(index)};
 }
 // 关闭任一界面的向导都撤销未领取的邀请，已完成的配对状态继续保留。
 void BrowserSetup::finish(size_t index) {
@@ -111,9 +123,11 @@ void BrowserSetup::start(size_t index, HWND owner) {
     const auto& target = browserTargets.at(index);
     try {
         for (;;) {
-            auto install=begin(index);
-            const auto result = showBrowserInstallGuide(owner, target, install.executable, install.directory, install.origin,
-                [this, index] { expire(); return progress(index); }, [this] { resumeFirefox(); });
+            auto install = begin(index);
+            if (!install) return;
+            const auto result = showBrowserInstallGuide(owner, target, install->executable, install->directory,
+                [this, index] { expire(); return progress(index); },
+                [this, index](bool direct) { return setDirect(index, direct); });
             if (result != GuideResult::renew || progress(index) != BrowserProgress::expired) break;
         }
         finish(index);
@@ -134,14 +148,11 @@ Path BrowserSetup::prepare(size_t index, HKEY userRegistry) {
     try {
         auto identity = unpack(target, extension);
         registerHost(userRegistry, target, folder / L"host.json", identity);
-        // 直接连接页只能来自内嵌包的固定身份；不从可编辑的浏览器配置或外部 URL 取启动参数。
-        if (std::string_view(target.channel) != "firefox") slot.extensionOrigin = wide(identity.get<std::string>());
-        else {
-            const auto previous = folder / L"last-profile";
-            if (std::filesystem::exists(previous)) {
-                auto id = readFile(previous);
-                slot.previousProfile.assign(id.begin(), id.end());
-            }
+        // 旧版仅为 Firefox 记录配置。缺少记录时必须由用户在目标配置的扩展里发起同步。
+        const auto previous = folder / L"last-profile";
+        if (std::filesystem::exists(previous)) {
+            auto id = readFile(previous);
+            slot.previousProfile.assign(id.begin(), id.end());
         }
         slot.key.resize(32);
         if (BCryptGenRandom(nullptr, slot.key.data(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
@@ -150,8 +161,8 @@ Path BrowserSetup::prepare(size_t index, HKEY userRegistry) {
         // 短期邀请只对该包可见，没有 web_accessible_resources。长期密钥仅在认证加密的响应中交付。
         writeText(extension / L"invitation.json", Json{{"invitation", base64(slot.key)}}.dump());
         slot.progress = BrowserProgress::waiting;
-        slot.status = std::string_view(target.channel) == "firefox"
-            ? L"临时载入附加组件，选择 manifest.json" : L"开启开发者模式，加载扩展目录";
+        // 安装说明只在向导的加载步骤展示，已安装扩展的直连流程无需再次安装。
+        slot.status = L"等待扩展连接";
         return extension;
     } catch (...) {
         clear(index);
@@ -192,16 +203,17 @@ void BrowserSetup::connected(size_t index, std::string_view installation) {
         return;
     }
     // 仅保存已领取邀请并完成同步的配置标识，里面没有授权密钥。每次重连仍须使用当前保险库密钥完成同步。
-    if (claimed && index == browserIndex("firefox") && installation != slot.previousProfile)
+    if (claimed && installation != slot.previousProfile)
         writeText(directory(index) / L"last-profile", slot.claimant);
     clear(index);
     slots_[index].progress = BrowserProgress::synced;
     slots_[index].status = L"已连接";
 }
 
-void BrowserSetup::resumeFirefox() {
-    auto& slot = slots_[browserIndex("firefox")];
-    slot.resuming = slot.progress == BrowserProgress::waiting;
+bool BrowserSetup::setDirect(size_t index, bool direct) {
+    auto& slot = slots_.at(index);
+    slot.resuming = direct && slot.progress == BrowserProgress::waiting && !slot.previousProfile.empty();
+    return slot.resuming;
 }
 
 void BrowserSetup::clear(size_t index) {

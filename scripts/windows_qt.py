@@ -18,7 +18,7 @@ def _same_runtime(staged: Path, package: Path) -> bool:
         return {path.relative_to(folder) for path in folder.rglob("*") if path.is_file()}
 
     entries = files(staged)
-    binaries = {Path("Gsync.exe"), Path("Gsync-WebDAV.exe")}
+    binaries = {Path("Gsync.exe"), Path("Gsync-Server.exe")}
     if not binaries <= entries or entries != files(package):
         return False
     return all(filecmp.cmp(staged / name, package / name, shallow=False) for name in entries - binaries)
@@ -27,7 +27,7 @@ def _same_runtime(staged: Path, package: Path) -> bool:
 def _replace_executables(staged: Path, package: Path) -> None:
     """逐个替换两个程序。第二个入口被占用时恢复第一个，不能混用两个构建号。"""
     client = package / "Gsync.exe"
-    service = package / "Gsync-WebDAV.exe"
+    service = package / "Gsync-Server.exe"
     # 仅在同卷的本次临时目录暂存一份客户端，不要求目标卷支持硬链接，不能先删除旧入口。
     backup = staged / "client.rollback"
     shutil.copy2(client, backup)
@@ -108,7 +108,7 @@ def build_qt(native, with_tests):
     work.mkdir(exist_ok=True)
     source = ROOT / "apps/Windows/qt"
     version, number = bump("windows-qt")
-    for name, description in (("Gsync", "Gsync Windows"), ("Gsync-WebDAV", "Gsync WebDAV")):
+    for name, description in (("Gsync", "Gsync Windows"), ("Gsync-Server", "Gsync 同步服务")):
         native.write_resource(name + ".exe", description, version, number, target)
     include, libs = build_sqlcipher(target, str(gcc), target / "sqlcipher.log")
     subprocess.run([cmake, "--fresh", "-S", source, "-B", work, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -122,10 +122,10 @@ def build_qt(native, with_tests):
     with tempfile.TemporaryDirectory(prefix="fluent-", dir=target) as tmp:
         staged = Path(tmp) / "app"
         staged.mkdir()
-        for filename in ("Gsync.exe", "Gsync-WebDAV.exe", "qt.conf"):
+        for filename in ("Gsync.exe", "Gsync-Server.exe", "qt.conf"):
             shutil.copy2(binaries / filename, staged / filename)
         subprocess.run([sdk / "bin/windeployqt.exe", "--release", "--qmldir", source / "qml",
-                        "--dir", staged, staged / "Gsync.exe", staged / "Gsync-WebDAV.exe"], check=True)
+                        "--dir", staged, staged / "Gsync.exe", staged / "Gsync-Server.exe"], check=True)
         if with_tests:
             subprocess.run([sys.executable, ROOT / "apps/Windows/tests/qt_windows_check.py", staged,
                             "--runner", work / "QtWindowsCheck.exe", "--previews", target / "previews"], check=True)
