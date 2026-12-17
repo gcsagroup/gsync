@@ -1,7 +1,6 @@
 // Qt WebDAV 窗口的服务状态与配置。发布和保存始终使用同一数据目录。
 #include "service.hpp"
 #include "login_actions.hpp"
-#include <QPainter>
 
 using namespace pb::davhost;
 DavService::DavService(pb::Path root) : root_(std::move(root)) {
@@ -41,36 +40,6 @@ QUrl DavService::statusIcon() const {
 }
 QString DavService::statusText() const {
     return stopping_ ? tr("正在停止") : running() ? tr("运行中") : tr("已停止");
-}
-QIcon DavService::trayIcon(qreal glow) const {
-    const QIcon brand(QStringLiteral(":/Gsync.ico"));
-    const QIcon status(QStringLiteral(":") + statusIcon().path());
-    const bool lit = running() && !stopping() && glow > 0;
-    QIcon result;
-    for (int size : {16, 20, 24, 32, 40, 48, 64, 128, 256}) {
-        if (lit && size > 64)
-            break; // 托盘帧只缓存小图，窗口的大尺寸图标始终用原色。
-        QPixmap layer(size, size);
-        layer.fill(Qt::transparent);
-        const int badge = qRound(size * 0.48);
-        {
-            QPainter painter(&layer);
-            brand.paint(&painter, layer.rect());
-            const QRect mark(size - badge, size - badge, badge, badge);
-            status.paint(&painter, mark);
-            if (lit) {
-                // 仅提亮标记内部，滤色保留白色播放符号，不让品牌主体跟着明暗闪烁。
-                painter.setRenderHint(QPainter::Antialiasing);
-                painter.setCompositionMode(QPainter::CompositionMode_Screen);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(QColor::fromRgbF(0.13, 0.85, 0.55, qMin(glow, 1.0)));
-                const qreal inset = badge * 0.045;
-                painter.drawEllipse(QRectF(mark).adjusted(inset, inset, -inset, -inset));
-            }
-        }
-        result.addPixmap(layer);
-    }
-    return result;
 }
 QStringList DavService::addresses(bool https) {
     QStringList result;

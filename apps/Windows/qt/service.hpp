@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QVariantList>
 #include <QUrl>
+#include <optional>
 #include "server.hpp"
 #include <QIcon>
 
@@ -10,7 +11,7 @@ class DavService final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY changed)
     Q_PROPERTY(bool stopping READ stopping NOTIFY changed)
-    Q_PROPERTY(QUrl statusIcon READ statusIcon NOTIFY changed)
+    Q_PROPERTY(int rotationDuration READ rotationDuration CONSTANT)
     Q_PROPERTY(QString statusText READ statusText NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString root READ root NOTIFY rootChanged)
@@ -21,10 +22,14 @@ class DavService final : public QObject {
     ~DavService();
     bool running() const { return bool(server_); }
     bool stopping() const { return stopping_; }
-    // 服务窗口、系统托盘及任务栏以同一监听状态决定图标，停止请求完成前单独显示。
+    // 窗口与托盘共用顺时针走完一圈的毫秒数。
+    static constexpr int rotationDuration() { return 1440; }
+    // 托盘和任务栏图标区分停止中与已停止，窗口内的提示由 QML 根据相同状态绘制。
     QUrl statusIcon() const;
-    // 系统图标在 Gsync 标志右下角叠加状态标记。仅托盘运行帧使用 0 到 1 的亮度增量。
-    QIcon trayIcon(qreal glow = 0) const;
+    // 窗口与任务栏沿用应用图标原始尺寸和留白，不叠加动画。
+    QIcon windowIcon() const;
+    // 托盘专用满幅图标。运行时可传入一圈的进度 [0, 1)，省略时只显示静态状态。
+    QIcon trayIcon(std::optional<qreal> progress = std::nullopt) const;
     QString statusText() const;
     QString error() const { return error_; }
     // 选择位置只读清单，不创建目录。运行期间禁止将地址绑定到另一个位置。

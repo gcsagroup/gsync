@@ -28,71 +28,54 @@ DesktopWindow {
             root.hide();
         }
     }
-    // 启停状态共用固定图标位，动画始终在标记内部，不参与按钮和文字的布局。
-    component ServiceBadge: Rectangle {
+    // 旋转整条光迹，避免每帧分别计算花瓣颜色。窗口收起后只更新托盘。
+    component ServiceBadge: Row {
         id: badge
         required property bool foreground
+        readonly property bool dark: palette.window.hslLightness < 0.5
         readonly property bool activeService: service.running && !service.stopping
         readonly property bool animate: activeService && foreground
             && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
-        readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
-        implicitWidth: statusRow.implicitWidth + 20
-        implicitHeight: 30
-        radius: height / 2
-        color: Qt.alpha(activeService ? ink : palette.text, activeService ? 0.09 : 0.055)
-        Row {
-            id: statusRow
-            anchors.centerIn: parent
-            spacing: 6
-            Item {
-                anchors.verticalCenter: parent.verticalCenter
-                width: UiGlyph.Feature
+        readonly property color ink: service.stopping ? (dark ? "#ffc46a" : "#a35b00")
+            : activeService ? (dark ? "#86dac7" : palette.accent) : Qt.alpha(palette.text, 0.66)
+        spacing: 5
+        Item {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 22
+            height: width
+            UiSymbolImage {
+                objectName: "serviceTrail"
+                anchors.fill: parent
+                visible: badge.activeService
+                source: "qrc:/icons/service-trail.svg"
+                sourceSize: Qt.size(width * Screen.devicePixelRatio * 3, height * Screen.devicePixelRatio * 3)
+                color: badge.dark ? "#62ffe0" : "#008779"
+                RotationAnimation on rotation {
+                    from: 0
+                    to: 360
+                    duration: service.rotationDuration
+                    running: badge.animate
+                    loops: Animation.Infinite
+                }
+            }
+            Rectangle {
+                objectName: "serviceDot"
+                anchors.centerIn: parent
+                visible: !badge.activeService
+                width: 8
                 height: width
-                Image {
-                    objectName: "serviceStatusIcon"
-                    anchors.centerIn: parent
-                    visible: !badge.activeService
-                    source: service.statusIcon
-                    width: UiGlyph.Action
-                    height: width
-                    sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
-                }
-                // 实心点常亮表示正在监听。只有外圈缓慢呼吸，减少动效或隐藏窗口时停止计时。
-                Rectangle {
-                    objectName: "servicePulse"
-                    anchors.fill: parent
-                    visible: badge.animate
-                    radius: width / 2
-                    antialiasing: true
-                    color: badge.ink
-                    property real phase: 0
-                    scale: 0.6 + 0.4 * phase
-                    opacity: 0.08 + 0.15 * phase
-                    SequentialAnimation on phase {
-                        running: badge.animate
-                        loops: Animation.Infinite
-                        NumberAnimation { from: 0; to: 1; duration: 1050; easing.type: Easing.InOutSine }
-                        NumberAnimation { from: 1; to: 0; duration: 1350; easing.type: Easing.InOutSine }
-                    }
-                }
-                Rectangle {
-                    objectName: "serviceDot"
-                    anchors.centerIn: parent
-                    visible: badge.activeService
-                    width: 8
-                    height: width
-                    radius: width / 2
-                    antialiasing: true
-                    color: badge.ink
-                }
+                radius: width / 2
+                antialiasing: true
+                color: service.running ? badge.ink : Qt.alpha(palette.text, 0.42)
             }
-            Label {
-                objectName: "serviceStatus"
-                anchors.verticalCenter: parent.verticalCenter
-                text: service.statusText
-                font.weight: Font.DemiBold
-                color: badge.activeService ? badge.ink : palette.text
-            }
+        }
+        Label {
+            objectName: "serviceStatus"
+            anchors.verticalCenter: parent.verticalCenter
+            text: service.statusText
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            color: badge.ink
         }
     }
     BoundedScrollView {
@@ -232,11 +215,21 @@ DesktopWindow {
                             }
                         }
                         RowLayout {
+                            Layout.fillWidth: true
+                            Layout.columnSpan: 2
+                            Layout.topMargin: 8
                             spacing: 12
-                            ActionButton {
+                            DialogAction {
                                 objectName: "toggleService"
+                                // 悬停底色和前景色共用停止色，避免调色板属性之间循环绑定。
+                                readonly property color stopInk: root.palette.window.hslLightness < 0.5 ? "#ffaaa1" : "#ad342a"
+                                Layout.minimumWidth: 120
+                                compact: false
+                                actionIcon: service.running ? ActionButton.StopIcon : ActionButton.StartIcon
                                 text: service.running ? qsTr("停止服务") : qsTr("启动服务")
-                                highlighted: true
+                                highlighted: !service.running
+                                palette.buttonText: stopInk
+                                palette.accent: service.running ? stopInk : root.palette.accent
                                 enabled: !service.stopping
                                 onClicked: {
                                     if (service.running)
@@ -251,13 +244,12 @@ DesktopWindow {
                                 objectName: "serviceBadge"
                                 foreground: root.visible && root.visibility !== Window.Minimized
                             }
-                        }
-                        ActionButton {
-                            objectName: "exitService"
-                            text: qsTr("退出程序")
-                            Layout.alignment: Qt.AlignRight
-                            Layout.maximumWidth: 132
-                            onClicked: Qt.quit()
+                            Item { Layout.fillWidth: true }
+                            ActionButton {
+                                objectName: "exitService"
+                                text: qsTr("退出程序")
+                                onClicked: Qt.quit()
+                            }
                         }
                     }
                 }

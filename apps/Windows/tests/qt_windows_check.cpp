@@ -166,6 +166,93 @@ void capture(QQuickWindow *window, const QString &path) {
     require(window->grabWindow().save(path), "could not capture rendered window");
 }
 
+// 直接测量物理像素，不能用图标画布的尺寸代替可见边界。四边应有实色，圆角仍透出背景。
+void checkTrayBounds(const QIcon &icon) {
+    for (int side : {16, 20, 24, 32, 40, 48, 64}) {
+        const QSize size(side, side);
+        const auto image = icon.pixmap(size, 1.0).toImage();
+        const int mid = side / 2;
+        require(image.size() == size && qAlpha(image.pixel(0, mid)) > 128 && qAlpha(image.pixel(side - 1, mid)) > 128
+                && qAlpha(image.pixel(mid, 0)) > 128 && qAlpha(image.pixel(mid, side - 1)) > 128
+                && qAlpha(image.pixel(0, 0)) < 64, "tray retained transparent padding or lost its rounded corners");
+    }
+}
+
+// 光迹从十二点出发，每八分之一圈经过同一半径上的下一个采样点，不沿方形图标拐弯。
+void checkTrayOverlay(const DavService &server) {
+    const auto first = server.trayIcon(0);
+    checkTrayBounds(first);
+    const auto start = first.pixmap(QSize(64, 64), 1.0).toImage();
+    const QRect center(20, 20, 24, 24);
+    for (int step = 0; step < 8; ++step) {
+        const auto frame = server.trayIcon(step / 8.0).pixmap(QSize(64, 64), 1.0).toImage();
+        const auto point = QLineF::fromPolar(64 * 0.41, 90 - step * 45).p2() + QPointF(32, 32);
+        const auto light = frame.pixelColor(int(point.x()), int(point.y()));
+        require(light.green() > 240 && light.blue() > 220 && light.green() > light.red() + 25,
+                "tray highlight missed its circular path");
+        require(frame.copy(center) == start.copy(center), "tray animation moved the lock center");
+        for (int y = 0; y < frame.height(); ++y)
+            for (int x = 0; x < frame.width(); ++x)
+                require(qAlpha(frame.pixel(x, y)) == qAlpha(start.pixel(x, y)),
+                        "tray highlight changed the icon outline");
+    }
+}
+
+// 从实际渲染结果确认光迹可见且中心留空。窗口和托盘分别检查隐藏、恢复与循环。
+void checkServiceRotation(QQuickWindow *window, DavService &server, ServiceTray &tray, QQuickItem *trail) {
+    auto *badge = visibleItem(window, "serviceBadge");
+    const auto activeIcon = window->icon().pixmap(32).toImage();
+    const auto rotating = [badge] { return badge->property("animate").toBool(); };
+    const auto image = window->grabWindow();
+    const auto scale = qreal(image.width()) / window->width();
+    // 用固定图标位取样，避免旋转后包围盒的四角伸到相邻文字区域。
+    const auto *slot = trail->parentItem();
+    const auto origin = (slot->mapToScene({}) * scale).toPoint();
+    const auto area = image.copy(QRect(origin, (slot->size() * scale).toSize()));
+    const auto background = area.pixel(0, 0);
+    int visiblePixels = 0;
+    for (int y = 0; y < area.height(); ++y)
+        for (int x = 0; x < area.width(); ++x)
+            if (area.pixel(x, y) != background)
+                ++visiblePixels;
+    require(visiblePixels > 8 && area.pixel(area.rect().center()) == background,
+            "service trail missing or center filled");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    if (QGuiApplication::styleHints()->accessibility()->motionPreference() == Qt::MotionPreference::ReducedMotion) {
+        QTest::qWait(200);
+        require(!rotating() && trail->rotation() == 0
+                && tray.icon().pixmap(32).toImage() == server.trayIcon().pixmap(32).toImage(),
+                "service animation ignored reduced motion");
+        return;
+    }
+#endif
+    waitFor([&] { return trail->rotation() > 310; }, "service highlight did not advance");
+    waitFor([&] { return trail->rotation() < 50; }, "service rotation did not loop");
+    waitFor([&] { return trail->rotation() > 90; }, "service rotation stopped after one turn");
+    window->showMinimized();
+    waitFor([&] { return !rotating(); }, "animation continued while minimized");
+    const auto paused = trail->rotation();
+    QTest::qWait(120);
+    require(trail->rotation() == paused && server.running(), "minimized animation kept ticking or service stopped");
+    window->showNormal();
+    waitFor([&] { return rotating() && trail->rotation() != paused; }, "animation did not resume");
+    window->hide();
+    require(!rotating() && server.running(), "hidden service kept animating or stopped listening");
+
+    // 主窗隐藏后，高光仍须完整循环，任务栏不参与动画。
+    checkTrayOverlay(server);
+    const auto first = server.trayIcon(0).pixmap(16).toImage();
+    const auto next = server.trayIcon(0.25).pixmap(16).toImage();
+    const auto trayFrame = [&] { return tray.icon().pixmap(16).toImage(); };
+    waitFor([&] { return trayFrame() == first; }, "tray did not rotate when hidden");
+    waitFor([&] { return trayFrame() == next; }, "tray highlight did not move around lock");
+    waitFor([&] { return trayFrame() == first; }, "tray rotation did not loop");
+    require(window->icon().pixmap(32).toImage() == activeIcon, "tray animation changed the window icon");
+    window->showNormal();
+    waitFor([&] { return window->isExposed() && rotating() && trail->rotation() > 0; },
+            "hidden animation did not resume");
+}
+
 // 两列在最小窗口也不能互相覆盖。切换远端和开启本地同步是不同的入口，备份区不再提供远端恢复。
 void checkConnections(QQuickWindow *window, const QString &location, bool remote) {
     checkFormRow(window, {"configureAI"});
@@ -1463,25 +1550,39 @@ int main(int argc, char **argv) {
         serviceUi.rootContext()->setContextProperty("systemUi", &ui);
         serviceUi.rootContext()->setContextProperty("trayAvailable", false);
         auto davWindow = load(serviceUi, "WebDav.qml");
-        // 不向用户桌面注册托盘；检查实际交给 QSystemTrayIcon 的帧与窗口静态图标。
+        // 不向用户桌面注册托盘；检查实际交给 QSystemTrayIcon 的帧与窗口状态灯。
         ServiceTray tray(server, *davWindow, true);
         checkDesktopFrame(davWindow);
         qtCheck::exerciseServicePicker(davWindow, tmp.path());
         auto *status = visibleItem(davWindow, "serviceStatus");
-        auto *statusIcon = visibleItem(davWindow, "serviceStatusIcon");
-        auto *dot = davWindow->findChild<QQuickItem *>("serviceDot");
-        auto *pulse = davWindow->findChild<QQuickItem *>("servicePulse");
+        auto *toggle = visibleItem(davWindow, "toggleService");
+        auto *dot = visibleItem(davWindow, "serviceDot");
+        const auto idleColor = dot->property("color");
+        auto *trail = davWindow->findChild<QQuickItem *>("serviceTrail");
         const auto stoppedIcon = server.statusIcon();
         const auto idleTray = tray.icon().pixmap(32).toImage();
+        checkTrayBounds(tray.icon());
+        // 托盘单独放大。窗口和应用自身应保留 ICO 原有的留白及锁的尺寸。
+        const auto idleWindow = davWindow->icon().pixmap(32).toImage();
+        const auto brand = QIcon(QStringLiteral(":/Gsync.ico")).pixmap(32).toImage().convertToFormat(idleWindow.format());
+        require(brand.size() == idleWindow.size() && idleWindow != idleTray
+                && QGuiApplication::windowIcon().pixmap(32).toImage() == idleWindow,
+                "tray sizing leaked to the application icon");
+        for (int y = 0; y < brand.height() / 2; ++y)
+            for (int x = 0; x < brand.width(); ++x)
+                require(brand.pixelColor(x, y) == idleWindow.pixelColor(x, y), "window lost original icon padding");
         require(davWindow->title() == QStringLiteral("Gsync 同步服务") &&
                 visibleItem(davWindow, "gsyncBrandMark")->property("source").toUrl() == QUrl("qrc:/Gsync.ico")
                 && !idleTray.isNull(), "WebDAV branding missing");
-        require(dot && !dot->isVisible() && pulse && !pulse->isVisible() && status->property("text") == QStringLiteral("已停止") &&
-                statusIcon->property("source").toUrl() == stoppedIcon, "wrong idle indicator");
+        require(trail && !trail->isVisible() && status->property("text") == QStringLiteral("已停止"),
+                "wrong idle indicator");
         checkFormRow(davWindow, {"listenAddress", "listenPort"});
         checkFormRow(davWindow, {"serviceDirectory", "browseServiceDirectory"});
         checkFormRow(davWindow, {"serviceUser", "servicePassword"});
         checkFormRow(davWindow, {"toggleService", "exitService"});
+        // 按钮同时显示操作图标和文字，右侧状态灯独立于操作，不随启停切换移位。
+        require(showsDialogAction(toggle) && toggle->property("actionIcon").toInt() == 0xE768
+                && toggle->property("text") == QStringLiteral("启动服务"), "start action missing icon or label");
         checkFormRow(davWindow, {"davAddress-", "copyDavAddress-", "addDavDirectory"});
         auto *dataDirectory = visibleItem(davWindow, "serviceDirectory");
         require(dataDirectory->property("text") == initial && server.routes().size() == 1
@@ -1587,11 +1688,15 @@ int main(int argc, char **argv) {
         visibleItem(davWindow, "serviceUser")->setProperty("text", "test-user");
         visibleItem(davWindow, "servicePassword")->setProperty("text", "test-server");
         const auto labelPosition = status->mapToScene({});
+        const auto dotCenter = dot->mapToScene(dot->boundingRect().center());
+        const auto toggleSize = toggle->size();
         click(davWindow, "toggleService");
         require(server.running(), qPrintable(server.error()));
         // 运行状态紧跟启停按钮，标题栏不再单独显示状态。
         checkFormRow(davWindow, {"toggleService", "exitService"});
-        auto *toggle = visibleItem(davWindow, "toggleService");
+        require(showsDialogAction(toggle) && toggle->property("actionIcon").toInt() == 0xE71A
+                && toggle->property("text") == QStringLiteral("停止服务") && toggle->size() == toggleSize,
+                "stop action lost its icon, label or button size");
         auto *badge = visibleItem(davWindow, "serviceBadge");
         const auto toggleRect = toggle->mapRectToScene(QRectF(QPointF{}, toggle->size()));
         const auto badgeRect = badge->mapRectToScene(QRectF(QPointF{}, badge->size()));
@@ -1602,54 +1707,30 @@ int main(int argc, char **argv) {
         require(server.root() == QDir::toNativeSeparators(ui.chosenDirectory)
                 && QDir(ui.chosenDirectory + "/work").exists() && !std::filesystem::exists(initialPath / L"work"),
                 "WebDAV did not isolate data from the config directory");
-        // 服务状态只改变托盘右下角，品牌主体在运行和停止时保持一致。
-        const auto activeTray = davWindow->icon().pixmap(32).toImage();
-        require(activeTray.copy(0, 0, 32, 16) == idleTray.copy(0, 0, 32, 16) && activeTray != idleTray,
-                "tray brand or status badge lost");
+        // 静态窗口图标只改变右下角标记，品牌主体在运行和停止时保持一致。
+        const auto activeWindowIcon = davWindow->icon().pixmap(32).toImage();
+        require(activeWindowIcon.copy(0, 0, 32, 16) == idleWindow.copy(0, 0, 32, 16) && activeWindowIcon != idleWindow,
+                "window brand or status badge lost");
+        checkTrayBounds(tray.icon());
+        const auto runningColor = status->property("color");
         require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon
-                && dot->isVisible() && !statusIcon->isVisible() && status->mapToScene({}) == labelPosition,
-                "running indicator moved the label or lost its solid dot");
-        // 即使系统减少动效，运行点也保持可见。只有外圈在窗口可见时改变半径和透明度。
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-        const auto motion = QGuiApplication::styleHints()->accessibility()->motionPreference();
-        require(pulse->isVisible() == (motion != Qt::MotionPreference::ReducedMotion),
-                "WebDAV status ignored the system motion preference");
-#endif
-        if (pulse->isVisible()) {
-            const auto dotRect = dot->mapRectToScene(dot->boundingRect());
-            waitFor([&] { return pulse->scale() > 0.95 && pulse->opacity() > 0.2; }, "halo did not expand");
-            const auto expanded = pulse->mapRectToScene(pulse->boundingRect());
-            require(badgeRect.contains(expanded) && expanded.contains(dotRect)
-                    && QLineF(expanded.center(), dotRect.center()).length() < 0.01
-                    && expanded.right() < labelPosition.x(), "halo overlapped the status label or left its slot");
-            waitFor([&] { return pulse->scale() < 0.65 && pulse->opacity() < 0.11; }, "halo did not recede");
-            require(dot->mapRectToScene(dot->boundingRect()) == dotRect && dot->opacity() == 1
-                    && status->mapToScene({}) == labelPosition && toggle->mapToScene({}) == toggleRect.topLeft(),
-                    "service pulse moved the dot, label or button");
-            davWindow->showMinimized();
-            waitFor([&] { return !pulse->isVisible(); }, "animation continued while minimized");
-            const auto paused = pulse->property("phase");
-            QTest::qWait(80);
-            require(pulse->property("phase") == paused && server.running(), "minimized animation kept ticking or service stopped");
-            davWindow->showNormal();
-            waitFor([&] { return pulse->isVisible(); }, "animation did not resume");
-            davWindow->hide();
-            require(!pulse->isVisible() && server.running(), "hidden service kept animating or stopped listening");
-            // 收起主窗后仍应看到托盘标记变化，16 像素下不能误改品牌主体和任务栏图标。
-            const auto before = tray.icon().pixmap(16).toImage();
-            waitFor([&] { return tray.icon().pixmap(16).toImage() != before; }, "tray pulse froze when hidden");
-            require(tray.icon().pixmap(16).toImage().copy(0, 0, 16, 8) == before.copy(0, 0, 16, 8)
-                    && davWindow->icon().pixmap(32).toImage() == activeTray,
-                    "tray animation changed the brand or the window icon");
-            davWindow->showNormal();
-            waitFor([&] { return davWindow->isExposed() && pulse->isVisible(); }, "hidden animation did not resume");
-        } else {
-            QTest::qWait(380);
-            require(tray.icon().pixmap(32).toImage() == activeTray, "tray ignored reduced motion");
-        }
+                && !dot->isVisible() && trail->isVisible() && runningColor != idleColor
+                && QLineF(trail->mapToScene(trail->boundingRect().center()), dotCenter).length() < 0.01
+                && trail->mapRectToScene(trail->boundingRect()).right() < labelPosition.x(),
+                "service indicator missing, off center or overlapping the label");
+        checkServiceRotation(davWindow, server, tray, trail);
+        require(status->mapToScene({}) == labelPosition && toggle->mapToScene({}) == toggleRect.topLeft(),
+                "service rotation moved the label or button");
         QUrl stoppingIcon;
+        bool showedStopping = false;
         QObject::connect(&server, &DavService::changed, davWindow, [&] {
-            if (server.stopping()) stoppingIcon = server.statusIcon();
+            // 停止可能很快完成，在状态通知时检查过渡提示和防重复点击。
+            if (server.stopping()) {
+                stoppingIcon = server.statusIcon();
+                const auto color = dot->property("color");
+                showedStopping = !toggle->isEnabled() && !trail->isVisible() && dot->isVisible()
+                    && color != idleColor && color != runningColor && status->property("text") == QStringLiteral("正在停止");
+            }
         });
         const QString address = server.routes().last().toMap()["url"].toString();
         require(address.startsWith("http://127.0.0.1:"), "server URL is not reachable");
@@ -1710,9 +1791,10 @@ int main(int argc, char **argv) {
         waitFor([&] { return !server.running(); }, "server did not stop");
         QTest::qWait(380);
         require(tray.icon().pixmap(32).toImage() == idleTray, "tray kept animating after stop");
-        require(!stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon && !pulse->isVisible()
-                && !dot->isVisible() && statusIcon->isVisible() &&
-                statusIcon->property("source").toUrl() == stoppedIcon && status->property("text") == QStringLiteral("已停止"),
+        require(showedStopping && !stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon, "stopping indicator missing");
+        require(!trail->isVisible() && dot->isVisible() && dot->property("color") == idleColor
+                && status->property("text") == QStringLiteral("已停止") && toggle->isEnabled()
+                && toggle->property("actionIcon").toInt() == 0xE768 && toggle->property("text") == QStringLiteral("启动服务"),
                 "stop did not restore idle indicator");
         require(server.directory("work", false), "remove route failed");
         require(DavService(selectedPath).routes().size() == 1 && QDir(ui.chosenDirectory + "/work").exists()

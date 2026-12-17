@@ -20,11 +20,12 @@ class ServiceTray final : public QSystemTrayIcon {
         connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::motionPreferenceChanged,
                 this, &ServiceTray::updateMotion);
 #endif
+        // Windows 粗粒度定时器会把 40 毫秒延长到约 47 毫秒，让托盘逐渐落后于窗口。
+        timer_.setTimerType(Qt::PreciseTimer);
         connect(&timer_, &QTimer::timeout, this, [this] {
-            // 往返复用同一组图标，约两秒一个周期，不在定时回调中解析 SVG。
-            const int peak = int(frames_.size()) - 1;
-            phase_ = (phase_ + 1) % (2 * peak);
-            setIcon(frames_.at(phase_ <= peak ? phase_ : 2 * peak - phase_));
+            // 只前进，不倒放。计时器内仅切换已缓存图标，不重新绘制光迹。
+            phase_ = (phase_ + 1) % frames_.size();
+            setIcon(frames_.at(phase_));
         });
         refresh();
     }
@@ -35,36 +36,45 @@ class ServiceTray final : public QSystemTrayIcon {
         if (state_ == service_.statusIcon())
             return;
         state_ = service_.statusIcon();
-        still_ = service_.trayIcon();
-        window_.setIcon(still_);
-        QGuiApplication::setWindowIcon(still_);
+        // 托盘去掉透明留白，窗口和任务栏不能沿用这份放大的图标。
+        const auto windowIcon = service_.windowIcon();
+        window_.setIcon(windowIcon);
+        QGuiApplication::setWindowIcon(windowIcon);
         setToolTip(QGuiApplication::applicationName() + QStringLiteral(" · ") + service_.statusText());
         updateMotion();
     }
 
-    void updateMotion() {
-        timer_.stop();
-        setIcon(still_);
+    bool shouldRotate() const {
         if (!available_ || !service_.running() || service_.stopping())
-            return;
+            return false;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
         if (QGuiApplication::styleHints()->accessibility()->motionPreference() == Qt::MotionPreference::ReducedMotion)
-            return;
+            return false;
 #endif
+        return true;
+    }
+
+    void updateMotion() {
+        timer_.stop();
+        if (!shouldRotate()) {
+            setIcon(service_.trayIcon());
+            return;
+        }
+        // 每 40 毫秒前进 10 度，首次运行时缓存一圈。
+        constexpr int frameCount = 36;
         if (frames_.isEmpty()) {
-            frames_.append(still_);
-            for (qreal glow : {0.07, 0.25, 0.5, 0.75, 0.93, 1.0})
-                frames_.append(service_.trayIcon(glow));
+            for (int frame = 0; frame < frameCount; ++frame)
+                frames_.append(service_.trayIcon(qreal(frame) / frameCount));
         }
         phase_ = 0;
-        timer_.start(175);
+        setIcon(frames_.first());
+        timer_.start(DavService::rotationDuration() / frameCount);
     }
 
     DavService &service_;
     QWindow &window_;
     const bool available_;
     QUrl state_;
-    QIcon still_;
     QList<QIcon> frames_;
     int phase_{};
     QTimer timer_;

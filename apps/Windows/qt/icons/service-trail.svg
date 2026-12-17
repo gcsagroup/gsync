@@ -1,0 +1,18 @@
+<!-- 窗口使用透明蒙版，按主题着色。小尺寸下适当拉开五片花瓣，旋转时中心始终留空。 -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100" viewBox="0 0 100 100">
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#fff" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <g id="petal">
+      <circle r="12" fill="url(#halo)"/>
+      <path fill="#fff" d="M-12 0C-3 -11 3 -11 12 0C3 11 -3 11 -12 0Z"/>
+    </g>
+  </defs>
+  <use xlink:href="#petal" transform="translate(50 12)"/>
+  <use xlink:href="#petal" transform="rotate(-36 50 50) translate(50 12) scale(.86)" opacity=".82"/>
+  <use xlink:href="#petal" transform="rotate(-67 50 50) translate(50 12) scale(.74)" opacity=".61"/>
+  <use xlink:href="#petal" transform="rotate(-94 50 50) translate(50 12) scale(.64)" opacity=".4"/>
+  <use xlink:href="#petal" transform="rotate(-117 50 50) translate(50 12) scale(.52)" opacity=".22"/>
+</svg>

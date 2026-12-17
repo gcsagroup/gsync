@@ -38,14 +38,15 @@ set(sync_sources webdav_sync.cpp sync_binding.cpp)
 target_sources(Gsync PRIVATE site_icons.cpp image_thumbnail.cpp attachment_preview.cpp client_main.cpp session.cpp hello_binding.cpp ${sync_sources} recovery_view.cpp credential_prompt.cpp library.cpp integrations.cpp bookmark_ai.cpp)
 target_include_directories(Gsync PRIVATE "${reader}/gumbo")
 target_link_libraries(Gsync PRIVATE vault_core Qt6::Network)
-target_sources(Gsync-Server PRIVATE service_main.cpp service.cpp)
+set(service_sources service.cpp service_icons.cpp)
+target_sources(Gsync-Server PRIVATE service_main.cpp ${service_sources})
 target_link_libraries(Gsync-Server PRIVATE dav_core)
 
 # 图形契约验收使用真实界面和临时加密库；测试程序单独构建，不随发布目录分发。
 if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
     qt_add_executable(QtWindowsCheck site_icons.cpp image_thumbnail.cpp attachment_preview.cpp ../tests/qt_windows_check.cpp ../tests/qt_dialog_checks.cpp ../tests/qt_ai_checks.cpp session.cpp recovery_view.cpp credential_prompt.cpp integrations.cpp library.cpp bookmark_ai.cpp
-        ${sync_sources} hello_binding.cpp ../tests/qt_sync_checks.cpp service.cpp ui_tools.cpp desktop_frame.cpp ui.qrc)
+        ${sync_sources} hello_binding.cpp ../tests/qt_sync_checks.cpp ${service_sources} ui_tools.cpp desktop_frame.cpp ui.qrc)
     # 真实点击连接向导时使用与客户端相同的内嵌扩展，宿主仅写入测试进程的隔离注册表。
     target_sources(QtWindowsCheck PRIVATE "${RESOURCE_DIR}/Gsync.rc")
     target_include_directories(QtWindowsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader}/gumbo")

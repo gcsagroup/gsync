@@ -1,6 +1,7 @@
 <!-- 两个入口共用字体图标、输入框和生成工具；资源由 Qt 从 EXE 读取。 -->
 <RCC><qresource prefix="/">
     <file>icons/service-running.svg</file><file>icons/service-stopped.svg</file><file>icons/service-stopping.svg</file>
+    <file>icons/service-trail.svg</file>
     <file>icons/recycle-view.svg</file><file>icons/folder-add.svg</file><file>icons/bookmark-add.svg</file>
     <file>icons/folder.svg</file><file>icons/external-link.svg</file>
     <file>icons/vault-open.svg</file><file>icons/vault-create.svg</file><file>icons/vault-cloud.svg</file>
