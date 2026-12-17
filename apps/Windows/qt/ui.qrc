@@ -10,6 +10,7 @@
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
     <file>qml/ChoicePopup.qml</file><file>qml/ChoiceItem.qml</file>
+    <file>qml/StartupSwitch.qml</file><file>qml/SystemSettings.qml</file>
     <file>qml/UiSize.qml</file><file>qml/FormField.qml</file><file>qml/ActionButton.qml</file>
     <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
     <file>qml/VaultLocation.qml</file>

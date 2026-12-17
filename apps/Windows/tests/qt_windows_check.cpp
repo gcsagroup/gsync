@@ -5,6 +5,8 @@
 #include "qt_ui_checks.hpp"
 #include "service.hpp"
 #include "service_tray.hpp"
+#include "startup.hpp"
+#include "browser_test_registry.hpp"
 #include "ui_tools.hpp"
 #include "sql_vault.hpp"
 #include "remote_vault.hpp"
@@ -124,11 +126,59 @@ void exercisePassword(QQuickWindow *window, const QString &name, bool minimize =
     field->setProperty("text", "");
 }
 QQuickWindow *load(QQmlApplicationEngine &engine, const QString &file) {
+    const auto program = file == "WebDav.qml" ? Startup::Program::Server : Startup::Program::Client;
+    engine.rootContext()->setContextProperty("startup", new Startup(program, false, &engine));
+    if (program == Startup::Program::Client)
+        engine.rootContext()->setContextProperty("trayAvailable", true);
     engine.load(QUrl("qrc:/qml/" + file));
     require(!engine.rootObjects().isEmpty(), "QML root did not load");
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     waitFor([&] { return window && window->isExposed(); }, "window was not exposed");
     return window;
+}
+
+// 开关只在系统设置中展示，工具栏的齿轮在锁定和解锁状态都能从真实坐标点击。
+QObject *openSystemSettings(QQuickWindow *window) {
+    require(!item(window->contentItem(), "startupToggle") && !item(window->contentItem(), "closeToTrayToggle"),
+            "system preferences leaked onto a client page");
+    auto *dialog = window->findChild<QObject *>("systemSettings");
+    click(window, "openSystemSettings");
+    waitFor([&] { return dialog && dialog->property("opened").toBool(); }, "system settings did not open");
+    const auto center = [window](const QString &name) {
+        auto *control = visibleItem(window, name);
+        return control->mapToScene(control->boundingRect().center());
+    };
+    const auto first = center("startupToggle"), second = center("closeToTrayToggle");
+    require(qAbs(first.x() - second.x()) < 1 && first.y() < second.y(), "system settings switches misaligned");
+    return dialog;
+}
+void closeSystemSettings(QQuickWindow *window, QObject *dialog) {
+    click(window, "dialogClose");
+    waitFor([&] { return !dialog->property("visible").toBool(); }, "system settings did not close");
+}
+
+// 所有点击都在当前进程的临时 HKCU 内完成。核对真实命令行，重新读取并检查另一个程序完全独立。
+void checkStartupToggle(QQuickWindow *window, Startup::Program program) {
+    browser_tests::TestRegistry registry;
+    registry.mapCurrentUser();
+    auto *toggle = visibleItem(window, "startupToggle");
+    const bool server = program == Startup::Program::Server;
+    Startup other(server ? Startup::Program::Client : Startup::Program::Server, false);
+    Startup same(program, false);
+    require(!same.enabled() && !other.enabled(), "unexpected startup entry");
+    other.setEnabled(true);
+    click(window, "startupToggle");
+    require(same.enabled() && other.enabled() && toggle->property("checked").toBool(), "startup toggle not saved");
+    wchar_t command[MAX_PATH + 1]{};
+    DWORD bytes = sizeof(command);
+    const auto result = RegGetValueW(registry.key, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+        server ? L"Gsync-Server" : L"Gsync", RRF_RT_REG_SZ, nullptr, command, &bytes);
+    require(result == ERROR_SUCCESS && QString::fromWCharArray(command) ==
+            "\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\" --startup",
+            "startup must quote this executable and pass only the tray argument");
+    click(window, "startupToggle");
+    require(!same.enabled() && other.enabled() && !toggle->property("checked").toBool(),
+            "turning off startup affected another program");
 }
 // 在真正的 HWND 上验证拖动、边缘缩放与贴靠热区，再走 Qt 的最大化、全屏、还原入口。
 void checkDesktopFrame(QQuickWindow *window) {
@@ -469,8 +519,26 @@ void checkHelloRestart(const QString &profile, const QString &other, const QStri
     session.openLocal(session.location(), "restart-fixture", false);
     require(visibleItem(window, "helloSettings")->property("switchedOn").toBool(),
             "password unlock forgot the saved authorization");
-    session.lock();
+    auto *dialog = openSystemSettings(window);
+    // 工作区开启，关闭后必须锁库；恢复到解锁页后仍能独立关闭该选项。
+    browser_tests::TestRegistry registry;
+    registry.mapCurrentUser();
+    Startup clientSettings(Startup::Program::Client, false);
+    require(!clientSettings.closeToTray(), "close to tray should be opt-in");
+    click(window, "closeToTrayToggle");
+    require(clientSettings.closeToTray() && !clientSettings.enabled(), "tray setting changed startup");
+    if (!previews.isEmpty()) capture(window, previews + "/system-settings.png");
+    closeSystemSettings(window, dialog);
+    click(window, "windowClose");
+    waitFor([&] { return !window->isVisible() && !session.opened(); }, "client stayed unlocked in tray");
+    window->show();
+    waitFor([&] { return window->isExposed(); }, "client could not return from tray");
     visibleItem(window, "helloUnlock");
+    dialog = openSystemSettings(window);
+    require(visibleItem(window, "closeToTrayToggle")->property("checked").toBool(), "tray setting lost on lock");
+    click(window, "closeToTrayToggle");
+    require(!clientSettings.closeToTray(), "client could not turn off close to tray");
+    closeSystemSettings(window, dialog);
 }
 
 // 无最近记录时，三个入口等宽且可独立使用。生成器关闭和文件选择取消均应回到原页面。
@@ -482,6 +550,9 @@ void checkStartPage(const pb::Path &root, const QString &file, const QString &pr
     client.rootContext()->setContextProperty("systemUi", &tools);
     auto *window = load(client, "Client.qml");
     tools.owner = window;
+    auto *settings = openSystemSettings(window);
+    checkStartupToggle(window, Startup::Program::Client);
+    closeSystemSettings(window, settings);
     qtCheck::exerciseFilePickers(window, previews);
     auto *open = visibleItem(window, "startOpen");
     auto *create = visibleItem(window, "startCreate");
@@ -1060,6 +1131,7 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp;
     try {
         require(tmp.isValid(), "temporary profile unavailable");
+        qtCheck::exerciseServiceProfiles(tmp.filePath("server-startup"));
         const auto root = pb::Path(tmp.path().toStdWString());
         // 合成另一产品的最近记录，验证客户端和浏览器宿主共用 Gsync 且不导入其他配置。
         const auto profile = pb::clientProfile(root.c_str());
@@ -1544,7 +1616,8 @@ int main(int argc, char **argv) {
         const auto oldConfig = other / L"webdav-directories.json";
         const pb::Bytes oldList{'[','"','o','l','d','"',']'};
         pb::writeAtomic(oldConfig, oldList);
-        DavService server(initialPath);
+        const auto serverProfile = root / L"server-profile";
+        DavService server(serverProfile, initialPath);
         QQmlApplicationEngine serviceUi;
         serviceUi.rootContext()->setContextProperty("service", &server);
         serviceUi.rootContext()->setContextProperty("systemUi", &ui);
@@ -1553,6 +1626,7 @@ int main(int argc, char **argv) {
         // 不向用户桌面注册托盘；检查实际交给 QSystemTrayIcon 的帧与窗口状态灯。
         ServiceTray tray(server, *davWindow, true);
         checkDesktopFrame(davWindow);
+        checkStartupToggle(davWindow, Startup::Program::Server);
         qtCheck::exerciseServicePicker(davWindow, tmp.path());
         auto *status = visibleItem(davWindow, "serviceStatus");
         auto *toggle = visibleItem(davWindow, "toggleService");
@@ -1632,7 +1706,7 @@ int main(int argc, char **argv) {
         require(server.root() == initial && server.routes().size() == 2
                 && server.routes().last().toMap()["url"] == "/dav/first/", "manual root did not restore its list");
         click(davWindow, "browseServiceDirectory");
-        require(DavService(selectedPath).routes().last().toMap()["url"] == "/dav/work/"
+        require(DavService(serverProfile, selectedPath).routes().last().toMap()["url"] == "/dav/work/"
                 && pb::readFile(oldConfig) == oldList, "directory list was not saved per root");
         checkFormRow(davWindow, {"davAddress-work", "copyDavAddress-work", "removeDavDirectory-work"});
         click(davWindow, "removeDavDirectory-work");
@@ -1777,7 +1851,7 @@ int main(int argc, char **argv) {
         vault.lock();
         // 远端可以成为最近库，但从 WebDAV 转回本地时仍须定位到上一个本地目录。
         require(Session(root).vaultPickerDirectory(address) == localFolder, "WebDAV replaced the local picker directory");
-        // 本次回环服务未保存账号。点主页应退出凭据表单，手动再次进入可沿用地址，但不能沿用密码。
+        // 服务端的本机记忆独立于客户端。点主页后重进连接表单可沿用地址，但不能沿用密码。
         checkFormRow(window, {"formHome", "formSubmit"});
         visibleItem(window, "davPassword")->setProperty("text", "discard-test-input");
         click(window, "formHome");
@@ -1797,8 +1871,23 @@ int main(int argc, char **argv) {
                 && toggle->property("actionIcon").toInt() == 0xE768 && toggle->property("text") == QStringLiteral("启动服务"),
                 "stop did not restore idle indicator");
         require(server.directory("work", false), "remove route failed");
-        require(DavService(selectedPath).routes().size() == 1 && QDir(ui.chosenDirectory + "/work").exists()
-                && DavService(initialPath).routes().size() == 2, "removing address changed another root or erased data");
+        require(DavService(serverProfile, selectedPath).routes().size() == 1 && QDir(ui.chosenDirectory + "/work").exists()
+                && DavService(serverProfile, initialPath).routes().size() == 2, "removing address changed another root or erased data");
+        // 重新选择时旧草稿必须清除。已保存的凭据只显示占位文字，不让眼睛按钮显示明文。
+        auto *user = visibleItem(davWindow, "serviceUser");
+        auto *pass = visibleItem(davWindow, "servicePassword");
+        require(pass->property("text").toString().isEmpty() && pass->property("placeholderText").toString().contains("已保存"),
+                "stored password remained in editor");
+        pass->setProperty("text", "unsaved-draft");
+        server.selectRoot(initial);
+        require(user->property("text").toString().isEmpty() && pass->property("text").toString().isEmpty(),
+                "credentials leaked to another folder");
+        server.selectRoot(QDir::toNativeSeparators(ui.chosenDirectory));
+        require(user->property("text") == "test-user" && pass->property("text").toString().isEmpty()
+                && addressBox->property("currentText") == "127.0.0.1"
+                && visibleItem(davWindow, "listenPort")->property("text").toInt() == number,
+                "saved directory did not restore account and endpoint");
+        shot(davWindow, "webdav-saved");
         puts("Qt Fluent vault, generator, editor, backup, WebDAV and lock checks passed");
         return 0;
     } catch (const std::exception &e) {

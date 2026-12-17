@@ -13,10 +13,29 @@ DesktopWindow {
     height: 660
     minimumWidth: 660
     minimumHeight: 520
+    // 每个目录单独恢复表单。系统未分配上次的地址时不默认选中其他网卡。
+    function restoreProfile() {
+        let saved = service.saved;
+        pass.clear();
+        user.text = saved.user ?? "";
+        port.text = String(saved.port ?? 49178);
+        https.checked = saved.https ?? false;
+        address.reload(saved.host ?? "");
+    }
+    Component.onCompleted: restoreProfile()
     // 编辑中的目录名和移除确认只对原数据目录有效。
     Connections {
         target: service
+        function onSavedChanged() {
+            // 新密码成功保存后清空输入框，后续沿用凭据只显示占位提示。
+            pass.clear();
+        }
+        function onChanged() {
+            if (service.running && address.currentIndex < 0 && service.saved.host)
+                address.reload(service.saved.host);
+        }
         function onRootChanged() {
+            root.restoreProfile();
             addRow.visible = false;
             directoryName.clear();
             remove.close();
@@ -101,19 +120,26 @@ DesktopWindow {
                         columns: 2
                         columnSpacing: 12
                         rowSpacing: 8
-                        Label {
-                            text: qsTr("服务设置")
-                            font.pixelSize: 18
-                            font.weight: Font.DemiBold
+                        RowLayout {
+                            Layout.columnSpan: 2
                             Layout.fillWidth: true
-                        }
-                        Switch {
-                            id: https
-                            text: "HTTPS"
-                            Accessible.name: qsTr("启用 HTTPS")
-                            Layout.alignment: Qt.AlignRight
-                            Layout.maximumWidth: 132
-                            enabled: !service.running
+                            spacing: 20
+                            Label {
+                                text: qsTr("服务设置")
+                                font.pixelSize: 18
+                                font.weight: Font.DemiBold
+                                Layout.fillWidth: true
+                            }
+                            StartupSwitch {
+                                ToolTip.text: qsTr("登录 Windows 后收进托盘并恢复上次成功启动的服务")
+                            }
+                            Switch {
+                                id: https
+                                text: "HTTPS"
+                                Accessible.name: qsTr("启用 HTTPS")
+                                enabled: !service.running
+                                onToggled: address.reload("")
+                            }
                         }
                         Label {
                             text: qsTr("监听地址")
@@ -126,7 +152,11 @@ DesktopWindow {
                             objectName: "listenAddress"
                             Layout.fillWidth: true
                             enabled: !service.running
-                            model: service.addresses(https.checked)
+                            function reload(host) {
+                                model = service.addresses(https.checked);
+                                currentIndex = host ? model.indexOf(host) : (count ? 0 : -1);
+                            }
+                            displayText: currentIndex < 0 ? qsTr("请选择可用地址") : currentText
                         }
                         FormField {
                             id: port
@@ -211,6 +241,9 @@ DesktopWindow {
                                     objectName: "servicePassword"
                                     Layout.fillWidth: true
                                     enabled: !service.running
+                                    placeholderText: service.saved.user === user.text
+                                        ? (service.running ? qsTr("已保存") : qsTr("已保存，输入新密码可更换"))
+                                        : qsTr("请输入密码")
                                 }
                             }
                         }

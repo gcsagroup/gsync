@@ -14,6 +14,14 @@ DesktopWindow {
     Component.onCompleted: home(true)
     property string file: vault.location
     property bool remote: false
+    // 关闭时先遮住工作区，再按完整锁定流程释放库和编辑草稿。普通最小化仍进入任务栏。
+    onClosing: close => {
+        if (trayAvailable && startup.closeToTray) {
+            close.accepted = false;
+            root.hide();
+            vault.lock();
+        }
+    }
     // 启动和锁定时可以提示重新连接。用户点主页时，缺少服务器凭据应回到入口页，避免停在同一张表单。
     function home(promptToReconnect) {
         vault.clearError();
@@ -49,14 +57,26 @@ DesktopWindow {
             pages.active = true;
         }
     }
-    captionAction: root.route === "workspace" ? lockAction : null
-    Component {
-        id: lockAction
+    // 系统偏好属于当前 Windows 用户。锁定与解锁共用同一个设置入口，不依赖某个库。
+    captionAction: Row {
         GlyphButton {
+            visible: root.route === "workspace"
             glyph: "\uE72E"
             label: qsTr("锁定")
             onClicked: vault.lock()
         }
+        GlyphButton {
+            objectName: "openSystemSettings"
+            glyph: "\uE713"
+            label: qsTr("系统设置")
+            ToolTip.visible: hovered
+            ToolTip.delay: 400
+            ToolTip.text: label
+            onClicked: settings.open()
+        }
+    }
+    SystemSettings {
+        id: settings
     }
     background: Rectangle {
         id: canvas
@@ -101,6 +121,7 @@ DesktopWindow {
             root.route = "workspace";
         }
         function onLocked() {
+            settings.close();
             // 锁定也可能发生在解锁页本身，强制释放仍在输入的凭据和打开的页面弹层。
             generator.candidate = "";
             generator.close();

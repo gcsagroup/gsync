@@ -24,6 +24,8 @@ void exerciseBookmarkAI(QQuickWindow *window, Session &vault, const QString &pre
 void exerciseFilePickers(QQuickWindow *window, const QString &previews);
 // 服务端选择目录必须关联服务端窗口，即使还有其他 Qt 主窗。
 void exerciseServicePicker(QQuickWindow *window, const QString &directory);
+// 独立的临时目录和回环监听，验证登录恢复、换目录及损坏配置的拒绝路径。
+void exerciseServiceProfiles(const QString &directory);
 // 实际打开授权窗口验证显式允许与默认拒绝，最后一项锁定当前测试会话。
 void exerciseWebsitePermission(QQuickWindow *window, Session &vault);
 }

@@ -11,6 +11,45 @@ import time
 from ctypes import wintypes
 
 
+def check_login_launch(program, title, server, env):
+    """按实际登录参数启动临时发布包。客户端直接显示，服务端首帧隐藏且能被同一程序唤起。"""
+    user = ctypes.windll.user32
+    with subprocess.Popen([program, "--startup"], env=env, cwd=program.parent) as proc:
+        try:
+            deadline = time.monotonic() + 15
+            hidden_since = None
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"{program.name} 登录启动意外退出 {proc.returncode}")
+                hwnd = user.FindWindowW(None, title)
+                pid = wintypes.DWORD()
+                if hwnd:
+                    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value == proc.pid:
+                    if user.IsWindowVisible(hwnd):
+                        if server or user.IsIconic(hwnd):
+                            raise RuntimeError("登录时主窗口显示状态不正确：" + program.name)
+                        break
+                    if server:
+                        hidden_since = hidden_since or time.monotonic()
+                        if time.monotonic() - hidden_since > .5:
+                            break
+                time.sleep(.02)
+            else:
+                raise RuntimeError("登录启动未创建预期窗口：" + program.name)
+            if server:
+                # 重复的登录启动不能抢焦点，只有用户手动打开才应唤起原窗口。
+                subprocess.run([program, "--startup"], env=env, cwd=program.parent, timeout=10, check=True)
+                if user.IsWindowVisible(hwnd):
+                    raise RuntimeError("重复登录启动唤醒了服务窗口")
+                subprocess.run([program], env=env, cwd=program.parent, timeout=10, check=True)
+                if proc.poll() is not None or not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd):
+                    raise RuntimeError("手动打开没有唤起托盘服务")
+            print(program.name, "login startup passed", flush=True)
+        finally:
+            proc.terminate()
+
+
 def check(package, previews, runner, client_only):
     package = package.resolve()
     runner = runner.resolve()
@@ -92,6 +131,7 @@ def check(package, previews, runner, client_only):
             finally:
                 proc.terminate()
                 proc.wait(timeout=10)
+            check_login_launch(package / executable, title, mutex == "WebDAV", env)
 
 
 def isolated(package, previews, runner, client_only):

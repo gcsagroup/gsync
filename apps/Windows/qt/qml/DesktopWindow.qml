@@ -15,7 +15,29 @@ ApplicationWindow {
            | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
     Component.onCompleted: {
         systemUi.prepareDesktopWindow(frame);
-        show();
+        // 登录启动从第一帧保持隐藏，避免先弹出窗口再最小化的闪烁和抢焦点。
+        if (!startup.hidden)
+            show();
+    }
+    Connections {
+        target: startup
+        function onFailed(title, reason) {
+            startupDialog.title = title;
+            startupError.text = reason;
+            startupDialog.open();
+        }
+    }
+    FluentDialog {
+        id: startupDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: 370
+        contentItem: Label {
+            id: startupError
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
     }
     menuBar: Item {
         objectName: "desktopCaption"
