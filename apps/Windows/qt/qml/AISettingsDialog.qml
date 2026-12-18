@@ -1,4 +1,4 @@
-// 两个入口共用模型配置表单；切换协议时回读该服务的本机密钥，关闭时清理编辑内容。
+// 助手的模型配置表单。切换协议时回读该服务的本机密钥，关闭时清理编辑内容。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -12,7 +12,6 @@ FluentDialog {
     width: Math.min(536, parent.width - 32)
     height: Math.min(form.implicitHeight + 164, parent.height - 32)
     title: qsTr("AI 模型与 API")
-    property bool reading: false
     property bool listing: false
     property var models: []
     readonly property var providers: ["openai", "claude", "gemini", "grok"]
@@ -27,8 +26,7 @@ FluentDialog {
         model.text = profile.model || ""
         feedback.text = ""
     }
-    function begin(forReading) {
-        reading = forReading
+    function begin() {
         vault.clearError()
         loadProfile("")
         open()
@@ -152,29 +150,13 @@ FluentDialog {
                             label: qsTr("选择模型")
                             onClicked: choices.visible ? choices.close() : choices.open()
                         }
-                        ChoicePopup {
+                        AIModelPopup {
                             id: choices
                             objectName: "aiModelChoices"
                             field: model
-                            focus: true
-                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                            onOpened: {
-                                options.currentIndex = Math.max(0, dialog.models.indexOf(model.text))
-                                options.forceActiveFocus()
-                            }
-                            function choose(name) { model.text = name; close(); model.forceActiveFocus() }
-                            options.model: dialog.models
-                            options.keyNavigationEnabled: true
-                            options.Keys.onReturnPressed: if (choices.options.currentIndex >= 0)
-                                choices.choose(dialog.models[choices.options.currentIndex])
-                            options.delegate: ChoiceItem {
-                                required property string modelData
-                                objectName: "aiModelChoice-" + modelData
-                                text: modelData
-                                selected: modelData === model.text
-                                highlighted: ListView.isCurrentItem
-                                onClicked: choices.choose(modelData)
-                            }
+                            names: dialog.models
+                            currentModel: model.text
+                            onPicked: name => { model.text = name; model.forceActiveFocus() }
                         }
                     }
                     DialogAction {
@@ -220,12 +202,12 @@ FluentDialog {
                 font.pixelSize: 12
                 lineHeight: 1.12
                 color: Qt.alpha(palette.text, 0.72)
-                text: qsTr("密钥仅存于本机。读取时，所选网页正文和候选目录名称会发送到此服务。")
+                text: qsTr("密钥仅存于本机。对话会发送问题和近期上下文，阅读收藏时还会发送网页正文和候选目录名称。")
             }
             DialogAction {
                 objectName: "aiSaveProfile"
-                text: dialog.reading ? qsTr("读取全文") : qsTr("保存设置")
-                actionIcon: dialog.reading ? ActionButton.StartIcon : ActionButton.ConfirmIcon
+                text: qsTr("保存设置")
+                actionIcon: ActionButton.ConfirmIcon
                 highlighted: true
                 enabled: !vault.busy && !!endpoint.text.trim() && !!model.text.trim()
                 onClicked: if (vault.saveAIProfile(dialog.values())) { dialog.close(); dialog.saved() }

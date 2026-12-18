@@ -1,4 +1,4 @@
-// Qt 收藏整理入口。网络任务使用解锁时的收藏快照，界面只接收原文依据和经核验的建议。
+// Qt 助手入口。对话与收藏读取各自限制输入，只有用户确认分类才能移动条目。
 #include "session.hpp"
 #include "bookmark_web.hpp"
 #include <QJsonDocument>
@@ -32,6 +32,8 @@ ReadingScope selectScope(const std::vector<Entry> &entries, const QString &scope
         throw pb::Fault("请选择有效的整理范围");
     ReadingScope result;
     for (const auto &entry : entries) {
+        // 与筛选计数一致，旧版留下的无网址条目没有可发送的网页。
+        if (entry.kind == "bookmark" && entry.urls.empty()) continue;
         std::vector<std::string> chain;
         for (auto parent = entry.parent; folders.contains(parent); parent = folders.at(parent)->parent) {
             if (std::ranges::find(chain, parent) != chain.end())
@@ -103,6 +105,41 @@ void Session::fetchAIModels(QVariantMap profile) {
     });
 }
 void Session::cancelAI() { cancelled_ = true; }
+
+void Session::askAI(QString question, QVariantList history, QString reading, bool afterReading) {
+    if (!books_ || busy_) return;
+    question = question.trimmed();
+    if (question.isEmpty() || question.size() > 4000) {
+        fail(tr("请输入 1 至 4000 个字符的问题"));
+        return;
+    }
+    // 只复制白名单字段，按最近消息限制请求体。对话不查询任何条目，也不落盘。
+    Json messages = Json::array();
+    for (const auto &message : history.last(std::min<qsizetype>(history.size(), 10))) {
+        const auto fields = message.toMap();
+        const auto role = fields.value("role").toString();
+        if (role != "user" && role != "assistant") continue;
+        messages.push_back({{"role", role.toStdString()},
+                            {"text", fields.value("text").toString().left(1600).toStdString()}});
+    }
+    Json request{{"question", question.toStdString()}, {"history", std::move(messages)},
+                 {"reading", reading.left(16000).toStdString()}};
+    run([this, books = books_, request = std::move(request), afterReading]() -> Done {
+        const auto answer = pb::answerAI(books->loadAISettings(), request, afterReading, cancelled_);
+        // 窗口锁定由 run 的代次检查拦截，用户点取消后也不展示迟到的回复。
+        return [this, answer] {
+            if (cancelled_) return;
+            if (const auto *text = std::get_if<std::string>(&answer)) {
+                Q_EMIT aiAnswered(QString::fromStdString(*text));
+                return;
+            }
+            QStringList keywords;
+            for (const auto &word : std::get<std::vector<std::string>>(answer))
+                keywords << QString::fromStdString(word);
+            Q_EMIT aiBookmarksRequested(keywords);
+        };
+    });
+}
 
 void Session::readBookmarksAI(QString scope, QString folder, QVariantMap revisions) {
     if (!books_ || busy_) return;

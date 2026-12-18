@@ -48,12 +48,27 @@ ColumnLayout {
             implicitWidth: UiSize.Form
             implicitHeight: UiSize.Form
             radius: 12
-            color: Qt.alpha(palette.accent, 0.10)
-            UiGlyph {
+            readonly property bool loaded: siteIcon.status === Image.Ready
+            readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
+            color: loaded ? Qt.alpha(palette.text, 0.045) : Qt.alpha(ink, 0.10)
+            SiteIcon {
+                id: siteIcon
+                objectName: "loginSiteIcon"
                 anchors.centerIn: parent
-                font.pixelSize: UiGlyph.Feature
-                color: palette.accent
-                text: "\uE8D7"
+                width: 24
+                height: width
+                // 只用已保存的网址。新建草稿、输入中的网址和回收站不触发站点探测。
+                address: !pane.trash && pane.entry.id ? pane.entry.url || "" : ""
+            }
+            UiSymbolImage {
+                objectName: "loginKeyIcon"
+                visible: !parent.loaded
+                anchors.centerIn: parent
+                width: 24
+                height: width
+                sourceSize: Qt.size(width, height)
+                color: parent.ink
+                source: "qrc:/icons/nav-key-filled.svg"
             }
         }
         Label {

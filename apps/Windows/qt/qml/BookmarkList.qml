@@ -12,6 +12,7 @@ ListView {
     signal removeRow(var row)
     signal relocate(var row)
     signal copyUrl(var row)
+    signal webTool(var row, string operation)
     signal step(var row, bool upward)
     property string selectedId: ""
     required property bool trash
@@ -19,13 +20,54 @@ ListView {
     signal loadMore
     clip: true
     spacing: 2
+    // 全列表共用一个菜单。固定打开时的收藏，分页及搜索刷新后不沿用旧行。
+    function showTools(row, anchor, x, y) {
+        if (!enabled || trash || row.kind !== "bookmark" || !row.url) return
+        selectedId = row.id
+        tools.target = row
+        tools.popup(anchor.mapToItem(tools.parent, x, y))
+    }
+    onModelChanged: if (tools.visible) tools.close()
+    Menu {
+        id: tools
+        objectName: "bookmarkToolsMenu"
+        property var target: null
+        parent: Overlay.overlay
+        popupType: Popup.Item
+        margins: 8
+        width: 184
+        component WebAction: MenuItem {
+            required property string operation
+            objectName: "bookmarkTool-" + operation
+            onTriggered: {
+                const row = tools.target
+                if (row && list.enabled && !list.trash && list.model.some(r => r.id === row.id && r.url === row.url))
+                    list.webTool(row, operation)
+            }
+        }
+        WebAction { text: qsTr("检测网址"); operation: "check" }
+        MenuSeparator {}
+        WebAction { text: qsTr("导出 HTML"); operation: "html" }
+        WebAction { text: qsTr("导出 Markdown"); operation: "md" }
+        WebAction { text: qsTr("导出 PDF"); operation: "pdf" }
+    }
     delegate: Item {
         id: itemRow
         required property var modelData
         readonly property var node: modelData
         readonly property alias dragHandle: open
-        readonly property bool showActions: !list.trash && !node.rootRole && (hover.hovered || editButton.hovered || removeButton.hovered || open.visualFocus || editButton.visualFocus || removeButton.visualFocus || editButton.pressed || removeButton.pressed)
+        readonly property bool canUseTools: !list.trash && node.kind === "bookmark" && !!node.url
+        readonly property bool showActions: !list.trash && !node.rootRole
+            && (hover.hovered || open.visualFocus || more.hovered || more.visualFocus || more.pressed
+                || editButton.hovered || editButton.visualFocus || editButton.pressed
+                || removeButton.hovered || removeButton.visualFocus || removeButton.pressed
+                || (tools.visible && tools.target?.id === node.id))
         HoverHandler { id: hover }
+        TapHandler {
+            enabled: itemRow.canUseTools
+            acceptedButtons: Qt.RightButton
+            onTapped: point => list.showTools(itemRow.node, itemRow, point.position.x, point.position.y)
+        }
         width: ListView.view.width
         height: 52
         Rectangle {
@@ -92,7 +134,10 @@ ListView {
                     }
                     if (itemRow.node.rootRole)
                         return;
-                    if (event.key === Qt.Key_Delete)
+                    if (itemRow.canUseTools && (event.key === Qt.Key_Menu ||
+                            (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier)))
+                        more.openMenu();
+                    else if (event.key === Qt.Key_Delete)
                         list.removeRow(itemRow.node);
                     else if (event.key === Qt.Key_F2)
                         list.edit(itemRow.node);
@@ -110,9 +155,19 @@ ListView {
             // 固定操作区宽度，悬停只改变可见性，标题和拖动命中区域保持原位。
             Row {
                 Layout.rightMargin: 6
-                Layout.preferredWidth: 2 * UiSize.Compact
+                Layout.preferredWidth: (itemRow.canUseTools ? 3 : 2) * UiSize.Compact
                 Layout.preferredHeight: UiSize.Compact
                 visible: !list.trash && !itemRow.node.rootRole
+                GlyphButton {
+                    id: more
+                    objectName: "bookmarkMore-" + itemRow.node.id
+                    visible: itemRow.canUseTools
+                    opacity: itemRow.showActions ? 1 : 0
+                    glyph: "\uE712"
+                    label: qsTr("网页工具") + " · " + itemRow.node.title
+                    function openMenu() { list.showTools(itemRow.node, more, width - tools.width, height) }
+                    onClicked: openMenu()
+                }
                 GlyphButton {
                     id: editButton
                     objectName: "editBookmark-" + itemRow.node.id

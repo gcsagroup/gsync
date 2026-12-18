@@ -1,5 +1,5 @@
 #pragma once
-// 收藏网址只用来确定站点来源。图标缓存限于解锁会话，不写入保险库或磁盘。
+// 收藏和登录条目的网址只用来确定站点来源。图标缓存限于解锁会话，不写入保险库或磁盘。
 #include <QCache>
 #include <QNetworkAccessManager>
 #include <QQueue>

@@ -88,14 +88,6 @@ BoundedScrollView {
                     font.pixelSize: 24
                     font.bold: true
                 }
-                DialogAction {
-                    objectName: "configureAI"
-                    compact: false
-                    text: qsTr("AI 模型与 API")
-                    actionIcon: 0xE713
-                    enabled: !vault.busy
-                    onClicked: aiSettings.begin(false)
-                }
             }
 
             // 路径保留独立选区，点击路径不会跳转或触发远端连接。
@@ -260,7 +252,6 @@ BoundedScrollView {
             }
         }
     }
-    AISettingsDialog { id: aiSettings }
     LocalWebDavDialog { id: localConnect }
     ConfirmDialog {
         id: unlinkDialog

@@ -12,46 +12,38 @@ FluentDialog {
     title: qsTr("系统设置")
     modal: true
     closePolicy: Popup.CloseOnEscape
-    topPadding: 16
-    bottomPadding: 16
-    component SettingText: ColumnLayout {
-        required property string title
-        required property string detail
-        Layout.fillWidth: true
-        spacing: 4
-        Label {
-            text: parent.title
-            font.pixelSize: 14
-        }
-        Label {
-            text: parent.detail
-            color: Qt.alpha(dialog.palette.text, 0.68)
-            font.pixelSize: 12
-        }
-    }
-    // 开关共用一列，不随每行的说明文字长度移动。
+    topPadding: 12
+    bottomPadding: 12
+    // 每项只显示名称和开关，开关共用右侧一列。
     contentItem: GridLayout {
         columns: 2
         columnSpacing: 12
-        rowSpacing: 14
-        SettingText {
-            title: qsTr("开机启动")
-            detail: qsTr("登录 Windows 后显示主窗口")
+        rowSpacing: 10
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("开机启动")
+            font.pixelSize: 14
         }
-        StartupSwitch { text: "" }
+        StartupSwitch {
+            Layout.alignment: Qt.AlignRight
+            text: ""
+        }
         Rectangle {
             Layout.columnSpan: 2
             Layout.fillWidth: true
             implicitHeight: 1
             color: Qt.alpha(dialog.palette.text, 0.09)
         }
-        SettingText {
-            title: qsTr("关闭时最小化到托盘")
-            detail: trayAvailable ? qsTr("收进托盘时自动锁定保险库") : qsTr("当前系统托盘不可用")
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("关闭时最小化到托盘")
+            font.pixelSize: 14
         }
         Switch {
+            Layout.alignment: Qt.AlignRight
             objectName: "closeToTrayToggle"
             Accessible.name: qsTr("关闭时最小化到托盘")
+            Accessible.description: trayAvailable ? "" : qsTr("当前系统托盘不可用")
             enabled: trayAvailable
             checked: startup.closeToTray
             onToggled: {

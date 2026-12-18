@@ -91,6 +91,8 @@ class Session final : public QObject {
     Q_INVOKABLE QVariantMap aiProfile(QString provider);
     Q_INVOKABLE bool saveAIProfile(QVariantMap profile);
     Q_INVOKABLE void fetchAIModels(QVariantMap profile);
+    // 只发送当前会话的近期消息和用户已选的阅读摘要，回答不触发库操作。
+    Q_INVOKABLE void askAI(QString question, QVariantList history, QString reading, bool afterReading);
     // 按收藏身份、目录或全库构建快照；读完只保存摘要，分类移动须另行确认。
     Q_INVOKABLE void readBookmarksAI(QString scope, QString folder, QVariantMap revisions);
     Q_INVOKABLE void applyBookmarkMoves(QVariantList choices);
@@ -121,6 +123,9 @@ class Session final : public QObject {
     // 仅在发起任务的解锁会话发布逐页结果，目录为空表示本次只检测网址。
     void webTaskFinished(QVariantList results, QString directory, bool cancelled);
     void aiModelsLoaded(QStringList models);
+    void aiAnswered(QString answer);
+    // 仅建议按用户问题中的词在本地筛选，模型无权指定条目或自动读取。
+    void aiBookmarksRequested(QStringList keywords);
     void aiReportReady(QVariantMap report);
     void aiMovesApplied();
 

@@ -1,0 +1,4 @@
+<!-- 选中的收藏夹沿用侧栏线框星形的中心和外接尺寸。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <path fill="currentColor" d="M10 2l2.05 6H18l-4.85 3.72L15 18l-5-3.9L5 18l1.85-6.28L2 8h5.95Z"/>
+</svg>

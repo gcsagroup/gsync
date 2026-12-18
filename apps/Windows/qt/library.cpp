@@ -254,12 +254,12 @@ QVariantList Session::bookmarkPages(bool byEntry) {
     QVariantList result;
     if (books_)
         try {
-            // 检测和导出按网址去重；AI 按收藏身份勾选，读取该条目的全部网址。
+            // 检测和导出按网址去重；助手按收藏身份筛选，同一网址的不同收藏独立计数。
             std::vector<pb::Entry> entries;
             const auto pages = books_->bookmarkURLs(byEntry ? &entries : nullptr);
             if (byEntry) {
                 for (const auto &entry : entries) {
-                    if (entry.kind != "bookmark") continue;
+                    if (entry.kind != "bookmark" || entry.urls.empty()) continue;
                     auto row = summary(entry);
                     QStringList urls;
                     for (const auto &address : entry.urls) urls << q(address);

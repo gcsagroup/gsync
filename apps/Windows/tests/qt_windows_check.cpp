@@ -305,7 +305,8 @@ void checkServiceRotation(QQuickWindow *window, DavService &server, ServiceTray 
 
 // 两列在最小窗口也不能互相覆盖。切换远端和开启本地同步是不同的入口，备份区不再提供远端恢复。
 void checkConnections(QQuickWindow *window, const QString &location, bool remote) {
-    checkFormRow(window, {"configureAI"});
+    checkFormRow(window, {"nav2"});
+    require(!item(window->contentItem(), "configureAI"), "sync page retained the assistant settings");
     // 切换本地库或远程库后，侧栏和当前页面仍使用同一个功能名称。
     const auto title = QStringLiteral("同步与备份");
     require(visibleItem(window, "nav2Label")->property("text") == title
@@ -322,7 +323,7 @@ void checkConnections(QQuickWindow *window, const QString &location, bool remote
                 == (remote ? QStringLiteral("远程保险库") : QFileInfo(location).completeBaseName()),
             "connection page lost the vault name or selectable path");
     require(bounds("syncLocation").right() < bounds("connectWebDav").left()
-            && surface.contains(bounds("connectWebDav")) && surface.contains(bounds("configureAI"))
+            && surface.contains(bounds("connectWebDav"))
             && qAbs(bounds("syncHeading").center().y() - bounds("nav0").center().y()) <= 1,
             "connection header or path overlapped an action");
     const auto backup = bounds("backupVault");
@@ -1041,9 +1042,26 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
         });
     });
     const QString url = QStringLiteral("http://127.0.0.1:%1/guide").arg(web.serverPort());
+    // 登录详情只请求站点图标，不访问含参数的登录路径；切换到未保存的草稿需立即回退到钥匙。
+    require(vault.save({{"kind", "login"}, {"title", "图书馆"}, {"url", url + "?token=private"},
+                        {"username", "demo"}, {"password", "fixture-only"}}), "login icon fixture failed");
+    click(window, "nav1");
+    visibleItem(window, "loginSearch")->setProperty("text", "图书馆");
+    auto *loginIcon = visibleItem(window, "loginSiteIcon");
+    waitFor([&] { return loginIcon->property("status").toInt() == 1; }, "login favicon not rendered");
+    require(!item(window->contentItem(), "loginKeyIcon") && !requests.contains("/guide?token=private"),
+            "login requested private path or retained fallback icon");
+    if (!previews.isEmpty()) capture(window, previews + "/password-site.png");
+    click(window, "addEntry");
+    require(visibleItem(window, "loginKeyIcon")->property("status").toInt() == 1
+            && visibleItem(window, "loginSiteIcon")->property("thumbnail").toString().isEmpty(),
+            "new draft retained the saved site's icon");
+    click(window, "entryCancel");
+    click(window, "nav0");
     require(vault.save({{"kind","bookmark"},{"title",QStringLiteral("使用手册")},{"url",url}}), "web fixture bookmark failed");
     click(window, "openWebTools");
     auto *filter = visibleItem(window, "webToolSearch");
+    require(!item(window->contentItem(), "webToolTab-ai"), "AI remained in web tools");
     // 在真正的选择列表中验证首页声明的图标。站内两条路径复用缓存，读取图标从未请求收藏正文。
     const QUrl site = vault.siteIcons()->origin(url);
     waitFor([&] { return vault.siteIcons()->lookup(site).startsWith("data:image/png;base64,"); }, "declared site icon not loaded");
@@ -1123,6 +1141,47 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
         capture(window, previews + "/web-results.png");
     QTest::keyClick(window, Qt::Key_Escape);
     waitFor([&] { return !item(window->contentItem(), "webToolBack"); }, "web tools did not close");
+    // 右键和更多按钮只处理命中行。检测无需再次选择，取消导出目录也不应产生任务。
+    visibleItem(window, "bookmarkSearch")->setProperty("text", "使用手册");
+    const auto rows = vault.entries(true, false, "", "使用手册");
+    require(rows.size() == 1, "single tool fixture not found");
+    const auto id = rows.first().toMap()["id"].toString();
+    auto *row = visibleItem(window, "bookmarkRow-" + id);
+    checkFormRow(window, {"bookmarkSearch"});
+    QTest::mouseClick(window, Qt::RightButton, {}, row->mapToScene(row->boundingRect().center()).toPoint());
+    auto *menu = window->findChild<QObject *>("bookmarkToolsMenu");
+    auto waitForMenu = [&] {
+        waitFor([&] { return menu && menu->property("opened").toBool(); }, "bookmark menu did not open");
+    };
+    waitForMenu();
+    visibleItem(window, "bookmarkTool-check");
+    for (const auto *op : {"html", "md", "pdf"})
+        visibleItem(window, QStringLiteral("bookmarkTool-") + op);
+    if (!previews.isEmpty()) capture(window, previews + "/bookmark-menu.png");
+    QSignalSpy singleResults(&vault, &Session::webTaskFinished);
+    click(window, "bookmarkTool-check");
+    waitFor([&] { return !singleResults.isEmpty(); }, "row check did not run");
+    if (!previews.isEmpty()) capture(window, previews + "/bookmark-check.png");
+    require(visibleItem(window, "webResultStatus-" + url)->property("text").toString().contains("HTTP 200")
+            && !item(window->contentItem(), "webToolBack") && !item(window->contentItem(), "webToolSearch"),
+            "single check reopened the batch picker");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !item(window->contentItem(), "webToolCount"); }, "single result did not close");
+    click(window, "bookmarkMore-" + id);
+    waitForMenu();
+    click(window, "bookmarkTool-html");
+    waitFor([&] { return !item(window->contentItem(), "bookmarkTool-html"); }, "single menu stayed open");
+    require(!vault.busy() && !item(window->contentItem(), "webToolCount"), "cancelled single export started");
+    ui.chosenDirectory = location;
+    click(window, "bookmarkMore-" + id);
+    waitForMenu();
+    click(window, "bookmarkTool-html");
+    waitFor([&] { return singleResults.size() == 2; }, "row export did not run");
+    ui.chosenDirectory.clear();
+    require(visibleItem(window, "webResultStatus-" + url)->property("text").toString().contains(".html"),
+            "single HTML export did not finish");
+    QTest::keyClick(window, Qt::Key_Escape);
+    waitFor([&] { return !item(window->contentItem(), "webToolCount"); }, "export result did not close");
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -1496,6 +1555,7 @@ int main(int argc, char **argv) {
         click(window, "bookmarkTrash");
         require(visibleItem(window, "bookmarkTrash")->property("text") == QStringLiteral("返回收藏夹"),
                 "bookmark recycle destination offered no return path");
+        require(!item(window->contentItem(), "bookmarkMore-" + childId), "trash offered web tools");
         click(window, "restoreBookmark-" + childId);
         waitFor([&] { return vault.entries(true, true, "", "").isEmpty(); }, "recycle restore failed");
         click(window, "bookmarkTrash");
@@ -1557,7 +1617,12 @@ int main(int argc, char **argv) {
         require(restoredLegacy.title == "旧收藏改名" && restoredLegacy.notes == legacy.notes &&
                 restoredBooks->attachment(legacyId, attachmentId) == legacyFile,
                 "editing or backing up lost original bookmark data");
-        require(pb::Vault::view(restored, root, false)->entries().size() == 3, "backup contents differ");
+        // 除原有三条登录记录外还应保留站点图标样本。裁剪图标请求的来源不能改写保存的网址。
+        const auto restoredLogins = pb::Vault::view(restored, root, false);
+        const auto siteLogin = vault.entries(false, false, "", "图书馆");
+        require(restoredLogins->entries().size() == 4 && siteLogin.size() == 1
+                && restoredLogins->detail(siteLogin.first().toMap()["id"].toString().toStdString()).url.ends_with("/guide?token=private"),
+                "backup lost a login or changed the original URL");
         qtCheck::exerciseWebsitePermission(window, vault);
         require(!vault.opened() && vault.detail(false, QString::fromStdString(id)).isEmpty(),
                 "lock retained sensitive entry");

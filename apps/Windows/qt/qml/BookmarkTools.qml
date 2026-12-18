@@ -3,37 +3,38 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-FluentDialog {
+BookmarkTaskDialog {
     id: tools
     objectName: "bookmarkToolsDialog"
-    modal: true
-    // 目录下拉层独立于弹窗缩放。快速切到 AI 标签时也应从第一帧就对齐选择框。
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 83 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 83 } }
-    anchors.centerIn: parent
-    width: Math.min(aiMode ? 754 : 624, parent.width - 40)
     // 按整批条目数确定高度，过滤或改变勾选时窗口位置保持稳定。
-    height: Math.min(parent.height - 40, aiMode ? 526 : Math.min(546,
+    height: Math.min(parent.height - 40, single && !report ? 222 : Math.min(546,
                      report ? 184 + (report.directory ? 65 : 0) + Math.max(1, report.rows.length) * 80
                             : 308 + Math.min(6, Math.max(2, pages.length)) * 54))
-    title: aiMode && ai.report ? qsTr("整理结果") : !report ? qsTr("网页工具") : exporting ? qsTr("导出结果") : qsTr("检测结果")
+    title: {
+        if (report) return exporting ? qsTr("导出结果") : qsTr("检测结果")
+        if (single) return exporting ? qsTr("导出网页") : qsTr("检测网址")
+        return qsTr("网页工具")
+    }
     property var pages: []
     property var report: null
     property bool stopping: false
-    property string currentFolder
-    property string selectedBookmark
-    property var folders: []
-    property bool aiInitialized: false
-    readonly property bool aiMode: operation === "ai"
-    signal locateBookmark(string id)
+    property var single: null
+    readonly property int total: single ? 1 : picker.selection.size
     readonly property bool running: vault.exportProgress >= 0
-    readonly property string operation: mode.currentItem?.operation || "check"
+    readonly property string operation: single?.operation || mode.currentItem?.operation || "check"
     readonly property bool exporting: operation !== "check"
-    closeEnabled: !running && !ai.moving
+    closeEnabled: !running
     closePolicy: closeEnabled ? Popup.CloseOnEscape : Popup.NoAutoClose
-    onAiModeChanged: if (aiMode && !aiInitialized && visible) {
-        aiInitialized = true
-        ai.begin(selectedBookmark, picker.selection)
+    // 单条操作不继承批量勾选。系统目录对话框返回后再次核对解锁状态。
+    function beginSingle(row, op) {
+        if (vault.busy || !vault.opened || !row.url) return
+        const folder = op === "check" ? "" : systemUi.chooseFolder("")
+        if ((op !== "check" && !folder) || vault.busy || !vault.opened) return
+        vault.clearError()
+        single = {operation: op, url: row.url}
+        stopping = false
+        open()
+        vault.exportBookmarks(folder, op, [row.url])
     }
 
     function refreshPages() {
@@ -57,8 +58,7 @@ FluentDialog {
         vault.exportBookmarks(folder, operation, Array.from(picker.selection));
     }
     onClosed: {
-        ai.reset()
-        aiInitialized = false
+        single = null
         pages = [];
         report = null;
         picker.reset();
@@ -67,10 +67,11 @@ FluentDialog {
     Connections {
         target: vault
         function onWebTaskFinished(results, directory, cancelled) {
+            if (!tools.visible) return
             tools.report = {rows: results, directory: directory, cancelled: cancelled};
         }
         function onContentsChanged() {
-            if (tools.visible && !tools.running && !tools.report)
+            if (tools.visible && !tools.single && !tools.running && !tools.report)
                 tools.refreshPages();
         }
         function onLocked() { tools.close(); }
@@ -102,29 +103,27 @@ FluentDialog {
             spacing: 3
             background: Rectangle { radius: 8; color: Qt.alpha(palette.text, 0.055) }
             Layout.fillWidth: true
-            visible: !tools.report && !(tools.aiMode && ai.report)
+            visible: !tools.report && !tools.single
             enabled: !vault.busy
             TaskTab { text: qsTr("检测网址"); operation: "check" }
             TaskTab { text: "HTML"; operation: "html" }
             TaskTab { text: "Markdown"; operation: "md" }
             TaskTab { text: "PDF"; operation: "pdf" }
-            TaskTab { text: qsTr("AI 整理"); operation: "ai" }
         }
-        AIOrganizer {
-            id: ai
+        Label {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: tools.aiMode
-            folder: tools.currentFolder
-            folders: tools.folders
-            folderName: tools.folders.find(f => f.id === folder)?.title || ""
-            onLocate: id => { tools.close(); tools.locateBookmark(id) }
+            visible: !!tools.single && !tools.report
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            verticalAlignment: Text.AlignVCenter
+            text: tools.single?.url || ""
         }
         BookmarkPicker {
             id: picker
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !tools.report && !tools.aiMode
+            visible: !tools.report && !tools.single
             enabled: !tools.running
             pages: tools.pages
         }
@@ -137,26 +136,24 @@ FluentDialog {
         }
         Label {
             Layout.fillWidth: true
-            visible: !!text && !tools.aiMode
+            visible: !!text
             text: vault.error
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: "#b23d31"
         }
         ProgressBar {
-            visible: tools.running && !tools.aiMode
+            visible: tools.running
             Layout.fillWidth: true
-            to: Math.max(1, picker.selection.size)
+            to: Math.max(1, tools.total)
             value: Math.max(0, vault.exportProgress)
         }
         Rectangle {
-            visible: !tools.aiMode
             Layout.fillWidth: true
             implicitHeight: 1
             color: Qt.alpha(palette.text, 0.1)
         }
         RowLayout {
-            visible: !tools.aiMode
             Layout.fillWidth: true
             spacing: 8
             Label {
@@ -165,11 +162,11 @@ FluentDialog {
                 objectName: "webToolCount"
                 Layout.fillWidth: true
                 text: tools.report ? (tools.report.cancelled ? qsTr("已取消 · %1 项") : qsTr("共 %1 项")).arg(tools.report.rows.length)
-                      : tools.running ? qsTr("已处理 %1 / %2").arg(vault.exportProgress).arg(picker.selection.size)
-                                      : qsTr("已选 %1 项").arg(picker.selection.size)
+                      : tools.running ? qsTr("已处理 %1 / %2").arg(vault.exportProgress).arg(tools.total)
+                                      : tools.single ? "" : qsTr("已选 %1 项").arg(tools.total)
             }
             DialogAction {
-                visible: !!tools.report
+                visible: !!tools.report && !tools.single
                 actionIcon: ActionButton.BackIcon
                 text: qsTr("返回选择")
                 objectName: "webToolBack"
@@ -192,7 +189,7 @@ FluentDialog {
             DialogAction {
                 id: runButton
                 objectName: "webToolRun"
-                visible: !tools.report && !tools.running
+                visible: !tools.report && !tools.running && !tools.single
                 actionIcon: tools.exporting ? ActionButton.ExportIcon : ActionButton.StartIcon
                 text: tools.exporting ? qsTr("导出 %1").arg(mode.currentItem.text) : qsTr("开始检测")
                 highlighted: true

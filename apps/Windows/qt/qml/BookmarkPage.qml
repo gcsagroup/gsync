@@ -7,6 +7,7 @@ Item {
     id: page
     property var folders: []
     property string folder: ""
+    readonly property string selectedBookmark: trash ? "" : list.selectedId
     property bool trash: false
     property var rows: []
     property var cursor: ({})
@@ -202,6 +203,7 @@ Item {
                 trash: page.trash
                 onRestore: row => vault.itemAction(true, row.id, "recover")
                 onActivate: row => page.activate(row)
+                onWebTool: (row, operation) => webTools.beginSingle(row, operation)
                 onEdit: row => page.edit(row, false)
                 onRelocate: row => page.edit(row, true)
                 onRemoveRow: row => {
@@ -257,25 +259,21 @@ Item {
         onActivate: (row, inTree) => inTree ? page.browse(row.id, false) : page.activate(row)
         onDropped: (row, folderId, anchorId, after) => vault.placeBookmark(row.id, row.parent, folderId, anchorId, after)
     }
-    BookmarkTools {
-        id: webTools
-        parent: Overlay.overlay
-        currentFolder: page.trash ? "" : page.folder
-        selectedBookmark: list.selectedId
-        folders: page.folders
-        onLocateBookmark: id => {
-            const entry = vault.detail(true, id)
-            if (!entry.id) return
-            page.browse(entry.parent, false)
-            while (page.cursor.id && !page.rows.some(r => r.id === id)) {
-                const before = page.rows.length
-                page.readPage(page.cursor)
-                if (page.rows.length <= before) break
-            }
-            list.selectedId = id
-            const index = page.rows.findIndex(r => r.id === id)
-            if (index >= 0) list.positionViewAtIndex(index, ListView.Contain)
+    BookmarkTools { id: webTools }
+    // 助手的引文按收藏身份返回所在目录，跨页时继续加载到目标条目。
+    function locateBookmark(id) {
+        const entry = vault.detail(true, id)
+        if (!entry.id) return
+        browse(entry.parent, false)
+        while (cursor.id && !rows.some(r => r.id === id)) {
+            const before = rows.length
+            readPage(cursor)
+            if (rows.length <= before) break
         }
+        const index = rows.findIndex(r => r.id === id)
+        if (index < 0) return
+        list.selectedId = id
+        list.positionViewAtIndex(index, ListView.Contain)
     }
     ConfirmDialog {
         id: remove

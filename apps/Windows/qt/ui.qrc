@@ -6,6 +6,10 @@
     <file>icons/folder.svg</file><file>icons/external-link.svg</file>
     <file>icons/vault-open.svg</file><file>icons/vault-create.svg</file><file>icons/vault-cloud.svg</file>
     <file>icons/dice.svg</file><file>qml/GeneratorButton.qml</file>
+    <file>icons/nav-star-filled.svg</file><file>icons/nav-key-filled.svg</file>
+    <file>icons/nav-chat-filled.svg</file>
+    <file>icons/ai-spark.svg</file><file>icons/ai-send.svg</file>
+    <file alias="icons/nav-sync-filled.ico">../assets/nav-sync-filled.ico</file>
     <file alias="Gsync.ico">../Gsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
@@ -19,7 +23,11 @@
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
     <file>qml/DialogAction.qml</file><file>qml/DialogHeader.qml</file><file>qml/DialogPage.qml</file>
-    <file>qml/AISettingsDialog.qml</file><file>qml/AIOrganizer.qml</file>
+    <file>qml/AISettingsDialog.qml</file><file>qml/AISelection.qml</file><file>qml/AIMessage.qml</file>
+    <file>qml/AIModelSwitch.qml</file><file>qml/AIModelPopup.qml</file>
+    <file>qml/BookmarkFilters.js</file>
+    <file>qml/BookmarkTaskDialog.qml</file>
+    <file>qml/AIAssistant.qml</file><file>qml/AIConversation.qml</file><file>qml/AIReviewDialog.qml</file>
     <file>qml/AIReview.qml</file><file>qml/AIDigest.qml</file><file>qml/BookmarkAnalysis.qml</file>
     <file>qml/BookmarkPicker.qml</file><file>qml/WebTaskResults.qml</file>
     <file>qml/UiGlyph.qml</file><file>qml/TrashNavigation.qml</file>
@@ -29,7 +37,7 @@
     <file>qml/LibraryLayout.qml</file><file>qml/BookmarkPage.qml</file>
     <file>qml/BrowserConnections.qml</file>
     <file>qml/FolderIcon.qml</file><file>qml/BookmarkList.qml</file>
-    <file>qml/BookmarkIcon.qml</file><file>qml/BookmarkDragLayer.qml</file>
+    <file>qml/SiteIcon.qml</file><file>qml/BookmarkIcon.qml</file><file>qml/BookmarkDragLayer.qml</file>
     <file>qml/BookmarkFolders.qml</file>
     <file>qml/PasswordLibrary.qml</file>
     <file>qml/EntryAttachments.qml</file><file>qml/AttachmentTile.qml</file><file>qml/BookmarkMoveEditor.qml</file>

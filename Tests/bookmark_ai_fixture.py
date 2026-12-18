@@ -120,6 +120,47 @@ class Handler(BaseHTTPRequestHandler):
         }
         return self.reply(200, pages[path], 'text/html') if path in pages else self.reply(404, '缺页', 'text/plain')
 
+    def answer_chat(self, data, model):
+        """检查对话仅带显式上下文，读取收藏前不得夹带任何保险库资料。"""
+        if set(data) != {'question', 'history', 'reading'}:
+            raise ValueError('意外的会话字段')
+        question, history, reading = data['question'], data['history'], data['reading']
+        reason = 'stop'
+        # 输入框切换模型后，草稿交给新模型，旧问答与读过的收藏都不能随请求转发。
+        if model == 'qa-a':
+            if question != '换个模型\n继续提问' or history or reading:
+                return self.reply(400, '新模型收到旧资料或草稿不完整', 'text/plain')
+            text = '新模型已收到问题。'
+        elif question == '给我一个阅读建议' and not history and not reading:
+            text = '先对比两篇文章的核心结论。'
+        elif question == '然后呢' and not reading and history == [
+                {'role': 'user', 'text': '给我一个阅读建议'},
+                {'role': 'assistant', 'text': '先对比两篇文章的核心结论。'}]:
+            text = '再核对各自的依据。'
+        elif question == '截断回复':
+            text, reason = '不完整', 'length'
+        elif question == '整理一下我的收藏' and not reading:
+            text = '{"action":"select_bookmarks"}'
+        elif question == '找找收藏里的天文笔记' and not reading:
+            # 第二个词不在用户原话中，不能成为自动推荐的筛选条件。
+            text = '{"action":"select_bookmarks","keywords":["天文笔记","旅行手记"]}'
+        elif question == '对比我收藏的观测资料，盐度变化的原因有什么不同？' and len(history) == 4:
+            # 同一个问题在确认前后各收到一次，首次请求不能包含本地收藏内容。
+            if not reading:
+                text = '{"action":"select_bookmarks","keywords":["观测资料","盐度"]}'
+            elif '盐度' in reading and 'http://' not in reading:
+                text = '两处站点的主要影响因素不同。\n\n第一处的盐度变化主要受潮汐驱动。对照站点受暴雨排水的影响更大，因此需要结合观测地点和时间来理解结论。'
+            else:
+                return self.reply(400, '所选阅读内容不符', 'text/plain')
+        elif question == '能直接比较吗？' and len(history) == 6 and '盐度' in reading:
+            text = '需要先核对两处站点的观测时段。'
+        elif question == '演示请求边界':
+            text = '{"action":"select_bookmarks","url":"https://untrusted.invalid"}'
+        else:
+            return self.reply(400, '对话上下文不匹配', 'text/plain')
+        response = {'choices': [{'finish_reason': reason, 'message': {'content': text}}]}
+        return self.reply(200, json.dumps(response), 'application/json')
+
     def do_POST(self):
         target = urlsplit(self.path)
         path = target.path
@@ -143,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
                 model, user = request['model'], request['messages'][-1]['content']
                 if [m['role'] for m in request['messages']] != ['system', 'user'] or not request['messages'][0]['content']:
                     raise ValueError('对话消息结构无效')
+                if provider == 'openai' and model in ('qa-z', 'qa-a') and 'response_format' not in request:
+                    return self.answer_chat(json.loads(user), model)
                 if provider == 'grok' and request['response_format'] != {'type': 'json_object'}:
                     raise ValueError('未请求 JSON')
                 if provider == 'openai' and not model.startswith('qa-format-') and request['response_format']['type'] != 'json_schema':
