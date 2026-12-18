@@ -5,6 +5,7 @@
 #include "qt_ui_checks.hpp"
 #include "service.hpp"
 #include "service_tray.hpp"
+#include "qt_tray_checks.hpp"
 #include "startup.hpp"
 #include "browser_test_registry.hpp"
 #include "ui_tools.hpp"
@@ -185,6 +186,11 @@ void checkDesktopFrame(QQuickWindow *window) {
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     require(!(style & WS_CAPTION) && (style & WS_THICKFRAME), "wrong desktop frame style");
+    // 无边框主窗口必须由任务栏识别，并能直接提供大小两种图标。
+    const auto extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    require((extended & WS_EX_APPWINDOW) && !(extended & WS_EX_TOOLWINDOW) &&
+            SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) && SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0),
+            "desktop taskbar icon unavailable");
     const auto hit = [&](int x, int y) {
         POINT native{MulDiv(x, GetDpiForWindow(hwnd), 96), MulDiv(y, GetDpiForWindow(hwnd), 96)};
         ClientToScreen(hwnd, &native);
@@ -308,7 +314,7 @@ void checkConnections(QQuickWindow *window, const QString &location, bool remote
     checkFormRow(window, {"nav2"});
     require(!item(window->contentItem(), "configureAI"), "sync page retained the assistant settings");
     // 切换本地库或远程库后，侧栏和当前页面仍使用同一个功能名称。
-    const auto title = QStringLiteral("同步与备份");
+    const auto title = QStringLiteral("同步");
     require(visibleItem(window, "nav2Label")->property("text") == title
             && visibleItem(window, "syncHeading")->property("text") == title, "sync navigation title mismatch");
     const auto bounds = [&](const QString &name) {
@@ -439,6 +445,7 @@ void submitLanding(QQuickWindow *window, const QString &buttonName, const QStrin
     click(window, buttonName);
     auto *spinner = item(button, "submitSpinner");
     require(!button->isEnabled() && button->property("text").toString().isEmpty() && spinner
+            && spinner->size() == QSizeF(18, 18)
             && spinner->property("status").toInt() == 1 && bounds(button) == buttonArea
             && (bounds(spinner).center() - buttonArea.center()).manhattanLength() <= 2,
             "loading button changed size or did not show the centered spinner");
@@ -1186,6 +1193,7 @@ void exerciseWebTools(QQuickWindow *window, Session &vault, TestUiTools &ui, con
 } // namespace
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(QStringLiteral(":/Gsync.ico")));
     UiTools::configure(app);
     QTemporaryDir tmp;
     try {
@@ -1433,7 +1441,10 @@ int main(int argc, char **argv) {
         require(vault.directory(folderId, {}).value("rows").toList().isEmpty(), "cancelled draft was saved");
         click(window, "bookmarkNew");
         nameField = visibleItem(window, "bookmarkName");
-        waitFor([&] { return nameField->hasActiveFocus(); }, "reopened bookmark dialog did not receive focus");
+        // 重开时名称框可能先恢复焦点。等 onOpened 的再次聚焦完成，再用回车转到网址栏。
+        auto *bookmarkEditor = window->findChild<QObject *>("bookmarkEditorDialog");
+        waitFor([&] { return bookmarkEditor && bookmarkEditor->property("opened").toBool() && nameField->hasActiveFocus(); },
+                "reopened bookmark dialog did not receive focus");
         require(nameField->property("text").toString().isEmpty(), "old bookmark draft survived cancel");
         nameField->setProperty("text", QStringLiteral("示例"));
         QTest::keyClick(window, Qt::Key_Return);
@@ -1670,7 +1681,7 @@ int main(int argc, char **argv) {
         require(recoveryClosedByEscape, "recovery window did not support a single close and Escape");
         require(Session(root).vaultPickerDirectory({}) == localFolder, "new local folder lost on restart");
         checkEmptyLibraries(window, directory);
-        vault.lock();
+        qtCheck::checkClientTray(vault, window, directory);
         // 只比较系统提供的位置。实际读写均在临时目录，配置和磁盘上的普通子目录不能自动对外发布。
         const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
         const auto expectedRoot = QDir::toNativeSeparators(QDir(documents).filePath("Gsync/WebDAV"));
@@ -1690,6 +1701,8 @@ int main(int argc, char **argv) {
         auto davWindow = load(serviceUi, "WebDav.qml");
         // 不向用户桌面注册托盘；检查实际交给 QSystemTrayIcon 的帧与窗口状态灯。
         ServiceTray tray(server, *davWindow, true);
+        QTimer resumeTimer;
+        ServiceTrayMenu serviceMenu(tray, server, *davWindow, resumeTimer, [davWindow] { davWindow->show(); });
         checkDesktopFrame(davWindow);
         checkStartupToggle(davWindow, Startup::Program::Server);
         qtCheck::exerciseServicePicker(davWindow, tmp.path());
@@ -1829,7 +1842,12 @@ int main(int argc, char **argv) {
         const auto labelPosition = status->mapToScene({});
         const auto dotCenter = dot->mapToScene(dot->boundingRect().center());
         const auto toggleSize = toggle->size();
-        click(davWindow, "toggleService");
+        // 从托盘启动应使用当前回环表单并撤销登录重试，不能复制未监听的相对路径。
+        require(!qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(), "inactive tray can copy URL");
+        resumeTimer.start(30000);
+        qtCheck::clickTray(tray, serviceMenu, "启动服务", directory, "server-tray-idle");
+        require(!resumeTimer.isActive() && qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(),
+                "tray start did not update available actions");
         require(server.running(), qPrintable(server.error()));
         // 运行状态紧跟启停按钮，标题栏不再单独显示状态。
         checkFormRow(davWindow, {"toggleService", "exitService"});
@@ -1853,7 +1871,7 @@ int main(int argc, char **argv) {
         checkTrayBounds(tray.icon());
         const auto runningColor = status->property("color");
         require(status->property("text") == QStringLiteral("运行中") && server.statusIcon() != stoppedIcon
-                && !dot->isVisible() && trail->isVisible() && runningColor != idleColor
+                && !dot->isVisible() && trail->isVisible() && trail->size() == QSizeF(18, 18) && runningColor != idleColor
                 && QLineF(trail->mapToScene(trail->boundingRect().center()), dotCenter).length() < 0.01
                 && trail->mapRectToScene(trail->boundingRect()).right() < labelPosition.x(),
                 "service indicator missing, off center or overlapping the label");
@@ -1926,7 +1944,8 @@ int main(int argc, char **argv) {
                 "home lost the recent address or retained a secret");
         click(window, "formHome");
         qtCheck::exerciseLocalSync(window, vault, server, localFolder, directory);
-        click(davWindow, "toggleService");
+        qtCheck::clickTray(tray, serviceMenu, "停止服务", directory, "server-tray-running");
+        require(!qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(), "stopping tray retained URL");
         waitFor([&] { return !server.running(); }, "server did not stop");
         QTest::qWait(380);
         require(tray.icon().pixmap(32).toImage() == idleTray, "tray kept animating after stop");

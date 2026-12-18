@@ -1,11 +1,11 @@
 #pragma once
-// Windows「同步与备份」页共用的绘制与布局。操作仍由原生按钮分发，视图只读宿主传入的状态。
+// Windows「同步」页共用的绘制与布局。操作仍由原生按钮分发，视图只读宿主传入的状态。
 #include "window_controls.hpp"
 #include <array>
 
 namespace pb::ui {
 struct SyncView {
-    static constexpr auto title = L"同步与备份";
+    static constexpr auto title = L"同步";
     static constexpr COLORREF vaultSurface = RGB(229, 240, 234);
     struct BrowserRow { std::wstring_view name, status; };
     RECT vault{}, location{}, connect{}, browserTitle{}, browsers{}, backupTitle{}, backup{}, recovery{}, feedback{};

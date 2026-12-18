@@ -20,7 +20,7 @@ function indexPages(pages, folders) {
             names.push(normalized(f.title))
         }
         const sites = Array.from(new Set(page.urls.map(siteName).filter(site => !!site)))
-        return {id: page.id, revision: page.revision, title: page.title, parents: parents, sites: sites,
+        return {id: page.id, revision: page.revision, title: page.title, parents: parents, sites: sites, cached: !!page.cached,
                 search: [normalized(page.title)].concat(sites, names).join("\n")}
     })
 }

@@ -90,6 +90,14 @@ void exerciseLocalSync(QQuickWindow *window, Session &vault, DavService &server,
     const auto field = [&](const char *name, const QString &text) { visibleItem(window, name)->setProperty("text", text); };
     const auto submit = [&] {
         click(window,"submitLocalSync");
+        // 本地校验未通过时不会进入等待。网络操作期间沿用首页的紧凑尺寸和按钮中线。
+        if (sync->busy()) {
+            auto *button = visibleItem(window, "submitLocalSync");
+            auto *spinner = item(button, "syncSpinner");
+            require(spinner && spinner->size() == QSizeF(18, 18)
+                    && (spinner->mapToItem(button, spinner->boundingRect().center()) - button->boundingRect().center()).manhattanLength() < 1,
+                    "sync spinner oversized or misplaced");
+        }
         waitFor([&] { return !sync->busy(); }, "local sync operation timed out");
     };
     const auto close = [&] {

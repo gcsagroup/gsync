@@ -148,23 +148,10 @@ Item {
         text: vault.busy ? "" : caption
         Accessible.name: caption
         implicitWidth: 112
-        Image {
+        UiSpinner {
             objectName: "submitSpinner"
             anchors.centerIn: parent
-            width: 20
-            height: width
-            source: "qrc:/icons/submit-progress.svg"
-            sourceSize: Qt.size(width * Screen.devicePixelRatio * 2, height * Screen.devicePixelRatio * 2)
             visible: vault.busy
-            Accessible.ignored: true
-            RotationAnimation on rotation {
-                from: 0
-                to: 360
-                duration: 900
-                loops: Animation.Infinite
-                running: vault.busy && landing.visible && landing.host.visible && landing.host.visibility !== Window.Minimized
-                    && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
-            }
         }
     }
     component FormActions: RowLayout {

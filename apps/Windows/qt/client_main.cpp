@@ -7,7 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QIcon>
-#include <QMenu>
+#include "client_tray.hpp"
 #include <QSystemTrayIcon>
 
 int main(int argc, char **argv) {
@@ -49,22 +49,10 @@ int main(int argc, char **argv) {
     session.attach(window, host.receiver());
     host.locked = [&] { session.lock(); };
     host.browserRequest = [&] { session.receiveBrowser(); };
-    // 仅在主窗收起期间显示托盘，手动再次启动或点击图标都恢复同一个锁定窗口。
-    QMenu menu;
+    // 运行期间可直接在托盘锁库；关闭按钮仍由用户的“关闭时最小化到托盘”选项控制。
     QSystemTrayIcon tray(app.windowIcon());
-    if (trayAvailable) {
-        menu.addAction(QObject::tr("打开窗口"), [&] { host.activate(); });
-        menu.addAction(QObject::tr("退出程序"), &app, &QApplication::quit);
-        tray.setContextMenu(&menu);
-        tray.setToolTip(app.applicationName());
-        QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason reason) {
-            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
-                host.activate();
-        });
-        QObject::connect(window, &QWindow::visibleChanged, &tray, [&](bool visible) {
-            tray.setVisible(!visible && startup.closeToTray());
-        });
-    }
+    ClientTrayMenu menu(tray, session, *window, [&] { host.activate(); });
+    if (trayAvailable) tray.show();
     int result = app.exec();
     host.locked = {};
     host.browserRequest = {};

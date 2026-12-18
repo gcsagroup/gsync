@@ -14,6 +14,84 @@ static void verify(bool ok, const char* message) {
     if (!ok) throw Fault(message);
 }
 
+// 回环站点要收到四个同时在途的请求才会放行。单篇失败不能影响进度、结果顺序和取消语义。
+static void checkParallelReading(const std::string& base, const Entry& example, const AISettings& config) {
+    std::vector<Entry> inputs(8, example);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        inputs[i].id = std::to_string(i);
+        inputs[i].urls = {base + "/parallel?index=" + inputs[i].id};
+    }
+    std::atomic_bool cancel{};
+    size_t progress = 0;
+    auto result = analyzeBookmarks(inputs, Json::array(), config, cancel, [&] { ++progress; });
+    verify(progress == inputs.size() && result.reviews.size() == inputs.size(), "并发阅读进度遗漏");
+    for (size_t i = 0; i < inputs.size(); ++i)
+        verify(result.reviews[i].item.id == inputs[i].id && result.reviews[i].analysis.at("status") == "pending",
+               "并发阅读结果错位");
+    auto probe = example;
+    probe.urls = {base + "/parallel-check"};
+    auto check = analyzeBookmarks({probe}, Json::array(), config, cancel, [] {});
+    verify(check.reviews.front().analysis.at("status") == "complete", "同时读取数未达到四条或超过上限");
+    progress = 0;
+    try {
+        analyzeBookmarks(inputs, Json::array(), config, cancel, [&] { ++progress; cancel = true; });
+    } catch (const Fault&) {
+        verify(progress == 1, "取消后还在报告新进度");
+        return;
+    }
+    throw Fault("取消后仍返回了部分阅读结果");
+}
+
+// 重新解锁后用拒绝生成的模型验收，确保两篇摘要和跨篇结论都能从加密结果恢复。
+static void checkReadingCache(Vault& vault, const std::vector<Entry>& inputs, const Json& folders,
+                              AISettings config, const AIBatch& original, const Path& file) {
+    std::vector<Entry> snapshot;
+    vault.bookmarkURLs(&snapshot);
+    const auto find = [&](size_t i) {
+        for (const auto& row : snapshot)
+            if (row.id == inputs[i].id) return row;
+        throw Fault("阅读快照漏掉了收藏");
+    };
+    auto first = find(0), second = find(1);
+    verify(first.notes.empty() && first.password.empty() && reusableBookmarkAnalysis(first) &&
+           !reusableBookmarkAnalysis(find(2)), "阅读快照泄露私密字段或复用了待补读结果");
+    const AIReadOptions cache{false, [&](const Bytes& key) { return vault.loadAIDigest(key); }};
+    std::atomic_bool cancel{};
+    auto blocked = config;
+    blocked.model = "qa-redirect";
+    auto batch = analyzeBookmarks({first, second}, folders, blocked, cancel, [] {}, cache);
+    verify(batch.reviews[0].cached && batch.reviews[1].cached && batch.newDigestKey.empty() &&
+           batch.digest == original.digest && batch.reviews[0].folderID == original.reviews[0].folderID &&
+           batch.reviews[0].reason == original.reviews[0].reason, "重开或移动后未复用摘要、分类或跨篇结论");
+    std::vector<AIChange> unchanged{{first.id, first.revision, batch.reviews[0].analysis}};
+    vault.applyAI(unchanged);
+    verify(unchanged[0].revision == first.revision, "缓存命中生成了多余修订");
+    auto reversed = analyzeBookmarks({second, first}, folders, blocked, cancel, [] {}, cache);
+    verify(!reversed.digest.is_object() && !reversed.digestError.empty(), "跨篇引用误用了其他来源顺序");
+    auto legacy = first;
+    legacy.analysis.erase("classification");
+    auto reused = analyzeBookmarks({legacy, second}, Json::array(), blocked, cancel, [] {});
+    verify(reused.reviews[0].cached && reused.reviews[1].cached && reused.reviews[0].folderID.empty() &&
+           reused.reviews[1].folderID.empty(), "旧摘要或已删除目录导致重复阅读全文或错误分类");
+    legacy.analysis.erase("summaryQuotes");
+    verify(!reusableBookmarkAnalysis(legacy), "缺少原文依据仍命中缓存");
+    second.urls.push_back(inputs[2].url);
+    auto mixed = analyzeBookmarks({first, second}, folders, config, cancel, [] {}, cache);
+    verify(mixed.reviews[0].cached && !mixed.reviews[1].cached &&
+           mixed.reviews[1].analysis.at("status") == "pending", "网址变化未重读或影响了其他条目");
+    auto refresh = analyzeBookmarks({first}, folders, blocked, cancel, [] {}, AIReadOptions{true});
+    verify(!refresh.reviews[0].cached && refresh.reviews[0].analysis.at("status") == "pending" &&
+           !refresh.reviews[0].error.empty(), "主动重读仍返回缓存");
+
+    // 密文被修改后只丢弃辅助缓存，不能影响已入库的文章和原文依据。
+    auto sealed = readFile(file);
+    verify(std::string(sealed.begin(), sealed.end()).find("暴雨排水") == std::string::npos, "跨篇依据以明文落盘");
+    sealed.back() ^= 1;
+    writeAtomic(file, sealed);
+    verify(vault.loadAIDigest(original.newDigestKey).is_null() && reusableBookmarkAnalysis(vault.detail(first.id)),
+           "损坏的跨篇缓存影响了单篇阅读");
+}
+
 // 输入仅为回环测试站地址和新的临时目录，不打开用户保险库。
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
@@ -89,8 +167,29 @@ int wmain(int argc, wchar_t** argv) {
             blocked = true;
         }
         verify(blocked, "模型端点接受公网明文连接");
-        for (const std::string provider : {"openai", "claude", "gemini", "grok"}) {
-            auto path = base + "/" + provider + (provider == "gemini" ? "/v1beta" : "/v1");
+        // 仅验证配置，不请求公网。官方可匿名浏览模型，推理需密钥；相似域名仍是独立自建服务。
+        AISettings cloud{"https://ollama.com/api", "qa", "", "ollama"};
+        validateAISettings(cloud, false);
+        blocked = false;
+        try {
+            validateAISettings(cloud);
+        } catch (const Fault& error) {
+            blocked = std::string(error.what()).find("Ollama API") != std::string::npos;
+        }
+        verify(blocked, "官方 Ollama 推理错误地允许空密钥");
+        cloud.key = "fixture-provider-token";
+        validateAISettings(cloud);
+        validateAISettings({"https://ollama.com.example.test/api", "qa", "", "ollama"});
+        // Ollama 本地地址既可填根路径也可填完整端点，标签与命名空间不应被当成路径拆开。
+        for (const std::string suffix : {"", "/api/", "/api/chat", "/api/tags"}) {
+            const AISettings local{base + suffix, "", "", "ollama"};
+            verify(listAIModels(local, cancel) == std::vector<std::string>({"gemma3:4b", "lab/notes:latest",
+                                                                           "qwen3:14b", "qwen3:8b"}),
+                   "Ollama 原生模型列表或名称解析错误");
+        }
+        const std::vector<std::string> providers{"openai", "claude", "gemini", "grok", "ollama"};
+        for (const auto& provider : providers) {
+            auto path = base + "/" + provider + (provider == "ollama" ? "/api/chat" : provider == "gemini" ? "/v1beta" : "/v1");
             auto gateway = path + "?via=qa%2Fgateway%2Bnode";
             AISettings service{gateway, "qa-z", "fixture-provider-token", provider};
             auto listed = listAIModels(service, cancel);
@@ -150,7 +249,7 @@ int wmain(int argc, wchar_t** argv) {
                        vault->loadAISettings("openai").key == service.key,
                    "切换服务覆盖了其他服务的配置");
         }
-        for (const std::string provider : {"openai", "claude", "gemini", "grok"})
+        for (const auto& provider : providers)
             verify(vault->loadAISettings(provider).model == "qa-z", "切换后原服务配置丢失");
         for (const std::string mode : {"qa-format-required", "qa-format-object-only", "qa-format-400", "qa-format-422"}) {
             auto gateway = config;
@@ -166,7 +265,9 @@ int wmain(int argc, wchar_t** argv) {
             auto review=analyzeBookmarks({inputs.front()},options,gateway,cancel,[]{});
             verify(review.reviews.front().analysis.value("status","")=="pending","无效回复或鉴权失败仍被分类");
         }
-        auto full = analyzeBookmarks(inputs, options, config, cancel, [] {});
+        checkParallelReading(base, inputs[0], config);
+        const AIReadOptions cache{false, [&](const Bytes& key) { return vault->loadAIDigest(key); }};
+        auto full = analyzeBookmarks(inputs, options, config, cancel, [] {}, cache);
         verify(full.reviews.size() == 5 && full.digest.is_object(), "归纳缺失");
         verify(full.reviews[0].analysis.at("summary").get<std::string>().find("潮汐") != std::string::npos &&
                    full.reviews[1].folderID == folderID,
@@ -202,6 +303,15 @@ int wmain(int argc, wchar_t** argv) {
                    "共同点与不同结论被混为同一句");
         };
         verifyDigest(full.digest);
+        // 编号写成数字字符串或第一次引用错误，应在当前阶段恢复，仍引用同一段真实原文。
+        for (const auto* mode : {"qa-text-refs", "qa-fix-refs"}) {
+            auto service = config;
+            service.model = mode;
+            auto fixed = analyzeBookmarks({inputs[0], inputs[1]}, options, service, cancel, [] {});
+            verify(fixed.reviews[0].analysis == full.reviews[0].analysis &&
+                   fixed.reviews[1].analysis == full.reviews[1].analysis && fixed.digest == full.digest,
+                   "兼容引用或纠正编号后原文归属错误");
+        }
         for (const auto* mode : {"qa-private-theme", "qa-rewrite-group", "qa-rewrite-borrowed", "qa-no-common-anchor", "qa-loose-review", "qa-split-difference",
                                  "qa-swap-sources", "qa-unqualified", "qa-omit-limit-accepted"}) {
             auto service = config;
@@ -221,7 +331,8 @@ int wmain(int argc, wchar_t** argv) {
         for (const auto& review : duplicate.reviews)
             verify(review.analysis.at("points").empty() && review.analysis.at("pointQuotes").empty(),
                    "重复要点未去重");
-        for (const auto* mode : {"qa-bad-pick", "qa-no-pick", "qa-bad-reason", "qa-bad-point", "qa-bad-summary",
+        for (const auto* mode : {"qa-invalid-id-text", "qa-invalid-id-fraction", "qa-invalid-id-multiple",
+                                 "qa-invalid-id-overflow", "qa-bad-pick", "qa-no-pick", "qa-bad-reason", "qa-bad-point", "qa-bad-summary",
                                  "qa-fabricate-folder", "qa-wrong-folder", "qa-copy", "qa-keyword", "qa-invalid-review"}) {
             auto bad = config;
             bad.model = mode;
@@ -277,6 +388,7 @@ int wmain(int argc, wchar_t** argv) {
         }
         verify(blocked && vault->detail(inputs[0].id).parent == bookmarkToolbar, "旧摘要可以直接移动收藏");
         vault->applyAI(changes);
+        verify(vault->saveAIDigest(full.newDigestKey, full.digest), "跨篇归纳没有加密保存");
         verify(vault->detail(inputs[0].id).parent == bookmarkToolbar, "预览提前移动收藏");
         changes.resize(2);
         changes[0].move = true;
@@ -313,6 +425,7 @@ int wmain(int argc, wchar_t** argv) {
         verify(afterBrowser.notes == "保留手写备注" &&
                    afterBrowser.analysis.at("summary") == full.reviews[0].analysis.at("summary"),
                "浏览器排序或改名丢失摘要");
+        checkReadingCache(*restored, inputs, options, config, full, settingsFile.replace_extension(L".digests"));
         cancel = true;
         blocked = false;
         try {
@@ -321,9 +434,9 @@ int wmain(int argc, wchar_t** argv) {
             blocked = true;
         }
         verify(blocked, "已取消的整理继续执行");
-        std::cout << "Windows AI: four providers, model lists, pagination, authentication, native completion "
+        std::cout << "Windows AI: five providers, model lists, pagination, authentication, native completion "
                      "gates, incomplete content outside the article, verified paraphrases, per-claim quotes, common findings and different conclusions, legacy rejection, pending, multiple URLs, review, move, "
-                     "conflict and reopen passed";
+                     "conflict, four concurrent readers, cancellation, encrypted reading cache and reopen passed";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what();

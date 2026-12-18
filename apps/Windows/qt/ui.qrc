@@ -9,7 +9,7 @@
     <file>icons/nav-star-filled.svg</file><file>icons/nav-key-filled.svg</file>
     <file>icons/nav-chat-filled.svg</file>
     <file>icons/ai-spark.svg</file><file>icons/ai-send.svg</file>
-    <file alias="icons/nav-sync-filled.ico">../assets/nav-sync-filled.ico</file>
+    <file>icons/nav-sync.svg</file><file>icons/nav-sync-filled.svg</file>
     <file alias="Gsync.ico">../Gsync.ico</file>
     <file>qml/Client.qml</file><file>qml/WebDav.qml</file>
     <file>qml/DesktopWindow.qml</file><file>qml/BoundedScrollView.qml</file><file>qml/BoundedComboBox.qml</file>
@@ -19,12 +19,15 @@
     <file>qml/VaultAction.qml</file><file>qml/VaultCard.qml</file><file>qml/PathField.qml</file>
     <file>qml/VaultLocation.qml</file>
     <file>icons/vault-lock.svg</file>
-    <file>icons/submit-progress.svg</file>
+    <file>icons/submit-progress.svg</file><file>qml/UiSpinner.qml</file>
     <file>qml/BookmarkEditorDialog.qml</file>
     <file>qml/CredentialPrompt.qml</file>
     <file>qml/DialogAction.qml</file><file>qml/DialogHeader.qml</file><file>qml/DialogPage.qml</file>
     <file>qml/AISettingsDialog.qml</file><file>qml/AISelection.qml</file><file>qml/AIMessage.qml</file>
-    <file>qml/AIModelSwitch.qml</file><file>qml/AIModelPopup.qml</file>
+    <file>qml/AIModelSwitch.qml</file><file>qml/AIModelPopup.qml</file><file>qml/AIPrompts.qml</file>
+    <file>qml/AIModelNames.js</file>
+    <file>qml/AIClassification.js</file>
+    <file>qml/AISuggestField.qml</file><file>qml/AIEndpointField.qml</file>
     <file>qml/BookmarkFilters.js</file>
     <file>qml/BookmarkTaskDialog.qml</file>
     <file>qml/AIAssistant.qml</file><file>qml/AIConversation.qml</file><file>qml/AIReviewDialog.qml</file>

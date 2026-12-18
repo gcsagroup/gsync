@@ -57,6 +57,10 @@ DesktopWindow {
             pages.active = true;
         }
     }
+    // 标题栏和托盘共用同一份设置，恢复窗口时不重复打开弹层。
+    function openSettings() {
+        if (!settings.visible) settings.open()
+    }
     // 系统偏好属于当前 Windows 用户。锁定与解锁共用同一个设置入口，不依赖某个库。
     captionAction: Row {
         GlyphButton {
@@ -72,7 +76,7 @@ DesktopWindow {
             ToolTip.visible: hovered
             ToolTip.delay: 400
             ToolTip.text: label
-            onClicked: settings.open()
+            onClicked: root.openSettings()
         }
     }
     SystemSettings {

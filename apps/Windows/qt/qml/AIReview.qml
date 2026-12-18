@@ -7,7 +7,8 @@ ColumnLayout {
     id: review
     required property var report
     property var edits: ({})
-    readonly property var selected: Object.values(edits).filter(e => e.checked)
+    // 写入顺序决定新目录和移动后条目的位置。反向勾选或修改目标也沿用预览顺序。
+    readonly property var selected: rows.map(row => edits[row.id]).filter(e => e?.checked)
     readonly property var folders: (report?.folders || []).concat([{id: "", name: qsTr("新建文件夹")}])
     readonly property var rows: report?.rows || []
     readonly property var complete: rows.filter(r => r.analysis?.status === "complete")
@@ -130,7 +131,10 @@ ColumnLayout {
             contentWidth: availableWidth
             Connections {
                 target: review
-                function onArticleChanged() { detail.contentItem.contentY = 0 }
+                function onArticleChanged() {
+                    const view = detail.contentItem as Flickable
+                    if (view) view.contentY = 0
+                }
             }
             ColumnLayout {
                 width: detail.availableWidth - 10
@@ -154,7 +158,8 @@ ColumnLayout {
                 }
                 Label {
                     font.weight: Font.DemiBold
-                    text: review.article?.analysis?.status === "complete" ? qsTr("内容摘要") : qsTr("待补读")
+                    text: review.article?.cached ? qsTr("内容摘要 · 已缓存")
+                        : review.article?.analysis?.status === "complete" ? qsTr("内容摘要") : qsTr("待补读")
                 }
                 BookmarkAnalysis { Layout.fillWidth: true; analysis: review.article?.analysis || null }
                 Label {

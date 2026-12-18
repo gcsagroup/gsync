@@ -19,6 +19,9 @@ ColumnLayout {
         ? {scope: "selection", folder: "", label: keyword.text.trim(), items: Filters.matching(rows, keyword.text)}
         : options[activeIndex] || null
     readonly property int count: choice ? choice.items.length : 0
+    readonly property int cachedCount: choice ? choice.items.filter(row => row.cached).length : 0
+    // 更换范围后恢复默认复用，避免将前一次重读意图扩大到更多网站。
+    onChoiceChanged: refresh.checked = false
     readonly property color ink: palette.window.hslLightness < 0.5 ? "#86dac7" : palette.accent
 
     Component.onCompleted: {
@@ -30,6 +33,7 @@ ColumnLayout {
         const revisions = {}
         for (const row of choice.items) revisions[row.id] = row.revision
         confirm({scope: choice.scope, folder: choice.folder, revisions: revisions, count: count,
+                 refresh: cachedCount > 0 && refresh.checked,
                  label: qsTr("%1 · %2 篇").arg(choice.label).arg(count)})
     }
 
@@ -127,6 +131,13 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: chooser.rows.length > 0
         spacing: 10
+        CheckBox {
+            id: refresh
+            objectName: "aiRefreshCached"
+            visible: chooser.cachedCount > 0
+            text: qsTr("重新读取已缓存的 %1 篇").arg(chooser.cachedCount)
+            font.pixelSize: 13
+        }
         Label {
             Layout.fillWidth: true
             textFormat: Text.PlainText
@@ -134,6 +145,10 @@ ColumnLayout {
             color: Qt.alpha(palette.text, 0.64)
             font.pixelSize: 12
             text: chooser.custom && keyword.text.trim() && !chooser.count ? qsTr("没有匹配的收藏")
+                : chooser.cachedCount > 0 && !refresh.checked
+                    ? (chooser.cachedCount === chooser.count
+                        ? qsTr("将向 %1 发送摘要和必要引文。")
+                        : qsTr("将向 %1 发送新读正文、候选目录名及已有摘要和必要引文。")).arg(chooser.host)
                 : qsTr("阅读时将向 %1 发送网页正文和候选目录名称。").arg(chooser.host)
         }
         ActionButton {

@@ -387,7 +387,7 @@ bool hasOriginalEvidence(const Json& analysis) {
            std::ranges::all_of(analysis.at("pointQuotes"), hasQuotes);
 }
 
-Entry entry(const Json& revision, const Current& current, bool secret) {
+Entry entry(const Json& revision, const Current& current, bool secret, bool includeAnalysis = false) {
     const auto& item = revision.at("item");
     const auto& urls = item.at("urls");
     const auto& fields = item.at("fields");
@@ -398,10 +398,12 @@ Entry entry(const Json& revision, const Current& current, bool secret) {
         signedNumber(item.at("order")), revision.at("deleted").get<bool>()};
     result.revision = id(str(revision, "id"));
     result.urls = urls.get<std::vector<std::string>>();
-    if (secret && result.kind == "bookmark" && fields.contains("bookmarkAI")) {
+    if ((secret || includeAnalysis) && result.kind == "bookmark" && fields.contains("bookmarkAI") &&
+        fields.at("bookmarkAI").is_string()) {
         auto parsed = Json::parse(fields.at("bookmarkAI").get<std::string>(), nullptr, false);
-        if (parsed.is_object() && parsed.contains("urls") && parsed.at("urls") == urls) {
-            if (parsed.value("status", "") == "complete" && !hasOriginalEvidence(parsed))
+        if (parsed.contains("urls") && parsed.at("urls") == urls && parsed.contains("status") &&
+            parsed.at("status").is_string()) {
+            if (parsed.at("status") == "complete" && !hasOriginalEvidence(parsed))
                 result.analysis = {{"status", "pending"}, {"urls", urls}, {"reason", "请重新阅读全文，生成带原文依据的归纳。"}};
             else
                 result.analysis = std::move(parsed);
@@ -410,6 +412,12 @@ Entry entry(const Json& revision, const Current& current, bool secret) {
     return result;
 }
 
+}
+
+bool reusableBookmarkAnalysis(const Entry& item) {
+    const auto& data = item.analysis;
+    return item.kind == "bookmark" && !item.urls.empty() && data.contains("status") && data.at("status") == "complete" &&
+           data.contains("urls") && data.at("urls") == item.urls && hasOriginalEvidence(data);
 }
 
 void writeAtomic(const Path& file, const Bytes& data) {
@@ -670,10 +678,10 @@ std::string Vault::name() const {
     return str(state_, "name");
 }
 
-static std::vector<Entry> sortedEntries(const Current& current, bool trash) {
+static std::vector<Entry> sortedEntries(const Current& current, bool trash, bool includeAnalysis = false) {
     std::vector<Entry> output;
     for (const auto& [_, value] : current) {
-        if (value->at("deleted") == trash) output.push_back(entry(*value, current, false));
+        if (value->at("deleted") == trash) output.push_back(entry(*value, current, false, includeAnalysis));
     }
     std::sort(output.begin(), output.end(), [](const Entry& a, const Entry& b) {
         return std::tie(a.order, a.id) < std::tie(b.order, b.id);
@@ -690,7 +698,8 @@ std::vector<Entry> Vault::entries(bool trash) const {
 std::vector<BookmarkURL> Vault::bookmarkURLs(std::vector<Entry>* entries) const {
     std::lock_guard guard(stateMutex_);
     const auto view = snapshot();
-    auto rows = sortedEntries(latest(view), false);
+    // AI 选择和读取共享同一份修订快照。普通网页导出不解析摘要，也不需要解出备注。
+    auto rows = sortedEntries(latest(view), false, entries != nullptr);
     std::vector<BookmarkURL> result;
     for (const auto& row : rows) {
         if (row.kind == "bookmark") {
@@ -923,6 +932,65 @@ Bytes Vault::localPurposeKey(std::string_view label) const {
 Path Vault::aiSettingsFile() const {
     const auto space = store_ ? store_->identity() : id(str(header_, "spaceID"));
     return (store_ ? profile_ : file_.parent_path()) / (L"bookmark-ai-" + wide(space) + L".dpapi");
+}
+
+namespace {
+// 跨篇归纳可随时重建，单独使用库和设备绑定的认证加密，避免影响模型设置和同步历史。
+const std::string digestContext = "bookmark-ai-digests-v1";
+constexpr size_t digestLimit = 4 * 1024 * 1024;
+bool validDigest(const Json& value) {
+    return value.contains("themes") && value.at("themes").is_array() &&
+           value.contains("differences") && value.at("differences").is_array();
+}
+}
+
+Json Vault::aiDigests() const {
+    try {
+        const auto file = aiSettingsFile().replace_extension(L".digests");
+        if (!std::filesystem::exists(file) || std::filesystem::file_size(file) > digestLimit) return Json::array();
+        auto key = localPurposeKey(digestContext);
+        Wipe erase{key};
+        auto data = unseal(key, readFile(file), digestContext);
+        if (data.is_array() && data.size() <= 8) return data;
+    } catch (const std::exception&) {
+        // 丢失、损坏或已更换密钥都按未命中处理，下一次成功归纳时原子替换。
+    }
+    return Json::array();
+}
+
+Json Vault::loadAIDigest(const Bytes& fingerprint) const {
+    if (fingerprint.size() != 32) return {};
+    const auto tag = hex(fingerprint);
+    for (const auto& row : aiDigests())
+        if (row.contains("key") && row.at("key") == tag && row.contains("digest") && validDigest(row.at("digest")))
+            return row.at("digest");
+    return {};
+}
+
+bool Vault::saveAIDigest(const Bytes& fingerprint, const Json& digest) const {
+    if (fingerprint.size() != 32 || !validDigest(digest)) return false;
+    try {
+        const auto file = aiSettingsFile().replace_extension(L".digests");
+        auto guard = lock(file);
+        const auto tag = hex(fingerprint);
+        Json rows = Json::array({{{"key", tag}, {"digest", digest}}});
+        // 仅保留最近八个不同组合，计入数组分隔符及 GCM 的随机数和认证标签。
+        size_t size = rows.dump().size() + 28;
+        if (size > digestLimit) return false;
+        for (auto& row : aiDigests()) {
+            if (!row.contains("key") || row.at("key") == tag) continue;
+            size += row.dump().size() + 1;
+            if (rows.size() >= 8 || size > digestLimit) break;
+            rows.push_back(std::move(row));
+        }
+        auto key = localPurposeKey(digestContext);
+        Wipe erase{key};
+        writeAtomic(file, crypt(true, key, serialized(rows), digestContext));
+        return true;
+    } catch (const std::exception&) {
+        // 单篇摘要已经提交，辅助缓存写入失败不应让调用者重放整个事务。
+        return false;
+    }
 }
 
 Json Vault::aiProfiles() const {
@@ -1207,7 +1275,7 @@ Bytes Vault::browserPairingKey(bool authorize, std::string_view channel) const {
     } else {
         std::error_code error;
         require(std::filesystem::file_size(file, error) == grant.size() && !error && readFile(file) == grant,
-            "请在 Gsync 的「同步与备份」页连接此浏览器。");
+            "请在 Gsync 的「同步」页连接此浏览器。");
     }
     // 授权文件和配对密钥使用不同域。授权文件无法用来算出配对密钥。
     return localPurposeKey("browser-pairing" + scope);

@@ -67,9 +67,11 @@ ReadingScope selectScope(const std::vector<Entry> &entries, const QString &scope
 QVariantMap Session::aiProfile(QString provider) {
     try {
         auto config = view(true)->loadAISettings(provider.toStdString());
+        const auto defaultEndpoint = pb::defaultAIEndpoint(config.provider);
         if (config.endpoint.empty())
-            config.endpoint = pb::defaultAIEndpoint(config.provider);
+            config.endpoint = defaultEndpoint;
         return {{"provider", QString::fromStdString(config.provider)}, {"model", QString::fromStdString(config.model)},
+                {"defaultEndpoint", QString::fromStdString(defaultEndpoint)},
                 {"endpoint", QString::fromStdString(config.endpoint)}, {"key", QString::fromStdString(config.key)}};
     } catch (const std::exception &e) {
         fail(QString::fromUtf8(e.what()));
@@ -88,20 +90,37 @@ bool Session::saveAIProfile(QVariantMap profile) {
         return false;
     }
 }
+void Session::cancelAIModels() {
+    if (modelListRequest_) *modelListRequest_ = true;
+    modelListRequest_.reset();
+    modelListPool_.clear();
+}
 void Session::fetchAIModels(QVariantMap profile) {
-    if (!books_ || busy_) return;
-    run([this, books = books_, profile = std::move(profile)]() -> Done {
+    cancelAIModels();
+    // 先校验密钥绑定，后台只带本次服务配置，不持有保险库，也不改变全局 busy 状态。
+    pb::AISettings config;
+    try {
+        config = checkedProfile(*view(true), profile, false);
+    } catch (const std::exception &e) {
+        Q_EMIT aiModelsLoaded({}, QString::fromUtf8(e.what()));
+        return;
+    }
+    modelListRequest_ = std::make_shared<std::atomic_bool>(false);
+    modelListPool_.start([this, request = modelListRequest_, config = std::move(config)] {
         QStringList names;
+        QString error;
         try {
-            const auto config = checkedProfile(*books, profile, false);
-            for (const auto &name : pb::listAIModels(config, cancelled_))
+            for (const auto &name : pb::listAIModels(config, *request))
                 names << QString::fromStdString(name);
-        } catch (const std::exception &) {
-            // 关闭设置页撤销本次模型列表请求，不把旧页面的网络错误显示在下一页。
-            if (cancelled_) return [] {};
-            throw;
+        } catch (const std::exception &e) {
+            error = QString::fromUtf8(e.what());
         }
-        return [this, names] { if (!cancelled_) Q_EMIT aiModelsLoaded(names); };
+        // 网络返回后也可能已经切库、切换地址或关闭菜单，主线程按请求身份再次确认。
+        QMetaObject::invokeMethod(this, [this, request, names, error] {
+            if (request != modelListRequest_) return;
+            modelListRequest_.reset();
+            Q_EMIT aiModelsLoaded(names, error);
+        }, Qt::QueuedConnection);
     });
 }
 void Session::cancelAI() { cancelled_ = true; }
@@ -133,22 +152,24 @@ void Session::askAI(QString question, QVariantList history, QString reading, boo
                 Q_EMIT aiAnswered(QString::fromStdString(*text));
                 return;
             }
+            const auto &selection = std::get<pb::AIBookmarkRequest>(answer);
             QStringList keywords;
-            for (const auto &word : std::get<std::vector<std::string>>(answer))
+            for (const auto &word : selection.keywords)
                 keywords << QString::fromStdString(word);
-            Q_EMIT aiBookmarksRequested(keywords);
+            Q_EMIT aiBookmarksRequested(keywords, selection.organize);
         };
     });
 }
 
-void Session::readBookmarksAI(QString scope, QString folder, QVariantMap revisions) {
+void Session::readBookmarksAI(QString scope, QString folder, QVariantMap revisions, bool refresh) {
     if (!books_ || busy_) return;
     exportProgress_ = 0;
-    run([this, books = books_, epoch = generation_, scope, folder, revisions] {
+    run([this, books = books_, epoch = generation_, scope, folder, revisions, refresh] {
         std::vector<Entry> snapshot;
         books->bookmarkURLs(&snapshot);
         auto selection = selectScope(snapshot, scope, folder.toStdString(), revisions);
         auto config = books->loadAISettings();
+        const pb::AIReadOptions options{refresh, [&books](const pb::Bytes& key) { return books->loadAIDigest(key); }};
         auto batch = pb::analyzeBookmarks(selection.items, selection.folderNames, config, cancelled_, [this, epoch] {
             QMetaObject::invokeMethod(this, [this, epoch] {
                 if (generation_ == epoch && exportProgress_ >= 0) {
@@ -156,28 +177,33 @@ void Session::readBookmarksAI(QString scope, QString folder, QVariantMap revisio
                     Q_EMIT changed();
                 }
             }, Qt::QueuedConnection);
-        });
+        }, options);
         std::vector<pb::AIChange> summaries;
         Json rows = Json::array();
         for (const auto &row : batch.reviews) {
-            if (row.analysis.is_object())
-                summaries.push_back({row.item.id, row.item.revision, row.analysis});
+            // 重读失败时报告本次错误，不让临时网络故障抹掉已经核验的摘要。命中项仍参与修订校验。
+            const bool retain = row.analysis.at("status") == "pending" && pb::reusableBookmarkAnalysis(row.item);
+            summaries.push_back({row.item.id, row.item.revision, retain ? row.item.analysis : row.analysis});
             rows.push_back({{"id", row.item.id}, {"title", row.item.title}, {"url", row.item.url},
                             {"analysis", row.analysis}, {"destination", row.folderID}, {"newFolder", row.newFolder},
-                            {"reason", row.reason}, {"error", row.error}});
+                            {"reason", row.reason}, {"error", row.error}, {"cached", row.cached}});
         }
         // 只有整批阅读完成才保存摘要；分类预览携带这次保存后的修订，不能覆盖稍后的编辑。
         if (cancelled_) throw pb::Fault("已取消整理");
         books->applyAI(summaries);
-        size_t saved = 0;
-        for (auto &row : rows)
-            if (row.at("analysis").is_object()) row["revision"] = summaries.at(saved++).revision;
+        if (!batch.newDigestKey.empty() && !books->saveAIDigest(batch.newDigestKey, batch.digest))
+            batch.digestError = "本次跨篇归纳未能缓存";
+        bool changed = false;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            rows[i]["revision"] = summaries[i].revision;
+            if (summaries[i].revision != batch.reviews[i].item.revision) changed = true;
+        }
         Json report{{"rows", std::move(rows)}, {"folders", std::move(selection.destinations)},
                     {"digest", std::move(batch.digest)}, {"digestError", std::move(batch.digestError)}};
         auto result = QJsonDocument::fromJson(QByteArray::fromStdString(report.dump())).toVariant().toMap();
-        return [this, result] {
+        return [this, result, changed] {
             Q_EMIT aiReportReady(result);
-            Q_EMIT contentsChanged();
+            if (changed) Q_EMIT contentsChanged();
         };
     });
 }
@@ -199,6 +225,6 @@ void Session::applyBookmarkMoves(QVariantList choices) {
         }
         if (cancelled_) throw pb::Fault("已取消分类");
         books->applyAI(moves);
-        return [this] { Q_EMIT aiMovesApplied(); Q_EMIT contentsChanged(); };
+        return [this, choices] { Q_EMIT aiMovesApplied(choices); Q_EMIT contentsChanged(); };
     });
 }

@@ -15,7 +15,7 @@ from silent_sync_check import ROOT, command, control, rect, send, set_text, user
 from vault_home_check import capture_affinity, client
 
 
-PAGES = {100: ("收藏夹", 104), 101: ("密码库", 115), 102: ("同步与备份", 132)}
+PAGES = {100: ("收藏夹", 104), 101: ("密码库", 115), 102: ("同步", 132)}
 SYNC_ACTIONS = {117, 124, 128, 129, 132, 136}
 flush = c.windll.dwmapi.DwmFlush
 

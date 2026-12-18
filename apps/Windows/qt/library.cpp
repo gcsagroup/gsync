@@ -265,6 +265,7 @@ QVariantList Session::bookmarkPages(bool byEntry) {
                     for (const auto &address : entry.urls) urls << q(address);
                     row.insert("urls", urls);
                     row.insert("revision", q(entry.revision));
+                    row.insert("cached", pb::reusableBookmarkAnalysis(entry));
                     result.push_back(row);
                 }
                 return result;

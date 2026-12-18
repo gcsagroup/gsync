@@ -87,14 +87,16 @@ class Session final : public QObject {
     Q_INVOKABLE uint requestAttachmentPreview(QString owner, QString part, QString name, QString draftPath);
     // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
     Q_INVOKABLE QVariantList bookmarkPages(bool byEntry = false);
-    // 四种 API 格式按库分别保存在本机。获取模型也须先验证已存密钥与服务地址的绑定。
+    // 各协议按库分别保存在本机。获取模型也须先验证已存密钥与服务地址的绑定。
     Q_INVOKABLE QVariantMap aiProfile(QString provider);
     Q_INVOKABLE bool saveAIProfile(QVariantMap profile);
+    // 模型候选只属于当前展开的菜单，不占用保险库的全局任务状态。关闭菜单即撤销请求。
     Q_INVOKABLE void fetchAIModels(QVariantMap profile);
+    Q_INVOKABLE void cancelAIModels();
     // 只发送当前会话的近期消息和用户已选的阅读摘要，回答不触发库操作。
     Q_INVOKABLE void askAI(QString question, QVariantList history, QString reading, bool afterReading);
-    // 按收藏身份、目录或全库构建快照；读完只保存摘要，分类移动须另行确认。
-    Q_INVOKABLE void readBookmarksAI(QString scope, QString folder, QVariantMap revisions);
+    // 仅复用当前库中已核验的摘要。用户选择重读时绕过缓存，分类移动仍须另行确认。
+    Q_INVOKABLE void readBookmarksAI(QString scope, QString folder, QVariantMap revisions, bool refresh = false);
     Q_INVOKABLE void applyBookmarkMoves(QVariantList choices);
     Q_INVOKABLE void cancelAI();
     Q_INVOKABLE void exportBookmarks(const QString &folder, const QString &format, const QStringList &urls);
@@ -122,12 +124,14 @@ class Session final : public QObject {
     void notice(QString text);
     // 仅在发起任务的解锁会话发布逐页结果，目录为空表示本次只检测网址。
     void webTaskFinished(QVariantList results, QString directory, bool cancelled);
-    void aiModelsLoaded(QStringList models);
+    // 仅最新一次查询会回传。失败只在下拉列表提示，不覆盖聊天的错误消息。
+    void aiModelsLoaded(QStringList models, QString error);
     void aiAnswered(QString answer);
-    // 仅建议按用户问题中的词在本地筛选，模型无权指定条目或自动读取。
-    void aiBookmarksRequested(QStringList keywords);
+    // organize 只选择分类答复样式，仍需用户在本地确认范围后才能读取。
+    void aiBookmarksRequested(QStringList keywords, bool organize);
     void aiReportReady(QVariantMap report);
-    void aiMovesApplied();
+    // 写入成功后才返回本次实际确认的选择，供对话显示手动改动及部分应用结果。
+    void aiMovesApplied(QVariantList choices);
 
   private:
     using Done = std::function<void()>;
@@ -152,6 +156,8 @@ class Session final : public QObject {
     std::atomic_bool cancelled_{};
     QFutureWatcher<Done> watcher_;
     QThreadPool previewPool_;
+    QThreadPool modelListPool_;
+    std::shared_ptr<std::atomic_bool> modelListRequest_;
     uint previewRequest_{};
     std::unique_ptr<pb::BrowserBridge> bridge_;
     std::unique_ptr<pb::BrowserSetup> setup_;

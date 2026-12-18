@@ -1,0 +1,7 @@
+<!-- 侧栏未选中时显示云和双向传输箭头，颜色由当前主题提供。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5.5 16.4a4.3 4.3 0 0 1-.9-8.5A5.5 5.5 0 0 1 15.4 8a4.25 4.25 0 0 1-.9 8.4Z"/>
+    <path d="M7.6 13.4V8.1M5.7 10l1.9-1.9L9.5 10m2.9-1.9v5.3m-1.9-1.9 1.9 1.9 1.9-1.9"/>
+  </g>
+</svg>

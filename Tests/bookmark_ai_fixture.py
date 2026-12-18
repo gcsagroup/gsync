@@ -5,13 +5,22 @@ import re
 import time
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
+from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
+
+
+def numbered_text(rows):
+    """每批输入单独从 1 编号，模型只能按可见 ref 引用，不能依赖上一批位置。"""
+    if not rows or any(row['ref'] != n or not isinstance(row['text'], str) or not row['text'].strip()
+                       for n, row in enumerate(rows, 1)):
+        raise ValueError('原文缺少明确编号或正文')
+    return [row['text'] for row in rows]
 
 
 class Handler(BaseHTTPRequestHandler):
     counts = Counter()
     guard = Lock()
+    parallel_ready = Event()
 
     def log_message(self, *_):
         pass
@@ -26,7 +35,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def provider(self, path):
         name = path.split('/')[1]
-        return name if name in ('openai', 'grok', 'gemini', 'claude') else None
+        return name if name in ('openai', 'grok', 'gemini', 'claude', 'ollama') else None
 
     def authorized(self, provider):
         required = {'claude': ('x-api-key', 'fixture-provider-token'),
@@ -48,7 +57,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         token = 'p+/=&'
-        if provider == 'claude':
+        if provider == 'ollama':
+            data = {'models': [{'name': 'qa-z'}, {'name': 'qa-a'}, {'name': 'qa-z'}]}
+        elif provider == 'claude':
             cursor = params.get('after_id', [''])[0]
             if cursor not in ('', token):
                 return self.reply(400, 'Claude 游标编码错误', 'text/plain')
@@ -65,6 +76,12 @@ class Handler(BaseHTTPRequestHandler):
                 data['nextPageToken'] = token
         else:
             data = {'data': [{'id': 'qa-z'}, {'id': 'qa-a'}]}
+            # 界面用例同时包含常见模型与自定义别名，只有原始 ID 能发起后续对话。
+            if case == 'display':
+                data['data'] += [{'id': name} for name in ('gpt-6.3-astra', 'gpt-4o-mini',
+                                 'claude-sonnet-4.5', 'gemini-2.5-pro', 'grok-4', 'lab/my-model:v1')]
+            if case == 'long':
+                data['data'].extend({'id': f'qa-{n}'} for n in range(16))
         return self.reply(200, json.dumps(data), 'application/json')
 
     def do_GET(self):
@@ -75,7 +92,33 @@ class Handler(BaseHTTPRequestHandler):
             stats = dict(self.counts)
         if path == '/stats':
             return self.reply(200, json.dumps(stats), 'application/json')
+        # 前四个请求互相等待，避免用总耗时猜测并发。其余请求也计入峰值，检查没有超额并发。
+        if path == '/parallel':
+            with self.guard:
+                self.counts['active'] += 1
+                self.counts['peak'] = max(self.counts['active'], self.counts['peak'])
+                if self.counts['active'] >= 4:
+                    self.parallel_ready.set()
+            try:
+                self.parallel_ready.wait(3)
+                time.sleep(0.1)
+            finally:
+                with self.guard:
+                    self.counts['active'] -= 1
+            return self.reply(404, '模拟缺页', 'text/plain')
+        if path == '/parallel-check':
+            if stats.get('peak') != 4 or stats.get('active') != 0:
+                return self.reply(409, '并发读取数量错误', 'text/plain')
+            path = '/second'
         provider = self.provider(path)
+        # 直连本机 Ollama 不应附带另一个服务的密钥，代理前缀则按显式配置校验。
+        if path == '/api/tags':
+            if any(key in self.headers for key in ('Authorization', 'x-api-key', 'x-goog-api-key')):
+                return self.reply(401, '本机服务收到不应有的凭据', 'text/plain')
+            names = ['qwen3:8b', 'qwen3:14b', 'gemma3:4b', 'lab/notes:latest']
+            return self.reply(200, json.dumps({'models': [{'name': name} for name in names]}), 'application/json')
+        if path == '/ollama/api/tags':
+            return self.provider_models(provider, parse_qs(target.query))
         if provider and path == f'/{provider}/' + ('v1beta' if provider == 'gemini' else 'v1') + '/models':
             return self.provider_models(provider, parse_qs(target.query))
         if path == '/gateway/tenant/v1/models':
@@ -132,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, '新模型收到旧资料或草稿不完整', 'text/plain')
             text = '新模型已收到问题。'
         elif question == '给我一个阅读建议' and not history and not reading:
+            # 让测试窗口能在收到答案前完成一次忙碌状态的布局与截图。
+            time.sleep(0.65)
             text = '先对比两篇文章的核心结论。'
         elif question == '然后呢' and not reading and history == [
                 {'role': 'user', 'text': '给我一个阅读建议'},
@@ -149,6 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             if not reading:
                 text = '{"action":"select_bookmarks","keywords":["观测资料","盐度"]}'
             elif '盐度' in reading and 'http://' not in reading:
+                time.sleep(0.5)
                 text = '两处站点的主要影响因素不同。\n\n第一处的盐度变化主要受潮汐驱动。对照站点受暴雨排水的影响更大，因此需要结合观测地点和时间来理解结论。'
             else:
                 return self.reply(400, '所选阅读内容不符', 'text/plain')
@@ -156,6 +202,18 @@ class Handler(BaseHTTPRequestHandler):
             text = '需要先核对两处站点的观测时段。'
         elif question == '演示请求边界':
             text = '{"action":"select_bookmarks","url":"https://untrusted.invalid"}'
+        elif question == '再读站点对照' and '暴雨排水' in reading:
+            # 上一轮含两篇，重新选择后只应携带第二篇的缓存摘要。
+            text = ('{"action":"select_bookmarks","keywords":["站点对照"]}' if '文中把观测到' in reading
+                    else '对照站点受暴雨排水影响更大。')
+        elif question == '帮我把观测资料归档' and '暴雨排水' in reading:
+            # 即使有上轮摘要也要先确认范围。若客户端试图再问一次，模型不会给出可用的分类文案。
+            text = '{"action":"organize_bookmarks","keywords":["观测资料"]}'
+        elif question == '按出现顺序逐条说明' and '暴雨排水' in reading:
+            # 本地拼出的分类建议、目录和条目名称都不能混进后续请求。
+            if any(name in json.dumps(data, ensure_ascii=False) for name in ('分类建议', '缺页资料', '收藏夹栏')):
+                return self.reply(400, '泄露本地分类清单', 'text/plain')
+            text = '\n'.join(f'第 {index} 条。' for index in range(1, 81))
         else:
             return self.reply(400, '对话上下文不匹配', 'text/plain')
         response = {'choices': [{'finish_reason': reason, 'message': {'content': text}}]}
@@ -169,7 +227,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, '服务商鉴权不匹配', 'text/plain')
         try:
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            if provider == 'gemini' and path.startswith('/gemini/v1beta/models/') and path.endswith(':generateContent'):
+            if path in ('/api/chat', '/ollama/api/chat'):
+                model, user = request['model'], request['messages'][-1]['content']
+                if (request['stream'] is not False or 'response_format' in request
+                        or [m['role'] for m in request['messages']] != ['system', 'user']):
+                    raise ValueError('Ollama 必须请求原生、非流式的完整回复')
+                if path == '/api/chat':
+                    # 预设提问只能发送按钮对应的问题，草稿和收藏内容都不应随请求发送。
+                    question = '帮我按主题整理收藏，建议合适的文件夹，并说明分类理由。'
+                    if (model != 'qwen3:8b' or 'format' in request or 'Authorization' in self.headers
+                            or json.loads(user) != {'question': question, 'history': [], 'reading': ''}):
+                        raise ValueError('Ollama 普通对话请求不符合预期')
+                    response = {'done': True, 'done_reason': 'stop', 'message': {
+                        'role': 'assistant', 'thinking': '不展示', 'content': '{"action":"select_bookmarks"}'}}
+                    return self.reply(200, json.dumps(response), 'application/json')
+                if request['format']['type'] != 'object':
+                    raise ValueError('Ollama 整理阶段需要原生 JSON Schema')
+            elif provider == 'gemini' and path.startswith('/gemini/v1beta/models/') and path.endswith(':generateContent'):
                 model = path.split('/')[-1].removesuffix(':generateContent')
                 if 'model' in request or not request['systemInstruction']['parts'][0]['text'] or request['contents'][0]['role'] != 'user':
                     raise ValueError('Gemini 消息结构无效')
@@ -184,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                 model, user = request['model'], request['messages'][-1]['content']
                 if [m['role'] for m in request['messages']] != ['system', 'user'] or not request['messages'][0]['content']:
                     raise ValueError('对话消息结构无效')
-                if provider == 'openai' and model in ('qa-z', 'qa-a') and 'response_format' not in request:
+                if provider == 'openai' and model in ('qa-z', 'qa-a', 'gpt-6.3-astra') and 'response_format' not in request:
                     return self.answer_chat(json.loads(user), model)
                 if provider == 'grok' and request['response_format'] != {'type': 'json_object'}:
                     raise ValueError('未请求 JSON')
@@ -219,9 +293,7 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(user)
             if 'passages' in data:
                 stage = 'evidence'
-                passages = data['passages']
-                if not passages or not all(isinstance(text, str) and text.strip() for text in passages):
-                    raise ValueError('缺少完整段落')
+                passages = numbered_text(data['passages'])
                 picks = [i for i, text in enumerate(passages, 1) if '潮汐末段' in text or '对照站点' in text or 'control station' in text] or [1]
                 if model == 'qa-bad-pick' and data['index'] == data['total']:
                     picks.append(len(passages) + 1)
@@ -284,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = {'relation': 'none', 'subject': '', 'object': ''}
             elif 'evidence' in data:
                 stage = 'classify'
-                evidence = data['evidence']
+                evidence = numbered_text(data['evidence'])
                 ref = next((i for i, text in enumerate(evidence, 1) if '潮汐末段' in text or '对照站点' in text or 'control station' in text), None)
                 if not ref:
                     raise ValueError('没有传递完整文章的关键证据')
@@ -405,6 +477,27 @@ class Handler(BaseHTTPRequestHandler):
                 result = {'approved': approved}
             else:
                 raise ValueError('未知请求阶段')
+            # 模拟兼容接口的数字字符串、误用说明文字及被要求重新标注的情况。
+            if model == 'qa-text-refs':
+                if stage == 'evidence':
+                    result['picks'] = list(map(str, result['picks']))
+                elif stage == 'classify':
+                    result['reason'] = [str(result['reason'])]
+                    result['summary']['refs'] = list(map(str, result['summary']['refs']))
+                elif stage == 'review':
+                    result['approved'] = list(map(str, result['approved']))
+            if model == 'qa-fix-refs' and '上次回复的编号无效' not in request['messages'][0]['content']:
+                if stage == 'evidence':
+                    result['picks'] = [0]
+                elif stage == 'classify':
+                    result['reason'] = '分类依据为第 1 段'
+                elif stage == 'review':
+                    result['approved'] = [False]
+                elif stage == 'group':
+                    result['themes'][0]['refs'] = [0]
+            if model.startswith('qa-invalid-id-') and stage == 'classify':
+                result['reason'] = {'text': '1abc', 'fraction': 1.5, 'multiple': [1, 2],
+                                    'overflow': '18446744073709551617'}[model.removeprefix('qa-invalid-id-')]
             if model.startswith('qa-format-') and mode == 'schema':
                 schema = option['json_schema']['schema']
                 if not option['json_schema']['strict'] or schema.get('additionalProperties') is not False:
@@ -420,7 +513,12 @@ class Handler(BaseHTTPRequestHandler):
             truncated = model == 'qa-truncated' and stage == 'evidence' and data['index'] == 2
             truncation = truncated or model == 'qa-blocked'
             content = json.dumps([data] if model == 'qa-format-echo' else result, ensure_ascii=False)
-            if provider == 'claude':
+            if provider == 'ollama':
+                if set(request['format']['properties']) != set(result):
+                    raise ValueError('Ollama 响应格式与整理阶段不匹配')
+                body = {'done': model != 'qa-blocked', 'done_reason': 'length' if truncated else 'stop',
+                        'message': {'role': 'assistant', 'content': content, 'thinking': '思考内容不能充当正文'}}
+            elif provider == 'claude':
                 body = {'stop_reason': ('refusal' if model == 'qa-blocked' else 'max_tokens') if truncation else 'end_turn',
                         'content': [{'type': 'thinking', 'thinking': '内部思考不是答案'},
                                     {'type': 'text', 'text': content}]}

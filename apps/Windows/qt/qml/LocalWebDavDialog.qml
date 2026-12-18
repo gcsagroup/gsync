@@ -206,25 +206,22 @@ FluentDialog {
                 }
             }
             DialogAction {
+                id: syncButton
                 objectName: "submitLocalSync"
                 highlighted: true
                 actionIcon: dialog.checkedTarget ? ActionButton.ConfirmIcon : ActionButton.LinkIcon
                 text: dialog.checkedTarget ? qsTr("确认") : qsTr("连接")
                 onClicked: dialog.submit()
                 contentItem.opacity: dialog.channel.busy ? 0 : 1
-                background: Rectangle { radius: 7; color: parent.palette.accent; opacity: parent.down ? 0.8 : parent.hovered ? 0.9 : 1 }
-                Image {
+                background: Rectangle {
+                    radius: 7
+                    color: syncButton.palette.accent
+                    opacity: syncButton.down ? 0.8 : syncButton.hovered ? 0.9 : 1
+                }
+                UiSpinner {
+                    objectName: "syncSpinner"
                     anchors.centerIn: parent
                     visible: dialog.channel.busy
-                    source: "qrc:/icons/submit-progress.svg"
-                    sourceSize: Qt.size(20, 20)
-                    RotationAnimation on rotation {
-                        from: 0
-                        to: 360
-                        duration: 850
-                        running: dialog.channel.busy
-                        loops: Animation.Infinite
-                    }
                 }
             }
         }

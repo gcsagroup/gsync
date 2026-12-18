@@ -19,7 +19,7 @@ RowLayout {
         id: control
         property string glyph
         property url artwork
-        // 主导航预载面图，工具按钮只有一种图标。焦点或悬停不改变选中页。
+        // 有字体字形时仅在选中后使用面图。同步的线框和面图均使用配套矢量资源。
         readonly property bool showArtwork: !!artwork.toString() && (!glyph || highlighted)
         property bool showSwitch: false
         property bool switchedOn: false
@@ -122,7 +122,7 @@ RowLayout {
             spacing: 5
             Repeater {
                 id: navigation
-                model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("同步与备份"), qsTr("AI 助手")]
+                model: [qsTr("收藏夹"), qsTr("密码库"), qsTr("同步"), qsTr("AI 助手")]
                 SidebarButton {
                     required property int index
                     required property string modelData
@@ -130,9 +130,10 @@ RowLayout {
                     enabled: !workspace.editing && !vault.busy
                     highlighted: workspace.page === index
                     text: modelData
-                    glyph: ["\uE734", "\uE8D7", "\uE895", "\uE8F2"][index]
+                    glyph: ["\uE734", "\uE8D7", "", "\uE8F2"][index]
                     artwork: ["qrc:/icons/nav-star-filled.svg", "qrc:/icons/nav-key-filled.svg",
-                              "qrc:/icons/nav-sync-filled.ico", "qrc:/icons/nav-chat-filled.svg"][index]
+                              highlighted ? "qrc:/icons/nav-sync-filled.svg" : "qrc:/icons/nav-sync.svg",
+                              "qrc:/icons/nav-chat-filled.svg"][index]
                     onClicked: {
                         // 只带入最近浏览位置供用户选择，不在切页时读取或发送网页。
                         if (workspace.page === 0 && panel.item) {

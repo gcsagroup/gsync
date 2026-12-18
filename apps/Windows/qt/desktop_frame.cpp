@@ -1,6 +1,8 @@
 // 只接管 Qt 顶层主窗的非客户区。标题区使用 QML 逻辑尺寸，命中与工作区计算使用当前显示器的物理像素。
 #include "ui_tools.hpp"
 #include "window_frame.hpp"
+#include <QGuiApplication>
+#include <QIcon>
 #include <QVariant>
 
 namespace {
@@ -76,7 +78,13 @@ LRESULT CALLBACK desktopFrameProc(HWND hwnd, UINT message, WPARAM w, LPARAM l, U
 
 void UiTools::prepareDesktopWindow(QWindow *window) {
     if (!window) return;
+    // 无边框主窗首次显示前显式绑定原始图标，不能使用托盘的小尺寸动画帧。
+    const auto icon = QGuiApplication::windowIcon();
+    if (!icon.isNull()) window->setIcon(icon);
     const auto hwnd = reinterpret_cast<HWND>(window->winId());
+    // 只有桌面主窗参与任务栏。单实例消息窗仍是工具窗，收进托盘时隐藏主窗即可移除任务栏按钮。
+    const auto extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (extended & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
     // 保留系统尺寸框样式以支持 Win+方向键和八向缩放，可见边框由 WM_NCCALCSIZE 移除。
     SetWindowSubclass(hwnd, desktopFrameProc, 1, reinterpret_cast<DWORD_PTR>(window));
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);

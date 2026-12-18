@@ -1,7 +1,8 @@
-// 助手的模型配置表单。切换协议时回读该服务的本机密钥，关闭时清理编辑内容。
+// 模型设置按协议回读本机配置。只在请求模型提示时访问当前地址，关闭时释放表单中的密钥。
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "AIModelNames.js" as ModelNames
 
 FluentDialog {
     id: dialog
@@ -9,22 +10,43 @@ FluentDialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
-    width: Math.min(536, parent.width - 32)
-    height: Math.min(form.implicitHeight + 164, parent.height - 32)
-    title: qsTr("AI 模型与 API")
-    property bool listing: false
-    property var models: []
-    readonly property var providers: ["openai", "claude", "gemini", "grok"]
+    dim: false
+    closePolicy: Popup.CloseOnEscape
+    width: Math.min(512, parent.width - 32)
+    height: Math.min(form.implicitHeight + header.height + topPadding + bottomPadding
+                     + saveButton.implicitHeight + layout.spacing, parent.height - 32)
+    title: qsTr("模型设置")
+    property string providerId: ""
     signal saved()
+
+    // 不给整个工作区加灰色遮罩。只在弹窗周围投下轻微阴影，软件渲染下也能看清白色面板边缘。
+    Item {
+        parent: dialog.background.parent
+        width: dialog.width
+        height: dialog.height
+        z: dialog.background.z - 1
+        Repeater {
+            model: 10
+            Rectangle {
+                required property int index
+                anchors.fill: parent
+                anchors.margins: -index - 1
+                anchors.topMargin: anchors.margins + 3
+                anchors.bottomMargin: anchors.margins - 3
+                radius: 10 + index
+                color: Qt.alpha(dialog.palette.shadow, (10 - index) * 0.002)
+            }
+        }
+    }
+
     function loadProfile(id) {
         const profile = vault.aiProfile(id)
-        provider.currentIndex = Math.max(0, providers.indexOf(profile.provider))
-        endpoint.text = profile.endpoint || ""
+        providerId = profile.provider || "openai"
+        provider.currentIndex = provider.model.findIndex(name => name.toLowerCase() === providerId)
+        endpoint.load(profile)
         token.revealed = false
         token.text = profile.key || ""
-        models = []
-        model.text = profile.model || ""
-        feedback.text = ""
+        model.showModel(profile.model || "")
     }
     function begin() {
         vault.clearError()
@@ -32,40 +54,32 @@ FluentDialog {
         open()
     }
     function values() {
-        return {provider: providers[provider.currentIndex], endpoint: endpoint.text.trim(),
-                model: model.text.trim(), key: token.text}
+        return {provider: providerId, endpoint: endpoint.text.trim(),
+                model: model.modelId, key: token.text}
     }
-    // 本地模型服务可能在弹窗入场动画结束前返回，等表单定位完成再展开列表。
-    onOpened: if (models.length) choices.open()
     onAboutToHide: {
         choices.close()
-        if (listing) vault.cancelAI()
+        endpoint.suggestions.close()
+        provider.popup.close()
     }
     onClosed: {
-        listing = false
         token.clear()
         token.revealed = false
-        endpoint.clear()
-        models = []
+        endpoint.load({})
         model.clear()
     }
     Connections {
         target: vault
         function onLocked() { dialog.close() }
-        function onChanged() { if (!vault.busy) dialog.listing = false }
-        function onAiModelsLoaded(names) {
-            if (!dialog.visible || !dialog.listing) return
-            dialog.models = names
-            feedback.text = names.length ? "" : qsTr("服务没有返回可用模型，可手动输入")
-            if (names.length && dialog.opened) choices.open()
-        }
     }
+
     component FieldLabel: Label {
-        Layout.topMargin: 5
+        Layout.topMargin: 8
         font.weight: Font.DemiBold
     }
     contentItem: ColumnLayout {
-        spacing: 12
+        id: layout
+        spacing: 18
         BoundedScrollView {
             id: scroll
             Layout.fillWidth: true
@@ -74,51 +88,31 @@ FluentDialog {
             clip: true
             ColumnLayout {
                 id: form
-                width: scroll.availableWidth - 8
+                width: scroll.availableWidth - (implicitHeight > scroll.availableHeight ? 12 : 0)
                 spacing: 7
                 FieldLabel { text: qsTr("服务协议"); Layout.topMargin: 0 }
-                TabBar {
+                BoundedComboBox {
                     id: provider
                     objectName: "aiProvider"
                     Layout.fillWidth: true
                     enabled: !vault.busy
-                    padding: 4
-                    spacing: 3
-                    background: Rectangle { radius: 8; color: Qt.alpha(palette.text, 0.05) }
-                    Repeater {
-                        model: ["OpenAI", "Claude", "Gemini", "Grok"]
-                        TabButton {
-                            id: option
-                            required property int index
-                            required property string modelData
-                            text: modelData
-                            implicitHeight: 34
-                            onClicked: {
-                                vault.clearError()
-                                dialog.loadProfile(dialog.providers[index])
-                            }
-                            contentItem: Label {
-                                text: option.text
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.weight: option.checked ? Font.DemiBold : Font.Normal
-                                color: option.checked ? palette.accent : palette.text
-                            }
-                            background: Rectangle {
-                                radius: 5
-                                color: option.checked ? palette.base : Qt.alpha(palette.text, option.hovered ? 0.05 : 0)
-                                border.color: Qt.alpha(palette.text, option.checked ? 0.14 : 0)
-                            }
-                        }
+                    Accessible.name: qsTr("服务协议")
+                    model: ["OpenAI", "Claude", "Gemini", "Grok", "Ollama"]
+                    onActivated: {
+                        const next = currentText.toLowerCase()
+                        if (next === dialog.providerId) return
+                        vault.clearError()
+                        dialog.loadProfile(next)
                     }
                 }
                 FieldLabel { text: qsTr("API 地址") }
-                FormField {
+                AIEndpointField {
                     id: endpoint
-                    objectName: "aiEndpoint"
                     Layout.fillWidth: true
                     enabled: !vault.busy
-                    placeholderText: "https://example.com/v1"
+                    // 切到其他地址时不沿用当前密钥。手动改地址仍须通过服务端点的同源校验。
+                    onAddressSelected: { token.clear(); model.clear() }
+                    onTextChanged: choices.close()
                 }
                 FieldLabel { text: qsTr("API 密钥") }
                 PasswordField {
@@ -126,92 +120,70 @@ FluentDialog {
                     objectName: "aiKey"
                     Layout.fillWidth: true
                     enabled: !vault.busy
-                    placeholderText: qsTr("请输入密钥，自建服务可留空")
+                    onTextChanged: choices.close()
+                    Accessible.name: qsTr("API 密钥")
+                    placeholderText: endpoint.usingCloud ? qsTr("请输入 Ollama API 密钥")
+                                   : endpoint.ollama ? qsTr("可选") : qsTr("请输入密钥，自建服务可留空")
                 }
                 FieldLabel { text: qsTr("模型") }
-                RowLayout {
+                AISuggestField {
+                    id: model
+                    objectName: "aiModel"
                     Layout.fillWidth: true
-                    spacing: 8
-                    FormField {
-                        id: model
-                        objectName: "aiModel"
-                        Layout.fillWidth: true
-                        enabled: !vault.busy
-                        placeholderText: qsTr("输入模型名称或从列表选择")
-                        rightPadding: dialog.models.length ? 36 : 12
-                        onTextEdited: choices.close()
-                        GlyphButton {
-                            objectName: "aiChooseModel"
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: dialog.models.length > 0
-                            glyph: choices.visible ? "\uE70E" : "\uE70D"
-                            glyphSize: UiGlyph.Indicator
-                            label: qsTr("选择模型")
-                            onClicked: choices.visible ? choices.close() : choices.open()
-                        }
-                        AIModelPopup {
-                            id: choices
-                            objectName: "aiModelChoices"
-                            field: model
-                            names: dialog.models
-                            currentModel: model.text
-                            onPicked: name => { model.text = name; model.forceActiveFocus() }
+                    enabled: !vault.busy
+                    Accessible.name: qsTr("模型")
+                    placeholderText: qsTr("选择或输入模型名称")
+                    // 选中时记住原始 ID，编辑时还原原文。手填值原样使用，不能从显示名反推 ID。
+                    property string selectedId: ""
+                    readonly property string modelId: selectedId || text.trim()
+                    function showModel(id) {
+                        text = ModelNames.display(id)
+                        selectedId = id
+                    }
+                    onTextChanged: selectedId = ""
+                    onActiveFocusChanged: {
+                        if (!activeFocus) showModel(modelId)
+                        else if (selectedId) text = selectedId
+                    }
+                    suggestions: choices
+                    onRequested: {
+                        if (selectedId) text = selectedId
+                        if (endpoint.text.trim()) choices.load(dialog.values())
+                    }
+                    onConfirmed: index => choices.choose(choices.matches[index])
+                    AIModelPopup {
+                        id: choices
+                        objectName: "aiModelChoices"
+                        field: model
+                        inSettings: true
+                        fieldFilter: model.filterText
+                        currentModel: model.modelId
+                        onPicked: name => {
+                            model.forceActiveFocus()
+                            model.showModel(name)
+                            model.selectAll()
                         }
                     }
-                    DialogAction {
-                        objectName: "aiFetchModels"
-                        compact: false
-                        text: dialog.listing ? qsTr("获取中") : qsTr("获取模型")
-                        actionIcon: ActionButton.RetryIcon
-                        enabled: !vault.busy && !!endpoint.text.trim()
-                        onClicked: {
-                            feedback.text = ""
-                            dialog.listing = true
-                            vault.fetchAIModels(dialog.values())
-                        }
-                    }
-                }
-                Label {
-                    id: feedback
-                    visible: !!text
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
                 }
                 Label {
                     visible: !!text
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: "#b23d31"
+                    color: palette.window.hslLightness < 0.5 ? "#ffa297" : "#b23d31"
                     text: vault.error
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Qt.alpha(palette.text, 0.11) }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 10
-            UiGlyph {
-                text: "\uE72E"
-                color: Qt.alpha(palette.text, 0.7)
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                font.pixelSize: 12
-                lineHeight: 1.12
-                color: Qt.alpha(palette.text, 0.72)
-                text: qsTr("密钥仅存于本机。对话会发送问题和近期上下文，阅读收藏时还会发送网页正文和候选目录名称。")
-            }
-            DialogAction {
-                objectName: "aiSaveProfile"
-                text: qsTr("保存设置")
-                actionIcon: ActionButton.ConfirmIcon
-                highlighted: true
-                enabled: !vault.busy && !!endpoint.text.trim() && !!model.text.trim()
-                onClicked: if (vault.saveAIProfile(dialog.values())) { dialog.close(); dialog.saved() }
-            }
+        DialogAction {
+            id: saveButton
+            objectName: "aiSaveProfile"
+            Layout.alignment: Qt.AlignRight
+            text: qsTr("保存设置")
+            actionIcon: ActionButton.ConfirmIcon
+            highlighted: true
+            enabled: !vault.busy && !!endpoint.text.trim() && !!model.modelId
+            onClicked: if (vault.saveAIProfile(dialog.values())) { dialog.close(); dialog.saved() }
         }
     }
 }

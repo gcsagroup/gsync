@@ -1,6 +1,11 @@
 #pragma once
 // 托盘由主线程独立计时。即使窗口隐藏，服务仍可监听，任务栏和窗口图标始终保持静态。
 #include "service.hpp"
+#include "tray_menu.hpp"
+#include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -78,4 +83,48 @@ class ServiceTray final : public QSystemTrayIcon {
     QList<QIcon> frames_;
     int phase_{};
     QTimer timer_;
+};
+
+// 服务动作使用主窗当前表单。用户手动启停即接管登录重试，避免稍后自动重新监听。
+class ServiceTrayMenu final : public TrayMenu {
+  public:
+    // 运行中才允许复制完整地址，停止过程不接受新的启停命令。
+    ServiceTrayMenu(ServiceTray &tray, DavService &service, QWindow &window, QTimer &retry,
+                    const std::function<void()> &activate)
+        : TrayMenu(tr("Gsync 同步服务"), tray, activate) {
+        // 启动失败回到表单，避免在后台静默切换地址或账号。
+        auto *start = command(tr("启动服务"), Glyph::Start, [&service, &window, &retry, activate] {
+            retry.stop();
+            if (service.running() || service.stopping()) return;
+            QMetaObject::invokeMethod(&window, "startService");
+            if (!service.running() || !service.error().isEmpty()) activate();
+        });
+        auto *stop = command(tr("停止服务"), Glyph::Stop, [&service, &retry] {
+            retry.stop();
+            service.stop();
+        });
+        auto *copy = command(tr("复制默认连接地址"), Glyph::Copy, [&service] {
+            // 路由可能在菜单显示期间失效，复制前再次确认仍在监听。
+            if (service.running() && !service.stopping())
+                QApplication::clipboard()->setText(service.routes().first().toMap()["url"].toString());
+        });
+        auto *folder = command(tr("打开数据目录"), Glyph::Folder, [&service, activate] {
+            if (!QFileInfo(service.root()).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(service.root())))
+                activate();
+        });
+        addSeparator();
+        command(tr("退出程序"), Glyph::Exit, &QApplication::quit);
+        const auto refresh = [this, &service, start, stop, copy, folder] {
+            setStatus(service.statusText(), service.stopping() ? Tone::Pending
+                               : service.running() ? Tone::Active : Tone::Neutral);
+            start->setVisible(!service.running());
+            stop->setVisible(service.running());
+            stop->setEnabled(!service.stopping());
+            copy->setEnabled(service.running() && !service.stopping());
+            folder->setEnabled(QFileInfo(service.root()).isDir());
+        };
+        connect(&service, &DavService::changed, this, refresh);
+        connect(this, &QMenu::aboutToShow, this, refresh);
+        refresh();
+    }
 };

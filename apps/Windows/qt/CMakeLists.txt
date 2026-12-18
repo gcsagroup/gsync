@@ -29,7 +29,7 @@ add_library(dav_core STATIC "${win}/webdav/server.cpp" "${win}/webdav/requests.c
     "${win}/webdav/shared_directories.cpp" "${win}/webdav/fixture.cpp")
 target_link_libraries(dav_core PUBLIC platform httpapi iphlpapi ws2_32)
 foreach(app IN ITEMS Gsync Gsync-Server)
-    qt_add_executable(${app} WIN32 native_host.cpp startup.cpp ui_tools.cpp desktop_frame.cpp ui.qrc "${RESOURCE_DIR}/${app}.rc")
+    qt_add_executable(${app} WIN32 native_host.cpp startup.cpp ui_tools.cpp desktop_frame.cpp tray_menu.cpp ui.qrc "${RESOURCE_DIR}/${app}.rc")
     target_link_libraries(${app} PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Qml Qt6::Concurrent
         wtsapi32 comdlg32 shell32 dwmapi comctl32 gdiplus winhttp)
     set_target_properties(${app} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PACKAGE_DIR}")
@@ -47,7 +47,7 @@ if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
     qt_add_executable(QtWindowsCheck site_icons.cpp image_thumbnail.cpp attachment_preview.cpp ../tests/qt_windows_check.cpp ../tests/qt_dialog_checks.cpp ../tests/qt_ai_checks.cpp session.cpp recovery_view.cpp credential_prompt.cpp integrations.cpp library.cpp bookmark_ai.cpp
         ${sync_sources} hello_binding.cpp ../tests/qt_sync_checks.cpp ../tests/qt_service_checks.cpp
-        ${service_sources} startup.cpp ui_tools.cpp desktop_frame.cpp ui.qrc)
+        ${service_sources} startup.cpp ui_tools.cpp desktop_frame.cpp tray_menu.cpp ui.qrc)
     # 真实点击连接向导时使用与客户端相同的内嵌扩展，宿主仅写入测试进程的隔离注册表。
     target_sources(QtWindowsCheck PRIVATE "${RESOURCE_DIR}/Gsync.rc")
     target_include_directories(QtWindowsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader}/gumbo")

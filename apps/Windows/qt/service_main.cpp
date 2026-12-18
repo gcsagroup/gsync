@@ -7,8 +7,6 @@
 #include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QMenu>
-#include <QClipboard>
 #include <QTimer>
 
 int main(int argc, char **argv) {
@@ -22,6 +20,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Gsync 同步服务"));
     app.setOrganizationName("GCSA");
+    app.setWindowIcon(QIcon(QStringLiteral(":/Gsync.ico")));
     UiTools::configure(app);
     const auto local = _wgetenv(L"LOCALAPPDATA");
     if (!local || !*local)
@@ -42,25 +41,12 @@ int main(int argc, char **argv) {
     auto window = qobject_cast<QWindow *>(engine.rootObjects().first());
     host.attach(window);
     tools.owner = window;
-    QMenu menu;
-    menu.addAction(QObject::tr("打开窗口"), [&] { host.activate(); });
-    auto copy = menu.addAction(QObject::tr("复制默认连接地址"), [&] {
-        if (service.running())
-            QApplication::clipboard()->setText(service.routes().first().toMap()["url"].toString());
-    });
-    QObject::connect(&menu, &QMenu::aboutToShow,
-                     [&] { copy->setEnabled(service.running() && !service.stopping()); });
-    menu.addAction(QObject::tr("退出程序"), &app, &QApplication::quit);
+    QTimer retry;
     ServiceTray tray(service, *window, trayAvailable);
-    tray.setContextMenu(&menu);
-    QObject::connect(&tray, &QSystemTrayIcon::activated, [&](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
-            host.activate();
-    });
+    ServiceTrayMenu menu(tray, service, *window, retry, [&] { host.activate(); });
     if (trayAvailable)
         tray.show();
     // 登录时网卡可能晚于桌面就绪。只按本程序已登记的启动项恢复，用户打开窗口后立即交还控制权。
-    QTimer retry;
     int attempts = 0;
     auto resume = [&] {
         if (!startup.enabled()) {

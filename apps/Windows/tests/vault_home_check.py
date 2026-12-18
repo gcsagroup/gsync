@@ -119,7 +119,7 @@ def verify_management(window, *, remote=False):
     """从已解锁的资料库进入管理页，走真实备份表单的取消路径，并检查宿主恢复输入。"""
     assert not user.IsWindowVisible(control(window, 132))
     verify_sync_view(window)
-    assert window_text(control(window, 102)) == "同步与备份"
+    assert window_text(control(window, 102)) == "同步"
     command(window,117)
     wait_dav_page(window)
     wait("进入连接页后收起侧栏", lambda: not user.IsWindowVisible(control(window,102)))

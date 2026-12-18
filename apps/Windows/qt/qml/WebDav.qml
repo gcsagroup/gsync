@@ -23,6 +23,12 @@ DesktopWindow {
         address.reload(saved.host ?? "");
     }
     Component.onCompleted: restoreProfile()
+    // 主窗与托盘使用同一份当前表单，切换目录后不绕过字段校验或回退到之前的监听地址。
+    function startService() {
+        if (service.running || service.stopping) return
+        folder.applyLocation()
+        service.start(https.checked, address.currentText, Number(port.text), user.text, pass.text)
+    }
     // 编辑中的目录名和移除确认只对原数据目录有效。
     Connections {
         target: service
@@ -50,32 +56,26 @@ DesktopWindow {
     // 旋转整条光迹，避免每帧分别计算花瓣颜色。窗口收起后只更新托盘。
     component ServiceBadge: Row {
         id: badge
-        required property bool foreground
         readonly property bool dark: palette.window.hslLightness < 0.5
         readonly property bool activeService: service.running && !service.stopping
-        readonly property bool animate: activeService && foreground
-            && (!Qt.MotionPreference || Qt.styleHints.accessibility?.motionPreference !== Qt.MotionPreference.ReducedMotion)
+        readonly property alias animate: trail.spinning
         readonly property color ink: service.stopping ? (dark ? "#ffc46a" : "#a35b00")
             : activeService ? (dark ? "#86dac7" : palette.accent) : Qt.alpha(palette.text, 0.66)
-        spacing: 5
+        spacing: 7
         Item {
             anchors.verticalCenter: parent.verticalCenter
-            width: 22
+            // 光迹外围有透明渐变，略大于行内圆弧。停服后保留同一图标位，避免文字跳动。
+            width: 18
             height: width
-            UiSymbolImage {
+            UiSpinner {
+                id: trail
                 objectName: "serviceTrail"
                 anchors.fill: parent
                 visible: badge.activeService
+                period: service.rotationDuration
                 source: "qrc:/icons/service-trail.svg"
                 sourceSize: Qt.size(width * Screen.devicePixelRatio * 3, height * Screen.devicePixelRatio * 3)
                 color: badge.dark ? "#62ffe0" : "#008779"
-                RotationAnimation on rotation {
-                    from: 0
-                    to: 360
-                    duration: service.rotationDuration
-                    running: badge.animate
-                    loops: Animation.Infinite
-                }
             }
             Rectangle {
                 objectName: "serviceDot"
@@ -267,15 +267,12 @@ DesktopWindow {
                                 onClicked: {
                                     if (service.running)
                                         service.stop();
-                                    else {
-                                        folder.applyLocation();
-                                        service.start(https.checked, address.currentText, Number(port.text), user.text, pass.text);
-                                    }
+                                    else
+                                        root.startService();
                                 }
                             }
                             ServiceBadge {
                                 objectName: "serviceBadge"
-                                foreground: root.visible && root.visibility !== Window.Minimized
                             }
                             Item { Layout.fillWidth: true }
                             ActionButton {

@@ -13,15 +13,18 @@ Item {
     readonly property bool tooLong: prompt.text.trim().length > 4000
     readonly property int lineWidth: Math.min(800, width - 64)
 
-    function submit() {
-        const question = prompt.text.trim()
-        if (vault.busy || chat.running || tooLong || !question) return
+    property var presetAfterSetup: null
+    // 快捷提问直接发送固定内容，绝不拼入或清空用户正在编辑的草稿。
+    function submit(preset) {
+        const question = preset ? preset.question : prompt.text.trim()
+        if (vault.busy || chat.running || (!preset && tooLong) || !question) return
         if (!chat.modelName) {
+            presetAfterSetup = preset
             settings.begin()
             return
         }
-        prompt.clear()
-        chat.send(question)
+        if (!preset) prompt.clear()
+        chat.send(question, preset?.id || "")
     }
     AIConversation {
         id: chat
@@ -33,9 +36,13 @@ Item {
     }
     AISettingsDialog {
         id: settings
+        onRejected: page.presetAfterSetup = null
         onSaved: {
             modelSwitch.reset()
             chat.refreshModel()
+            const preset = page.presetAfterSetup
+            page.presetAfterSetup = null
+            if (preset && chat.modelName) page.submit(preset)
         }
     }
     AIReviewDialog {
@@ -102,10 +109,17 @@ Item {
                     font.weight: Font.DemiBold
                     text: qsTr("有什么可以帮你？")
                 }
+                AIPrompts {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 8
+                    enabled: !vault.busy && !chat.running
+                    onAsk: preset => page.submit(preset)
+                }
             }
             ListView {
                 id: thread
                 objectName: "aiMessages"
+                visible: chat.messages.count > 0
                 // ListView 会重设委托的横坐标，直接将整列与输入框对齐。
                 width: page.lineWidth
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -123,15 +137,40 @@ Item {
                 function revealLatest() {
                     forceLayout()
                     positionViewAtEnd()
+                    // 长回复先展示第一行。短回复和选取范围仍跟随底部，避免把操作按钮挤出视口。
+                    const latest = itemAtIndex(count - 1) as AIMessage
+                    if (latest && !latest.outgoing && !chat.selectionRequest && latest.height > height)
+                        positionViewAtIndex(count - 1, ListView.Beginning)
                 }
                 onCountChanged: Qt.callLater(revealLatest)
                 onHeightChanged: if (chat.selectionRequest || atYEnd) Qt.callLater(revealLatest)
                 delegate: AIMessage {
                     required property int index
+                    property bool revealAfterResize: false
+                    property bool awaitingBody: false
+                    Component.onCompleted: awaitingBody = role === "report" && !body
                     width: thread.width
                     ink: page.ink
-                    canReview: role === "report" && index === chat.reportIndex
+                    canReview: role === "report" && !!body && index === chat.reportIndex
                     onReviewRequested: { vault.clearError(); review.open() }
+                    onToggleActivity: {
+                        revealAfterResize = !expanded
+                        chat.messages.setProperty(index, "expanded", !expanded)
+                    }
+                    // 阅读记录补上正文后消息数量不变，须等布局变高才可定位。滚回历史时重建的
+                    // 委托已有正文，不应再次抢走滚动位置。
+                    onHeightChanged: {
+                        if (awaitingBody && body) {
+                            awaitingBody = false
+                            Qt.callLater(thread.revealLatest)
+                        } else if (revealAfterResize) Qt.callLater(revealActivity)
+                    }
+                    function revealActivity() {
+                        if (!revealAfterResize) return
+                        revealAfterResize = false
+                        thread.forceLayout()
+                        thread.positionViewAtIndex(index, height > thread.height ? ListView.Beginning : ListView.Contain)
+                    }
                 }
                 // 模型请求资料后才在本轮答复下方给出本地筛选条件，改问其他问题时释放筛选快照。
                 footer: Item {
@@ -150,13 +189,22 @@ Item {
                             onConfirm: choice => chat.read(choice)
                         }
                     }
-                    RowLayout {
+                    // 思考、阅读和整理共用一行，图标按正文字号定宽，不随主题的默认进度控件放大。
+                    Row {
                         id: progress
                         visible: chat.running
                         y: 20
-                        spacing: 12
-                        BusyIndicator { running: chat.running; implicitWidth: 28; implicitHeight: 28 }
+                        spacing: 7
+                        UiSpinner {
+                            objectName: "aiProgressSpinner"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: UiGlyph.Action
+                            color: page.ink
+                        }
                         Label {
+                            objectName: "aiProgressLabel"
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.pixelSize: 14
                             color: page.muted
                             text: chat.pending?.stage === "read"
                                 ? qsTr("正在阅读收藏  %1 / %2").arg(Math.max(0, vault.exportProgress)).arg(chat.pending.total)
@@ -165,13 +213,13 @@ Item {
                     }
                 }
             }
-            // 仅在上方还有历史消息时淡出裁剪边缘，避免残留一条孤立的气泡底边。
+            // 只淡出被裁剪的消息，定位到长回复的开头时须完整显示第一行。
             Rectangle {
                 anchors.top: thread.top
                 anchors.left: thread.left
                 width: thread.width
                 height: 12
-                visible: !thread.atYBeginning
+                visible: !thread.atYBeginning && thread.indexAt(1, thread.contentY - 1) >= 0
                 gradient: Gradient {
                     GradientStop { position: 0.35; color: page.palette.base }
                     GradientStop { position: 1; color: Qt.alpha(page.palette.base, 0) }

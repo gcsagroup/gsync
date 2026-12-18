@@ -7,11 +7,13 @@ Item {
     id: message
     required property string role
     required property string body
-    required property int completed
-    required property int unread
+    required property string heading
+    required property string details
+    required property bool expanded
     required property bool canReview
     required property color ink
     signal reviewRequested()
+    signal toggleActivity()
     readonly property bool outgoing: role === "user" || role === "selection"
     readonly property bool selection: role === "selection"
     implicitHeight: content.implicitHeight
@@ -19,9 +21,69 @@ Item {
     ColumnLayout {
         id: content
         width: parent.width
-        spacing: 12
+        spacing: 6
+        // 把操作放在它产生的回答之前。普通问答不创建折叠控件，大批量标题仅在展开时排版。
+        Loader {
+            active: !!message.heading
+            visible: active
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            sourceComponent: ColumnLayout {
+                spacing: 4
+                AbstractButton {
+                    id: toggle
+                    objectName: "aiActivityToggle"
+                    implicitHeight: 26
+                    implicitWidth: contentItem.implicitWidth
+                    text: message.heading
+                    checked: message.expanded
+                    checkable: true
+                    onClicked: message.toggleActivity()
+                    Accessible.description: message.expanded ? qsTr("收起明细") : qsTr("展开明细")
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    contentItem: RowLayout {
+                        spacing: 6
+                        Label {
+                            id: headingText
+                            text: toggle.text
+                            font.pixelSize: 14
+                            color: toggle.hovered || toggle.visualFocus ? palette.text : Qt.alpha(palette.text, 0.63)
+                        }
+                        UiGlyph {
+                            text: message.expanded ? "\uE70D" : "\uE76C"
+                            font.pixelSize: UiGlyph.Micro
+                            color: headingText.color
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: message.expanded
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 4
+                    Layout.bottomMargin: 4
+                    spacing: 12
+                    Rectangle {
+                        Layout.fillHeight: true
+                        implicitWidth: 1
+                        color: Qt.alpha(palette.text, 0.15)
+                    }
+                    Label {
+                        objectName: "aiActivityDetails"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: message.expanded ? message.details : ""
+                        font.pixelSize: 13
+                        color: Qt.alpha(palette.text, 0.72)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        lineHeight: 1.45
+                    }
+                }
+            }
+        }
         Rectangle {
             id: bubble
+            visible: !!message.body
             readonly property int inset: message.outgoing ? 16 : 0
             Layout.alignment: message.outgoing ? Qt.AlignRight : Qt.AlignLeft
             Layout.preferredWidth: message.outgoing
@@ -47,44 +109,26 @@ Item {
                 text: message.body
             }
         }
-        // 统计和核对入口与答复一起滚动，旧回复的计数不指向后来生成的报告。
-        Rectangle {
-            visible: message.role === "report"
-            Layout.preferredWidth: Math.min(message.width, 460)
-            implicitHeight: 54
-            radius: 11
-            color: Qt.alpha(palette.text, 0.022)
-            border.color: Qt.alpha(palette.text, 0.085)
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 7
-                spacing: 8
-                UiGlyph { text: "\uE8FD"; color: message.ink }
-                Label {
-                    text: qsTr("已读 %1 篇").arg(message.completed)
-                    font.weight: Font.DemiBold
-                }
-                Label {
-                    visible: message.unread > 0
-                    text: qsTr("·  %1 篇待补读").arg(message.unread)
-                    color: Qt.alpha(palette.text, 0.65)
-                }
-                Item { Layout.fillWidth: true }
-                Button {
-                    id: showResult
-                    objectName: "aiShowReport"
-                    visible: message.canReview
-                    enabled: !vault.busy
-                    flat: true
-                    text: qsTr("查看整理结果")
-                    horizontalPadding: 10
-                    onClicked: message.reviewRequested()
-                    contentItem: RowLayout {
-                        spacing: 6
-                        Label { text: showResult.text; color: message.ink }
-                        UiGlyph { text: "\uE76C"; font.pixelSize: 11; color: message.ink }
-                    }
+        // 阅读状态先出现。只有最新一条报告的正文完整显示后，才在末尾提供核对入口。
+        Loader {
+            active: message.canReview
+            visible: active
+            Layout.alignment: Qt.AlignLeft
+            sourceComponent: AbstractButton {
+                id: showResult
+                objectName: "aiShowReport"
+                enabled: !vault.busy
+                implicitHeight: 26
+                implicitWidth: contentItem.implicitWidth
+                text: qsTr("查看整理结果")
+                onClicked: message.reviewRequested()
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                contentItem: Label {
+                    text: showResult.text
+                    font.pixelSize: 14
+                    font.underline: showResult.hovered || showResult.visualFocus
+                    verticalAlignment: Text.AlignVCenter
+                    color: message.ink
                 }
             }
         }

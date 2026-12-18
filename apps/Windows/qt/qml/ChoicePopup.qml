@@ -11,9 +11,9 @@ Popup {
     property real fieldTop: 0
     readonly property real spaceBelow: field.Window.height - fieldTop - field.height - gap - margins
     readonly property real spaceAbove: fieldTop - (field.ApplicationWindow.window?.menuBar?.height ?? 0) - gap - margins
-    readonly property int desiredRows: Math.min(maxRows, list.count)
-    readonly property bool above: spaceBelow < desiredRows * UiSize.Compact + topPadding + bottomPadding
-                                  && spaceAbove > spaceBelow
+    // 可筛选列表按原始条数固定面板高度，避免输入时浮层在上下两侧反复跳动。
+    property int desiredRows: Math.min(maxRows, list.count)
+    property bool above: spaceBelow < desiredRows * UiSize.Compact + topPadding + bottomPadding && spaceAbove > spaceBelow
     readonly property int availableRows: Math.max(1, Math.floor(((above ? spaceAbove : spaceBelow)
                                               - topPadding - bottomPadding) / UiSize.Compact))
 

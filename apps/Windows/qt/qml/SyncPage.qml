@@ -84,7 +84,7 @@ BoundedScrollView {
                 Label {
                     objectName: "syncHeading"
                     Layout.fillWidth: true
-                    text: qsTr("同步与备份")
+                    text: qsTr("同步")
                     font.pixelSize: 24
                     font.bold: true
                 }

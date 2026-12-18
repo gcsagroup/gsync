@@ -41,6 +41,8 @@ Session::Session(pb::Path profile) : profile_(std::move(profile)) {
     connect(this, &Session::contentsChanged, &webDavSync_, &WebDavSync::edited);
     connect(&webDavSync_, &WebDavSync::imported, this, &Session::contentsChanged);
     previewPool_.setMaxThreadCount(2);
+    // 允许新地址先返回，同时限制快速反复展开菜单时仍在退出的网络任务数。
+    modelListPool_.setMaxThreadCount(2);
     try {
         location_ = readLocation(profile_ / L"last-location");
         // 最近记录可能来自其他版本。只展示本版可打开的本地文件或 WebDAV 地址。
@@ -85,6 +87,8 @@ QString Session::vaultPickerDirectory(const QString &selectedFile) const {
 }
 Session::~Session() {
     cancelHelloSetup();
+    cancelAIModels();
+    modelListPool_.waitForDone();
     webDavSync_.reset();
     cancelled_ = true;
     previewPool_.clear();
@@ -121,6 +125,7 @@ void Session::run(std::function<Done()> task) {
 void Session::lock() {
     ++generation_;
     cancelHelloSetup();
+    cancelAIModels();
     webDavSync_.reset();
     previewPool_.clear();
     cancelled_ = true;
@@ -165,6 +170,7 @@ void Session::openStore(const std::shared_ptr<pb::RevisionStore> &store, const Q
     books_ = std::move(books);
     logins_ = std::move(passwords);
     ++generation_;
+    cancelAIModels();
     const auto previousDirectory = vaultParent(location_);
     location_ = path;
     webDavSync_.attach(profile_, books_, location_);

@@ -45,6 +45,9 @@ struct AISettings {
     std::string provider = "openai";
 };
 
+// 只能复用网址列表完全一致、且逐项原文依据仍完整的成功结果。
+bool reusableBookmarkAnalysis(const Entry& entry);
+
 // 源文件只在提交时读取。空身份表示新增，已有身份配空路径表示解除引用。
 struct AttachmentChange { std::string id; Path source; };
 
@@ -68,7 +71,7 @@ public:
     std::vector<Entry> site(std::string_view origin) const;
     std::vector<Entry> directory(std::string_view parent, const PageAfter& after, size_t limit) const;
     std::vector<Entry> folders() const;
-    // 网页工具和 AI 分析可从同一快照取得每条收藏的身份、全部网址与修订。
+    // 指定 entries 时从同一快照取得身份、网址、修订与阅读结果，不带备注、密码或附件。
     std::vector<BookmarkURL> bookmarkURLs(std::vector<Entry>* entries = nullptr) const;
     // 需要附件时从同一条修订提取身份与名称，显示列表无需读取正文或再次查询远端。
     struct AttachmentInfo { std::string id, name; };
@@ -77,6 +80,10 @@ public:
     std::string save(const Entry& draft, std::span<const AttachmentChange> files = {});
     // 仅按预览时的修订批量提交，过期条目或目标目录会使整批失败。
     void applyAI(std::vector<AIChange>& changes);
+    // 跨篇结论只在本机加密缓存。按本次有序来源和分析内容的指纹查询，未命中或损坏返回空值。
+    Json loadAIDigest(const Bytes& fingerprint) const;
+    // 仅在摘要事务成功后调用。缓存写入失败不影响保险库中已保存的结果。
+    bool saveAIDigest(const Bytes& fingerprint, const Json& digest) const;
     // 模型凭据仅在本机持久化，由当前库的派生秘密和 Windows DPAPI 共同保护。
     AISettings loadAISettings(std::string provider = {}) const;
     void saveAISettings(const AISettings& value) const;
@@ -123,6 +130,7 @@ private:
     Bytes localPurposeKey(std::string_view label) const;
     Path aiSettingsFile() const;
     Json aiProfiles() const;
+    Json aiDigests() const;
 
     Path file_, profile_;
     std::shared_ptr<RevisionStore> store_;
