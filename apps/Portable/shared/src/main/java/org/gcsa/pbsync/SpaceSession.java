@@ -350,7 +350,7 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     // 顺序与 Swift 的逻辑时钟、设备 ID、版本 ID 保持一致。
-    private static int compare(JSONObject a, JSONObject b) {
+    static int compare(JSONObject a, JSONObject b) {
         JSONObject left = a.optJSONObject("time"), right = b.optJSONObject("time");
         int result = Long.compare(left.optLong("milliseconds"), right.optLong("milliseconds"));
         if (result == 0) result = Long.compare(left.optLong("counter"), right.optLong("counter"));
@@ -359,7 +359,8 @@ public final class SpaceSession implements AutoCloseable {
         return result;
     }
 
-    private static void validate(JSONObject revision, String space) throws Exception {
+    /** 本地编辑及导入远端历史共用相同的条目与附件约束。 */
+    static void validate(JSONObject revision, String space) throws Exception {
         id(revision.getString("id"));
         id(revision.getString("deviceID"));
         revision.getBoolean("deleted");

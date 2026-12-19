@@ -78,7 +78,21 @@ def verify(options):
             finally:
                 call([*adb,"reverse","--remove",binding])
             call([options.remote,address,profile,"--verify-android"])
-    print("Windows / Android SQLCipher, direct WebDAV and remote restore round trips passed")
+        # 每个用例都使用空的独立目录，避免把双向绑定误接到直连或恢复测试的库上。
+        for role in ("syncServer", "syncUi"):
+            target = folder / role
+            target.mkdir()
+            with serve(options.service, str(target), port):
+                call([*adb, "reverse", "--no-rebind", binding, binding])
+                try:
+                    if role == "syncUi":
+                        instrument("sync-ui-passed", "-e", role, address)
+                    else:
+                        instrument("sync-passed", "-e", role, address)
+                        call([options.remote, address, profile, "--verify-android"])
+                finally:
+                    call([*adb, "reverse", "--remove", binding])
+    print("Windows / Android SQLCipher, direct WebDAV, restore and bidirectional sync passed")
 
 
 if __name__ == "__main__":

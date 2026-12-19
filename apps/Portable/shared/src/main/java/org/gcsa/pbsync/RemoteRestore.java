@@ -15,7 +15,7 @@ final class RemoteRestore {
     RemoteRestore(RemoteVault target,RevisionBackend source) { this.target=target; this.source=source; }
     void publish(JSONObject root) throws Exception {
         RemoteLookup lookup=new RemoteLookup(target,root.getJSONObject("lookup"));
-        source.visitHistory((books,winner,row)->{
+        visitSource((books,winner,row)->{
             JSONObject item=row.getJSONObject("item"); String id=item.getString("id"),revision=row.getString("id");
             if(!current.isEmpty() && !current.equals(id)) throw new IOException("备份缺少当前修订。");
             current=id;
@@ -43,13 +43,39 @@ final class RemoteRestore {
         lookup.flush(); root.put("generation",1).put("operation",UUID.randomUUID().toString());
         target.publishRestored(root);
     }
+    /** 首次开启同步期间不跨网络请求持有 SQL 事务。逐条读取历史，源库变化时不发布清单。 */
+    private void visitSource(RevisionBackend.Visitor visitor) throws Exception {
+        if (!(source instanceof VaultExchange.Local local)) {
+            source.visitHistory(visitor);
+            return;
+        }
+        long version = local.generation();
+        for (var entry : local.syncHeads().entrySet()) {
+            var head = entry.getValue();
+            JSONObject winner = null;
+            for (JSONObject row : local.itemHistory(entry.getKey())) {
+                if (!entry.getKey().equals(row.getJSONObject("item").getString("id")))
+                    throw new VaultException("本地条目身份不一致。");
+                if (head.revision().equals(row.getString("id"))) winner = row;
+                else visitor.row(head.books(), false, row);
+            }
+            if (winner == null) throw new VaultException("本地条目缺少当前修订。");
+            visitor.row(head.books(), true, winner);
+        }
+        if (version != local.generation()) throw new VaultException("本地有新改动，请重新连接。");
+    }
+
     private void copyAttachment(JSONObject part) throws Exception {
         byte[] bytes=AttachmentBlocks.read(source,part);
         try {
             int offset=0; JSONArray list=part.getJSONArray("chunks");
             for(int i=0;i<list.length();i++) {
                 JSONObject block=list.getJSONObject(i); String digest=block.getString("digest"); int size=block.getInt("size");
-                if(!chunks.containsKey(digest)) chunks.put(digest,target.putChunk(digest,Arrays.copyOfRange(bytes,offset,offset+size)));
+                if (!chunks.containsKey(digest)) {
+                    byte[] piece = Arrays.copyOfRange(bytes, offset, offset + size);
+                    try { chunks.put(digest, target.putChunk(digest, piece)); }
+                    finally { Arrays.fill(piece, (byte)0); }
+                }
                 block.put("ref",chunks.get(digest)); offset+=size;
             }
         } finally { Arrays.fill(bytes,(byte)0); }

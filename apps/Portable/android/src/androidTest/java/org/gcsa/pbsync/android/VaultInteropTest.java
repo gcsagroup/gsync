@@ -92,6 +92,12 @@ public final class VaultInteropTest extends Instrumentation {
         Button submit = ui.button("解锁", true, () -> {});
         card.credentials(field, submit);
         card.actions(() -> {}, () -> {}, () -> {}, () -> {});
+        // 失败后恢复原表单和切换入口，无需重建解锁页。
+        card.setActivity(VaultLandingView.Operation.UNLOCK);
+        check(!location.isEnabled(), "验证期间仍可切库");
+        card.setActivity(null);
+        check(location.isEnabled() && field.isEnabled() && submit.isEnabled()
+            && "解锁".contentEquals(submit.getText()), "验证结束后不能原地重试");
         for (int[] viewport : new int[][]{{448, 920}, {320, 640}, {448, 460}, {240, 380}, {640, 340}, {448, 920}}) {
             int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
             card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -272,9 +278,12 @@ public final class VaultInteropTest extends Instrumentation {
                     int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
                     // 在同一 UI 回调中检查提交帧，任务完成快慢不影响验收。
-                    View waiting = find(root, TextView.class, "正在解锁保险库");
-                    check(waiting != null && waiting.isShown(), "提交后缺少解锁状态");
-                    check(!password.isShown() && !form.isShown() && form.getHeight() == height, "等待时表单仍可见或脱离布局");
+                    check(find(root, Button.class, "正在解锁…") == form && form.isShown()
+                        && form.getHeight() == height, "解锁进度未保留原按钮");
+                    check(password.isShown() && password.length() == 0 && !password.isEnabled()
+                        && !form.isEnabled() && !eye.isEnabled(), "验证时凭据未清空或允许重复操作");
+                    View generator = find(root, Button.class, "密码生成器");
+                    check(generator.isShown() && !generator.isEnabled(), "验证时底部入口移位或仍可点击");
                 } catch(Throwable t) { problem.set(t); }
             });
             if(problem.get()!=null) throw new AssertionError(problem.get());
@@ -418,12 +427,10 @@ public final class VaultInteropTest extends Instrumentation {
             untilUi("新建后展示恢复材料",90000,()->{
                 View saved=visible(Button.class,"我已保存");
                 if(saved==null) return false;
-                // 在系统实际呈现的可选中文本中读取，验证用户拿到的材料可以解锁同一库。
-                for(View v:saved.getRootView().getTouchables()) {
-                    if(v instanceof TextView text && text.isTextSelectable() && text.length()==44) {
-                        material.set(text.getText().toString()); break;
-                    }
-                }
+                // 原生选择菜单会绕过敏感剪贴板；只使用专门的复制按钮。
+                TextView value = (TextView)find(saved.getRootView(), TextView.class, "保险库恢复密钥");
+                check(value != null && value.length() == 44 && !value.isTextSelectable(), "密钥展示或复制边界错误");
+                material.set(value.getText().toString());
                 check(material.get()!=null,"没有可保存的 32 字节恢复密钥");
                 return true;
             });
@@ -443,7 +450,10 @@ public final class VaultInteropTest extends Instrumentation {
                 while(nav!=null && !nav.isClickable()) nav=nav.getParent() instanceof View p ? p:null;
                 return nav!=null && nav.performClick();
             });
-            untilUi("补存密钥入口",()->clickButton("保存恢复密钥"));
+            untilUi("补存密钥入口", () -> {
+                View label = visible(TextView.class, "保存恢复密钥");
+                return label != null && ((View)label.getParent().getParent()).performClick();
+            });
             untilUi("复验主密码",()->{
                 EditText input=(EditText)visible(EditText.class,null);
                 if(input==null) return false;
@@ -522,7 +532,15 @@ public final class VaultInteropTest extends Instrumentation {
             return content.getChildCount() == 1 && content.getChildAt(0) instanceof ViewGroup page
                 && page.getChildCount() == 0 && visible(Button.class, "我已保存") == null;
         });
-        check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
+        // DocumentsUI 会恢复上次的子目录。一次返回可能只收起键盘或上移一层，绝不能在应用内追加返回。
+        long cancelDeadline = android.os.SystemClock.elapsedRealtime() + 20000;
+        while (android.os.SystemClock.elapsedRealtime() < cancelDeadline) {
+            var root = automation.getRootInActiveWindow();
+            if (root == null) { android.os.SystemClock.sleep(100); continue; }
+            if (!String.valueOf(root.getPackageName()).endsWith(".documentsui")) break;
+            check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
+            android.os.SystemClock.sleep(700);
+        }
         untilUi("返回后须解锁", () -> {
             if (visible(EditText.class,null)==null || visible(Button.class,"解锁")==null) return false;
             check(visible(Button.class,"我已保存") == null, "在锁定界面展示了密钥");
@@ -620,6 +638,19 @@ public final class VaultInteropTest extends Instrumentation {
             }
             Path root = app.getCacheDir().toPath();
             Path run = Files.createTempDirectory(root, "interop-");
+            if (options.containsKey("syncUi")) {
+                new TestSyncUi(this).verify(app, run, options.getString("syncUi"));
+                report.putString("verification", "sync-ui-passed");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
+            if (options.containsKey("documents") || options.containsKey("syncServer")) {
+                if (options.containsKey("documents")) TestVaultSync.documents(app, run);
+                if (options.containsKey("syncServer")) TestVaultSync.exchange(app, run, options.getString("syncServer"));
+                report.putString("verification", "sync-passed");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
             boolean remote = options.containsKey("server");
             if(options.containsKey("restoreServer")) {
                 String address=options.getString("restoreServer");

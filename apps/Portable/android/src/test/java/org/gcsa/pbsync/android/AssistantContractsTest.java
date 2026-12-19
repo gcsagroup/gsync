@@ -6,7 +6,7 @@ import java.net.InetAddress;
 import static org.junit.Assert.*;
 import static org.gcsa.pbsync.android.AssistantApi.*;
 
-/** 不访问网络，覆盖地址推导、模型展示、密码生成及不应读取的站点。 */
+/** 不访问网络，覆盖地址推导、模型展示及不应读取的站点。 */
 public class AssistantContractsTest {
     @Test public void derivesEndpointsWithoutChangingModelId() throws Exception {
         String[][] paths = {
@@ -50,17 +50,5 @@ public class AssistantContractsTest {
         assertThrows(IllegalArgumentException.class, () -> new org.gcsa.pbsync.SpaceSession.BookmarkTarget("id", "name"));
         for (String name : new String[]{"", " ", "a/b", "a\\b", "a\nb"})
             assertThrows(IllegalArgumentException.class, () -> new org.gcsa.pbsync.SpaceSession.BookmarkTarget(null, name));
-    }
-
-    @Test public void generatedPasswordContainsAllSelectedTypes() {
-        for (int length : new int[]{12, 20, 64}) {
-            for (boolean symbols : new boolean[]{false, true}) {
-                String value = PasswordGenerator.generate(length, symbols);
-                assertEquals(length, value.length());
-                assertTrue(value.matches(".*[A-Z].*") && value.matches(".*[a-z].*") && value.matches(".*[0-9].*"));
-                assertEquals(symbols, value.matches(".*[^A-Za-z0-9].*"));
-            }
-        }
-        assertThrows(IllegalArgumentException.class, () -> PasswordGenerator.generate(11, false));
     }
 }

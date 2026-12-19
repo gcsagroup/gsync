@@ -4,6 +4,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.Button;
 import android.widget.TextView;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
@@ -71,12 +72,67 @@ final class SyncPage {
         content.addView(group);
     }
 
-    void action(Icon icon, String label, Runnable run) {
+    /** 未绑定、已连接、正在交换与离线重试使用同一块状态区，不干扰本地库使用。 */
+    void connection(WebDavSync sync, SyncDialogs dialogs) {
+        section("WebDAV 同步");
+        if (!sync.linked()) {
+            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "本地和服务器之间自动双向同步",
+                sync.busy() ? null : dialogs::begin);
+        } else {
+            String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启双向同步" : "同步需要处理";
+            TextView title = ui.text(state, 16, INK, true);
+            title.setPadding(ui.dp(6), ui.dp(12), 0, ui.dp(4));
+            title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            group.addView(title);
+            if (!sync.address().isEmpty()) note(sync.address(), MUTED);
+            if (sync.completed() != 0) note("上次同步  " + android.text.format.DateFormat.format(
+                "MM-dd HH:mm:ss", sync.completed()), MUTED);
+            LinearLayout actions = ui.row();
+            actions.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(12));
+            Button now = ui.button("立即同步", true, sync::synchronize);
+            Button unlink = ui.button("断开同步", false, dialogs::unlink);
+            now.setEnabled(!sync.busy());
+            unlink.setEnabled(!sync.busy());
+            now.setAlpha(sync.busy() ? 0.55f : 1);
+            actions.addView(now, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams trailing = new LinearLayout.LayoutParams(0, -2, 1);
+            trailing.setMarginStart(ui.dp(12));
+            actions.addView(unlink, trailing);
+            group.addView(actions);
+        }
+        if (!sync.error().isEmpty()) note(sync.error(), 0xffa63b31);
+    }
+
+    private void note(String message, int color) {
+        TextView text = ui.text(message, 14, color, false);
+        text.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6));
+        group.addView(text);
+    }
+
+    /** 整行均可点击，读屏一次报告动作和后果。 */
+    void action(Icon icon, String label, String detail, Runnable run) {
         if (group.getChildCount() > 0) {
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
-            size.setMarginStart(ui.dp(44));
+            size.setMarginStart(ui.dp(56));
             group.addView(ui.divider(), size);
         }
-        group.addView(ui.actionRow(ui.button(label, false, run), icon));
+        LinearLayout row = ui.row();
+        row.setBaselineAligned(false);
+        row.setBackground(ui.ripple(SURFACE, 14, 0));
+        row.setMinimumHeight(ui.dp(80));
+        row.setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(12));
+        row.addView(ui.badge(icon, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
+        LinearLayout labels = ui.column();
+        labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);
+        labels.addView(ui.text(label, 16, INK, true));
+        TextView sub = ui.text(detail, 13, MUTED, false);
+        sub.setPadding(0, ui.dp(4), 0, 0);
+        labels.addView(sub);
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(ui.icon(Icon.RIGHT, 20, MUTED), ui.dp(24), ui.dp(36));
+        row.setContentDescription(label + "，" + detail);
+        row.setFocusable(true);
+        if (run != null) row.setOnClickListener(v -> run.run());
+        group.addView(row);
     }
 }

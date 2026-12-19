@@ -190,20 +190,24 @@ public final class RemoteVault implements RevisionBackend {
     public void visitHistory(Visitor visitor) throws Exception {
         refresh();
         // 固定一次解密清单，遍历不可变对象期间不再刷新当前指针。
-        for(boolean books:new boolean[]{true,false}) for(JSONObject row:indexAtRoot(books)) {
-            String head=row.getString("hash"), item=row.getString("id");
-            Deque<String> pending=new ArrayDeque<>(); Set<String> seen=new HashSet<>();
-            JSONArray branches=row.getJSONArray("branches");
-            for(int i=0;i<branches.length();i++) pending.push(branches.getString(i));
-            pending.push(head);
-            while(!pending.isEmpty()) {
-                String ref=pending.pop(); if(!seen.add(ref)) continue;
-                JSONObject entry=block(ref,"entry/"+item),revision=entry.getJSONObject("revision");
-                check(item.equals(revision.getJSONObject("item").getString("id")),"历史条目标识错误。");
-                visitor.row(books,ref.equals(head),revision);
-                JSONArray parents=entry.getJSONArray("previous");
-                for(int i=0;i<parents.length();i++) pending.push(parents.getString(i));
-            }
+        for (boolean books : new boolean[]{true, false})
+            for (JSONObject row : indexAtRoot(books)) visitItem(books, row, visitor);
+    }
+
+    /** 只读已固定清单下的历史。同步结束前必须再次核对清单代次。 */
+    void visitItem(boolean books, JSONObject row, Visitor visitor) throws Exception {
+        String head=row.getString("hash"), item=row.getString("id");
+        Deque<String> pending=new ArrayDeque<>(); Set<String> seen=new HashSet<>();
+        JSONArray branches=row.getJSONArray("branches");
+        for(int i=0;i<branches.length();i++) pending.push(branches.getString(i));
+        pending.push(head);
+        while(!pending.isEmpty()) {
+            String ref=pending.pop(); if(!seen.add(ref)) continue;
+            JSONObject entry=block(ref,"entry/"+item),revision=entry.getJSONObject("revision");
+            check(item.equals(revision.getJSONObject("item").getString("id")),"历史条目标识错误。");
+            visitor.row(books,ref.equals(head),revision);
+            JSONArray parents=entry.getJSONArray("previous");
+            for(int i=0;i<parents.length();i++) pending.push(parents.getString(i));
         }
     }
     public String name(){ return root.optString("name"); }
@@ -221,7 +225,7 @@ public final class RemoteVault implements RevisionBackend {
         return block(ref,"entry/"+id).getJSONObject("revision");
     }
     private List<JSONObject> index(boolean books) throws Exception { refresh(); return indexAtRoot(books); }
-    private List<JSONObject> indexAtRoot(boolean books) throws Exception {
+    List<JSONObject> indexAtRoot(boolean books) throws Exception {
         List<JSONObject> rows=new ArrayList<>();
         for(Iterator<String> it=root.getJSONObject("pages").keys();it.hasNext();) {
             String slot=it.next();
@@ -303,6 +307,11 @@ public final class RemoteVault implements RevisionBackend {
         publish(true, generation, revisions, 0, true);
     }
 
+    /** 同步计划依赖整份清单，不允许把过期计划重放到不同的清单上。 */
+    void publishSync(boolean books, long generation, JSONArray rows) throws Exception {
+        publish(books, generation, rows, 0, true);
+    }
+
     private void publish(boolean books, long base, JSONArray revisions, int start, boolean exactGeneration) throws Exception {
         if(start==revisions.length()) return;
         checkWrites();
@@ -311,7 +320,7 @@ public final class RemoteVault implements RevisionBackend {
             refresh();
             check(etag!=null && root.getLong("generation")>=base,"服务缺少强版本标识或清单已回退。");
             long seq=root.getLong("generation");
-            if (exactGeneration && seq != base) throw new VaultException("远端收藏已变化，请重新整理。");
+            if (exactGeneration && seq != base) throw new VaultException("远端数据已变化，请重试。");
             JSONObject next=new JSONObject(root.toString());
             RemoteLookup lookup=new RemoteLookup(this,next.getJSONObject("lookup"));
             Map<String,JSONObject> changes=new HashMap<>();

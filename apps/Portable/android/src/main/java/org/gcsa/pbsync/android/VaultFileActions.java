@@ -13,7 +13,6 @@ import org.gcsa.pbsync.AttachmentBlocks;
 import org.gcsa.pbsync.VaultException;
 import org.json.JSONObject;
 import java.io.*;
-import java.nio.file.*;
 import java.util.*;
 
 final class VaultFileActions {
@@ -51,7 +50,11 @@ final class VaultFileActions {
     private void pick(Pending operation) {
         pending=operation; selected=null;
         Intent intent;
-        if(operation.mode==Mode.BACKUP || operation.mode==Mode.RESTORE) intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if(operation.mode==Mode.BACKUP || operation.mode==Mode.RESTORE) {
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            if (operation.mode == Mode.RESTORE) intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        }
         else {
             intent=new Intent(operation.mode==Mode.EXPORT?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream");
@@ -64,6 +67,16 @@ final class VaultFileActions {
         if(request!=PICK) return false;
         if(result!=Activity.RESULT_OK || data==null || data.getData()==null) { pending=null; selected=null; return true; }
         selected=data.getData();
+        // 只有恢复后要继续打开的新库需要跨启动持久授权，备份只借用本次授权。
+        if (pending != null && pending.mode == Mode.RESTORE) {
+            int grants = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            try { app.getContentResolver().takePersistableUriPermission(selected, data.getFlags() & grants); }
+            catch (SecurityException denied) {
+                selected = null; pending = null;
+                app.setStatus("目录不支持持久访问，请重新选择。");
+                return true;
+            }
+        }
         if(session==null) app.setStatus("请重新解锁原保险库以继续文件操作。");
         else resume(session);
         return true;
@@ -106,25 +119,38 @@ final class VaultFileActions {
         EditText name=app.input("文件名",backup?"保险库备份.gsync":"恢复的保险库.gsync",false);
         EditText pass=app.input("目标主密码","",true), repeat=app.input("确认主密码","",true);
         app.addField(form,name,"文件名"); app.addField(form,pass,"目标主密码"); app.addField(form,repeat,"确认主密码");
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新保险库").setView(app.scroll(form))
+        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新文件").setView(app.scroll(form))
             .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         app.protect(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(pass.length()==0 || !android.text.TextUtils.equals(pass.getText(),repeat.getText())) { repeat.setError("两次输入须一致"); return; }
             try {
-                Path dest=locations.resolve(locations.newLocation(tree, name.getText().toString()));
-                char[] password=app.take(pass); repeat.getText().clear(); dialog.dismiss();
-                boolean replace=backup && Files.exists(dest);
-                Runnable save=()->app.mutate(()->{
-                    try { SqlVault.backup(app,session.storage(),dest,password,replace); }
-                    finally { Arrays.fill(password,(char)0); }
-                });
-                if(replace) {
-                    AlertDialog confirm=new AlertDialog.Builder(app).setMessage("替换现有备份？").setPositiveButton("替换",(d,w)->save.run())
-                        .setNegativeButton("取消",(d,w)->Arrays.fill(password,(char)0)).create();
-                    app.protect(confirm);
-                } else save.run();
+                String target = locations.newLocation(tree, name.getText().toString());
+                char[] password = app.take(pass);
+                repeat.getText().clear();
+                dialog.dismiss();
+                if (!backup) {
+                    app.restoreFile(session, target, password);
+                    return;
+                }
+                if (!app.work(() -> locations.exists(target), exists -> {
+                    if (!exists) { writeBackup(session, target, password, false); return; }
+                    AlertDialog confirm = new AlertDialog.Builder(app).setMessage("替换现有备份？")
+                        .setPositiveButton("替换", (d,w) -> writeBackup(session, target, password.clone(), true))
+                        .setNegativeButton("取消", null).create();
+                    app.protect(confirm, () -> Arrays.fill(password, (char)0));
+                }, false, error -> {
+                    Arrays.fill(password, (char)0);
+                    app.setStatus(MainActivity.message(error));
+                })) Arrays.fill(password, (char)0);
             } catch(Exception error) { name.setError(MainActivity.message(error)); }
         });
+    }
+
+    private void writeBackup(SpaceSession session, String target, char[] password, boolean replace) {
+        if (!app.work(() -> {
+            try { locations.backup(session.storage(), target, password, replace); return true; }
+            finally { Arrays.fill(password, (char)0); }
+        }, ignored -> app.setStatus("备份已保存"), true)) Arrays.fill(password, (char)0);
     }
 }

@@ -193,7 +193,9 @@ final class AssistantUiTest {
             expect("保存为 Markdown");
             click("取消");
             click("同步");
-            expect("恢复到空 WebDAV 目录");
+            expect("开启同步");
+            expect("恢复到新文件");
+            expect("保存恢复密钥");
             render("sync");
             String location = "应用保险库目录 / " + path.getFileName();
             runner.untilUi("默认折叠库位置", () -> visible(TextView.class, location) == null);
@@ -216,9 +218,30 @@ final class AssistantUiTest {
             // 保留当前筛选直到锁定，重新解锁后应恢复到未筛选的列表。
             click("新增账号");
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("备注", true);
+            // 弹窗关闭不改草稿，确认只填入当前预览；账号仍需显式保存。
+            type("密码", "fixture-only");
             click("密码生成器");
-            click("生成并填入 20 位密码");
-            runner.untilUi("生成器只填入编辑器", () -> field("密码") != null && field("密码").length() == 20);
+            runner.untilUi("检查账号生成器", () -> {
+                TextView preview = (TextView)visible(TextView.class, "生成的密码");
+                if (preview == null) return false;
+                check(preview.length() == 24 && visible(Button.class, "填入密码") != null, "默认长度或填入按钮错误");
+                check(visible(Button.class, "复制密码") == null, "账号生成器不应复制凭据");
+                // 编辑器本身也有关闭按钮，必须操作预览所在的弹窗。
+                return find(preview.getRootView(), Button.class, "关闭").performClick();
+            });
+            runner.untilUi("取消保留原密码", () -> visible(TextView.class, "生成的密码") == null
+                && "fixture-only".contentEquals(field("密码").getText()));
+            click("密码生成器");
+            runner.untilUi("填入当前候选密码", () -> {
+                TextView preview = (TextView)visible(TextView.class, "生成的密码");
+                if (preview == null) return false;
+                ((SeekBar)visible(SeekBar.class, "密码长度")).setProgress(8);
+                String value = preview.getText().toString();
+                check(value.length() == 8 && visible(Button.class, "填入密码").performClick(), "未使用统一长度范围");
+                check(value.contentEquals(field("密码").getText()), "填入内容与预览不一致");
+                return true;
+            });
+            runner.untilUi("返回账号草稿", () -> visible(Button.class, "填入密码") == null);
             click("关闭");
             click("AI 助手");
             expect("有什么可以帮你？");

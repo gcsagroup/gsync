@@ -12,6 +12,10 @@ import org.gcsa.pbsync.RecoveryKey;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.VaultException;
 import org.gcsa.pbsync.VaultWire;
+import org.gcsa.pbsync.VaultExchange;
+import org.gcsa.pbsync.VaultExchange.Head;
+import java.util.HashMap;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.IOException;
@@ -29,7 +33,7 @@ import java.util.UUID;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-final class SqlVault implements RevisionBackend {
+final class SqlVault implements VaultExchange.Local {
     static { System.loadLibrary("sqlcipher"); System.loadLibrary("vault_files"); }
     private static native int publish(byte[] source, byte[] target);
     private final SQLiteDatabase db;
@@ -185,7 +189,10 @@ final class SqlVault implements RevisionBackend {
     public String identity(){return identity;}
     public String putChunk(String digest,byte[] data) throws Exception {
         org.gcsa.pbsync.AttachmentBlocks.verify(digest,data);
-        db.execSQL("INSERT INTO chunks(digest,data) VALUES(?,?) ON CONFLICT(digest) DO NOTHING",new Object[]{digest,data});
+        synchronized (document == null ? this : document) {
+            if (document != null) document.check();
+            db.execSQL("INSERT INTO chunks(digest,data) VALUES(?,?) ON CONFLICT(digest) DO NOTHING",new Object[]{digest,data});
+        }
         return digest;
     }
     public byte[] getChunk(String digest,String ref) throws Exception {
@@ -196,6 +203,7 @@ final class SqlVault implements RevisionBackend {
         }
     }
     public void visitHistory(Visitor visitor) throws Exception {
+        if (document != null) document.checkSource();
         // Android 的 CursorWindow 换页时可重新执行查询，在事务中固定一次备份的快照。
         db.beginTransactionNonExclusive();
         try(Cursor rows=db.rawQuery("SELECT bookmarks,versions.revision=items.revision,body,versions.item,versions.revision FROM versions JOIN items ON versions.item=items.id ORDER BY versions.item,2,versions.revision",null)) {
@@ -300,8 +308,39 @@ final class SqlVault implements RevisionBackend {
             new Object[]{id,revision,books?1:0,item.getString("kind"),item.optString("parentID",""),item.getLong("order"),
                 row.getBoolean("deleted")?1:0,item.getString("title"),url,item.getJSONObject("fields").optString("username",""),books?"":origin(url)});
     }
+    // 两条连接共用同一加密工作文件。编辑、导入与回写串行，避免复制事务中间状态。
+    private VaultDocument document;
+    void useDocument(VaultDocument value) { document = value; }
+    String bindingLocation() { return document == null ? file.toString() : document.identity(); }
+
+    /** 后台同步独占连接，最后一条连接关闭后才能清理共享密文工作文件。 */
+    SqlVault parallel(byte[] recovery) throws Exception {
+        if (document != null) document.retain();
+        try {
+            SqlVault copy = open(file, null, recovery);
+            copy.useDocument(document);
+            return copy;
+        } catch (Exception error) {
+            if (document != null) document.close();
+            throw error;
+        }
+    }
+
+    private volatile Runnable changed;
+    void onChange(Runnable listener) { changed = listener; }
+
     public void commit(boolean books,long generation,JSONArray revisions,int start) throws Exception {
         if(start==revisions.length()) return;
+        synchronized (document == null ? this : document) {
+            if (document != null) document.check();
+            commitRows(books, generation, revisions, start);
+            if (document != null) document.publish();
+        }
+        Runnable listener = changed;
+        if (listener != null) listener.run();
+    }
+
+    private void commitRows(boolean books,long generation,JSONArray revisions,int start) throws Exception {
         db.beginTransaction();
         try {
             if(generation()!=generation) throw new VaultException("保险库已被其他会话修改，请刷新。");
@@ -310,5 +349,73 @@ final class SqlVault implements RevisionBackend {
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
     }
-    public void close(){ try { db.close(); } finally { Arrays.fill(key,(byte)0); } }
+
+
+    /** 先只读索引，未变化的条目不解码历史正文。 */
+    public Map<String, Head> syncHeads() throws Exception {
+        if (document != null) document.checkSource();
+        if (scalar(db, "SELECT EXISTS(SELECT 1 FROM versions v LEFT JOIN items i ON v.item=i.id WHERE i.id IS NULL)") != 0)
+            throw new VaultException("本地保险库索引不完整。");
+        Map<String, Head> heads = new HashMap<>();
+        try (Cursor rows = db.rawQuery("SELECT id,bookmarks,revision FROM items", null)) {
+            while (rows.moveToNext()) heads.put(rows.getString(0), new Head(rows.getInt(1) != 0, rows.getString(2)));
+        }
+        return heads;
+    }
+
+    /** 历史包含冲突分支，正文身份必须与 SQL 索引一致。 */
+    public List<JSONObject> itemHistory(String id) throws Exception {
+        List<JSONObject> history = new ArrayList<>();
+        try (Cursor rows = db.rawQuery("SELECT revision,body FROM versions WHERE item=?", new String[]{id})) {
+            while (rows.moveToNext()) {
+                JSONObject row = (JSONObject)VaultWire.decode(rows.getBlob(1));
+                if (!rows.getString(0).equals(row.getString("id"))) throw new VaultException("历史修订标识不一致。");
+                history.add(row);
+            }
+        }
+        return history;
+    }
+
+    /** 网络交换期间前台可以继续编辑。代次变化必须整批放弃，禁止覆盖新编辑。 */
+    public void importChanges(long base, List<JSONObject> missing, Map<String, Head> winners) throws Exception {
+        if (missing.isEmpty() && winners.isEmpty()) return;
+        synchronized (document == null ? this : document) {
+            if (document != null) document.check();
+            importRows(base, missing, winners);
+            if (document != null) document.publish();
+        }
+    }
+
+    private void importRows(long base, List<JSONObject> missing, Map<String, Head> winners) throws Exception {
+        db.beginTransaction();
+        try {
+            if (generation() != base) throw new VaultException("本地有新改动，将重新同步。");
+            for (JSONObject row : missing) {
+                byte[] body = VaultWire.encode(row);
+                try {
+                    db.execSQL("INSERT INTO versions(revision,item,body) VALUES(?,?,?)",
+                        new Object[]{row.getString("id"), row.getJSONObject("item").getString("id"), body});
+                } finally { Arrays.fill(body, (byte)0); }
+            }
+            for (var entry : winners.entrySet()) {
+                Head head = entry.getValue();
+                try (Cursor row = db.rawQuery("SELECT body FROM versions WHERE item=? AND revision=?",
+                        new String[]{entry.getKey(), head.revision()})) {
+                    if (!row.moveToFirst()) throw new VaultException("缺少当前修订。");
+                    writeIndex(db, head.books(), (JSONObject)VaultWire.decode(row.getBlob(0)));
+                }
+            }
+            db.execSQL("UPDATE vault_info SET generation=generation+1 WHERE singleton=1");
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    public void close() {
+        changed = null;
+        try { db.close(); }
+        finally {
+            Arrays.fill(key, (byte)0);
+            if (document != null) document.close();
+        }
+    }
 }

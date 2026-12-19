@@ -219,6 +219,16 @@ final class LibraryUi {
         return line;
     }
 
+    /** 欢迎页、解锁页和账号编辑器共用骰子入口，调用方决定生成结果的用途。 */
+    Button generatorButton(Runnable generate) {
+        Button generator = button("密码生成器", false, generate);
+        generator.setTextSize(16);
+        generator.setBackground(ripple(0, 16, 0));
+        generator.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vault_dice, 0, 0, 0);
+        generator.setCompoundDrawablePadding(dp(8));
+        return generator;
+    }
+
     Button button(String label, boolean primary, Runnable click) {
         Button view = new Button(context);
         view.setAllCaps(false);

@@ -7,20 +7,21 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 无需解锁的本机生成器。每次打开独立生成，只有显式复制才离开受保护的窗口。 */
+/** 首页与账号共用的本机生成器。每次打开独立生成，只有用户确认才复制或填入。 */
 final class PasswordGeneratorDialog {
     private final MainActivity owner;
     private final LibraryUi ui;
     private final TextView preview, lengthLabel;
     private final SeekBar length;
-    private final Button copy;
-    private final Runnable restoreCaption;
+    private Button primary;
+    private Runnable restoreCaption;
     private int groups = PasswordGenerator.ALL_GROUPS;
 
     PasswordGeneratorDialog(MainActivity owner, LibraryUi ui) {
@@ -41,12 +42,15 @@ final class PasswordGeneratorDialog {
         length.setMin(PasswordGenerator.MIN_LENGTH);
         length.setMax(PasswordGenerator.MAX_LENGTH);
         length.setProgress(PasswordGenerator.DEFAULT_LENGTH);
-        copy = ui.button("复制密码", true, this::copyPassword);
-        restoreCaption = () -> copy.setText("复制密码");
     }
 
     /** 复用解锁弹窗的防截屏和后台关闭策略，不把候选值放入可恢复的 Activity 状态。 */
     void show() {
+        show(null);
+    }
+
+    /** 提供目标时只允许填入当前草稿，不经过剪贴板，也不触发账号保存。 */
+    void show(EditText target) {
         LinearLayout form = owner.fields();
         LinearLayout panel = ui.row();
         panel.setBackground(ui.shape(TINT, 16, 0));
@@ -84,11 +88,22 @@ final class PasswordGeneratorDialog {
         actions.addView(ui.button("关闭", false, dialog::dismiss), new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, -2, 2);
         size.leftMargin = ui.dp(12);
-        actions.addView(copy, size);
+        String caption = target == null ? "复制密码" : "填入密码";
+        primary = ui.button(caption, true, () -> {
+            if (target == null) {
+                copyPassword();
+                return;
+            }
+            target.setText(preview.getText());
+            target.setSelection(target.length());
+            dialog.dismiss();
+        });
+        restoreCaption = () -> primary.setText(caption);
+        actions.addView(primary, size);
         form.addView(actions);
         regenerate();
         owner.protect(dialog, () -> {
-            copy.removeCallbacks(restoreCaption);
+            primary.removeCallbacks(restoreCaption);
             preview.setText("");
         });
     }
@@ -126,21 +141,21 @@ final class PasswordGeneratorDialog {
     }
 
     private void regenerate() {
-        copy.removeCallbacks(restoreCaption);
+        primary.removeCallbacks(restoreCaption);
         restoreCaption.run();
         lengthLabel.setText(length.getProgress() + " 位");
         preview.setText(PasswordGenerator.generate(length.getProgress(), groups));
     }
 
     private void copyPassword() {
-        copy.removeCallbacks(restoreCaption);
+        primary.removeCallbacks(restoreCaption);
         try {
             // 预览只由 TextView 换行，复制保留原始长度，不追加换行或空格。
             ui.copySensitive("密码", preview.getText());
-            copy.setText("已复制");
+            primary.setText("已复制");
         } catch (RuntimeException denied) {
-            copy.setText("复制失败，请重试");
+            primary.setText("复制失败，请重试");
         }
-        copy.postDelayed(restoreCaption, 1600);
+        primary.postDelayed(restoreCaption, 1600);
     }
 }

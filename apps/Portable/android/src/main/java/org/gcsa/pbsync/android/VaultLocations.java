@@ -83,6 +83,18 @@ final class VaultLocations {
         return new Label(name.trim().isEmpty() ? "已选文件" : name, "本地保险库", false);
     }
 
+    /** 只在解锁后的同步页展示路径，不把授权查询参数当作文件名。 */
+    String display(String location) {
+        if (location.startsWith(directory().toString() + "/"))
+            return "应用保险库目录 / " + new java.io.File(location).getName();
+        if (remote(location)) return location;
+        Uri uri = Uri.parse(location);
+        String name = uri.getQueryParameter("pbsyncLocalName");
+        if (name != null && DocumentsContract.isTreeUri(uri))
+            return DocumentsContract.getTreeDocumentId(uri) + "/" + name;
+        return Uri.decode(location);
+    }
+
     void remember(String value) { preferences.edit().putString("recent", value).apply(); }
 
     /** 与记住新位置同在主线程执行。临时改选的文件失效时，不影响上次成功打开的库或登录信息。 */
@@ -99,6 +111,9 @@ final class VaultLocations {
             if (location.startsWith("content://")) {
                 Uri uri = Uri.parse(location);
                 if (uri.getQueryParameter("pbsyncLocalName") == null) return missingDocument(uri);
+                if (usesDocuments(location)) {
+                    try (VaultDocument doc = new VaultDocument(context, location)) { return !doc.exists(); }
+                }
             }
             // 目录授权先由 resolve 核对目录身份。仅检查文件本身，不能以符号链接的目标不存在为由清理。
             Path file = resolve(location);
@@ -123,11 +138,13 @@ final class VaultLocations {
 
     /** 仅用于查找并打开旧版的应用内保险库。 */
     Path directory() { return context.getFilesDir().toPath().resolve("vaults"); }
-    private static String filename(String name) throws IOException {
+    static String filename(String name) throws IOException {
         name = name.trim();
-        if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\"))
+        if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")
+                || name.indexOf('\0') >= 0)
             throw new VaultException("请输入单个保险库文件名。");
         if (!hasVaultSuffix(name)) name += ".gsync";
+        if (name.getBytes(StandardCharsets.UTF_8).length > 255) throw new VaultException("保险库文件名过长。");
         return name;
     }
     /** 新建、备份和恢复必须指定系统目录，缺少目标时禁止回退到应用目录。 */
@@ -137,6 +154,61 @@ final class VaultLocations {
         // 单独记录文件名，重开时由 resolve 通过授权核对目录身份。
         return tree.buildUpon().appendQueryParameter("pbsyncLocalName", filename(name)).build().toString();
     }
+    /** 本机系统文件提供方通过目录授权写入，不把文档 URI 转成未授权的共享路径。 */
+    static boolean usesDocuments(String location) {
+        Uri uri = Uri.parse(location);
+        return "com.android.externalstorage.documents".equals(uri.getAuthority())
+            && DocumentsContract.isTreeUri(uri) && uri.getQueryParameter("pbsyncLocalName") != null;
+    }
+
+    /** 目录只保留授权引用。工作文件完成首次发布后才交由数据库连接负责清理。 */
+    SqlVault open(String value, char[] password, byte[] key, boolean create) throws Exception {
+        if (!usesDocuments(value)) {
+            Path path = resolve(value);
+            if (create) return SqlVault.create(context, path, password);
+            return key == null ? SqlVault.unlock(path, password) : SqlVault.open(path, null, key);
+        }
+        VaultDocument doc = new VaultDocument(context, value);
+        try {
+            if (create) {
+                if (doc.exists()) throw new VaultException("同名保险库已经存在。");
+                SqlVault initial = SqlVault.create(context, doc.file, password);
+                try {
+                    doc.publish();
+                    initial.useDocument(doc);
+                    return initial;
+                } catch (Exception error) { initial.close(); throw error; }
+            }
+            doc.load();
+            SqlVault local = key == null ? SqlVault.unlock(doc.file, password) : SqlVault.open(doc.file, null, key);
+            local.useDocument(doc);
+            return local;
+        } catch (Exception failure) {
+            doc.close();
+            throw failure;
+        }
+    }
+
+    boolean exists(String target) throws Exception {
+        if (!usesDocuments(target)) return Files.exists(resolve(target));
+        try (VaultDocument doc = new VaultDocument(context, target)) { return doc.exists(); }
+    }
+
+    /** 备份可显式确认替换，恢复仅允许新文件。禁止覆盖本次打开的原件。 */
+    void backup(org.gcsa.pbsync.RevisionBackend source, String target, char[] password, boolean replace) throws Exception {
+        if (!usesDocuments(target)) {
+            SqlVault.backup(context, source, resolve(target), password, replace);
+            return;
+        }
+        try (VaultDocument doc = new VaultDocument(context, target)) {
+            if (source instanceof SqlVault local && doc.identity().equalsIgnoreCase(local.bindingLocation()))
+                throw new VaultException("请选择其他文件，避免覆盖当前保险库。");
+            if (replace) doc.load();
+            SqlVault.backup(context, source, doc.file, password, replace);
+            doc.publish();
+        }
+    }
+
     /** 通过授权的文件描述符确认真实文件身份。云端流无法提供 SQLite 的锁和同目录回滚日志。 */
     Path resolve(String value) throws Exception {
         if (!value.startsWith("content://")) {
@@ -207,7 +279,8 @@ final class VaultLocations {
         } finally { Arrays.fill(plain, (byte) 0); }
     }
     private byte[] unpack(String field) { return Base64.getDecoder().decode(preferences.getString(field, "")); }
-    private SecretKey key(boolean create) throws Exception {
+    /** 直连与双向同步共享本机密钥，分别使用地址和文件作用域作为认证数据。 */
+    SecretKey key(boolean create) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         SecretKey existing = (SecretKey) store.getKey(ALIAS, null);

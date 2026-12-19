@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -26,6 +27,14 @@ final class VaultLandingView extends ScrollView {
     private final ImageView mark;
     private final TextView title, operation;
     private LibraryUi.PasswordEye eye;
+    private Button unlockButton;
+
+    /** 区分原位验证与需要从其他弹窗返回的操作，不依赖提示文字判断状态。 */
+    enum Operation {
+        UNLOCK("正在解锁…"), CREATE("正在创建保险库"), CONNECT("正在连接 WebDAV");
+        final String label;
+        Operation(String label) { this.label = label; }
+    }
     final LinearLayout body;
 
     VaultLandingView(Context context, LibraryUi ui, boolean welcome) {
@@ -101,14 +110,27 @@ final class VaultLandingView extends ScrollView {
         super.onMeasure(widthSpec, heightSpec);
     }
 
-    /** 等待期间保留原有高度，临时隐藏表单，防止读屏和触摸重复提交。 */
-    void setActivity(String label) {
-        boolean waiting = label != null;
-        if (waiting && eye != null) eye.mask();
-        body.setVisibility(waiting ? INVISIBLE : VISIBLE);
-        footer.setVisibility(waiting ? INVISIBLE : VISIBLE);
-        progress.setVisibility(waiting ? VISIBLE : GONE);
-        operation.setText(waiting ? label : "");
+    /** 解锁时保留库名和凭据布局，仅更新原按钮。新建和连接沿用各自的进度提示。 */
+    void setActivity(Operation task) {
+        boolean unlocking = task == Operation.UNLOCK;
+        if (task != null && eye != null) eye.mask();
+        if (unlockButton != null) {
+            unlockButton.setText(unlocking ? task.label : "解锁");
+            setControlsEnabled(sheet, !unlocking);
+        }
+        boolean overlay = task != null && !unlocking;
+        body.setVisibility(overlay ? INVISIBLE : VISIBLE);
+        footer.setVisibility(overlay ? INVISIBLE : VISIBLE);
+        progress.setVisibility(overlay ? VISIBLE : GONE);
+        operation.setText(overlay ? task.label : "");
+    }
+
+    // Android 不会把父容器的禁用状态传给子控件。验证期间也要阻止切库和编辑凭据。
+    private static void setControlsEnabled(View view, boolean enabled) {
+        if (view.isClickable() || view instanceof EditText) view.setEnabled(enabled);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) setControlsEnabled(group.getChildAt(i), enabled);
+        }
     }
 
     private void primary(Button button) {
@@ -166,6 +188,8 @@ final class VaultLandingView extends ScrollView {
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
         size.setMargins(0, ui.dp(24), 0, ui.dp(16));
         body.addView(box, size);
+        unlockButton = unlock;
+        unlock.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         primary(unlock);
     }
 
@@ -177,11 +201,7 @@ final class VaultLandingView extends ScrollView {
             footer.addView(ui.actionRow(ui.button("新建保险库", false, create), Icon.ADD));
             footer.addView(ui.actionRow(ui.button("连接服务器", false, connect), Icon.CLOUD));
         }
-        Button generator = ui.button("密码生成器", false, generate);
-        generator.setTextSize(16);
-        generator.setBackground(ui.ripple(0, 16, 0));
-        generator.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vault_dice, 0, 0, 0);
-        generator.setCompoundDrawablePadding(ui.dp(8));
+        Button generator = ui.generatorButton(generate);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.gravity = Gravity.CENTER_HORIZONTAL;
         size.topMargin = ui.dp(welcome ? 18 : 6);
