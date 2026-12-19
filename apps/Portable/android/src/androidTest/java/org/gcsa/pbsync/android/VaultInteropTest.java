@@ -5,6 +5,9 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
 import org.gcsa.pbsync.DavStorage;
 import org.gcsa.pbsync.RemoteVault;
@@ -25,7 +29,8 @@ public final class VaultInteropTest extends Instrumentation {
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
-    private static View find(View view, Class<?> type,String label) {
+    // 只在测试的合成页面和窗口中按控件类型与可见标签定位，避免依赖布局坐标。
+    static View find(View view, Class<?> type,String label) {
         if(type.isInstance(view) && (label==null || label.equals(view.getContentDescription()) || (view instanceof TextView text && label.contentEquals(text.getText())))) return view;
         if(view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) {
             View result=find(group.getChildAt(i),type,label);
@@ -38,58 +43,209 @@ public final class VaultInteropTest extends Instrumentation {
         for(String tab:new String[]{"收藏夹","密码库","同步","AI 助手"})
             check(find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
         check(find(root,TextView.class,"Gsync")!=null,"首屏缺少产品名");
-        check((find(root,TextView.class,"数据库路径")!=null)==recent,"路径标签与当前状态不符");
-        for(String action:new String[]{"打开保险库","新建保险库","连接 WebDAV"})
+        check(find(root,TextView.class,"数据库路径")==null,"锁屏不应显示数据库路径");
+        check((find(root,TextView.class,"切换")!=null)==recent,"切换入口与当前状态不符");
+        check((find(root,Button.class,"打开保险库")==null)==recent,"首次打开与切换入口重复");
+        for(String action:new String[]{"新建保险库","连接服务器","密码生成器"})
             check(find(root,Button.class,action)!=null,"首屏缺少"+action);
+        check((find(root,VaultWelcomeActions.class,null)==null)==recent,"欢迎页和解锁页入口混用");
+        check(find(root,TextView.class,"保险库文件不存在，请重新选择。")==null
+            && find(root,TextView.class,"所选文件不存在，已返回上次打开的保险库。")==null
+            && find(root,TextView.class,"无法访问文件，请检查位置和读写权限。")==null,"清理后仍有文件提示");
         check((find(root,EditText.class,null)!=null)==recent,"密码框与最近位置状态不符");
     }
-    // 同一份凭据控件在宽屏横排、窄屏纵排，旋转重排不得丢失输入及选区。
-    private static void verifyUnlockWidths(Activity screen) {
+    // 本地与远端只显示可识别名称。系统授权 ID、私有目录和地址参数不应出现在锁屏。
+    private static void verifyVaultLabels() {
+        check(VaultLocations.label("/data/private/日常.GSYNC").name().equals("日常"), "未简化本地文件名");
+        check(VaultLocations.label("content://test/document/primary%3AFiles%2Fhome.gsync").name().equals("home"),
+            "文档 URI 未提取文件名");
+        check(VaultLocations.label("content://test/tree/data?pbsyncLocalName=work.gsync").name().equals("work"),
+            "文档树未使用选中的子文件名");
+        check(VaultLocations.label("content://test/document/654321").name().equals("已选文件"), "暴露授权 ID");
+        var remote = VaultLocations.label("https://example.test:8443/dav/notes/?id=private");
+        check(remote.name().equals("notes") && remote.source().equals("WebDAV · example.test:8443"), "远端名称错误");
+    }
+
+    // 手机和宽屏均保留独占一行的主操作；模拟键盘压缩高度，不能丢失输入和选区。
+    private void verifyUnlockWidths(Activity screen) throws Exception {
+        verifyVaultLabels();
         LibraryUi ui=new LibraryUi(screen);
-        VaultLandingView card=new VaultLandingView(screen,ui);
+        VaultLandingView card=new VaultLandingView(screen,ui,false);
         View title=find(card,TextView.class,"Gsync");
         ViewGroup header=(ViewGroup)title.getParent();
         View mark=header.getChildAt(0);
-        Button browse=ui.button("打开保险库",false,()->{});
-        String path="/data/fixture.gsync";
-        card.location(path,browse);
-        View value=find(card,TextView.class,path);
-        EditText field=new EditText(screen);
-        field.setTextSize(15); field.setHint("主密码或恢复密钥"); field.setText("layout-fixture"); field.setSelection(2,4);
-        Button submit=ui.button("解锁",true,()->{});
-        card.credentials(field,submit);
-        for(int width:new int[]{640,240,640}) {
-            card.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(width),View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(ui.dp(600),View.MeasureSpec.EXACTLY));
-            card.layout(0,0,ui.dp(width),ui.dp(600));
-            // 图标和字标共用中轴，并在不同宽度下保持上下顺序。
-            check(mark.getBottom()<=title.getTop() && Math.abs(mark.getLeft()+mark.getRight()-header.getWidth())<=1 &&
-                    Math.abs(title.getLeft()+title.getRight()-header.getWidth())<=1,"品牌未在卡片上方居中");
-            // 路径与文件夹按钮在同一行，奇数像素取整最多相差半个像素。
-            check(value.getParent()==browse.getParent() &&
-                    Math.abs(value.getTop()+value.getBottom()-browse.getTop()-browse.getBottom())<=1,
-                    "文件夹按钮未与路径文字居中对齐");
-            View box=(View)field.getParent();
-            check(width<300 ? box.getBottom()<=submit.getTop() : box.getRight()<=submit.getLeft(),"凭据框与按钮布局错误");
-            check(field.getSelectionStart()==2 && field.getSelectionEnd()==4 && "layout-fixture".contentEquals(field.getText()),
-                    "重排丢失输入或选区");
+        // 比较系统实际加载的启动器前景与首屏位图，避免任一入口退回通用锁或盾牌。
+        var launcher = screen.getDrawable(screen.getApplicationInfo().icon);
+        check(launcher instanceof AdaptiveIconDrawable icon
+            && icon.getForeground() instanceof InsetDrawable inset
+            && inset.getDrawable() instanceof BitmapDrawable foreground
+            && mark instanceof ImageView image && image.getDrawable() instanceof BitmapDrawable landing
+            && foreground.getBitmap().sameAs(landing.getBitmap()), "桌面和解锁页图标不一致");
+        String path = "/data/private/日常收藏.gsync";
+        boolean[] switched = {false};
+        card.location(VaultLocations.label(path), () -> switched[0] = true);
+        View name = find(card, TextView.class, "日常收藏");
+        check(name != null && find(card, TextView.class, path) == null, "未使用精简库名");
+        View location = (View)name.getParent().getParent();
+        check(location.performClick() && switched[0], "点库名不能切换保险库");
+        EditText field = ((MainActivity)screen).input("主密码或恢复密钥", "", true);
+        Button submit = ui.button("解锁", true, () -> {});
+        card.credentials(field, submit);
+        card.actions(() -> {}, () -> {}, () -> {}, () -> {});
+        for (int[] viewport : new int[][]{{448, 920}, {320, 640}, {448, 460}, {240, 380}, {640, 340}, {448, 920}}) {
+            int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
+            card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            card.layout(0, 0, width, height);
+            check(viewport[1] < 600 ? mark.getRight() <= title.getLeft() : mark.getBottom() <= title.getTop(),
+                "品牌区未适配可用高度");
+            View box = (View)field.getParent();
+            check(box.getBottom() <= submit.getTop() && box.getWidth() == submit.getWidth()
+                && submit.getHeight() >= ui.dp(52), "解锁按钮未独占整行或点击区域过小");
+            check(location.getHeight() >= ui.dp(48) && name.getWidth() > 0, "切换入口无法点击");
+            if (viewport[1] == 920) {
+                android.graphics.Rect area = new android.graphics.Rect();
+                submit.getDrawingRect(area);
+                card.offsetDescendantRectToMyCoords(submit, area);
+                check(area.centerY() > height / 2 && area.bottom < height, "解锁按钮不在手机下半屏");
+            }
+            if (field.length() == 0) {
+                if (options.containsKey("render")) renderLanding(screen, card, "landing");
+                field.setText("layout-fixture");
+                field.setSelection(2, 4);
+            }
+            check(field.getSelectionStart() == 2 && field.getSelectionEnd() == 4
+                && "layout-fixture".contentEquals(field.getText()), "重排丢失输入或选区");
         }
     }
 
-    /** 通过实际首屏控件打开 APK 内的保险库并锁定，两次进入都须看到同一位置。 */
+    /** 仅渲染手动创建的合成页面，不读取用户窗口，也不捕获口令或实际文件名。 */
+    static void renderLanding(Activity screen, VaultLandingView card, String name) throws Exception {
+        var image = android.graphics.Bitmap.createBitmap(card.getWidth() / 2, card.getHeight() / 2,
+            android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(image);
+        canvas.scale(0.5f, 0.5f);
+        card.draw(canvas);
+        try (var output = screen.openFileOutput("fixture-" + name + ".png", Context.MODE_PRIVATE)) {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output);
+        } finally { image.recycle(); }
+    }
+
+    /** 旧库样本只在测试目录内构造，不依赖产品的新建流程。 */
+    static Path legacyFixture(VaultLocations locations, String name) throws java.io.IOException {
+        return Files.createDirectories(locations.directory()).resolve(name + ".gsync");
+    }
+
+    /** 在实际窗口中点选和取消，验证底部面板仍受安全窗口保护，不应改变当前库。 */
+    private void checkLandingSheets(MainActivity screen, String current) {
+        untilUi("打开本地保险库列表", () -> {
+            if (current == null) return clickButton("打开保险库");
+            View label = visible(TextView.class, "切换");
+            return label != null && ((View)label.getParent()).performClick();
+        });
+        dismissLandingSheet("打开保险库");
+        // 拦截并取消系统选择器，确保不经过应用目录菜单，也不直接进入表单。
+        var monitor = addMonitor(new android.content.IntentFilter(Intent.ACTION_OPEN_DOCUMENT_TREE),
+            new ActivityResult(Activity.RESULT_CANCELED, null), true);
+        try {
+            untilUi("新建保险库入口", () -> clickButton("新建保险库"));
+            check(checkMonitorHit(monitor, 1), "未直接打开系统目录选择器");
+        } finally { removeMonitor(monitor); }
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            check(visible(Button.class, "创建") == null, "取消选址后仍进入新建表单");
+            screen.createLocal(name -> { throw new AssertionError("取消表单不应生成位置"); });
+        });
+        dismissLandingSheet("确认主密码");
+        untilUi("连接入口", () -> clickButton("连接服务器"));
+        dismissLandingSheet("WebDAV 目录");
+        untilUi("取消后保留首屏", () -> visible(TextView.class, current == null ? "打开保险库" : current) != null);
+    }
+
+    private void dismissLandingSheet(String label) {
+        untilUi("检查底部面板 " + label, () -> {
+            View cancel = visible(Button.class, "取消");
+            if (cancel == null || cancel.getWidth() == 0) return false;
+            View window = cancel.getRootView();
+            if (find(window, TextView.class, label) == null) return false;
+            var params = (android.view.WindowManager.LayoutParams)window.getLayoutParams();
+            check((params.gravity & android.view.Gravity.VERTICAL_GRAVITY_MASK) == android.view.Gravity.BOTTOM,
+                "面板未在屏幕底部");
+            check((params.flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0, "面板缺少截屏保护");
+            return cancel.performClick();
+        });
+        untilUi("返回首屏", () -> visible(Button.class, "取消") == null);
+    }
+
+    /** 切换到不完整的文件仍允许重试，文件随后消失时仅撤销临时选择，原库应能继续解锁。 */
+    private void checkMissingSelection(VaultLocations locations, Path previous) throws Exception {
+        Path other = Files.createTempFile(locations.directory(), "missing-", ".gsync");
+        String label = VaultLocations.label(other.toString()).name();
+        try {
+            untilUi("打开切换列表", () -> {
+                View switcher = visible(TextView.class, "切换");
+                return switcher != null && ((View)switcher.getParent()).performClick();
+            });
+            untilUi("选择临时文件", () -> {
+                var list = (android.widget.ListView)visible(android.widget.ListView.class, null);
+                if (list == null) return false;
+                for (int i = 0; i < list.getCount(); i++) {
+                    if (label.equals(list.getItemAtPosition(i))) return list.performItemClick(null, i, i);
+                }
+                return false;
+            });
+            submitLocalUnlock(label);
+            untilUi("文件不完整仍可重试", () -> visible(TextView.class, "文件内容不完整，请检查所选文件。") != null
+                && visible(TextView.class, label) != null && visible(Button.class, "解锁") != null);
+            Files.delete(other);
+            submitLocalUnlock(label);
+            untilUi("文件失效后静默回到上次打开的库", () ->
+                visible(TextView.class, VaultLocations.label(previous.toString()).name()) != null);
+            check(previous.toString().equals(locations.recent()), "切换失败覆盖了有效的最近位置");
+        } finally {
+            Files.deleteIfExists(other);
+        }
+    }
+
+    private void submitLocalUnlock(String label) {
+        untilUi("提交本地解锁", () -> {
+            EditText password = (EditText)visible(EditText.class, null);
+            if (password == null || visible(TextView.class, label) == null) return false;
+            password.setText("ui-fixture");
+            return clickButton("解锁");
+        });
+    }
+
+    /** 启动时清除已不存在的最近库；通过实际首屏打开有效库并锁定后保留该位置。 */
     private void checkLanding(Context app) throws Exception {
         VaultLocations locations = new VaultLocations(app);
-        Path file = java.nio.file.Paths.get(locations.newLocation(null,"ui-"+java.util.UUID.randomUUID()));
+        Path file = legacyFixture(locations, "ui-"+java.util.UUID.randomUUID());
         String previous = locations.recent();
+        String name = VaultLocations.label(file.toString()).name();
+        check(!locations.missing("https://example.test/dav/"), "不应清理远端位置");
+        check(!locations.missing("content://invalid.test/document/unknown"), "授权不可用不能视为文件缺失");
+        String stale = legacyFixture(locations, "absent-" + java.util.UUID.randomUUID()).toString();
+        // 只验证位置编码，不向真实文档提供方写入测试数据。
+        var tree = android.provider.DocumentsContract.buildTreeDocumentUri("example.test", "primary:Documents");
+        check(VaultLocations.label(locations.newLocation(tree, "样本")).name().equals("样本"), "未保留库名");
+        try {
+            locations.newLocation(null, "样本");
+            throw new AssertionError("未选目录时仍生成了保险库位置");
+        } catch (org.gcsa.pbsync.VaultException expected) { /* 缺少目录必须拒绝。 */ }
         try (var fixture=SqlVault.create(app,file,"ui-fixture".toCharArray())) {
-            locations.remember("");
+            locations.remember(stale);
         }
         Activity screen=startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
+            untilUi("启动清除失效记录", () -> locations.recent().isEmpty() && visible(Button.class, "打开保险库") != null);
+            checkLandingSheets((MainActivity)screen, null);
+            WelcomeUiTest.checkGenerator(this, app);
+            check(locations.recent().isEmpty(), "取消欢迎页操作或生成密码写入了最近记录");
             AtomicReference<Throwable> problem = new AtomicReference<>();
             runOnMainSync(() -> {
                 try {
                     verifyUnlockWidths(screen);
+                    WelcomeUiTest.checkLayout(screen, options.containsKey("render"));
                     verifyLockedHome(screen.getWindow().getDecorView(), false);
                     locations.remember(file.toString());
                     ((MainActivity)screen).show();
@@ -97,11 +253,13 @@ public final class VaultInteropTest extends Instrumentation {
             });
             if (problem.get() != null) throw new AssertionError(problem.get());
             waitForIdleSync();
+            checkLandingSheets((MainActivity)screen, name);
+            checkMissingSelection(locations, file);
             runOnMainSync(()->{
                 try {
                     View root=screen.getWindow().getDecorView();
                     verifyLockedHome(root,true);
-                    check(find(root,TextView.class,file.toString())!=null,"最近位置未显示");
+                    check(find(root,TextView.class,name)!=null && find(root,TextView.class,file.toString())==null, "最近库名显示错误");
                     check(find(root, Button.class, "解锁") != null, "最近位置缺少解锁操作");
                     EditText password = (EditText)find(root, EditText.class, null);
                     password.setText("ui-fixture");
@@ -110,7 +268,7 @@ public final class VaultInteropTest extends Instrumentation {
                     check(eye!=null && eye.performClick() && password.getTransformationMethod()==null,"解锁凭据未显示");
                     check(password.getSelectionStart()==1 && password.getSelectionEnd()==4,"显隐丢失选区");
                     check(eye.performClick() && password.getTransformationMethod()!=null,"解锁凭据未遮盖");
-                    View form = find(root, Button.class, "打开保险库");
+                    View form = find(root, Button.class, "解锁");
                     int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
                     // 在同一 UI 回调中检查提交帧，任务完成快慢不影响验收。
@@ -124,8 +282,16 @@ public final class VaultInteropTest extends Instrumentation {
             untilUi("最近保险库完成解锁",90000,()->visible(Button.class,"锁定")!=null);
             untilUi("锁定后回到原位置",()->{
                 clickButton("锁定");
-                if (visible(Button.class,"解锁")==null || visible(TextView.class,file.toString())==null) return false;
+                if (visible(Button.class,"解锁")==null || visible(TextView.class,name)==null) return false;
                 verifyLockedHome(screen.getWindow().getDecorView(), true);
+                return true;
+            });
+            // 首屏已显示后再删除文件，提交时仍须静默回到欢迎页，不能先把系统异常交给状态栏。
+            Files.delete(file);
+            submitLocalUnlock(name);
+            untilUi("解锁时原文件失效", () -> {
+                if (!locations.recent().isEmpty() || visible(Button.class, "打开保险库") == null) return false;
+                verifyLockedHome(screen.getWindow().getDecorView(), false);
                 return true;
             });
         } finally {
@@ -156,7 +322,7 @@ public final class VaultInteropTest extends Instrumentation {
         // 超时只记录预定义的界面状态，便于区分创建失败和展示失败，避免把凭据带入日志。
         var states = new java.util.ArrayList<String>();
         runOnMainSync(() -> {
-            for (String state : new String[]{"Gsync","数据库路径","新建保险库","创建","正在创建保险库",
+            for (String state : new String[]{"Gsync","切换","新建保险库","创建","正在创建保险库",
                     "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络和解锁材料。"}) {
                 if (visible(TextView.class,state) != null) states.add(state);
             }
@@ -180,7 +346,7 @@ public final class VaultInteropTest extends Instrumentation {
     private void checkPasswordEditor(Context app) throws Exception {
         VaultLocations locations = new VaultLocations(app);
         String previous = locations.recent();
-        Path file = java.nio.file.Paths.get(locations.newLocation(null, "detail-" + java.util.UUID.randomUUID()));
+        Path file = legacyFixture(locations, "detail-" + java.util.UUID.randomUUID());
         Activity screen = null;
         try {
             try (var fixture = SqlVault.create(app, file, "editor-fixture".toCharArray())) { locations.remember(file.toString()); }
@@ -229,15 +395,15 @@ public final class VaultInteropTest extends Instrumentation {
     private void checkCreationKey(Context app) throws Exception {
         VaultLocations locations=new VaultLocations(app);
         String previous=locations.recent(), name="creation-"+java.util.UUID.randomUUID();
-        Path file=java.nio.file.Paths.get(locations.newLocation(null,name));
+        Path file=legacyFixture(locations, name);
         Activity screen=startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         AtomicReference<String> material=new AtomicReference<>();
         try {
-            untilUi("进入新建",()->clickButton("新建保险库"));
-            untilUi("选择临时应用目录",()->{
-                var list=(android.widget.ListView)visible(android.widget.ListView.class,null);
-                return list!=null && list.getChildCount()>0 && list.performItemClick(list.getChildAt(0),0,0);
-            });
+            // 恢复密钥测试使用隔离样本，不申请用户目录权限。
+            runOnMainSync(() -> ((MainActivity)screen).createLocal(input -> {
+                check(name.equals(input), "新建表单未传递文件名");
+                return file.toString();
+            }));
             untilUi("提交创建表单",()->{
                 View create=visible(Button.class,"创建");
                 if(create==null) return false;
@@ -298,17 +464,27 @@ public final class VaultInteropTest extends Instrumentation {
         }
     }
 
+    /** 分别验证应用构造的标记与系统实际回读结果。同步工具可能重写同文剪贴板，失败日志不含凭据。 */
+    static boolean checkSensitiveCopy(Context app, String button, String label, String expected) {
+        String flag = android.content.ClipDescription.EXTRA_IS_SENSITIVE;
+        var metadata = LibraryUi.sensitiveClip(label, "fixture").getDescription().getExtras();
+        check(metadata != null && metadata.getBoolean(flag), "应用生成的剪贴板缺少敏感标记");
+        var clipboard = app.getSystemService(android.content.ClipboardManager.class);
+        if (!clickButton(button)) return false;
+        try {
+            var clip = clipboard.getPrimaryClip();
+            check(clip != null && expected.contentEquals(clip.getItemAt(0).getText()), "复制内容与预览不一致");
+            var description = clip.getDescription();
+            check(label.equals(description.getLabel()), "剪贴板来源标签已改变，请隔离模拟器剪贴板同步");
+            var extras = description.getExtras();
+            check(extras != null && extras.getBoolean(flag), "系统回读缺少敏感标记，请检查剪贴板同步");
+            return true;
+        } finally { clipboard.clearPrimaryClip(); }
+    }
+
     /** 用专用模拟器的剪贴板和临时文档验证两个按钮；取消或文档不可写时仍可重试。 */
     private void verifyKeyActions(Activity app, String key) throws Exception {
-        var clipboard = app.getSystemService(android.content.ClipboardManager.class);
-        untilUi("显式复制完整密钥", () -> {
-            if (!clickButton("复制")) return false;
-            var clip = clipboard.getPrimaryClip();
-            check(clip != null && key.contentEquals(clip.getItemAt(0).getText()), "复制的密钥不完整");
-            check(clip.getDescription().getExtras().getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE), "剪贴板缺少敏感标记");
-            clipboard.clearPrimaryClip();
-            return true;
-        });
+        untilUi("显式复制完整密钥", () -> checkSensitiveCopy(app, "复制", "恢复密钥", key));
         var values = new android.content.ContentValues();
         values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "pbsync-test-" + java.util.UUID.randomUUID() + ".txt");
         values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
@@ -340,8 +516,12 @@ public final class VaultInteropTest extends Instrumentation {
             android.os.SystemClock.sleep(100);
         }
         check(opened, "未进入系统文件选择器");
-        // DocumentsUI 已可交互时，宿主可能仍在退场动画中。等待 onStop 真正清空会话再返回。
-        untilUi("文件选择器覆盖后宿主已锁定",()->find(app.getWindow().getDecorView(),Button.class,"解锁")!=null);
+        // onStop 清空内容和密钥弹窗，解锁表单只能在回到前台、核对库位置后出现。
+        untilUi("文件选择器覆盖后宿主已清空", () -> {
+            ViewGroup content = app.findViewById(android.R.id.content);
+            return content.getChildCount() == 1 && content.getChildAt(0) instanceof ViewGroup page
+                && page.getChildCount() == 0 && visible(Button.class, "我已保存") == null;
+        });
         check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
         untilUi("返回后须解锁", () -> {
             if (visible(EditText.class,null)==null || visible(Button.class,"解锁")==null) return false;
@@ -427,7 +607,7 @@ public final class VaultInteropTest extends Instrumentation {
                 return;
             }
             if (options.containsKey("assistant")) {
-                new AssistantUiTest(this, app).verify(options.containsKey("render"));
+                new AssistantUiTest(this, app).verify(options.containsKey("render"), options.containsKey("ime"));
                 report.putString("verification", "assistant-passed");
                 finish(Activity.RESULT_OK, report);
                 return;

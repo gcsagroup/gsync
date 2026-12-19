@@ -10,6 +10,7 @@ import net.zetetic.database.sqlcipher.SQLiteNotADatabaseException;
 import org.gcsa.pbsync.RevisionBackend;
 import org.gcsa.pbsync.RecoveryKey;
 import org.gcsa.pbsync.SpaceSession;
+import org.gcsa.pbsync.VaultException;
 import org.gcsa.pbsync.VaultWire;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -38,7 +39,7 @@ final class SqlVault implements RevisionBackend {
     private SqlVault(SQLiteDatabase db,byte[] key,byte[] salt,String name,String identity,Path file) { this.db=db; this.key=key.clone(); this.salt=salt.clone(); this.name=name; this.identity=identity; this.file=file; }
 
     private static byte[] derive(char[] password,byte[] salt) throws Exception {
-        if(password.length==0) throw new IOException("请输入保险库主密码。");
+        if(password.length==0) throw new VaultException("请输入保险库主密码。");
         PBEKeySpec kdf=new PBEKeySpec(password,salt,256000,256);
         try { return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(kdf).getEncoded(); }
         finally { kdf.clearPassword(); }
@@ -56,7 +57,7 @@ final class SqlVault implements RevisionBackend {
             // 默认损坏处理器可能删除文件。错误口令和损坏都需要保留原件供用户恢复。
             return SQLiteDatabase.openDatabase(file.toString(),raw,null,SQLiteDatabase.OPEN_READWRITE |
                 SQLiteDatabase.NO_LOCALIZED_COLLATORS,(broken,error)->{throw error;},null);
-        } catch(SQLiteException e) { throw new IOException("主密码错误或保险库文件损坏。",e); }
+        } catch(SQLiteException e) { throw new VaultException("主密码错误或保险库文件损坏。",e); }
         finally { Arrays.fill(raw,(byte)0); }
     }
     /** 仅用户输入的解锁流程尝试两种解释；创建、口令复验及生物识别各自使用明确的密钥类型。 */
@@ -82,9 +83,9 @@ final class SqlVault implements RevisionBackend {
             SQLiteDatabase db=connect(file,salt,key);
             try {
                 if(scalar(db,"PRAGMA application_id")!=0x50425332 || scalar(db,"PRAGMA user_version")!=3)
-                    throw new IOException("保险库格式不受支持。");
+                    throw new VaultException("保险库格式不受支持。");
                 try(Cursor row=db.rawQuery("SELECT name,identity FROM vault_info WHERE singleton=1",null)) {
-                    if(!row.moveToFirst()) throw new IOException("保险库缺少身份信息。");
+                    if(!row.moveToFirst()) throw new VaultException("保险库缺少身份信息。");
                     return new SqlVault(db,key,salt,row.getString(0),row.getString(1),file);
                 }
             } catch(Exception e) { db.close(); throw e; }
@@ -120,15 +121,15 @@ final class SqlVault implements RevisionBackend {
                 } finally { db.endTransaction(); }
             }
             int result = publish(temp.toString().getBytes(StandardCharsets.UTF_8), file.toString().getBytes(StandardCharsets.UTF_8));
-            if (result == OsConstants.EEXIST) throw new IOException("同名保险库已经存在。");
-            if (result != 0) throw new IOException("无法在此目录原子创建保险库（" + result + "）。");
+            if (result == OsConstants.EEXIST) throw new VaultException("同名保险库已经存在。");
+            if (result != 0) throw new VaultException("无法在此目录创建保险库，请选择其他位置。");
             return open(file,null,key);
         } finally { Arrays.fill(key,(byte)0); if(temp!=null) Files.deleteIfExists(temp); }
     }
     /** 将本地或远端的一致快照导出为可直接打开的统一保险库。任何失败都保留上一次备份。 */
     static void backup(Context context,RevisionBackend source,Path destination,char[] password,boolean replace) throws Exception {
         if(source instanceof SqlVault local && Files.exists(destination) && Files.isSameFile(local.file,destination))
-            throw new IOException("备份目标与已打开保险库相同。");
+            throw new VaultException("备份目标与已打开保险库相同。");
         Path temp=destination.resolveSibling(".pbsync-backup-"+UUID.randomUUID()+".tmp");
         SqlVault created=create(context,temp,password);
         try {
@@ -160,7 +161,7 @@ final class SqlVault implements RevisionBackend {
                 Cursor integrity=verified.db.rawQuery("PRAGMA integrity_check",null)) {
                 if(!integrity.moveToFirst() || !"ok".equals(integrity.getString(0)) || integrity.moveToNext() ||
                    scalar(verified.db,"SELECT count(*) FROM versions v LEFT JOIN items i ON v.item=i.id WHERE i.id IS NULL")!=0)
-                    throw new IOException("备份完整性验证失败。");
+                    throw new VaultException("备份完整性验证失败。");
                 verified.visitHistory((books,current,row)->{
                     JSONObject item=row.getJSONObject("item"); JSONArray parents=row.getJSONArray("parents");
                     for(int i=0;i<parents.length();i++) if(scalar(verified.db,"SELECT count(*) FROM versions WHERE revision=? AND item=?",
@@ -171,7 +172,7 @@ final class SqlVault implements RevisionBackend {
             }
             if(replace) Files.move(temp,destination,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             else if(publish(temp.toString().getBytes(StandardCharsets.UTF_8),destination.toString().getBytes(StandardCharsets.UTF_8))!=0)
-                throw new IOException("无法创建恢复文件，目标可能已存在。");
+                throw new VaultException("无法创建恢复文件，目标可能已存在。");
         } finally { Files.deleteIfExists(temp); }
     }
 
@@ -215,7 +216,7 @@ final class SqlVault implements RevisionBackend {
     public void verifyMasterPassword(char[] password) throws Exception {
         byte[] candidate=derive(password,salt);
         try {
-            if(!java.security.MessageDigest.isEqual(candidate,key)) throw new IOException("主密码不正确。");
+            if(!java.security.MessageDigest.isEqual(candidate,key)) throw new VaultException("主密码不正确。");
         } finally { Arrays.fill(candidate,(byte)0); }
     }
     public byte[] deviceKey(){return key.clone();}
@@ -224,7 +225,7 @@ final class SqlVault implements RevisionBackend {
     private static final String BODIES="SELECT body FROM versions JOIN items ON versions.revision=items.revision WHERE bookmarks=?";
     public JSONObject revision(boolean books,String id) throws Exception {
         try(Cursor row=db.rawQuery(BODIES+" AND items.id=?",new String[]{books?"1":"0",id})) {
-            if(!row.moveToFirst()) throw new IOException("条目不存在。");
+            if(!row.moveToFirst()) throw new VaultException("条目不存在。");
             return (JSONObject)VaultWire.decode(row.getBlob(0));
         }
     }
@@ -283,7 +284,7 @@ final class SqlVault implements RevisionBackend {
         JSONArray parents=row.getJSONArray("parents"), urls=item.getJSONArray("urls");
         try(Cursor prior=db.rawQuery("SELECT revision,bookmarks FROM items WHERE id=?",new String[]{id})) {
             if(prior.moveToFirst() ? parents.length()!=1 || !prior.getString(0).equals(parents.getString(0)) || (prior.getInt(1)!=0)!=books
-                                  : parents.length()!=0) throw new IOException("条目已被修改。");
+                                  : parents.length()!=0) throw new VaultException("条目已被修改。");
         }
         byte[] body=VaultWire.encode(row);
         try { db.execSQL("INSERT INTO versions(revision,item,body) VALUES(?,?,?)",new Object[]{revision,id,body}); }
@@ -303,7 +304,7 @@ final class SqlVault implements RevisionBackend {
         if(start==revisions.length()) return;
         db.beginTransaction();
         try {
-            if(generation()!=generation) throw new IOException("保险库已被其他会话修改，请刷新。");
+            if(generation()!=generation) throw new VaultException("保险库已被其他会话修改，请刷新。");
             for(int i=start;i<revisions.length();i++) append(db,books,revisions.getJSONObject(i));
             db.execSQL("UPDATE vault_info SET generation=generation+1 WHERE singleton=1");
             db.setTransactionSuccessful();

@@ -1,0 +1,11 @@
+<!-- 解锁页的锁与首页文件、云图标共用青绿色渐变和深色轮廓。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.45" y2="1">
+      <stop stop-color="#88e2ca"/><stop offset="1" stop-color="#0a9881"/>
+    </linearGradient>
+  </defs>
+  <path d="M13 21v-6a11 11 0 0 1 22 0v6" fill="none" stroke="#046756" stroke-width="5"/>
+  <rect x="5.5" y="17" width="37" height="28" rx="7" fill="url(#body)"/>
+  <path fill="#055948" d="M22 32.2a4.5 4.5 0 1 1 4 0V36a2 2 0 0 1-4 0Z"/>
+</svg>

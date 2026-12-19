@@ -60,7 +60,7 @@ public final class SpaceSession implements AutoCloseable {
         this.books=books;
     }
     private RevisionBackend checked() throws IOException {
-        if(backend==null) throw new IOException("请先解锁。");
+        if(backend==null) throw new VaultException("请先解锁。");
         return backend;
     }
     private JSONObject editState(String target,String parent,boolean all) throws Exception {
@@ -121,7 +121,7 @@ public final class SpaceSession implements AutoCloseable {
     public synchronized void save(String itemID, String kind, String title, String url, String username,
                                   String password, String notes, String parent,String expected) throws Exception {
         if(bookmarks() && parent==null) parent=TOOLBAR;
-        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能编辑。");
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new VaultException("内置收藏夹不能编辑。");
         JSONObject next = editState(itemID,parent,false);
         Map<String, JSONObject> history = revisions(next);
         Map<String, JSONObject> latest = latest(history);
@@ -143,7 +143,7 @@ public final class SpaceSession implements AutoCloseable {
             kind = item.getString("kind");
         }
         if (!Arrays.asList("bookmark", "folder", "login").contains(kind) || title.trim().isEmpty()) {
-            throw new IOException("请输入有效的条目标题。");
+            throw new VaultException("请输入有效的条目标题。");
         }
         item.put("title", title).put("notes", notes);
         if (!kind.equals("folder")) {
@@ -157,7 +157,7 @@ public final class SpaceSession implements AutoCloseable {
             if (parent == null) item.remove("parentID");
             else {
                 item.put("parentID", id(parent));
-                if (effectiveParent(item, latest) == null) throw new IOException("目标目录无效。");
+                if (effectiveParent(item, latest) == null) throw new VaultException("目标目录无效。");
             }
         }
         append(next, history, previous, item, false);
@@ -174,7 +174,7 @@ public final class SpaceSession implements AutoCloseable {
         JSONArray parts=item.getJSONArray("attachments");
         int pos=0;
         while(pos<parts.length() && !parts.getJSONObject(pos).getString("id").equals(attachment)) pos++;
-        if(attachment!=null && pos==parts.length() || pos==100) throw new IOException("附件不存在或数量已达上限。");
+        if(attachment!=null && pos==parts.length() || pos==100) throw new VaultException("附件不存在或数量已达上限。");
         parts.put(pos,AttachmentBlocks.create(backend,attachment==null?newID():attachment,name,data,parts.optJSONObject(pos)));
         append(next,history,prior,item,false); persist(next);
     }
@@ -185,11 +185,11 @@ public final class SpaceSession implements AutoCloseable {
         JSONArray parts=attachments(itemID);
         for(int i=0;i<parts.length();i++) if(parts.getJSONObject(i).getString("id").equals(id))
             return AttachmentBlocks.read(backend,parts.getJSONObject(i));
-        throw new IOException("附件不存在。");
+        throw new VaultException("附件不存在。");
     }
     public synchronized RevisionBackend storage() throws Exception { return checked(); }
     public synchronized void delete(String itemID) throws Exception {
-        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能删除。");
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new VaultException("内置收藏夹不能删除。");
         boolean tree=detail(itemID).kind().equals("folder");
         JSONObject next = editState(itemID,null,tree);
         Map<String, JSONObject> history = revisions(next);
@@ -225,7 +225,7 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     public synchronized void move(String itemID, int offset) throws Exception {
-        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new IOException("内置收藏夹不能移动。");
+        if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new VaultException("内置收藏夹不能移动。");
         JSONObject next = editState(itemID,null,true);
         Map<String, JSONObject> history = revisions(next);
         Map<String, JSONObject> latest = latest(history);
@@ -475,7 +475,7 @@ public final class SpaceSession implements AutoCloseable {
         byte[] block = new byte[16384];
         int count;
         while ((count = stream.read(block)) != -1) {
-            if (result.size() > limit - count) throw new IOException("文件超过大小上限。");
+            if (result.size() > limit - count) throw new VaultException("文件超过大小上限。");
             result.write(block, 0, count);
         }
         return result.toByteArray();
@@ -490,7 +490,7 @@ public final class SpaceSession implements AutoCloseable {
         return value.toLowerCase(Locale.ROOT);
     }
     private static String requireID(String value) throws IOException {
-        if (value == null) throw new IOException("请选择条目。");
+        if (value == null) throw new VaultException("请选择条目。");
         return id(value);
     }
     private static String hex(byte[] bytes) {

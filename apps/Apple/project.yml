@@ -21,6 +21,11 @@ targets:
     platform: macOS
     sources:
       - ../../Sources/PBsyncApp
+      # 主应用复用 Windows 入口图形，凭据扩展不打包首页资源。
+      - path: ../../assets/branding/gsync.png
+        buildPhase: resources
+      - path: Resources/VaultLanding.xcassets
+        buildPhase: resources
       - path: ../../LICENSE
         buildPhase: resources
       - path: ../../distribution/licenses/ZIPFoundation-MIT.txt
@@ -62,6 +67,11 @@ targets:
     platform: iOS
     sources:
       - ../../Sources/PBsyncApp
+      # iOS 与 macOS 主应用共用品牌图和入口图形。
+      - path: ../../assets/branding/gsync.png
+        buildPhase: resources
+      - path: Resources/VaultLanding.xcassets
+        buildPhase: resources
       - path: ../../LICENSE
         buildPhase: resources
       - path: ../../distribution/licenses/ZIPFoundation-MIT.txt
@@ -82,6 +92,16 @@ targets:
         PBsyncSharedContainer: true
         NSUserActivityTypes: [ASCredentialExchangeActivityType]
         UILaunchScreen: {}
+        # iPhone 支持横屏，iPad 保留全部方向以适配分屏和浮动窗口。
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportsDocumentBrowser: true
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSupportsIndirectInputEvents: true

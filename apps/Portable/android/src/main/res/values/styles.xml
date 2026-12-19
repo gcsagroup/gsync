@@ -1,5 +1,6 @@
 <resources>
-    <color name="launcher_background">#006B59</color>
+    <!-- 用锁图标的深绿底色补齐启动器遮罩边缘，不改变应用内的强调色。 -->
+    <color name="launcher_background">#063D34</color>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#006B59</item>
         <item name="android:windowBackground">#F5F8F7</item>

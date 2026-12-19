@@ -1,0 +1,13 @@
+<!-- 双向传输标识与云形轮廓组合，表示连接 WebDAV 目录。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0.35" y2="1">
+      <stop stop-color="#8ce2ca"/><stop offset="1" stop-color="#179c86"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cloud)" d="M13.4 37A11.4 11.4 0 0 1 11 14.5a13.8 13.8 0 0 1 25.6 2A10.3 10.3 0 0 1 36 37Z"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.2">
+    <path d="M13.5 25.5 19 20l5.5 5.5M19 20v17" stroke="#effffb"/>
+    <path d="M27 35.5l5.5 5.5 5.5-5.5M32.5 24v17" stroke="#025b4d"/>
+  </g>
+</svg>

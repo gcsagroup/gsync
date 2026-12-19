@@ -1,20 +1,23 @@
 package org.gcsa.pbsync.android;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.PersistableBundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** 已解锁页面与首屏共用的原生控件和颜色，尺寸随设备密度调整。 */
 final class LibraryUi {
-    // 标题遵循系统字号缩放，触控区域独立按 dp 排版。
-    static final int TITLE_SP = 23;
     static final int CANVAS = 0xfff5f8f7;
     static final int SURFACE = 0xffffffff;
     static final int INK = 0xff172826;
@@ -24,8 +27,13 @@ final class LibraryUi {
     static final int BORDER = 0xffdbe6e2;
 
     enum Icon {
-        BOOKMARK(0xe867), SETTINGS(0xe8b8), SEND(0xe5d8), STOP(0xe047), SEARCH(0xe8b6), CLOSE(0xe5cd),
+        SETTINGS(0xe8b8), SEND(0xe5d8), STOP(0xe047), SEARCH(0xe8b6), CLOSE(0xe5cd),
         FOLDER(0xe2c7), WEBSITE(0xe894), ACCOUNT(0xe853), MORE(0xe5d4),
+        NEW(0xe145), TRASH(0xe872), RELOAD(0xe5d5), RESTORE(0xe8b3), COPY(0xe14d),
+        EDIT(0xe3c9), ATTACH(0xe226), OPEN(0xe89e), UP(0xe5d8), MOVE_DOWN(0xe5db),
+        BACKUP(0xe2c3), KEY(0xe0da), FINGERPRINT(0xe90d), FOLDER_ADD(0xe2cc),
+        TOOLS(0xe869), SORT(0xe164), COMPARE(0xe915), READING(0xe242),
+        ADD(0xe147), CLOUD(0xe2c2), DOWN(0xe5cf), RIGHT(0xe5cc),
         LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
         final int code;
         Icon(int code) { this.code = code; }
@@ -40,6 +48,20 @@ final class LibraryUi {
     }
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
+
+    /** 在交给系统前标记敏感内容，避免支持该标记的系统在剪贴板预览中显示明文。 */
+    static ClipData sensitiveClip(String label, CharSequence value) {
+        ClipData clip = ClipData.newPlainText(label, value.toString());
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        return clip;
+    }
+
+    /** 仅在用户主动复制凭据时写入，禁止后台重写已被其他应用替换的剪贴板。 */
+    void copySensitive(String label, CharSequence value) {
+        context.getSystemService(ClipboardManager.class).setPrimaryClip(sensitiveClip(label, value));
+    }
 
     LinearLayout column() {
         LinearLayout view = new LinearLayout(context);
@@ -117,6 +139,19 @@ final class LibraryUi {
         }
     }
 
+    /** 账号与 API 密钥编辑共用同行按钮，显隐只影响传入的字段。 */
+    LinearLayout passwordRow(EditText field, String label) {
+        LinearLayout row = row();
+        row.setBaselineAligned(false);
+        row.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        Button eye = new PasswordEye(field, label);
+        eye.setBackground(ripple(TINT, 12, 0));
+        LinearLayout.LayoutParams trailing = new LinearLayout.LayoutParams(dp(48), dp(48));
+        trailing.setMarginStart(dp(6));
+        row.addView(eye, trailing);
+        return row;
+    }
+
     TextView badge(Icon icon, int size, int color, int fill) {
         TextView view = icon(icon, size, color);
         view.setBackground(shape(fill, 13, 0));
@@ -136,6 +171,47 @@ final class LibraryUi {
             shape(fill, corner, line), shape(SURFACE, corner, 0));
     }
 
+    /** 全宽页面与底部操作面板共享上圆角，底边直接衔接系统导航或应用标签栏。 */
+    GradientDrawable sheetBackground() {
+        GradientDrawable background = shape(SURFACE, 0, 0);
+        float radius = dp(26);
+        background.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+        return background;
+    }
+
+    /** 调整触控边界，不接管输入类型、显隐与系统自动填充策略。 */
+    void styleField(EditText field) {
+        // 地址和模型联想需要各自的焦点回调，边框状态交给系统处理。
+        android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_focused}, shape(SURFACE, 13, ACCENT));
+        background.addState(new int[0], shape(CANVAS, 13, BORDER));
+        field.setBackground(background);
+        field.setPadding(dp(14), dp(11), dp(12), dp(11));
+        field.setMinimumHeight(dp(50));
+        field.setTextColor(INK);
+        field.setHintTextColor(MUTED);
+    }
+
+    /** 图标、文字和右箭头对应同一操作；保留 Button 作为唯一的读屏焦点。 */
+    LinearLayout actionRow(Button button, Icon icon) {
+        LinearLayout row = row();
+        row.setBaselineAligned(false);
+        row.setMinimumHeight(dp(60));
+        row.setBackground(ripple(SURFACE, 14, 0));
+        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.setOnClickListener(v -> button.performClick());
+        row.addView(icon(icon, 23, ACCENT), dp(34), dp(48));
+        button.setTextColor(INK);
+        button.setTextSize(16);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setPadding(dp(10), dp(10), 0, dp(10));
+        button.setMinHeight(dp(58));
+        button.setBackground(ripple(0, 12, 0));
+        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(icon(Icon.RIGHT, 22, MUTED), dp(26), dp(48));
+        return row;
+    }
+
     View divider() {
         View line = new View(context);
         line.setBackgroundColor(BORDER);
@@ -150,8 +226,8 @@ final class LibraryUi {
         view.setTextSize(14);
         view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         view.setTextColor(primary ? SURFACE : ACCENT);
-        view.setMinHeight(dp(46));
-        view.setMinimumHeight(dp(46));
+        view.setMinHeight(dp(48));
+        view.setMinimumHeight(dp(48));
         view.setMinWidth(dp(48));
         view.setMinimumWidth(dp(48));
         view.setPadding(dp(13), dp(7), dp(13), dp(7));
@@ -174,7 +250,7 @@ final class LibraryUi {
     LinearLayout nav(int icon, String label, boolean selected, Runnable click) {
         LinearLayout view = column();
         view.setGravity(Gravity.CENTER);
-        view.setPadding(0, dp(7), 0, dp(7));
+        view.setPadding(0, dp(8), 0, dp(7));
         android.widget.ImageView plate = new android.widget.ImageView(context);
         plate.setImageResource(icon);
         plate.setColorFilter(selected ? ACCENT : MUTED);

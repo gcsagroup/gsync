@@ -159,8 +159,7 @@ final class BookmarkWebDialog {
                 discard(directory);
             }).start();
         };
-        progress.setOnDismissListener(d -> { cancel.run(); cancel = () -> {}; });
-        progress.show();
+        owner.protect(progress, () -> { cancel.run(); cancel = () -> {}; });
         progress.getButton(-1).setEnabled(false);
         progress.getButton(-1).setVisibility(format.equals("check") ? android.view.View.GONE : android.view.View.VISIBLE);
         progress.getButton(-1).setOnClickListener(v -> {

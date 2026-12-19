@@ -1,152 +1,190 @@
 package org.gcsa.pbsync.android;
 
-// 首屏只负责未解锁入口的排版，密码、文件授权及网络会话由 Activity 持有。
 import android.content.Context;
-import android.widget.EditText;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.content.res.ColorStateList;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ProgressBar;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
+/** 欢迎页居中展示入口，解锁页保留底部凭据面板。位置授权、口令和解锁任务归 Activity 管理。 */
 final class VaultLandingView extends ScrollView {
-    private final LinearLayout footer;
+    private final LibraryUi ui;
+    private final boolean welcome;
+    private final LinearLayout header, sheet, footer, progress;
+    private final ImageView mark;
+    private final TextView title, operation;
     private LibraryUi.PasswordEye eye;
     final LinearLayout body;
-    private final LibraryUi ui;
-    private final LinearLayout progress;
-    private final TextView operation;
 
-    VaultLandingView(Context context, LibraryUi ui) {
+    VaultLandingView(Context context, LibraryUi ui, boolean welcome) {
         super(context);
-        this.ui=ui;
+        this.ui = ui;
+        this.welcome = welcome;
         setFillViewport(true);
-        setBackgroundColor(CANVAS);
-        LinearLayout center=ui.column();
-        center.setGravity(Gravity.CENTER);
-        center.setPadding(ui.dp(16),ui.dp(20),ui.dp(16),ui.dp(20));
-        addView(center);
-        // 平板限制卡片宽度；窄屏、键盘和放大字号时仍可滚动到底部入口。
-        LinearLayout column=new LinearLayout(context) {
-            @Override protected void onMeasure(int w,int h) {
-                super.onMeasure(MeasureSpec.makeMeasureSpec(Math.min(MeasureSpec.getSize(w),ui.dp(464)),MeasureSpec.EXACTLY),h);
-            }
-        };
-        column.setOrientation(LinearLayout.VERTICAL);
-        center.addView(column,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout panel=ui.column();
-        panel.setPadding(ui.dp(20),ui.dp(28),ui.dp(20),ui.dp(20));
-        panel.setBackground(ui.shape(SURFACE,16,BORDER));
-        panel.setElevation(ui.dp(2));
-        column.addView(panel,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout header=ui.column();
-        header.setGravity(Gravity.CENTER_HORIZONTAL);
-        header.addView(ui.badge(Icon.LOCK,24,SURFACE,ACCENT),new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));
-        TextView title=ui.text(context.getString(R.string.app_name),20,INK,true);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0,ui.dp(8),0,0);
-        title.setAccessibilityHeading(true);
-        header.addView(title); panel.addView(header);
-        body=ui.column();
-        footer=ui.row(); footer.setGravity(Gravity.CENTER);
-        column.addView(footer,new LinearLayout.LayoutParams(-1,-2));
-        FrameLayout content = new FrameLayout(context);
-        LinearLayout.LayoutParams contentSize=new LinearLayout.LayoutParams(-1,-2);
-        contentSize.topMargin=ui.dp(18); panel.addView(content,contentSize);
-        content.addView(body, new FrameLayout.LayoutParams(-1, -2));
+        setVerticalScrollBarEnabled(false);
+        setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            welcome ? new int[]{CANVAS, 0xffe0f2ec, SURFACE} : new int[]{CANVAS, 0xffdcefe9, 0xffd2eae3}));
 
-        progress=ui.row();
+        LinearLayout page = ui.column();
+        if (welcome) page.setGravity(Gravity.CENTER_VERTICAL);
+        addView(page);
+        header = ui.column();
+        header.setGravity(Gravity.CENTER);
+        // 启动器和解锁页共用同一张图，应用名由相邻文字朗读。
+        mark = new ImageView(context);
+        mark.setImageResource(R.drawable.gsync);
+        mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(mark, ui.dp(104), ui.dp(104));
+        title = ui.text(context.getString(R.string.app_name), 31, INK, true);
+        title.setAccessibilityHeading(true);
+        header.addView(title, -2, -2);
+        page.addView(header, new LinearLayout.LayoutParams(-1, -2, welcome ? 0 : 2));
+
+        sheet = ui.column();
+        if (!welcome) sheet.setBackground(ui.sheetBackground());
+        page.addView(sheet, new LinearLayout.LayoutParams(-1, -2, welcome ? 0 : 1));
+        FrameLayout content = new FrameLayout(context);
+        sheet.addView(content);
+        body = ui.column();
+        content.addView(body, new FrameLayout.LayoutParams(-1, -2));
+        progress = ui.row();
         progress.setGravity(Gravity.CENTER);
-        ProgressBar spinner=new ProgressBar(context);
+        ProgressBar spinner = new ProgressBar(context);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
-        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        progress.addView(spinner,new LinearLayout.LayoutParams(ui.dp(20),ui.dp(20)));
-        operation=ui.text("",14,INK,true);
-        operation.setPadding(ui.dp(10),0,0,0);
-        operation.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        spinner.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        progress.addView(spinner, ui.dp(20), ui.dp(20));
+        operation = ui.text("", 15, INK, true);
+        operation.setPadding(ui.dp(10), 0, 0, 0);
+        operation.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.addView(operation);
         progress.setVisibility(GONE);
         content.addView(progress, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+
+        // 余量留在次要操作上方。键盘占用空间时先收起间距，极窄横屏仍可滚动。
+        footer = ui.column();
+        if (!welcome) {
+            sheet.addView(new Space(context), new LinearLayout.LayoutParams(-1, ui.dp(20), 1));
+            footer.addView(ui.divider());
+        }
+        sheet.addView(footer);
     }
 
-    // INVISIBLE 保留原表单高度并移出读屏和触摸导航；任务结束后只恢复同一页面的输入。
+    /** 只调整品牌区和边距，键盘开合不重建凭据控件，避免中断输入法或丢失选区。 */
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int width = MeasureSpec.getSize(widthSpec);
+        int height = MeasureSpec.getSize(heightSpec);
+        boolean compact = height < ui.dp(600);
+        int maxWidth = welcome && width >= ui.dp(600) ? 800 : 460;
+        int margin = Math.max(ui.dp(width < ui.dp(360) ? 16 : 24), (width - ui.dp(maxWidth)) / 2);
+        int top = welcome ? 0 : ui.dp(compact ? 20 : 34);
+        sheet.setPadding(margin, top, margin, ui.dp(compact ? 10 : welcome ? 56 : 20));
+        header.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        int inset = ui.dp(compact ? 16 : height < ui.dp(730) ? 24 : 36);
+        header.setPadding(0, inset, 0, inset);
+        int size = ui.dp(compact ? 48 : height < ui.dp(730) ? 86 : 104);
+        mark.getLayoutParams().width = size;
+        mark.getLayoutParams().height = size;
+        title.setTextSize(compact ? 23 : 31);
+        title.setPadding(compact ? ui.dp(10) : 0, compact ? 0 : ui.dp(10), 0, 0);
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
+    /** 等待期间保留原有高度，临时隐藏表单，防止读屏和触摸重复提交。 */
     void setActivity(String label) {
         boolean waiting = label != null;
-        if (waiting && eye!=null) eye.mask();
+        if (waiting && eye != null) eye.mask();
         body.setVisibility(waiting ? INVISIBLE : VISIBLE);
         footer.setVisibility(waiting ? INVISIBLE : VISIBLE);
         progress.setVisibility(waiting ? VISIBLE : GONE);
         operation.setText(waiting ? label : "");
     }
 
-    void primary(Button button) {
-        body.addView(button,new LinearLayout.LayoutParams(-1,-2));
+    private void primary(Button button) {
+        button.setTextSize(17);
+        button.setMinimumHeight(ui.dp(56));
+        button.setMinHeight(ui.dp(56));
+        button.setBackground(ui.ripple(ACCENT, 16, 0));
+        body.addView(button, -1, -2);
     }
 
-    void location(String path,Button browse) {
-        body.addView(ui.text("数据库路径",13,MUTED,false));
-        LinearLayout row=ui.row();
-        // 原生 Button 与 TextView 的字体基线不同，使用整行的垂直中心对齐图标和路径。
+    /** 整个库名区域都可以切换，读屏只报告一项操作。展示名称不能作为文件或服务器地址回传。 */
+    void location(VaultLocations.Label label, Runnable browse) {
+        LinearLayout row = ui.row();
         row.setBaselineAligned(false);
-        TextView value=ui.text(path,14,INK,false);
-        value.setSingleLine(true); value.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        row.addView(value,new LinearLayout.LayoutParams(0,-2,1));
-        ui.iconAction(browse,Icon.FOLDER,"打开保险库");
-        row.addView(browse,new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48)));
-        body.addView(row); body.addView(ui.divider());
+        row.setMinimumHeight(ui.dp(60));
+        row.setFocusable(true);
+        row.setBackground(ui.ripple(SURFACE, 14, 0));
+        row.setOnClickListener(v -> browse.run());
+        row.setContentDescription(label.name() + "，" + label.source() + "，切换保险库");
+        row.addView(ui.badge(label.remote() ? Icon.CLOUD : Icon.FOLDER, 24, ACCENT, TINT),
+            ui.dp(48), ui.dp(48));
+        LinearLayout labels = ui.column();
+        labels.setPadding(ui.dp(14), 0, ui.dp(8), 0);
+        TextView name = ui.text(label.name(), 21, INK, true);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        TextView source = ui.text(label.source(), 14, MUTED, false);
+        source.setSingleLine();
+        source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        source.setPadding(0, ui.dp(3), 0, 0);
+        labels.addView(name);
+        labels.addView(source);
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(ui.text("切换", 15, ACCENT, true), -2, -2);
+        row.addView(ui.icon(Icon.DOWN, 20, ACCENT), ui.dp(24), ui.dp(48));
+        body.addView(row);
     }
 
-    void credentials(EditText field,Button unlock) {
-        LinearLayout box=ui.row();
-        box.setBackground(ui.shape(SURFACE,12,0xff91aaa1));
-        box.addView(ui.icon(Icon.LOCK,17,ACCENT),new LinearLayout.LayoutParams(ui.dp(30),ui.dp(48)));
-        field.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        field.setPadding(0,0,0,0);
-        box.addView(field,new LinearLayout.LayoutParams(0,-2,1));
-        eye=ui.new PasswordEye(field,"解锁凭据");
-        box.setPadding(ui.dp(2),ui.dp(1),ui.dp(2),ui.dp(1));
-        box.addView(eye,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(46)));
-        // 只挂载一份编辑框；根据实际提示字宽换行，旋转时输入和选区都留在原控件。
-        LinearLayout row=new LinearLayout(getContext()) {
-            @Override protected void onMeasure(int w,int h) {
-                unlock.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.UNSPECIFIED);
-                float min=field.getPaint().measureText(field.getHint().toString())+ui.dp(92)+unlock.getMeasuredWidth();
-                boolean stack=MeasureSpec.getSize(w)<min;
-                if (box.getLayoutParams().width==LayoutParams.WRAP_CONTENT || stack!=(getOrientation()==VERTICAL)) {
-                    setOrientation(stack?VERTICAL:HORIZONTAL);
-                    box.setLayoutParams(new LayoutParams(stack?-1:0,-2,stack?0:1));
-                    LayoutParams action=new LayoutParams(stack?-1:-2,-2);
-                    if (stack) action.topMargin=ui.dp(8); else action.setMarginStart(ui.dp(8));
-                    unlock.setLayoutParams(action);
-                }
-                super.onMeasure(w,h);
-            }
-        };
-        unlock.setMinimumWidth(ui.dp(72)); unlock.setMinWidth(ui.dp(72));
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(box,new LinearLayout.LayoutParams(-2,-2)); row.addView(unlock);
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,-2);
-        size.topMargin=ui.dp(14); body.addView(row,size);
+    void credentials(EditText field, Button unlock) {
+        LinearLayout box = ui.row();
+        box.setBaselineAligned(false);
+        box.setMinimumHeight(ui.dp(58));
+        box.setBackground(ui.shape(CANVAS, 16, BORDER));
+        box.setPadding(ui.dp(12), ui.dp(4), ui.dp(5), ui.dp(4));
+        box.addView(ui.icon(Icon.LOCK, 20, MUTED), ui.dp(26), ui.dp(48));
+        field.setTextSize(16);
+        field.setBackground(null);
+        field.setPadding(ui.dp(8), 0, 0, 0);
+        field.setOnFocusChangeListener((v, focused) ->
+            box.setBackground(ui.shape(focused ? SURFACE : CANVAS, 16, focused ? ACCENT : BORDER)));
+        box.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        eye = ui.new PasswordEye(field, "解锁凭据");
+        eye.setBackground(ui.ripple(0, 14, 0));
+        box.addView(eye, ui.dp(48), ui.dp(48));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.setMargins(0, ui.dp(24), 0, ui.dp(16));
+        body.addView(box, size);
+        primary(unlock);
     }
 
-    // 卡外两项共享可用宽度，放大字号可在按钮内换行。
-    void alternatives(Button create,Button remote) {
-        LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-2,1);
-        for (Button b:new Button[]{create,remote}) {
-            b.setBackground(ui.ripple(CANVAS,8,0));
-            b.setPadding(ui.dp(4),ui.dp(4),ui.dp(4),ui.dp(4));
+    /** 两种首页共用新建、连接和独立生成器。解锁页通过库名切换文件，避免重复提供打开入口。 */
+    void actions(Runnable open, Runnable create, Runnable connect, Runnable generate) {
+        if (welcome) {
+            body.addView(new VaultWelcomeActions(getContext(), ui, open, create, connect));
+        } else {
+            footer.addView(ui.actionRow(ui.button("新建保险库", false, create), Icon.ADD));
+            footer.addView(ui.actionRow(ui.button("连接服务器", false, connect), Icon.CLOUD));
         }
-        footer.setPadding(ui.dp(12),ui.dp(6),ui.dp(12),0);
-        footer.addView(create,size);
-        LinearLayout.LayoutParams remoteSize=new LinearLayout.LayoutParams(0,-2,1);
-        remoteSize.setMarginStart(ui.dp(12));
-        footer.addView(remote,remoteSize);
+        Button generator = ui.button("密码生成器", false, generate);
+        generator.setTextSize(16);
+        generator.setBackground(ui.ripple(0, 16, 0));
+        generator.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vault_dice, 0, 0, 0);
+        generator.setCompoundDrawablePadding(ui.dp(8));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.topMargin = ui.dp(welcome ? 18 : 6);
+        footer.addView(generator, size);
     }
 }

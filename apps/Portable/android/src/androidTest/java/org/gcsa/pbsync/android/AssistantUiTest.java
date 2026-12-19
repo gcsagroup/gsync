@@ -93,11 +93,80 @@ final class AssistantUiTest {
         } finally { frame[0].recycle(); }
     }
 
-    void verify(boolean render) throws Exception {
+    /** 只有显式指定带软键盘的模拟器才验证 IME，其他测试设备可能只接了物理键盘。 */
+    private void checkKeyboard(String hint, boolean editor) {
+        runner.untilUi("输入框获取焦点", () -> {
+            EditText input = field(hint);
+            return input != null && input.hasWindowFocus() && input.requestFocus();
+        });
+        runner.untilUi("软键盘显示", () -> {
+            EditText input = field(hint);
+            if (input.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) return true;
+            input.getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
+            return false;
+        });
+        // 编辑面板拥有独立窗口，检查保存按钮。主页面才需要切换应用导航的可见性。
+        if (editor) {
+            runner.untilUi("键盘上方保留编辑操作", () -> {
+                View save = visible(Button.class, "保存");
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                return save != null && save.getGlobalVisibleRect(bounds) && bounds.height() == save.getHeight();
+            });
+        } else {
+            runner.untilUi("输入时自动隐藏标签栏", () -> visible(TextView.class, "同步") == null);
+            runner.untilUi("输入时自动隐藏悬浮按钮", () -> visible(Button.class, "新增收藏") == null);
+        }
+        runner.untilUi("输入框完整可见", () -> {
+            EditText input = field(hint);
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            if (!input.getGlobalVisibleRect(bounds) || bounds.height() < input.getHeight()) return false;
+            input.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
+            return true;
+        });
+        runner.untilUi("收起软键盘", () -> !field(hint).getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
+        if (!editor) expect("同步");
+    }
+
+    /** 在真实目录里测试筛选、长按和空回收站，防止返回后跳回根目录。 */
+    private void checkFolder(boolean ime) throws Exception {
+        click("收藏夹栏");
+        expect("3 项");
+        render("folder");
+        if (ime) checkKeyboard("搜索标题、网址", false);
+        type("搜索标题、网址", "DNS");
+        expect("找到 1 项");
+        type("搜索标题、网址", "无匹配结果");
+        expect("没有匹配的条目");
+        click("清除搜索");
+        expect("3 项");
+        runner.untilUi("长按收藏", () -> {
+            View row = visible(TextView.class, "HTTP 请求");
+            while (row != null && !row.isLongClickable()) row = row.getParent() instanceof View p ? p : null;
+            return row != null && row.performLongClick();
+        });
+        runner.untilUi("底部菜单受截屏保护", () -> {
+            View item = visible(TextView.class, "复制网址");
+            if (item == null) return false;
+            var params = (android.view.WindowManager.LayoutParams)item.getRootView().getLayoutParams();
+            check((params.gravity & android.view.Gravity.VERTICAL_GRAVITY_MASK) == android.view.Gravity.BOTTOM,
+                "菜单没有贴底");
+            check((params.flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0, "菜单缺少截屏保护");
+            return true;
+        });
+        click("取消");
+        click("空间操作");
+        click("回收站");
+        expect("回收站为空");
+        click("返回条目");
+        expect("3 项");
+        expect("HTTP 请求");
+    }
+
+    void verify(boolean render, boolean ime) throws Exception {
         this.render = render;
         VaultLocations locations = new VaultLocations(app);
         String previous = locations.recent();
-        Path path = Paths.get(locations.newLocation(null, "Android-" + UUID.randomUUID()));
+        Path path = legacyFixture(locations, "Android-" + UUID.randomUUID());
         String slot = null;
         try (FixtureModel server = new FixtureModel();
              SpaceSession session = new SpaceSession(SqlVault.create(app, path, "ui-fixture".toCharArray()),
@@ -116,8 +185,7 @@ final class AssistantUiTest {
             runner.untilUi("临时库已打开", 90000, () -> visible(Button.class, "锁定") != null);
             expect("2 项");
             render("library");
-            click("收藏夹栏");
-            expect("3 项");
+            checkFolder(ime && android.os.Build.VERSION.SDK_INT >= 30);
             click("HTTP 请求 · 更多操作");
             expect("在浏览器打开");
             expect("复制网址");
@@ -127,9 +195,27 @@ final class AssistantUiTest {
             click("同步");
             expect("恢复到空 WebDAV 目录");
             render("sync");
+            String location = "应用保险库目录 / " + path.getFileName();
+            runner.untilUi("默认折叠库位置", () -> visible(TextView.class, location) == null);
+            click("本地保险库");
+            expect(location);
+            click("本地保险库");
+            runner.untilUi("再次收起库位置", () -> visible(TextView.class, location) == null);
             click("密码库");
             expect("隔离账号");
+            render("accounts");
+            // 两个空间分别记住本次解锁中的目录和筛选，切回时不会显示另一页的内容。
+            type("搜索标题、用户名或网址", "fixture");
+            expect("找到 1 项");
+            click("收藏夹");
+            expect("3 项");
+            expect("HTTP 请求");
+            click("密码库");
+            expect("找到 1 项");
+            expect("隔离账号");
+            // 保留当前筛选直到锁定，重新解锁后应恢复到未筛选的列表。
             click("新增账号");
+            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("备注", true);
             click("密码生成器");
             click("生成并填入 20 位密码");
             runner.untilUi("生成器只填入编辑器", () -> field("密码") != null && field("密码").length() == 20);
@@ -137,6 +223,7 @@ final class AssistantUiTest {
             click("AI 助手");
             expect("有什么可以帮你？");
             render("welcome");
+            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("输入消息…", false);
             click("模型设置");
             type("API 地址", server.address());
             type("API 密钥", "fixture-key");

@@ -1,0 +1,263 @@
+// iOS 欢迎页和解锁页共用品牌区。文件授权由父窗口处理，未验证的本地位置不创建凭据控件。
+#if os(iOS)
+import SwiftUI
+import PBsyncCore
+
+@MainActor struct MobileVaultLanding: View {
+    @ObservedObject var model: UnifiedVaultModel
+    @Binding var chosen: VaultLocation?
+    let open: () -> Void
+    let authorize: (VaultLocation) -> Void
+    let create: () -> Void
+    let connect: () -> Void
+
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var verified: VaultLocation?
+    @State private var biometricName: String?
+    @State private var credential = ""
+    @State private var revealed = false
+    @State private var generator = false
+    private enum Field { case masked, visible }
+    @FocusState private var focus: Field?
+
+    private var target: VaultLocation? { chosen ?? model.recent }
+    private var accent: Color { scheme == .dark ? Color(red: 0.53, green: 0.87, blue: 0.78) : Color(red: 0, green: 0.42, blue: 0.35) }
+    private var background: LinearGradient {
+        let colors: [Color] = scheme == .dark
+            ? [.black, Color(red: 0.04, green: 0.15, blue: 0.13), .black]
+            : [Color(red: 0.96, green: 0.97, blue: 0.97), Color(red: 0.88, green: 0.95, blue: 0.93), .white]
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+
+    var body: some View {
+        GeometryReader { area in
+            let window = MobileVaultLayout(width: area.size.width)
+            ScrollView {
+                VStack(spacing: area.size.height < 600 ? 18 : 34) {
+                    brand(height: area.size.height)
+                    switch MobileVaultDestination(target: target, verified: verified) {
+                    case .welcome:
+                        welcome(window)
+                    case .checking:
+                        ProgressView().accessibilityLabel("检查保险库位置")
+                    case .unlock(let location):
+                        unlockPanel(location)
+                    }
+                }
+                .padding(.horizontal, window.inset)
+                .padding(.vertical, area.size.height < 600 ? 16 : 30)
+                .frame(maxWidth: .infinity, minHeight: area.size.height)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(background.ignoresSafeArea())
+        .tint(accent)
+        .task(id: target) {
+            clearCredential()
+            verified = nil
+            biometricName = nil
+            guard let location = target, !location.remote else { return }
+            guard await stillAvailable(location) else { return }
+            verified = location
+            // 只在位置变化时查询本机配置，避免每次输入都读钥匙串。实际解锁仍要通过系统验证。
+            if let name = BiometricUnlock.name, let binding = try? model.deviceBinding(location),
+               BiometricUnlock.configured(binding) {
+                biometricName = name
+            }
+        }
+        .sheet(isPresented: $generator) { VaultPasswordGeneratorView() }
+        .onChange(of: phase) { _, state in
+            if state != .active { revealed = false }
+            if state == .background { clearCredential(); generator = false }
+        }
+    }
+
+    /// 文件提供方可能在用户切换文件或退到后台后才返回，旧检查不得清空新位置或发布错误。
+    private func stillAvailable(_ location: VaultLocation) async -> Bool {
+        let epoch = model.epoch
+        let missing = await location.isMissingLocalFile()
+        guard !Task.isCancelled, epoch == model.epoch, model.session == nil, target == location else { return false }
+        guard missing else { return true }
+        clearCredential()
+        verified = nil
+        model.forgetMissingLocation(location)
+        chosen = nil
+        return false
+    }
+
+    private func clearCredential() {
+        focus = nil
+        revealed = false
+        credential = ""
+    }
+
+    private func begin(_ action: () -> Void) {
+        clearCredential()
+        model.message = ""
+        action()
+    }
+
+    /// 手动与生物识别解锁都可能遇到刚被移走的文件，此时先复核位置，避免短暂显示底层报错。
+    private func unlock(_ location: VaultLocation, biometric: Bool = false) {
+        guard !model.busy else { return }
+        guard biometric || !credential.isEmpty else { focus = revealed ? .visible : .masked; return }
+        let epoch = model.epoch
+        let value = biometric ? "" : credential
+        clearCredential()
+        model.message = ""
+        model.run(landingActivity: location.remote ? "正在连接 WebDAV" : "正在解锁保险库") {
+            do {
+                if biometric {
+                    try await model.useBiometrics(location, enabling: false)
+                } else {
+                    _ = try await model.open(location, password: value, create: false)
+                }
+            } catch {
+                guard model.epoch == epoch else { return }
+                if await stillAvailable(location) { throw error }
+            }
+        }
+    }
+
+    private func brand(height: CGFloat) -> some View {
+        let short = height < 600
+        let size: CGFloat = short ? 48 : (height < 730 ? 86 : 104)
+        let layout = short ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
+        return layout {
+            Image("gsync").resizable().scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
+            Text("Gsync").font(short ? .title2.bold() : .largeTitle.bold()).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func welcome(_ window: MobileVaultLayout) -> some View {
+        VStack(spacing: 16) {
+            MobileVaultActions(window: window, open: { begin(open) }, create: { begin(create) }, connect: { begin(connect) })
+            feedback
+            generatorButton
+        }
+        .frame(maxWidth: MobileVaultLayout.maximumWidth)
+        .modifier(LandingProgress(activity: model.landingActivity))
+    }
+
+    private func unlockPanel(_ location: VaultLocation) -> some View {
+        VStack(spacing: 16) {
+            locationRow(location)
+            credentialField(location)
+            Button { unlock(location) } label: {
+                Text("解锁").font(.headline).frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            if !location.remote, let name = biometricName {
+                Button("使用 \(name) 解锁") { unlock(location, biometric: true) }
+                    .frame(minHeight: 44)
+            }
+            feedback
+            Divider().padding(.top, 4)
+            secondary("新建保险库", icon: "plus.circle.fill", action: create)
+            secondary("连接服务器", icon: "cloud", action: connect)
+            generatorButton
+        }
+        .padding(20)
+        .frame(maxWidth: 500)
+        .modifier(LandingProgress(activity: model.landingActivity))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(.secondary.opacity(0.14)))
+    }
+
+    private func locationRow(_ location: VaultLocation) -> some View {
+        let label = MobileVaultLabel(location)
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(spacing: 4) {
+            Button { begin(open) } label: {
+                layout {
+                    if !stacked {
+                        Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
+                            .frame(width: 44, height: 44).background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 13))
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: label.name).font(.headline).foregroundStyle(.primary)
+                        Text(verbatim: label.source).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(stacked ? 2 : 1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("切换").font(.subheadline).fixedSize()
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("选择其他保险库")
+            if !location.remote && location.child == nil {
+                // 单文件授权不一定能创建 SQLite 事务日志，保留用户主动补授父目录权限的入口。
+                Menu {
+                    Button("授权保险库所在目录") { begin { authorize(location) } }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                }.accessibilityLabel("位置选项")
+            }
+        }
+    }
+
+    private func credentialField(_ location: VaultLocation) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
+            Group {
+                if revealed { TextField("主密码或恢复密钥", text: $credential) }
+                else { SecureField("主密码或恢复密钥", text: $credential) }
+            }
+            .textFieldStyle(.plain).privacySensitive().textContentType(.password)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .focused($focus, equals: revealed ? .visible : .masked)
+            .submitLabel(.go).onSubmit { unlock(location) }
+            Button {
+                revealed.toggle()
+                focus = revealed ? .visible : .masked
+            } label: {
+                Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
+            }.accessibilityLabel(revealed ? "隐藏解锁凭据" : "显示解锁凭据")
+        }
+        .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 54)
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(focus == nil ? Color.secondary.opacity(0.4) : accent))
+    }
+
+    private func secondary(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button { begin(action) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).frame(width: 24)
+                Text(title).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if !model.message.isEmpty {
+            Text(verbatim: model.message).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var generatorButton: some View {
+        Button {
+            revealed = false
+            focus = nil
+            generator = true
+        } label: {
+            Label("密码生成器", systemImage: "die.face.5").font(.body.weight(.medium)).frame(minHeight: 48)
+        }
+    }
+}
+
+/// 提交期间保持布局尺寸，从触控及读屏中同时移除旧表单。
+private struct LandingProgress: ViewModifier {
+    let activity: String?
+
+    func body(content: Content) -> some View {
+        content.opacity(activity == nil ? 1 : 0).accessibilityHidden(activity != nil)
+            .allowsHitTesting(activity == nil)
+            .overlay { if let activity { ProgressView(activity) } }
+    }
+}
+#endif

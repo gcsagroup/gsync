@@ -10,6 +10,7 @@ import android.provider.OpenableColumns;
 import android.widget.*;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.AttachmentBlocks;
+import org.gcsa.pbsync.VaultException;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.file.*;
@@ -39,8 +40,8 @@ final class VaultFileActions {
                 }
             }
             return new Options(labels,choices);
-        },options->new AlertDialog.Builder(app).setTitle("条目附件").setItems(options.labels.toArray(new String[0]),
-            (d,w)->pick(options.choices.get(w))).setNegativeButton("取消",null).show(),false);
+        },options->app.protect(new AlertDialog.Builder(app).setTitle("条目附件").setItems(options.labels.toArray(new String[0]),
+            (d,w)->pick(options.choices.get(w))).setNegativeButton("取消",null).create()),false);
     }
     private record Options(List<String> labels,List<Pending> choices) {}
     void backup(SpaceSession session,boolean backup) {
@@ -76,11 +77,11 @@ final class VaultFileActions {
             else app.mutate(()->{
                 session.select(op.books);
                 try {
-                    if(!session.draft(op.item).version().equals(op.version)) throw new IOException("条目已变化，请重新选择附件。");
+                    if(!session.draft(op.item).version().equals(op.version)) throw new VaultException("条目已变化，请重新选择附件。");
                     if(op.mode==Mode.EXPORT) {
                         byte[] data=session.attachment(op.item,op.attachment);
                         try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")) {
-                            if(out==null) throw new IOException("无法打开导出目标。");
+                            if(out==null) throw new VaultException("无法打开导出目标。");
                             out.write(data);
                         } finally { Arrays.fill(data,(byte)0); }
                     } else {
@@ -89,7 +90,7 @@ final class VaultFileActions {
                             if(meta!=null && meta.moveToFirst() && meta.getString(0)!=null) name=meta.getString(0);
                         }
                         try(InputStream in=app.getContentResolver().openInputStream(uri)) {
-                            if(in==null) throw new IOException("无法读取选择的附件。");
+                            if(in==null) throw new VaultException("无法读取选择的附件。");
                             byte[] bytes=SpaceSession.readLimited(in,AttachmentBlocks.MAX);
                             try { session.attach(op.item,op.mode==Mode.ADD?null:op.attachment,name,bytes); }
                             finally { Arrays.fill(bytes,(byte)0); }
@@ -105,13 +106,13 @@ final class VaultFileActions {
         EditText name=app.input("文件名",backup?"保险库备份.gsync":"恢复的保险库.gsync",false);
         EditText pass=app.input("目标主密码","",true), repeat=app.input("确认主密码","",true);
         app.addField(form,name,"文件名"); app.addField(form,pass,"目标主密码"); app.addField(form,repeat,"确认主密码");
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新保险库").setView(form)
+        AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新保险库").setView(app.scroll(form))
             .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         app.protect(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(pass.length()==0 || !android.text.TextUtils.equals(pass.getText(),repeat.getText())) { repeat.setError("两次输入须一致"); return; }
             try {
-                Path dest=locations.resolve(locations.newLocation(tree.toString(),name.getText().toString()));
+                Path dest=locations.resolve(locations.newLocation(tree, name.getText().toString()));
                 char[] password=app.take(pass); repeat.getText().clear(); dialog.dismiss();
                 boolean replace=backup && Files.exists(dest);
                 Runnable save=()->app.mutate(()->{
@@ -123,7 +124,7 @@ final class VaultFileActions {
                         .setNegativeButton("取消",(d,w)->Arrays.fill(password,(char)0)).create();
                     app.protect(confirm);
                 } else save.run();
-            } catch(Exception error) { name.setError(error.getMessage()); }
+            } catch(Exception error) { name.setError(MainActivity.message(error)); }
         });
     }
 }

@@ -1,0 +1,7 @@
+<!-- 窄屏整行入口的方向指示，不单独接收点击。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp" android:height="20dp" android:viewportWidth="20" android:viewportHeight="20"
+    android:autoMirrored="true">
+    <path android:strokeColor="#607D76" android:strokeWidth="1.7" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M7.5 5l5 5-5 5" />
+</vector>

@@ -44,8 +44,8 @@ final class AssistantSettings {
         AutoCompleteTextView field = new AutoCompleteTextView(owner);
         field.setHint(hint);
         field.setSingleLine(true);
-        field.setTextSize(15);
-        field.setMinimumHeight(ui.dp(48));
+        field.setTextSize(16);
+        ui.styleField(field);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setDropDownHeight(ui.dp(180));
@@ -69,14 +69,11 @@ final class AssistantSettings {
                     configure(null);
                 }
             });
-            fields.addView(ui.text("服务协议", 13, MUTED, true));
+            owner.addFieldLabel(fields, protocols, "服务协议");
             fields.addView(protocols, -1, ui.dp(48));
             owner.addField(fields, address, "API 地址");
-            fields.addView(ui.text("API 密钥", 13, MUTED, true));
-            LinearLayout row = ui.row();
-            row.addView(key, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(ui.new PasswordEye(key, "API 密钥"), ui.dp(48), ui.dp(48));
-            fields.addView(row);
+            owner.addFieldLabel(fields, key, "API 密钥");
+            fields.addView(ui.passwordRow(key, "API 密钥"));
         }
         configure(initial);
         address.addTextChangedListener(watch(() -> {
@@ -92,10 +89,8 @@ final class AssistantSettings {
         fields.addView(status);
         model.setOnClickListener(v -> load());
         model.setOnFocusChangeListener((v, focused) -> { if (focused) load(); });
-        ScrollView scroll = new ScrollView(owner);
-        scroll.addView(fields);
         AlertDialog dialog = new AlertDialog.Builder(owner).setTitle(switchOnly ? "切换模型" : "AI 模型与 API")
-            .setView(scroll).setPositiveButton(switchOnly ? "切换" : "保存设置", null)
+            .setView(owner.scroll(fields)).setPositiveButton(switchOnly ? "切换" : "保存设置", null)
             .setNegativeButton("取消", null).create();
         owner.protect(dialog, () -> {
             queue.shutdownNow();

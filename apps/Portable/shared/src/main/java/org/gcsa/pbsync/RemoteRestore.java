@@ -38,7 +38,7 @@ final class RemoteRestore {
             max.put(pos,Math.max(max.getLong(pos),item.getLong("order")));
             current=""; tail=""; parents.clear(); versions.clear();
         });
-        if(!current.isEmpty() || pages.isEmpty()) throw new IOException("备份不完整。");
+        if(!current.isEmpty() || pages.isEmpty()) throw new VaultException("备份不完整。");
         for(var page:pages.entrySet()) root.getJSONObject("pages").put(page.getKey(),target.put(page.getValue(),"index/"+page.getKey()));
         lookup.flush(); root.put("generation",1).put("operation",UUID.randomUUID().toString());
         target.publishRestored(root);

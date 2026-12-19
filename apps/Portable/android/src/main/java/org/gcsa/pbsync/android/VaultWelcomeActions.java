@@ -1,0 +1,83 @@
+package org.gcsa.pbsync.android;
+
+import android.content.Context;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.TypefaceSpan;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+
+import static org.gcsa.pbsync.android.LibraryUi.*;
+
+/** 欢迎页的三个等权入口。手机竖排，宽屏横排；整张卡片是一个可聚焦的原生按钮。 */
+final class VaultWelcomeActions extends LinearLayout {
+    private final LibraryUi ui;
+    private int layoutWidth;
+
+    VaultWelcomeActions(Context context, LibraryUi ui, Runnable open, Runnable create, Runnable connect) {
+        super(context);
+        this.ui = ui;
+        setBaselineAligned(false);
+        addAction("打开保险库", "选择已有的本地保险库", R.drawable.vault_open, open);
+        addAction("新建保险库", "在本机创建加密文件", R.drawable.vault_create, create);
+        addAction("连接服务器", "访问服务器上的保险库", R.drawable.vault_cloud, connect);
+    }
+
+    private void addAction(String title, String hint, int artwork, Runnable action) {
+        Button button = ui.button(title, false, action);
+        SpannableString text = new SpannableString(title + "\n" + hint);
+        int start = title.length() + 1;
+        text.setSpan(new RelativeSizeSpan(14f / 18), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        text.setSpan(new ForegroundColorSpan(MUTED), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        text.setSpan(new TypefaceSpan("sans-serif"), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(text);
+        button.setContentDescription(title);
+        button.setTextColor(INK);
+        button.setTextSize(18);
+        button.setSingleLine(false);
+        button.setLineSpacing(ui.dp(4), 1);
+        button.setBackground(ui.ripple(SURFACE, 20, BORDER));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(artwork, 0, 0, 0);
+        addView(button);
+    }
+
+    /** 按实际内容宽度及字号决定是否并排，分屏或旋转时只移动图标，保留按钮及焦点。 */
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int width = MeasureSpec.getSize(widthSpec);
+        if (width != layoutWidth) {
+            layoutWidth = width;
+            // 三列至少为每张卡片留下 174dp，容纳两侧内边距和十个汉字的说明。
+            boolean wide = width >= ui.dp(552 * Math.max(1f, getResources().getConfiguration().fontScale));
+            boolean narrow = width < ui.dp(340);
+            boolean tiny = width < ui.dp(270);
+            setOrientation(wide ? HORIZONTAL : VERTICAL);
+            for (int i = 0; i < getChildCount(); i++) {
+                Button button = (Button)getChildAt(i);
+                var icons = button.getCompoundDrawablesRelative();
+                var icon = icons[0] != null ? icons[0] : icons[1];
+                int size = ui.dp(tiny ? 32 : narrow ? 38 : 46);
+                icon.setBounds(0, 0, size, size);
+                var arrow = wide || tiny ? null : getContext().getDrawable(R.drawable.vault_next);
+                if (arrow != null) arrow.setBounds(0, 0, ui.dp(20), ui.dp(20));
+                button.setCompoundDrawablesRelative(wide ? null : icon, wide ? icon : null, arrow, null);
+                button.setCompoundDrawablePadding(ui.dp(narrow ? 10 : 16));
+                button.setGravity(wide ? Gravity.CENTER : Gravity.START | Gravity.CENTER_VERTICAL);
+                int side = ui.dp(tiny ? 10 : wide || narrow ? 14 : 20);
+                button.setPadding(side, ui.dp(14), side, ui.dp(14));
+                int height = ui.dp(wide ? 156 : narrow ? 84 : 96);
+                button.setMinHeight(height);
+                button.setMinimumHeight(height);
+                LayoutParams params = (LayoutParams)button.getLayoutParams();
+                params.width = wide ? 0 : LayoutParams.MATCH_PARENT;
+                params.height = wide ? LayoutParams.MATCH_PARENT : LayoutParams.WRAP_CONTENT;
+                params.weight = wide ? 1 : 0;
+                params.leftMargin = i > 0 && wide ? ui.dp(14) : 0;
+                params.topMargin = i > 0 && !wide ? ui.dp(12) : 0;
+            }
+        }
+        super.onMeasure(widthSpec, heightSpec);
+    }
+}

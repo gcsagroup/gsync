@@ -1,0 +1,15 @@
+<!-- 服务器入口使用 Windows 的云与双向箭头，连接仍由 WebDAV 表单处理。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="46dp" android:height="46dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M13.4 37A11.4 11.4 0 0 1 11 14.5a13.8 13.8 0 0 1 25.6 2A10.3 10.3 0 0 1 36 37Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="2" android:startY="7" android:endX="18" android:endY="37"
+                android:startColor="#8CE2CA" android:endColor="#179C86" />
+        </aapt:attr>
+    </path>
+    <path android:strokeColor="#EFFFFB" android:strokeWidth="3.2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M13.5 25.5L19 20l5.5 5.5M19 20v17" />
+    <path android:strokeColor="#025B4D" android:strokeWidth="3.2" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M27 35.5l5.5 5.5 5.5-5.5M32.5 24v17" />
+</vector>

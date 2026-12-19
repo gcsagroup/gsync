@@ -27,7 +27,7 @@ public final class DavStorage {
         if (url == null || !url.username().isEmpty() || !url.password().isEmpty()
                 || url.query() != null || url.fragment() != null
                 || (!url.isHttps() && !Arrays.asList("127.0.0.1", "localhost", "::1").contains(url.host()))) {
-            throw new IOException("请输入 HTTPS WebDAV 目录。");
+            throw new VaultException("请输入 HTTPS WebDAV 目录。");
         }
         root = url.encodedPath().endsWith("/") ? url : url.newBuilder().addPathSegment("").build();
         authorization = Credentials.basic(username, new String(password), UTF_8);

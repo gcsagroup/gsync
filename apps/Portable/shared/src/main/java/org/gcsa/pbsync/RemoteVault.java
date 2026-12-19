@@ -24,7 +24,7 @@ public final class RemoteVault implements RevisionBackend {
     private final Map<String,byte[]> indexBytes=new HashMap<>();
     private int indexSize;
     /** 条件提交缺少回执。调用方保留这个对象，只读核对同一个操作。 */
-    public static final class Pending extends IOException {
+    public static final class Pending extends VaultException {
         private final String operation;
         private final long base;
         Pending(String operation,long base,IOException cause) {
@@ -89,7 +89,7 @@ public final class RemoteVault implements RevisionBackend {
     }
     /** 将本地备份恢复到空目录，最后一次仅创建清单才使新库可打开。 */
     public static void restore(DavStorage target,char[] password,RevisionBackend source) throws Exception {
-        if(source instanceof RemoteVault) throw new IOException("请先打开本地备份。");
+        if(source instanceof RemoteVault) throw new VaultException("请先打开本地备份。");
         try(RemoteVault destination=new RemoteVault(target,password,source.identity(),source.name())) {
             destination.checkWrites();
             new RemoteRestore(destination,source).publish(destination.root);
@@ -107,7 +107,7 @@ public final class RemoteVault implements RevisionBackend {
         }
         check(code==201 || code==204,"目标已存在或恢复未发布。");
     }
-    private static void check(boolean valid,String message) throws IOException { if(!valid) throw new IOException(message); }
+    private static void check(boolean valid,String message) throws IOException { if(!valid) throw new VaultException(message); }
     static String hash(byte[] data) throws Exception {
         byte[] digest=MessageDigest.getInstance("SHA-256").digest(data);
         StringBuilder name=new StringBuilder(68);
@@ -311,7 +311,7 @@ public final class RemoteVault implements RevisionBackend {
             refresh();
             check(etag!=null && root.getLong("generation")>=base,"服务缺少强版本标识或清单已回退。");
             long seq=root.getLong("generation");
-            if (exactGeneration && seq != base) throw new IOException("远端收藏已变化，请重新整理。");
+            if (exactGeneration && seq != base) throw new VaultException("远端收藏已变化，请重新整理。");
             JSONObject next=new JSONObject(root.toString());
             RemoteLookup lookup=new RemoteLookup(this,next.getJSONObject("lookup"));
             Map<String,JSONObject> changes=new HashMap<>();
@@ -350,7 +350,7 @@ public final class RemoteVault implements RevisionBackend {
             check(result==201 || result==204,"清单更新失败，修改尚未确认。");
             root=next; etag=null; return;
         }
-        throw new IOException("远端正在变化，请稍后重试。");
+        throw new VaultException("远端正在变化，请稍后重试。");
     }
     public void close(){Arrays.fill(key,(byte)0); cache.clear(); indexBytes.clear(); indexSize=0; root=null; etag=null;}
 }

@@ -45,9 +45,22 @@ struct UnifiedRow: Codable, Identifiable {
         let token=epoch
         Task {
             defer { if epoch==token { landingActivity=nil; busy=false } }
-            do { try await action() } catch { if epoch==token { message=error.localizedDescription } }
+            do { try await action() } catch { if epoch==token { report(error) } }
         }
     }
+    /// 两端锁屏和系统文件选择器共用提示策略，不直接透传文件提供方或原生异常。
+    func report(_ error: Error) {
+        message = session == nil ? VaultLandingFeedback.message(for: error) : error.localizedDescription
+    }
+
+    /// 调用方已验证文件缺失。仅同步当前记录，临时选中的文件失效不会清除上一个成功解锁的位置。
+    func forgetMissingLocation(_ location: VaultLocation) {
+        message = ""
+        guard recent == location else { return }
+        location.forgetIfRecent()
+        recent = VaultLocation.recent
+    }
+
     @discardableResult func open(_ location: VaultLocation, password: String, create: Bool, deviceKey: Bool=false, recovery: Bool=false, user: String="", access: String="", remember: Bool?=nil) async throws -> String? {
         guard !password.isEmpty else { throw PBError.invalid("请输入主密码。") }
         let token=epoch

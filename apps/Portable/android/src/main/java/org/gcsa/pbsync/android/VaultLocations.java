@@ -2,9 +2,12 @@ package org.gcsa.pbsync.android;
 
 // 最近位置与 WebDAV 登录凭据。保险库正文和主密码始终由当前会话持有。
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.provider.DocumentsContract;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -13,6 +16,7 @@ import android.system.StructStat;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.Arrays;
@@ -21,6 +25,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import org.gcsa.pbsync.VaultException;
 import org.json.JSONArray;
 
 final class VaultLocations {
@@ -47,36 +52,103 @@ final class VaultLocations {
     static boolean remote(String value) {
         return value.startsWith("https://") || value.startsWith("http://");
     }
+
+    /** 锁屏只展示库名和来源，不显示应用目录、文件授权标识或服务器查询参数。 */
+    record Label(String name, String source, boolean remote) {}
+
+    static Label label(String location) {
+        if (remote(location)) {
+            Uri uri = Uri.parse(location);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return new Label("远端保险库", "WebDAV", true);
+            if (uri.getPort() > 0) host += ":" + uri.getPort();
+            String directory = uri.getLastPathSegment();
+            if (directory == null || directory.isEmpty() || directory.equalsIgnoreCase("dav"))
+                return new Label(host, "WebDAV", true);
+            return new Label(directory, "WebDAV · " + host, true);
+        }
+        String file;
+        if (location.startsWith("content://")) {
+            // 目录授权会记录子文件名；单文件授权可能只有不透明的文档 ID，不能把它当作文件名。
+            Uri uri = Uri.parse(location);
+            file = uri.getQueryParameter("pbsyncLocalName");
+            if (file == null) {
+                String segment = uri.getLastPathSegment();
+                if (segment != null) file = segment.substring(Math.max(segment.lastIndexOf('/'), segment.lastIndexOf(':')) + 1);
+            }
+        } else {
+            file = new java.io.File(location).getName();
+        }
+        String name = file != null && hasVaultSuffix(file) ? file.substring(0, file.length() - ".gsync".length()) : "";
+        return new Label(name.trim().isEmpty() ? "已选文件" : name, "本地保险库", false);
+    }
+
     void remember(String value) { preferences.edit().putString("recent", value).apply(); }
+
+    /** 与记住新位置同在主线程执行。临时改选的文件失效时，不影响上次成功打开的库或登录信息。 */
+    void forgetIfRecent(String location) {
+        if (location.equals(preferences.getString("recent", null))) {
+            preferences.edit().remove("recent").apply();
+        }
+    }
+
+    /** 仅在后台核对本地文件。无法判断是否存在时保留记录，避免把授权失效或存储临时离线当作删除。 */
+    boolean missing(String location) {
+        if (location.isEmpty() || remote(location)) return false;
+        try {
+            if (location.startsWith("content://")) {
+                Uri uri = Uri.parse(location);
+                if (uri.getQueryParameter("pbsyncLocalName") == null) return missingDocument(uri);
+            }
+            // 目录授权先由 resolve 核对目录身份。仅检查文件本身，不能以符号链接的目标不存在为由清理。
+            Path file = resolve(location);
+            return Files.notExists(file, LinkOption.NOFOLLOW_LINKS);
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    /** 单文件授权只查元数据，不能用读写方式探测并意外创建空文件。只有完整且为空的查询能确认缺失。 */
+    private boolean missingDocument(Uri uri) {
+        if (context.checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return false;
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID};
+        try (var cursor = context.getContentResolver().query(uri, columns, null, null, null)) {
+            if (cursor == null || cursor.moveToFirst()) return false;
+            var extras = cursor.getExtras();
+            return !extras.getBoolean(DocumentsContract.EXTRA_LOADING)
+                && !extras.containsKey(DocumentsContract.EXTRA_ERROR);
+        }
+    }
+
+    /** 仅用于查找并打开旧版的应用内保险库。 */
     Path directory() { return context.getFilesDir().toPath().resolve("vaults"); }
     private static String filename(String name) throws IOException {
         name = name.trim();
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\"))
-            throw new IOException("请输入单个保险库文件名。");
+            throw new VaultException("请输入单个保险库文件名。");
         if (!hasVaultSuffix(name)) name += ".gsync";
         return name;
     }
-    String newLocation(String tree,String name) throws IOException {
-        name=filename(name);
-        if (tree!=null) {
-            // 目录 URI 是系统授予的持久权限。单独保存单个文件名，重开时重新核对目录身份。
-            return Uri.parse(tree).buildUpon().appendQueryParameter("pbsyncLocalName", name).build().toString();
-        }
-        Files.createDirectories(directory());
-        return directory().resolve(name).toString();
+    /** 新建、备份和恢复必须指定系统目录，缺少目标时禁止回退到应用目录。 */
+    String newLocation(Uri tree, String name) throws IOException {
+        if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree))
+            throw new VaultException("请选择本地目录。");
+        // 单独记录文件名，重开时由 resolve 通过授权核对目录身份。
+        return tree.buildUpon().appendQueryParameter("pbsyncLocalName", filename(name)).build().toString();
     }
     /** 通过授权的文件描述符确认真实文件身份。云端流无法提供 SQLite 的锁和同目录回滚日志。 */
     Path resolve(String value) throws Exception {
         if (!value.startsWith("content://")) {
             Path file = java.nio.file.Paths.get(value).toAbsolutePath().normalize();
             if (!directory().equals(file.getParent()) || !hasVaultSuffix(file.getFileName().toString()))
-                throw new IOException("请选择本地 .gsync 保险库文件。");
+                throw new VaultException("请选择本地 .gsync 保险库文件。");
             return file;
         }
         Uri grantedUri=Uri.parse(value);
         String child=grantedUri.getQueryParameter("pbsyncLocalName");
         if (child!=null) {
-            if (!hasVaultSuffix(child)) throw new IOException("请选择 .gsync 保险库文件。");
+            if (!hasVaultSuffix(child)) throw new VaultException("请选择 .gsync 保险库文件。");
             child=filename(child);
             Uri tree=grantedUri.buildUpon().clearQuery().build();
             grantedUri=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
@@ -91,10 +163,10 @@ final class VaultLocations {
                     if (granted.st_dev == named.st_dev && granted.st_ino == named.st_ino) {
                         if (child==null) {
                             if (hasVaultSuffix(path.getFileName().toString())) return path;
-                            throw new IOException("请选择 .gsync 保险库文件。");
+                            throw new VaultException("请选择 .gsync 保险库文件。");
                         }
                         Path file=path.resolve(child);
-                        if (Files.isSymbolicLink(file)) throw new IOException("保险库路径不能是符号链接。");
+                        if (Files.isSymbolicLink(file)) throw new VaultException("保险库路径不能是符号链接。");
                         return file;
                     }
                 }
@@ -102,9 +174,9 @@ final class VaultLocations {
         } catch (IOException unavailable) {
             throw unavailable;
         } catch (Exception unavailable) {
-            throw new IOException("该文件位置不支持原地事务读写，请选择可写的本地目录。", unavailable);
+            throw new VaultException("该文件位置不支持原地事务读写，请选择可写的本地目录。", unavailable);
         }
-        throw new IOException("该文件位置不支持原地事务读写，请选择可写的本地目录。");
+        throw new VaultException("该文件位置不支持原地事务读写，请选择可写的本地目录。");
     }
     /** 仅使用当前地址对应的登录材料，地址作为 GCM 附加认证数据阻止跨服务器复用。 */
     boolean hasLogin(String url) { return url.equals(preferences.getString("server", null)); }
@@ -140,7 +212,7 @@ final class VaultLocations {
         store.load(null);
         SecretKey existing = (SecretKey) store.getKey(ALIAS, null);
         if (existing != null) return existing;
-        if (!create) throw new IOException("请重新输入 WebDAV 登录信息。");
+        if (!create) throw new VaultException("请重新输入 WebDAV 登录信息。");
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)

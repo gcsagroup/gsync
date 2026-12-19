@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.CancellationSignal;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import org.gcsa.pbsync.VaultException;
 
 import java.io.IOException;
 import java.security.KeyStore;
@@ -119,7 +120,7 @@ final class BiometricUnlock {
         String alias = alias(location);
         keyStore().deleteEntry(alias);
         if (!preferences.edit().remove(alias).remove(alias + ".nonce").commit()) {
-            throw new IOException("无法清除本机生物识别设置。");
+            throw new VaultException("无法清除本机生物识别设置。");
         }
     }
 

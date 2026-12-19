@@ -1,0 +1,17 @@
+<!-- 沿用 Windows 新建保险库的折角文件和加号。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="46dp" android:height="46dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M8 9a5 5 0 0 1 5-5h13l12 12v22a5 5 0 0 1-5 5H13a5 5 0 0 1-5-5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="8" android:startY="4" android:endX="21" android:endY="43"
+                android:startColor="#A6EBD8" android:endColor="#32B59C" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#078572" android:pathData="M26 4v8a4 4 0 0 0 4 4h8Z" />
+    <path android:strokeColor="#08735F" android:strokeWidth="2.4" android:strokeLineCap="round"
+        android:pathData="M15 21h13m-13 6h7" />
+    <path android:fillColor="#036958" android:pathData="M24.5 34a10.5 10.5 0 1 0 21 0a10.5 10.5 0 1 0-21 0" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round"
+        android:pathData="M35 29v10m-5-5h10" />
+</vector>
