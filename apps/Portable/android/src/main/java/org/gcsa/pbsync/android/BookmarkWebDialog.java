@@ -17,6 +17,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.*;
 
+/** 在当前解锁窗口发起单条或批量网页操作，导出只经系统选择器交付。 */
 final class BookmarkWebDialog {
     static final int SAVE = 32;
     private static final String[] FORMATS = {"check", "md", "pdf", "html"};
@@ -54,6 +55,14 @@ final class BookmarkWebDialog {
         cancel.run();
     }
 
+    /** 从条目进入时已有明确范围，直接选择操作。 */
+    void tools(List<BookmarkURL> pages) {
+        String label = pages.size() == 1 ? "网页工具" : "处理 " + pages.size() + " 个网址";
+        dialog = new AlertDialog.Builder(owner).setTitle(label)
+            .setItems(ACTIONS, (d, which) -> start(pages, FORMATS[which])).setNegativeButton("取消", null).create();
+        owner.protect(dialog);
+    }
+
     void choose(List<BookmarkURL> pages) {
         if (pages.isEmpty()) { toast("收藏夹中没有网址"); return; }
         boolean[] checked = new boolean[pages.size()];
@@ -61,7 +70,8 @@ final class BookmarkWebDialog {
         for (int i = 0; i < pages.size(); i++) labels[i] = pages.get(i).title() + "\n" + pages.get(i).url();
         dialog = new AlertDialog.Builder(owner).setTitle("网页工具")
             .setMultiChoiceItems(labels, checked, (d, i, value) -> checked[i] = value)
-            .setNeutralButton("全选", null).setNegativeButton("取消", null).setPositiveButton("选择操作", null).show();
+            .setNeutralButton("全选", null).setNegativeButton("取消", null).setPositiveButton("选择操作", null).create();
+        owner.protect(dialog);
         AlertDialog pick = dialog;
         pick.getButton(-3).setOnClickListener(v -> {
             boolean all = true;
@@ -75,8 +85,7 @@ final class BookmarkWebDialog {
             for (int i = 0; i < checked.length; i++) if (checked[i]) selected.add(pages.get(i));
             if (selected.isEmpty()) { toast("请勾选网址"); return; }
             pick.dismiss();
-            dialog = new AlertDialog.Builder(owner).setTitle("处理 " + selected.size() + " 个网址")
-                .setItems(ACTIONS, (d, which) -> start(selected, FORMATS[which])).setNegativeButton("取消", null).show();
+            tools(selected);
         });
     }
 
@@ -166,7 +175,7 @@ final class BookmarkWebDialog {
                         Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                         mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
                     } else {
-                        name = "PB Sync-网页-" + format + ".zip"; mime = "application/zip";
+                        name = "Gsync-网页-" + format + ".zip"; mime = "application/zip";
                         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
                             for (File file : files) {
                                 zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();

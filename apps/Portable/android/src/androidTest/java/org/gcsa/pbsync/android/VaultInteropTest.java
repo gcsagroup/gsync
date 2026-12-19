@@ -22,7 +22,7 @@ public final class VaultInteropTest extends Instrumentation {
     private Bundle options;
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); options = arguments; start(); }
 
-    private static void check(boolean condition, String message) {
+    static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
     private static View find(View view, Class<?> type,String label) {
@@ -35,9 +35,9 @@ public final class VaultInteropTest extends Instrumentation {
     }
     // 首屏不创建底部资料库导航；避免不可见控件仍被读屏或键盘访问。
     private static void verifyLockedHome(View root,boolean recent) {
-        for(String tab:new String[]{"收藏夹","密码库","连接"})
+        for(String tab:new String[]{"收藏夹","密码库","同步","AI 助手"})
             check(find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
-        check(find(root,TextView.class,"PB Sync")!=null,"首屏缺少产品名");
+        check(find(root,TextView.class,"Gsync")!=null,"首屏缺少产品名");
         check((find(root,TextView.class,"数据库路径")!=null)==recent,"路径标签与当前状态不符");
         for(String action:new String[]{"打开保险库","新建保险库","连接 WebDAV"})
             check(find(root,Button.class,action)!=null,"首屏缺少"+action);
@@ -47,7 +47,7 @@ public final class VaultInteropTest extends Instrumentation {
     private static void verifyUnlockWidths(Activity screen) {
         LibraryUi ui=new LibraryUi(screen);
         VaultLandingView card=new VaultLandingView(screen,ui);
-        View title=find(card,TextView.class,"PB Sync");
+        View title=find(card,TextView.class,"Gsync");
         ViewGroup header=(ViewGroup)title.getParent();
         View mark=header.getChildAt(0);
         Button browse=ui.button("打开保险库",false,()->{});
@@ -135,12 +135,12 @@ public final class VaultInteropTest extends Instrumentation {
         }
     }
     // 等待可交互的下一帧；直接访问专用模拟器中的合成表单，不截图或记录文本。
-    private void untilUi(String label, java.util.function.BooleanSupplier action) {
+    void untilUi(String label, java.util.function.BooleanSupplier action) {
         untilUi(label, 12000, action);
     }
 
     // 软件模拟器执行真实密钥派生可能跨过普通 UI 操作的期限。生产参数保持与设备一致。
-    private void untilUi(String label, long timeoutMillis, java.util.function.BooleanSupplier action) {
+    void untilUi(String label, long timeoutMillis, java.util.function.BooleanSupplier action) {
         long end=android.os.SystemClock.elapsedRealtime()+timeoutMillis;
         while(android.os.SystemClock.elapsedRealtime()<end) {
             boolean[] completed={false};
@@ -156,7 +156,7 @@ public final class VaultInteropTest extends Instrumentation {
         // 超时只记录预定义的界面状态，便于区分创建失败和展示失败，避免把凭据带入日志。
         var states = new java.util.ArrayList<String>();
         runOnMainSync(() -> {
-            for (String state : new String[]{"PB Sync","数据库路径","新建保险库","创建","正在创建保险库",
+            for (String state : new String[]{"Gsync","数据库路径","新建保险库","创建","正在创建保险库",
                     "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络和解锁材料。"}) {
                 if (visible(TextView.class,state) != null) states.add(state);
             }
@@ -164,7 +164,7 @@ public final class VaultInteropTest extends Instrumentation {
         throw new AssertionError(label + " " + states);
     }
 
-    private static View visible(Class<?> type,String label) {
+    static View visible(Class<?> type,String label) {
         for(View window:android.view.inspector.WindowInspector.getGlobalWindowViews()) {
             View view=find(window,type,label);
             if(view!=null && view.isShown()) return view;
@@ -272,8 +272,8 @@ public final class VaultInteropTest extends Instrumentation {
                 return clickButton("解锁");
             });
             untilUi("恢复后可访问保险库",()->visible(Button.class,"锁定")!=null);
-            untilUi("进入连接设置",()->{
-                View nav=visible(TextView.class,"连接");
+            untilUi("进入同步设置",()->{
+                View nav=visible(TextView.class,"同步");
                 while(nav!=null && !nav.isClickable()) nav=nav.getParent() instanceof View p ? p:null;
                 return nav!=null && nav.performClick();
             });
@@ -424,6 +424,12 @@ public final class VaultInteropTest extends Instrumentation {
                 checkCreationKey(app);
                 report.putString("verification","recovery-passed");
                 finish(Activity.RESULT_OK,report);
+                return;
+            }
+            if (options.containsKey("assistant")) {
+                new AssistantUiTest(this, app).verify(options.containsKey("render"));
+                report.putString("verification", "assistant-passed");
+                finish(Activity.RESULT_OK, report);
                 return;
             }
             if(options.containsKey("landing")) {

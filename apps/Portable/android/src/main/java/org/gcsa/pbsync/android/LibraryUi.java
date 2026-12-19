@@ -11,6 +11,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+/** 已解锁页面与首屏共用的原生控件和颜色，尺寸随设备密度调整。 */
 final class LibraryUi {
     // 标题遵循系统字号缩放，触控区域独立按 dp 排版。
     static final int TITLE_SP = 23;
@@ -23,9 +24,9 @@ final class LibraryUi {
     static final int BORDER = 0xffdbe6e2;
 
     enum Icon {
-        BOOKMARK(0xe867), VAULT(0xe899), SYNC(0xe627), SEARCH(0xe8b6), CLOSE(0xe5cd),
+        BOOKMARK(0xe867), SETTINGS(0xe8b8), SEND(0xe5d8), STOP(0xe047), SEARCH(0xe8b6), CLOSE(0xe5cd),
         FOLDER(0xe2c7), WEBSITE(0xe894), ACCOUNT(0xe853), MORE(0xe5d4),
-        LEFT(0xe5cb), SHIELD(0xe8e8), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
+        LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
         final int code;
         Icon(int code) { this.code = code; }
     }
@@ -170,11 +171,14 @@ final class LibraryUi {
         return view;
     }
 
-    LinearLayout nav(Icon icon, String label, boolean selected, Runnable click) {
+    LinearLayout nav(int icon, String label, boolean selected, Runnable click) {
         LinearLayout view = column();
         view.setGravity(Gravity.CENTER);
         view.setPadding(0, dp(7), 0, dp(7));
-        TextView plate = icon(icon, 23, selected ? ACCENT : MUTED);
+        android.widget.ImageView plate = new android.widget.ImageView(context);
+        plate.setImageResource(icon);
+        plate.setColorFilter(selected ? ACCENT : MUTED);
+        plate.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         plate.setBackground(shape(selected ? TINT : SURFACE, 16, 0));
         view.addView(plate, new LinearLayout.LayoutParams(dp(57), dp(31)));
         TextView title = text(label, 12, selected ? ACCENT : MUTED, selected);

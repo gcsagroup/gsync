@@ -36,7 +36,7 @@ import javax.crypto.Cipher;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 保险库首屏和当前解锁会话。文件与网络读写在单一工作线程执行，离开应用即锁定。 */
+/** 保险库首屏和当前解锁会话。保险库读写在单一工作线程执行，助手网络由独立会话管理，离开应用即锁定。 */
 public final class MainActivity extends Activity {
     private static final int PICK_VAULT = 21;
     private static final int PICK_DIRECTORY = 22;
@@ -63,7 +63,9 @@ public final class MainActivity extends Activity {
     private long directoryGeneration=-1;
     private List<Entry> allRows = java.util.Collections.emptyList();
     private boolean bookmarks = true;
-    private boolean syncPage;
+    private enum Page { LIBRARY, SYNC, ASSISTANT }
+    private Page currentPage = Page.LIBRARY;
+    private AssistantPage assistant;
     private boolean trash;
     private boolean busy;
     private String folder;
@@ -117,10 +119,8 @@ public final class MainActivity extends Activity {
     boolean currentBooks(){ return bookmarks; }
     private String libraryTitle(boolean collection) { return collection ? "收藏夹" : "密码库"; }
 
-    private Icon libraryIcon(boolean collection) { return collection ? Icon.BOOKMARK : Icon.VAULT; }
-
     private void switchSpace(boolean value) {
-        if (busy || (!syncPage && bookmarks == value)) return;
+        if (busy || (currentPage == Page.LIBRARY && bookmarks == value)) return;
         dismissKeyboard();
         if (bookmarks != value) {
             try { if (session != null) session.select(value); }
@@ -132,19 +132,20 @@ public final class MainActivity extends Activity {
             allRows = java.util.Collections.emptyList();
             folderTrail.clear();
         }
-        syncPage = false;
-        show();
+        selectPage(Page.LIBRARY);
     }
 
     private void lock() {
         webTools.close();
+        if (assistant != null) assistant.close();
+        assistant = null;
         sessionEpoch++;
         cancelBiometric();
         SpaceSession closing = session;
         if (closing != null) worker.execute(closing::close);
         session = null;
         chosenFile = null;
-        syncPage = false;
+        currentPage = Page.LIBRARY;
         folder = null;
         trash = false;
         searchQuery = "";
@@ -153,15 +154,24 @@ public final class MainActivity extends Activity {
         folderTrail.clear();
     }
 
-    private void openSync() {
-        if (busy || syncPage || session==null) return;
+    /** 切换页面仅替换内容，保留原目录和本次解锁的对话。 */
+    private void selectPage(Page target) {
+        if (busy || session == null) return;
         cancelBiometric();
         dismissKeyboard();
-        syncPage = true;
-        show();
+        notice = "";
+        if (target == Page.ASSISTANT && assistant == null) {
+            try {
+                assistant = new AssistantPage(this, ui, session, locations.recent(), session.storage().identity());
+            } catch (Exception error) { setStatus(message(error)); return; }
+        }
+        currentPage = target;
+        show(true);
     }
 
-    void show() {
+    void show() { show(false); }
+
+    private void show(boolean animate) {
         rowAdapter = null;
         search = null;
         LinearLayout screen = ui.column();
@@ -179,7 +189,10 @@ public final class MainActivity extends Activity {
         screen.addView(page, new LinearLayout.LayoutParams(-1, 0, 1f));
         page.addView(header());
 
-        if (syncPage) {
+        if (currentPage == Page.ASSISTANT) {
+            page.setBackgroundColor(SURFACE);
+            page.addView(assistant.view(), new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else if (currentPage == Page.SYNC) {
             page.addView(scroll(syncContent()), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
             try {
@@ -193,45 +206,55 @@ public final class MainActivity extends Activity {
         LinearLayout navigation = ui.row();
         navigation.setPadding(dp(9), 0, dp(9), 0);
         navigation.setBackgroundColor(SURFACE);
-        navigation.addView(ui.nav(Icon.BOOKMARK, "收藏夹", !syncPage && bookmarks,
-            () -> switchSpace(true)), new LinearLayout.LayoutParams(0, dp(66), 1));
-        navigation.addView(ui.nav(Icon.VAULT, "密码库", !syncPage && !bookmarks,
-            () -> switchSpace(false)), new LinearLayout.LayoutParams(0, dp(66), 1));
-        navigation.addView(ui.nav(Icon.SYNC, "连接", syncPage, this::openSync),
-            new LinearLayout.LayoutParams(0, dp(66), 1));
+        addTab(navigation, R.drawable.nav_star, R.drawable.nav_star_filled, "收藏夹",
+            currentPage == Page.LIBRARY && bookmarks, () -> switchSpace(true));
+        addTab(navigation, R.drawable.nav_key, R.drawable.nav_key_filled, "密码库",
+            currentPage == Page.LIBRARY && !bookmarks, () -> switchSpace(false));
+        addTab(navigation, R.drawable.nav_sync, R.drawable.nav_sync_filled, "同步",
+            currentPage == Page.SYNC, () -> selectPage(Page.SYNC));
+        addTab(navigation, R.drawable.nav_chat, R.drawable.nav_chat_filled, "AI 助手",
+            currentPage == Page.ASSISTANT, () -> selectPage(Page.ASSISTANT));
         screen.addView(navigation);
         setContentView(screen);
+        if (animate) {
+            page.setAlpha(0.5f);
+            page.setTranslationY(dp(6));
+            page.animate().alpha(1).translationY(0).setDuration(170).start();
+        }
         screen.requestFocus();
+    }
+
+    private void addTab(LinearLayout bar, int normal, int active, String title, boolean selected, Runnable action) {
+        bar.addView(ui.nav(selected ? active : normal, title, selected, () -> {
+            if (!selected) action.run();
+        }), new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private View header() {
         LinearLayout header = ui.column();
-        header.setPadding(dp(22), dp(8), dp(22), dp(17));
-        LinearLayout brand = ui.row();
-        brand.addView(ui.badge(Icon.SHIELD, 19, SURFACE, ACCENT),
-            new LinearLayout.LayoutParams(dp(33), dp(33)));
-        TextView wordmark = ui.text(getString(R.string.app_name), 17, INK, true);
-        LinearLayout.LayoutParams name = new LinearLayout.LayoutParams(0, -2, 1);
-        name.leftMargin = dp(9);
-        brand.addView(wordmark, name);
-        if (!syncPage) {
-            Button lock = ui.button("锁定", false, () -> {
-                if (busy) return;
-                dismissKeyboard();
-                lock();
-                show();
-            });
-            brand.addView(lock, new LinearLayout.LayoutParams(-2, dp(46)));
-        }
-        header.addView(brand, new LinearLayout.LayoutParams(-1, dp(46)));
-
-        String heading = syncPage ? "保险库位置" : trash ? "回收站" : libraryTitle(bookmarks);
-        TextView title = ui.text(heading, LibraryUi.TITLE_SP, INK, true);
+        header.setPadding(dp(20), dp(6), dp(12), dp(12));
+        LinearLayout bar = ui.row();
+        String heading = switch (currentPage) {
+            case SYNC -> "同步";
+            case ASSISTANT -> "AI 助手";
+            case LIBRARY -> trash ? "回收站" : libraryTitle(bookmarks);
+        };
+        TextView title = ui.text(heading, TITLE_SP, INK, true);
         title.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(-1, -2);
-        titleSize.topMargin = dp(7);
-        header.addView(title, titleSize);
-
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (currentPage == Page.ASSISTANT) {
+            bar.addView(ui.iconButton(Icon.SETTINGS, "模型设置", assistant::settings), dp(48), dp(48));
+        }
+        Button lock = ui.button("", false, () -> {
+            if (busy) return;
+            dismissKeyboard();
+            lock();
+            show();
+        });
+        ui.iconAction(lock, Icon.LOCK, "锁定");
+        lock.setBackground(ui.ripple(0, 16, 0));
+        bar.addView(lock, dp(48), dp(48));
+        header.addView(bar);
         status = ui.text("", 14, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(4), 0, 0);
@@ -243,10 +266,12 @@ public final class MainActivity extends Activity {
     private void updateStatus() {
         if (status == null) return;
         String label = notice;
-        if (label.isEmpty() && !syncPage && session != null) {
-            label = libraryName;
+        if (label.isEmpty() && currentPage == Page.LIBRARY && session != null) {
+            label = libraryName.replaceFirst("(?i)\\.gsync$", "");
             if (VaultLocations.remote(locations.recent())) label += "  ·  WebDAV";
         }
+        status.setMaxLines(notice.isEmpty() ? 1 : 3);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setText(label);
         status.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -308,9 +333,8 @@ public final class MainActivity extends Activity {
                 return true;
             });
             landing.credentials(master,ui.button("解锁",true,unlock));
-            if (chosenFile == null && !VaultLocations.remote(target) && biometric.available() && biometric.configured(true)
-                    && target.equals(biometricLocation())) {
-                addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false));
+            if (!VaultLocations.remote(target) && biometric.available() && biometric.configured(target)) {
+                addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false, target));
             }
         } else {
             landing.primary(open);
@@ -323,27 +347,49 @@ public final class MainActivity extends Activity {
         return landing;
     }
 
-    private String biometricLocation() {
-        return getSharedPreferences("vault-locations-v2", MODE_PRIVATE).getString("biometric", "");
-    }
-
+    /** 远端库直接读写 WebDAV。恢复到空目录是一次性操作，独立于当前库的读写。 */
     private View syncContent() {
         LinearLayout content = paddedContent();
-        LinearLayout panel = card();
         String location = locations.recent();
-        panel.addView(ui.text(location, 16, INK, true));
-        if (session != null && !VaultLocations.remote(location) && biometric.available()) {
-            if (biometric.configured(true) && location.equals(biometricLocation())) {
-                addAction(panel, "关闭生物识别解锁", false, () -> work(() -> {
-                    biometric.remove(true);
+        boolean remote = VaultLocations.remote(location);
+        LinearLayout current = card();
+        current.addView(ui.text(remote ? "WebDAV 保险库" : "本地保险库", 16, INK, true));
+        // 应用私有路径不能由用户直接浏览，仅展示库名；外部位置保留可识别的地址。
+        String display = location.startsWith(locations.directory().toString() + "/")
+            ? "应用保险库目录 / " + new java.io.File(location).getName() : Uri.decode(location);
+        TextView path = ui.text(display, 13, MUTED, false);
+        path.setPadding(0, dp(6), 0, 0);
+        current.addView(path);
+        if (remote) addAction(current, "刷新远端数据", false, () -> {
+            SpaceSession opened = session;
+            work(() -> opened.storage().generation(), ignored -> setStatus("已刷新远端数据"));
+        });
+        content.addView(current);
+        LinearLayout backups = card();
+        backups.addView(ui.text("备份与恢复", 16, INK, true));
+        addAction(backups, "完整备份", true, () -> fileActions.backup(session, true));
+        addAction(backups, "恢复到新保险库", false, () -> fileActions.backup(session, false));
+        if (!remote) addAction(backups, "恢复到空 WebDAV 目录", false, () -> connect("", null, true));
+        content.addView(backups, sectionSize());
+        LinearLayout security = card();
+        security.addView(ui.text("解锁与安全", 16, INK, true));
+        if (!remote && (biometric.available() || biometric.configured(location))) {
+            if (biometric.configured(location)) {
+                addAction(security, "关闭生物识别解锁", false, () -> work(() -> {
+                    biometric.remove(location);
                     return null;
-                }, ignored -> show()));
-            } else addAction(panel, "启用生物识别解锁", false, () -> promptBiometric(true));
+                }, ignored -> { setStatus(""); show(); }));
+            } else addAction(security, "启用生物识别解锁", false, () -> promptBiometric(true, location));
         }
-        addAction(panel, "保存恢复密钥", false, this::verifyRecoveryPassword);
-        addAction(panel, "锁定保险库", false, () -> { if (!busy) { lock(); show(); } });
-        content.addView(panel);
+        addAction(security, "保存恢复密钥", false, this::verifyRecoveryPassword);
+        content.addView(security, sectionSize());
         return content;
+    }
+
+    private LinearLayout.LayoutParams sectionSize() {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.topMargin = dp(14);
+        return size;
     }
 
     private void showLibrary(LinearLayout page) throws Exception {
@@ -443,7 +489,7 @@ public final class MainActivity extends Activity {
             public void onTextChanged(CharSequence text, int start, int before, int count) {
                 searchQuery = text.toString();
                 clear.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
-                if (bookmarks && !trash && globalRows==searchQuery.isBlank()) loadRows(false);
+                if (bookmarks && !trash && globalRows==searchQuery.trim().isEmpty()) loadRows(false);
                 else filterRows();
             }
             public void afterTextChanged(android.text.Editable text) {}
@@ -456,10 +502,7 @@ public final class MainActivity extends Activity {
         List<String> actions = new ArrayList<>();
         if (!trash && bookmarks) { actions.add("新建文件夹"); actions.add("网页工具"); }
         actions.add(trash ? "返回条目" : "回收站");
-        actions.add("完整备份"); actions.add("恢复到新保险库");
-        if(!VaultLocations.remote(locations.recent())) actions.add("恢复到空 WebDAV 目录");
-        actions.add("保险库位置");
-        new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
+        protect(new AlertDialog.Builder(this).setTitle(libraryTitle(bookmarks))
             .setItems(actions.toArray(new String[0]), (dialog, which) -> {
                 String action = actions.get(which);
                 if (action.equals("新建文件夹")) edit(null, "folder");
@@ -467,16 +510,13 @@ public final class MainActivity extends Activity {
                     SpaceSession current = session;
                     if (current != null) work(current::bookmarkURLs, webTools::choose, false);
                 }
-                else if(action.equals("恢复到空 WebDAV 目录")) connect("",null,true);
-                else if(action.equals("完整备份") || action.equals("恢复到新保险库")) fileActions.backup(session,action.equals("完整备份"));
-                else if (action.equals("保险库位置")) openSync();
                 else {
                     trash = !trash;
                     searchQuery = "";
                     dismissKeyboard();
                     show();
                 }
-            }).show();
+            }).create());
     }
 
     private void changeFolder(String id) {
@@ -497,7 +537,7 @@ public final class MainActivity extends Activity {
     private void loadRows(boolean append) {
         if(rowAdapter==null || busy) return;
         SpaceSession current=session;
-        boolean global=!bookmarks || trash || !searchQuery.isBlank(), deleted=trash;
+        boolean global=!bookmarks || trash || !searchQuery.trim().isEmpty(), deleted=trash;
         String parent=folder;
         Entry after=append && !allRows.isEmpty()?allRows.get(allRows.size()-1):null;
         long savedGeneration=directoryGeneration;
@@ -510,7 +550,7 @@ public final class MainActivity extends Activity {
             return new DirectoryResult(result,generation,continuing);
         },result->{
             globalRows=global;
-            if(!java.util.Objects.equals(folder,parent) || trash!=deleted || global!=(!bookmarks || trash || !searchQuery.isBlank())) { loadRows(false); return; }
+            if(!java.util.Objects.equals(folder,parent) || trash!=deleted || global!=(!bookmarks || trash || !searchQuery.trim().isEmpty())) { loadRows(false); return; }
             var page=result.rows(); directoryGeneration=result.generation();
             boolean more=!global && page.size()>64;
             List<Entry> next=result.continuing()?new ArrayList<>(allRows):new ArrayList<>();
@@ -554,9 +594,9 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (busy) return;
-        if (syncPage || trash || folder != null || !searchQuery.isEmpty()) {
+        if (currentPage != Page.LIBRARY || trash || folder != null || !searchQuery.isEmpty()) {
             dismissKeyboard();
-            if (syncPage) syncPage = false;
+            if (currentPage != Page.LIBRARY) { selectPage(Page.LIBRARY); return; }
             else if (!searchQuery.isEmpty()) searchQuery = "";
             else if (trash) trash = false;
             else {
@@ -740,7 +780,7 @@ public final class MainActivity extends Activity {
         session = opened;
         locations.remember(location);
         notice = "";
-        syncPage = false;
+        currentPage = Page.LIBRARY;
         if (recoveryExport.resume(this, location, opened)) return;
         if(fileActions.resume(opened)) return;
         show();
@@ -818,15 +858,14 @@ public final class MainActivity extends Activity {
         if (pending != null) pending.cancel();
     }
 
-    private void promptBiometric(boolean enable) {
+    private void promptBiometric(boolean enable, String location) {
         if (busy || biometricPrompt != null || (session != null) != enable) return;
-        boolean collection = true;
         SpaceSession opened = session;
         CancellationSignal signal = new CancellationSignal();
         try {
-            Cipher cipher = enable ? biometric.encryption(collection) : biometric.decryption(collection);
+            Cipher cipher = enable ? biometric.encryption(location) : biometric.decryption(location);
             biometricPrompt = signal;
-            biometric.authenticate(enable ? "启用生物识别解锁" : "解锁" + libraryTitle(collection), cipher, signal,
+            biometric.authenticate(enable ? "启用生物识别解锁" : "解锁保险库", cipher, signal,
                 () -> { if (biometricPrompt == signal) cancelBiometric(); },
                 new BiometricPrompt.AuthenticationCallback() {
                     @Override public void onAuthenticationError(int code, CharSequence message) {
@@ -842,27 +881,26 @@ public final class MainActivity extends Activity {
                         biometricPrompt = null;
                         Cipher verified = result.getCryptoObject() == null ? null : result.getCryptoObject().getCipher();
                         if (verified == null || session != opened) return;
-                        completeBiometric(enable, collection, opened, verified);
+                        completeBiometric(enable, location, opened, verified);
                     }
                 });
         } catch (Exception error) {
             if (biometricPrompt == signal) cancelBiometric();
             setStatus(enable ? "本机无法启用生物识别解锁。"
-                : "本机生物识别密钥不可用。请使用主密码解锁，或从连接页关闭后重新启用。");
+                : "本机生物识别密钥不可用。请使用主密码解锁，或从同步页关闭后重新启用。");
         }
     }
 
-    private void completeBiometric(boolean enable, boolean collection, SpaceSession opened, Cipher cipher) {
+    private void completeBiometric(boolean enable, String location, SpaceSession opened, Cipher cipher) {
         Task<SpaceSession> verify = () -> {
             byte[] key = null;
             try {
-                key = enable ? opened.deviceKey() : biometric.read(collection, cipher);
+                key = enable ? opened.deviceKey() : biometric.read(location, cipher);
                 if (enable) {
-                    biometric.save(collection, cipher, key);
-                    getSharedPreferences("vault-locations-v2", MODE_PRIVATE).edit().putString("biometric", locations.recent()).apply();
+                    biometric.save(location, cipher, key);
                     return opened;
                 }
-                return bind(SqlVault.open(locations.resolve(locations.recent()), null, key));
+                return bind(SqlVault.open(locations.resolve(location), null, key));
             } catch (Exception error) {
                 throw new java.io.IOException(enable ? "本机未能保存生物识别设置。"
                     : "生物识别无法打开此保险库，请使用主密码。");
@@ -871,8 +909,8 @@ public final class MainActivity extends Activity {
             }
         };
         java.util.function.Consumer<SpaceSession> finish = result -> {
-            session = result;
-            notice = enable ? "已启用本机生物识别解锁" : "";
+            if (!enable) { enter(location, result); return; }
+            notice = "已启用本机生物识别解锁";
             if(!fileActions.resume(result)) show();
         };
         if (enable) work(verify, finish);
@@ -951,6 +989,20 @@ public final class MainActivity extends Activity {
                 actions.add("打开文件夹");
                 operations.add(() -> changeFolder(row.id()));
             }
+            if (bookmarks && row.kind().equals("bookmark") && !row.url().trim().isEmpty()) {
+                actions.add("在浏览器打开");
+                operations.add(() -> openBookmark(row.url()));
+                actions.add("复制网址");
+                operations.add(() -> {
+                    try {
+                        getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                            android.content.ClipData.newPlainText("网址", row.url()));
+                        setStatus("网址已复制");
+                    } catch (RuntimeException error) { setStatus("无法复制网址"); }
+                });
+                actions.add("网页工具");
+                operations.add(() -> webTools.tools(java.util.Collections.singletonList(new SpaceSession.BookmarkURL(row.title(), row.url()))));
+            }
             actions.add("附件");
             operations.add(()->fileActions.attachments(session,row.id(),bookmarks));
             actions.add(row.editable() ? "查看与编辑" : "查看条目");
@@ -962,19 +1014,33 @@ public final class MainActivity extends Activity {
                 operations.add(() -> mutate(() -> session.move(row.id(), 1)));
             }
             actions.add("移到回收站");
-            operations.add(() -> new AlertDialog.Builder(this).setTitle("移到回收站？")
+            operations.add(() -> protect(new AlertDialog.Builder(this).setTitle("移到回收站？")
                 .setMessage(row.title()).setNegativeButton("取消", null)
-                .setPositiveButton("移到回收站", (d, w) -> mutate(() -> session.delete(row.id()))).show());
+                .setPositiveButton("移到回收站", (d, w) -> mutate(() -> session.delete(row.id()))).create()));
         }
-        new AlertDialog.Builder(this).setTitle(row.title())
-            .setItems(actions.toArray(new String[0]), (d, w) -> operations.get(w).run()).show();
+        protect(new AlertDialog.Builder(this).setTitle(row.title())
+            .setItems(actions.toArray(new String[0]), (d, w) -> operations.get(w).run()).create());
+    }
+
+    /** 只交给浏览器普通网页，不从导入的收藏启动任意应用协议。 */
+    private void openBookmark(String url) {
+        okhttp3.HttpUrl page = okhttp3.HttpUrl.parse(url);
+        if (page == null || !page.username().isEmpty() || !page.password().isEmpty()) {
+            setStatus("不支持此网址");
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page.toString())).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException | SecurityException error) {
+            setStatus("无法打开浏览器");
+        }
     }
 
     private void edit(Entry selected, String kind) {
         if (busy) return;
         SpaceSession current = session;
         boolean needFolders=bookmarks;
-        work(()->new EditorData(selected==null?null:current.draft(selected.id()),needFolders?current.storage().folders():List.of()),
+        work(()->new EditorData(selected==null?null:current.draft(selected.id()),needFolders?current.storage().folders():java.util.Collections.emptyList()),
             data->showEditor(data.draft(),kind,data.folders()),false);
     }
     private record EditorData(SpaceSession.Draft draft,List<Entry> folders) {}
@@ -1101,7 +1167,7 @@ public final class MainActivity extends Activity {
         return work(action, done, showProgress, error -> setStatus(message(error)));
     }
 
-    private <T> boolean work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress,
+    <T> boolean work(Task<T> action, java.util.function.Consumer<T> done, boolean showProgress,
                           java.util.function.Consumer<Exception> failed) {
         if (busy) return false;
         busy = true;
@@ -1126,12 +1192,13 @@ public final class MainActivity extends Activity {
     }
 
     void protect(AlertDialog dialog) { protect(dialog, () -> {}); }
-    private void protect(AlertDialog dialog,Runnable clear) {
+    void protect(AlertDialog dialog,Runnable clear) {
         protectedDialog = dialog;
         dialog.setOnDismissListener(d -> {
             clear.run();
             if (protectedDialog == dialog) protectedDialog = null;
         });
+        dialog.setCanceledOnTouchOutside(false);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
@@ -1167,6 +1234,7 @@ public final class MainActivity extends Activity {
         trailing.leftMargin = dp(6);
         row.addView(eye, trailing);
         fields.addView(row);
+        PasswordGenerator.attach(ui, fields, password);
     }
 
     void addField(LinearLayout layout, EditText field, String label) {

@@ -295,6 +295,15 @@ public final class RemoteVault implements RevisionBackend {
     }
     /** CAS 重试复用原修订 ID，并发版本保留为分支。未知回执只依赖已认证的远端历史。 */
     public void commit(boolean books,long base,JSONArray revisions,int start) throws Exception {
+        publish(books, base, revisions, start, false);
+    }
+
+    /** 分类预览绑定整份目录快照。发生并发写入后要求用户重新预览，不能自动合并到另一个目录版本。 */
+    void commitClassification(long generation, JSONArray revisions) throws Exception {
+        publish(true, generation, revisions, 0, true);
+    }
+
+    private void publish(boolean books, long base, JSONArray revisions, int start, boolean exactGeneration) throws Exception {
         if(start==revisions.length()) return;
         checkWrites();
         String operation=revisions.getJSONObject(revisions.length()-1).getString("id");
@@ -302,6 +311,7 @@ public final class RemoteVault implements RevisionBackend {
             refresh();
             check(etag!=null && root.getLong("generation")>=base,"服务缺少强版本标识或清单已回退。");
             long seq=root.getLong("generation");
+            if (exactGeneration && seq != base) throw new IOException("远端收藏已变化，请重新整理。");
             JSONObject next=new JSONObject(root.toString());
             RemoteLookup lookup=new RemoteLookup(this,next.getJSONObject("lookup"));
             Map<String,JSONObject> changes=new HashMap<>();

@@ -22,6 +22,14 @@ jbyteArray array(JNIEnv *env, const char *s) {
 PBArchive *page(jlong handle) { return reinterpret_cast<PBArchive *>(handle); }
 } // namespace
 #define PAGES(name) Java_org_gcsa_pbsync_android_BookmarkPages_##name
+// 与桌面端共用静态正文检查，失败和分页信息原样交给 Android，原生缓冲区在返回前释放。
+extern "C" JNIEXPORT jbyteArray JNICALL PAGES(article)(JNIEnv *env, jclass, jbyteArray url,
+                                                        jbyteArray body, jboolean html) {
+    auto data = bytes(env, body);
+    std::unique_ptr<char, decltype(&pb_free_page)> page(
+        pb_ai_page(bytes(env, url).c_str(), data.data(), data.size(), html), pb_free_page);
+    return array(env, page.get());
+}
 extern "C" JNIEXPORT jlong JNICALL PAGES(openArchive)(JNIEnv *e, jclass, jbyteArray format, jbyteArray title,
                                                       jbyteArray url, jbyteArray body, jboolean html) {
     auto text = bytes(e, body);

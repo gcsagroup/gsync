@@ -19,6 +19,18 @@ public class BiometricUnlockTest {
         }
     }
 
+    /** 不同库具有稳定的独立槽位；旧版本只有原位置能继续使用已登记的密钥。 */
+    @Test public void keepsLegacyUnlockBoundToTheOriginalVault() {
+        String first = "/profile/first.gsync", second = "/profile/second.gsync";
+        String legacy = "org.gcsa.pbsync.bio.v1.bookmarks";
+        String secondAlias = BiometricUnlock.keyAlias(second, first);
+        assertTrue(legacy.equals(BiometricUnlock.keyAlias(first, first)));
+        assertFalse(legacy.equals(secondAlias));
+        assertTrue(secondAlias.equals(BiometricUnlock.keyAlias(second, null)));
+        assertFalse(secondAlias.equals(BiometricUnlock.keyAlias(first, null)));
+        assertFalse(secondAlias.contains("second.gsync"));
+    }
+
     @Test public void offersBiometricsOnlyWithAnEnrolledFingerprint() {
         assertTrue(BiometricUnlock.hasEnrolledFingerprintOnApi28(new FingerprintService(true)));
         assertFalse(BiometricUnlock.hasEnrolledFingerprintOnApi28(new FingerprintService(false)));

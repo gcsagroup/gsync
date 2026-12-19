@@ -52,10 +52,21 @@ final class BiometricUnlock {
         }
     }
 
-    boolean configured(boolean bookmarks) { return preferences.contains(alias(bookmarks)); }
+    boolean configured(String location) { return preferences.contains(alias(location)); }
 
-    private String alias(boolean bookmarks) {
-        return "org.gcsa.pbsync.bio.v1." + (bookmarks ? "bookmarks" : "vault");
+    /** 解锁前尚未取得库内身份，用授权位置区分本机密钥。旧版本的唯一槽位仅对原位置可见。 */
+    private String alias(String location) {
+        String previous = preferences.contains(LEGACY_ALIAS) ? activity.getSharedPreferences(
+            "vault-locations-v2", Activity.MODE_PRIVATE).getString("biometric", null) : null;
+        return keyAlias(location, previous);
+    }
+
+    private static final String LEGACY_ALIAS = "org.gcsa.pbsync.bio.v1.bookmarks";
+
+    /** 旧槽位失效或被删除后改用独立别名，避免在系统密钥列表暴露库名。 */
+    static String keyAlias(String location, String previous) {
+        if (location.equals(previous)) return LEGACY_ALIAS;
+        return "org.gcsa.pbsync.bio.v2." + okio.ByteString.encodeUtf8(location).sha256().hex();
     }
 
     private KeyStore keyStore() throws Exception {
@@ -64,8 +75,8 @@ final class BiometricUnlock {
         return store;
     }
 
-    Cipher encryption(boolean bookmarks) throws Exception {
-        String alias = alias(bookmarks);
+    Cipher encryption(String location) throws Exception {
+        String alias = alias(location);
         KeyGenParameterSpec.Builder options = new KeyGenParameterSpec.Builder(alias,
             KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -81,8 +92,8 @@ final class BiometricUnlock {
         return cipher;
     }
 
-    Cipher decryption(boolean bookmarks) throws Exception {
-        String alias = alias(bookmarks);
+    Cipher decryption(String location) throws Exception {
+        String alias = alias(location);
         byte[] nonce = Base64.getDecoder().decode(preferences.getString(alias + ".nonce", ""));
         SecretKey key = (SecretKey) keyStore().getKey(alias, null);
         if (key == null || nonce.length != 12) throw new IOException("本机生物识别密钥不可用。");
@@ -91,8 +102,8 @@ final class BiometricUnlock {
         return cipher;
     }
 
-    void save(boolean bookmarks, Cipher cipher, byte[] key) throws Exception {
-        String alias = alias(bookmarks);
+    void save(String location, Cipher cipher, byte[] key) throws Exception {
+        String alias = alias(location);
         Base64.Encoder encoder = Base64.getEncoder();
         if (!preferences.edit().putString(alias, encoder.encodeToString(cipher.doFinal(key)))
                 .putString(alias + ".nonce", encoder.encodeToString(cipher.getIV())).commit()) {
@@ -100,12 +111,12 @@ final class BiometricUnlock {
         }
     }
 
-    byte[] read(boolean bookmarks, Cipher cipher) throws Exception {
-        return cipher.doFinal(Base64.getDecoder().decode(preferences.getString(alias(bookmarks), "")));
+    byte[] read(String location, Cipher cipher) throws Exception {
+        return cipher.doFinal(Base64.getDecoder().decode(preferences.getString(alias(location), "")));
     }
 
-    void remove(boolean bookmarks) throws Exception {
-        String alias = alias(bookmarks);
+    void remove(String location) throws Exception {
+        String alias = alias(location);
         keyStore().deleteEntry(alias);
         if (!preferences.edit().remove(alias).remove(alias + ".nonce").commit()) {
             throw new IOException("无法清除本机生物识别设置。");

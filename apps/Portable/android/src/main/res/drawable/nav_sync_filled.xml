@@ -1,0 +1,7 @@
+<!-- 与 Windows 导航共用轮廓，实际着色由 Android 选中状态决定。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp"
+    android:viewportWidth="20" android:viewportHeight="20">
+    <path android:fillColor="#006B59" android:fillType="evenOdd"
+        android:pathData="M5.5 17a4.9 4.9 0 0 1-1.4-9.6 6.1 6.1 0 0 1 11.8.1 4.85 4.85 0 0 1-1.4 9.5Z M6.9 13.4a.7.7 0 0 0 1.4 0v-3.6l.7.7a.7.7 0 0 0 1-1l-1.9-1.9a.7.7 0 0 0-1 0L5.2 9.5a.7.7 0 0 0 1 1l.7-.7Z M11.7 8.1a.7.7 0 0 1 1.4 0v3.6l.7-.7a.7.7 0 0 1 1 1l-1.9 1.9a.7.7 0 0 1-1 0L10 12a.7.7 0 0 1 1-1l.7.7Z" />
+</vector>

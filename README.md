@@ -6,11 +6,13 @@
 
 在统一保险库重构分支上，Windows 和 Android 可在同一个本地加密文件中管理收藏和密码，也可直接读写 WebDAV 远端保险库。macOS 和 iOS 的应用入口仍使用原存储实现。[重构方案与验收范围](docs/19-unified-vault-refactor.md)
 
+Android 底部导航包含收藏夹、密码库、同步和 [AI 助手](apps/Portable/README.md#ai-助手)。助手支持对话，在用户确认范围后阅读收藏，分类建议需要勾选确认才会应用。
+
 收藏夹支持目录浏览、移动与排序，密码库提供搜索及条目管理。Android 指纹和 iOS Face ID 已通过模拟器的拒绝、取消、后台锁定及重启后解锁检查。Mac 已使用不依赖开发者账号的 Secure Enclave 方案，通过收藏夹和密码库的真实指纹启用、锁定后解锁，以及 App 重启后仅用指纹解锁与内容回读，见 [Mac 指纹续验记录](reports/2026-11-19-mac-secure-enclave.md)。Windows 11 已核对远程会话中的主密码回退、锁定通知和取消编辑，Hello 成功解锁待交互桌面验收。各平台结果见 [四端生物识别验收记录](reports/2026-11-18-biometric-unlock.md)。此前的 iPhone 流程见 [模拟器验收记录](reports/2026-11-17-iphone-simulator.md)，浏览器实测见 [修复验收记录](reports/2026-11-10-sync-repair.md)。
 
 ## 收藏夹网页工具
 
-解锁收藏夹后，Mac 在「…」、iOS 在导入导出菜单、Android 在「空间操作」里选择「网页工具」。Windows 可直接点击「网页工具」。勾选任意网址或全选，一批最多同时处理 4 个网址。每个网址单独显示结果，404、410 标为失效，登录限制、限流、服务器错误和网络超时分别提示。检测保留原收藏。
+解锁收藏夹后，Mac 在「…」、iOS 在导入导出菜单、Android 在「空间操作」里选择「网页工具」，也可在单条网址的菜单直接使用。Windows 可直接点击「网页工具」。勾选任意网址或全选，一批最多同时处理 4 个网址。每个网址单独显示结果，404、410 标为失效，登录限制、限流、服务器错误和网络超时分别提示。检测保留原收藏。
 
 - **HTML** 将能取得的样式表、字体、背景和图片嵌入单个文件，离线打开即可阅读。原文链接可在联网时继续访问。
 - **PDF** 按网页排版分页，保留可取得的配色和图片。Android 导出的网页正文可在 PDF 阅读器里搜索、长按选中和复制。Mac 和 iOS 使用 WebKit，Android 使用系统 WebView，Windows 使用本机的 Microsoft Edge 或 Google Chrome。
@@ -45,7 +47,7 @@ iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB S
 
 ## 生物识别解锁
 
-- Android、iOS 和 Mac 可以在本机副本的主密码解锁界面开启生物识别。Android 使用系统支持的强生物识别，iOS 使用 Face ID 或 Touch ID，Mac 使用 Touch ID。收藏夹和密码库各自开启。
+- Android 在「同步」的「解锁与安全」里按本地库位置开启强生物识别，同一库的收藏夹和密码库共用解锁状态。iOS 和 Mac 在本机副本的主密码解锁界面分别为收藏夹和密码库开启生物识别，iOS 使用 Face ID 或 Touch ID，Mac 使用 Touch ID。
 - Mac 使用 CryptoKit 的 Secure Enclave 硬件密钥保护本机解锁密钥，不要求开发者账号或描述文件。资料目录下的 `device-unlock/` 仅保存硬件封装数据与密文，目录权限为 0700，文件为 0600，并排除系统备份；记录绑定本机资料路径。新设备、硬件不可用或记录失效时可用主密码打开资料，随后重新启用 Touch ID。iOS 继续使用受保护钥匙串。
 - Windows 11 可为每个本地保险库单独启用 Windows Hello。退出后会记住当前 Windows 账号对此库的授权，再次解锁仍需验证指纹、人脸或 Hello PIN。
 - 初次连接、新设备和恢复加密备份仍需要主密码或恢复密钥。

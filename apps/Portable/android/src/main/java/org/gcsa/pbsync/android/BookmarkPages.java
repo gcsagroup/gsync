@@ -17,8 +17,10 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+/** 归档与助手共用正文提取器，助手仅取静态文本，不下载资源。 */
 final class BookmarkPages {
     static { System.loadLibrary("bookmark_reader"); }
+    static native byte[] article(byte[] url, byte[] body, boolean html);
     private static native long openArchive(byte[] format, byte[] title, byte[] url, byte[] body, boolean html);
     private static native int count(long page);
     private static native byte[] address(long page, int index);

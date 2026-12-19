@@ -249,6 +249,61 @@ public final class SpaceSession implements AutoCloseable {
         persist(next);
     }
 
+    /** 已确认的分类目标。已有目录用 ID，新建目录只允许收藏夹栏下的单层名称。 */
+    public record BookmarkTarget(String folderID, String newFolder) {
+        public BookmarkTarget {
+            if ((folderID == null) == (newFolder == null)) throw new IllegalArgumentException("目标目录不唯一");
+            if (newFolder != null && (newFolder.trim().isEmpty() || !newFolder.equals(newFolder.trim())
+                    || newFolder.length() > 64 || newFolder.matches("(?s).*[\\\\/\\p{C}].*")))
+                throw new IllegalArgumentException("目录名称无效");
+        }
+    }
+
+    /**
+     * 按预览时的代次一次提交全部勾选项。已有收藏仅修改父目录，保留附加网址、标签与附件。
+     * 固定访问收藏区，不依赖用户当前打开的页签。中途校验失败不发布任何修订。
+     */
+    public synchronized void classifyBookmarks(long generation, Map<String, BookmarkTarget> destinations) throws Exception {
+        RevisionBackend store = checked();
+        if (destinations.isEmpty()) return;
+        if (generation != store.generation()) throw changed();
+        JSONObject next = new JSONObject().put("kind", "bookmarks").put("revisions", new JSONArray());
+        Map<String, JSONObject> history = new HashMap<>();
+        Map<String, String> created = new HashMap<>();
+        long order = store.maxOrder(true);
+        for (var entry : destinations.entrySet()) {
+            JSONObject prior = store.revision(true, id(entry.getKey()));
+            JSONObject item = copy(prior.getJSONObject("item"));
+            if (prior.getBoolean("deleted") || !"bookmark".equals(item.getString("kind"))) throw changed();
+            BookmarkTarget target = entry.getValue();
+            String parent = target.folderID();
+            if (parent == null) {
+                parent = created.get(target.newFolder());
+                if (parent == null) {
+                    parent = newID();
+                    order = Math.addExact(order, 1);
+                    JSONObject folder = new JSONObject().put("id", parent).put("kind", "folder")
+                        .put("parentID", TOOLBAR).put("title", target.newFolder()).put("order", order)
+                        .put("notes", "").put("fields", new JSONObject()).put("urls", new JSONArray())
+                        .put("tags", new JSONArray()).put("sourceData", new JSONObject()).put("attachments", new JSONArray());
+                    append(next, history, null, folder, false);
+                    created.put(target.newFolder(), parent);
+                }
+            } else {
+                JSONObject folder = store.revision(true, id(parent));
+                if (folder.getBoolean("deleted") || !"folder".equals(folder.getJSONObject("item").getString("kind")))
+                    throw changed();
+            }
+            add(history, prior);
+            item.put("parentID", parent);
+            append(next, history, prior, item, false);
+        }
+        // 本地事务或远端清单条件写入再次比较代次，拒绝预览之后的并发编辑。
+        JSONArray revisions = next.getJSONArray("revisions");
+        if (store instanceof RemoteVault remote) remote.commitClassification(generation, revisions);
+        else store.commit(true, generation, revisions, 0);
+    }
+
     private void append(JSONObject next, Map<String, JSONObject> history, JSONObject parent,
                         JSONObject item, boolean deleted) throws Exception {
         long time = 0, counter = 0;
