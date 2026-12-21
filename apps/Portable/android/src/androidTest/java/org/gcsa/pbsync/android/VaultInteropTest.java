@@ -73,7 +73,9 @@ public final class VaultInteropTest extends Instrumentation {
             "文档树未使用选中的子文件名");
         check(VaultLocations.label("content://test/document/654321").name().equals("已选文件"), "暴露授权 ID");
         var remote = VaultLocations.label("https://example.test:8443/dav/notes/?id=private");
-        check(remote.name().equals("notes") && remote.source().equals("WebDAV · example.test:8443"), "远端名称错误");
+        check(remote.name().equals("notes") && remote.source().equals("服务器 · example.test:8443"), "远端名称错误");
+        var root = VaultLocations.label("https://example.test/WebDAV/");
+        check(root.name().equals("example.test") && root.source().equals("服务器"), "服务入口误作库名");
     }
 
     // 手机和宽屏均保留独占一行的主操作；模拟键盘压缩高度，不能丢失输入和选区。
@@ -219,8 +221,25 @@ public final class VaultInteropTest extends Instrumentation {
         });
         dismissLandingSheet("确认主密码");
         untilUi("连接入口", () -> clickButton("连接服务器"));
-        dismissLandingSheet("WebDAV 目录");
+        // 服务器登录和保险库解锁是两套凭据，检查字段和提示的对应关系，不读取实际输入。
+        untilUi("连接服务器表单", () -> {
+            View remember = visible(android.widget.CheckBox.class, "在本机记住服务器账号和密码");
+            if (remember == null) return false;
+            View form = remember.getRootView();
+            checkFieldHint(form, "服务器地址", "https://example.com/dav/");
+            checkFieldHint(form, "用户名", "请输入用户名");
+            checkFieldHint(form, "服务器密码", "请输入服务器密码");
+            checkFieldHint(form, "解锁保险库", "主密码或恢复密钥");
+            return true;
+        });
+        dismissLandingSheet("服务器地址");
         untilUi("取消后保留首屏", () -> visible(TextView.class, current == null ? "打开保险库" : current) != null);
+    }
+
+    private static void checkFieldHint(View form, String label, String hint) {
+        View title = find(form, TextView.class, label);
+        check(title != null && form.findViewById(title.getLabelFor()) instanceof EditText field
+            && hint.contentEquals(field.getHint()), "连接表单提示错误：" + label);
     }
 
     private void dismissLandingSheet(String label) {

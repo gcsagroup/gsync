@@ -60,12 +60,14 @@ final class VaultLocations {
         if (remote(location)) {
             Uri uri = Uri.parse(location);
             String host = uri.getHost();
-            if (host == null || host.isEmpty()) return new Label("远端保险库", "WebDAV", true);
+            if (host == null || host.isEmpty()) return new Label("远端保险库", "服务器", true);
             if (uri.getPort() > 0) host += ":" + uri.getPort();
             String directory = uri.getLastPathSegment();
-            if (directory == null || directory.isEmpty() || directory.equalsIgnoreCase("dav"))
-                return new Label(host, "WebDAV", true);
-            return new Label(directory, "WebDAV · " + host, true);
+            // 常用服务入口只显示主机名，实际连接和凭据查找仍使用原地址。
+            if (directory == null || directory.isEmpty() || directory.equalsIgnoreCase("dav")
+                    || directory.equalsIgnoreCase("webdav"))
+                return new Label(host, "服务器", true);
+            return new Label(directory, "服务器 · " + host, true);
         }
         String file;
         if (location.startsWith("content://")) {
@@ -285,7 +287,7 @@ final class VaultLocations {
         store.load(null);
         SecretKey existing = (SecretKey) store.getKey(ALIAS, null);
         if (existing != null) return existing;
-        if (!create) throw new VaultException("请重新输入 WebDAV 登录信息。");
+        if (!create) throw new VaultException("请重新输入服务器用户名和密码。");
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)

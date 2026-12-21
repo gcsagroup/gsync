@@ -160,8 +160,8 @@ struct ProviderView: View {
                 if let location=model.location {
                     Text(location.display).font(.caption).textSelection(.enabled)
                     if location.remote {
-                        TextField("WebDAV 用户名",text:$model.user)
-                        SecureField("WebDAV 访问密码",text:$model.access)
+                        TextField("用户名",text:$model.user)
+                        SecureField("服务器密码",text:$model.access)
                     }
                 }
                 SecureField("主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }

@@ -330,7 +330,7 @@ public final class MainActivity extends Activity {
         String label = notice;
         if (label.isEmpty() && currentPage == Page.LIBRARY && folder == null && !trash && session != null) {
             label = libraryName.replaceFirst("(?i)\\.gsync$", "");
-            if (VaultLocations.remote(locations.recent())) label += "  ·  WebDAV";
+            if (VaultLocations.remote(locations.recent())) label += "  ·  服务器";
         }
         status.setMaxLines(notice.isEmpty() ? 1 : 3);
         status.setEllipsize(notice.isEmpty() ? android.text.TextUtils.TruncateAt.MIDDLE : android.text.TextUtils.TruncateAt.END);
@@ -437,7 +437,7 @@ public final class MainActivity extends Activity {
         SyncPage sync = new SyncPage(ui, VaultLocations.label(location), locations.display(location));
         if (remote) {
             sync.section("服务器");
-            sync.action(Icon.RELOAD, "刷新远端数据", "当前直接读写 WebDAV 保险库", () -> {
+            sync.action(Icon.RELOAD, "刷新远端数据", "直接读写服务器上的保险库", () -> {
                 SpaceSession opened = session;
                 work(() -> opened.storage().generation(), ignored -> setStatus("已刷新远端数据"));
             });
@@ -819,20 +819,19 @@ public final class MainActivity extends Activity {
     private void connect(String initial, char[] supplied) {
         if (busy) return;
         LinearLayout fields = fields();
-        EditText address = input("HTTPS WebDAV 目录", initial, false);
+        EditText address = input("https://example.com/dav/", initial, false);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText user = input("WebDAV 用户名", "", false);
-        EditText secret = input("WebDAV 密码", "", true);
-        EditText master = input("保险库主密码", "", true);
+        EditText user = input("请输入用户名", "", false);
+        EditText secret = input("请输入服务器密码", "", true);
+        EditText master = input("主密码或恢复密钥", "", true);
         if (supplied != null) { master.setText(supplied, 0, supplied.length); Arrays.fill(supplied, '\0'); }
-        addField(fields, address, "WebDAV 目录");
+        addField(fields, address, "服务器地址");
         addField(fields, user, "用户名");
-        addField(fields, secret, "WebDAV 密码");
-        master.setHint("主密码或恢复密钥");
-        addField(fields, master, "解锁凭据");
+        addField(fields, secret, "服务器密码");
+        addField(fields, master, "解锁保险库");
         CheckBox remember = new CheckBox(this);
         remember.setTextSize(ui.bodySize());
-        remember.setText("在本机记住 WebDAV 登录信息");
+        remember.setText("在本机记住服务器账号和密码");
         fields.addView(remember);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接服务器").setView(scroll(fields))
             .setNegativeButton("取消", null).setPositiveButton("连接", (d, w) ->

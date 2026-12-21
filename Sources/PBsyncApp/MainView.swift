@@ -474,7 +474,7 @@ struct CreateSpaceView: View {
                     SecureField("主密码（至少 12 个字符）", text: $password)
                     SecureField("再次输入主密码", text: $repeated)
                 }
-                Section { Text("先保存到本机，再选择 WebDAV 或文件夹。创建后请另行保管恢复密钥；官方无法解密或找回你的内容。").font(.callout).foregroundStyle(.secondary) }
+                Section { Text("先保存到本机，再选择服务器或文件夹。创建后请另行保管恢复密钥；官方无法解密或找回你的内容。").font(.callout).foregroundStyle(.secondary) }
             }.formStyle(.grouped).navigationTitle("创建数据空间")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

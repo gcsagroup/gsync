@@ -6,12 +6,12 @@ import PBsyncCore
 struct DesktopVaultServer: Sendable {
     enum Directory: Equatable { case existing, empty }
     enum Failure: String, Error {
-        case address = "请输入 HTTPS WebDAV 目录或本机回环地址。"
+        case address = "请输入以 https:// 开头的服务器地址。"
         case credentials = "请核对服务器用户名和密码。"
         case denied = "当前账号无权访问此目录。"
         case missing = "找不到目录，请检查服务器地址。"
         case occupied = "此目录已有其他内容，请选择保险库目录或空目录。"
-        case invalid = "无法确认目录内容，请检查 WebDAV 地址。"
+        case invalid = "无法确认目录内容，请检查服务器地址。"
         case unavailable = "无法连接服务器，请检查地址和网络。"
     }
 

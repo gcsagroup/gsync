@@ -1,3 +1,4 @@
+// 扩展后台按连接方式分发请求，直连保险库只在当前解锁会话中可用。
 import {NativeWrites} from './native-writes.mjs';
 import {encrypt,decrypt} from './crypto.mjs';
 import {originOf,sameOrigin} from './policy.mjs';
@@ -6,7 +7,7 @@ import {DirectSession} from './direct-session.mjs';
 const api=globalThis.browser??chrome;
 let direct, sessionEpoch=0;
 const remoteMode=async()=> (await api.storage.local.get('connectionMode')).connectionMode==='webdav';
-function unlocked() { if(!direct) throw new Error('请在设置中解锁 WebDAV 保险库'); return direct; }
+function unlocked() { if(!direct) throw new Error('请在设置中解锁服务器上的保险库'); return direct; }
 async function credential(request) { return await remoteMode()?unlocked().credential(request):native(request); }
 // 切换位置使旧网页票据与异步解锁失效；恢复同步前须显式确认所连接的远端库。
 async function connection(action,access) {

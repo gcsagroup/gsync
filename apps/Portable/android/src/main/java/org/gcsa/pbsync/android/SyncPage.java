@@ -69,7 +69,7 @@ final class SyncPage {
 
     /** 未绑定、已连接、正在交换与离线重试使用同一块状态区，不干扰本地库使用。 */
     void connection(WebDavSync sync, SyncDialogs dialogs) {
-        section("WebDAV 同步");
+        section("服务器同步");
         if (!sync.linked()) {
             action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "本地与远端自动双向同步",
                 sync.busy() ? null : dialogs::begin);

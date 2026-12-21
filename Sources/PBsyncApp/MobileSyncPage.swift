@@ -91,7 +91,7 @@ struct MobileSyncPage: View {
     }
 
     private var connection: some View {
-        Section("WebDAV 同步") {
+        Section("服务器同步") {
             if channel.address.isEmpty {
                 row("开启同步", "本地与远端自动双向同步", "cloud") { connecting = true }
             } else {

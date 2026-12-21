@@ -69,7 +69,7 @@ public:
         bool local=[@[@"127.0.0.1",@"localhost",@"[::1]",@"::1"] containsObject:url.host.lowercaseString];
         if(!url.host.length || url.user || url.password || url.query || url.fragment ||
            !([url.scheme.lowercaseString isEqualToString:@"https"] || (local && [url.scheme.lowercaseString isEqualToString:@"http"])))
-            throw Fault("请输入 HTTPS WebDAV 目录或本机回环地址。");
+            throw Fault("请输入以 https:// 开头的服务器地址。");
         base_=url.URL;
         NSData* auth=[[@(user) stringByAppendingFormat:@":%@",@(password)] dataUsingEncoding:NSUTF8StringEncoding];
         authorization_=[@"Basic " stringByAppendingString:[auth base64EncodedStringWithOptions:0]];
@@ -90,7 +90,7 @@ public:
         NSData* data=[NSData dataWithBytes:result.data.data() length:result.data.size()];
         NSString* xml=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(result.code!=207 || !xml || [xml containsString:@"<!DOCTYPE"])
-            throw Fault("无法确认目录为空，请检查 WebDAV 地址和权限。");
+            throw Fault("无法确认目录为空，请检查服务器地址和访问权限。");
         NSXMLParser* parser=[[NSXMLParser alloc] initWithData:data];
         PBDirectory* directory=[PBDirectory new];
         directory.root=base_;
@@ -123,7 +123,7 @@ private:
         if(!tag.empty() || data) [req setValue:tag.empty()?@"*":@(std::string(tag).c_str())
            forHTTPHeaderField:data && !tag.empty()?@"If-Match":@"If-None-Match"];
         [[session_ dataTaskWithRequest:req] resume]; dispatch_semaphore_wait(receiver.finished,DISPATCH_TIME_FOREVER);
-        if(receiver.failure || !receiver.response) throw Fault("WebDAV 连接中断。");
+        if(receiver.failure || !receiver.response) throw Fault("与服务器的连接已中断。");
         ObjectResponse r{}; r.code=receiver.response.statusCode; r.data.resize(receiver.bytes.length);
         if(!r.data.empty()) [receiver.bytes getBytes:r.data.data() length:r.data.size()];
         NSString* etag=[receiver.response valueForHTTPHeaderField:@"ETag"];

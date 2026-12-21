@@ -31,7 +31,7 @@ final class VaultLandingView extends ScrollView {
 
     /** 区分原位验证与需要从其他弹窗返回的操作，不依赖提示文字判断状态。 */
     enum Operation {
-        UNLOCK("正在解锁…"), CREATE("正在创建保险库"), CONNECT("正在连接 WebDAV");
+        UNLOCK("正在解锁…"), CREATE("正在创建保险库"), CONNECT("正在连接服务器");
         final String label;
         Operation(String label) { this.label = label; }
     }

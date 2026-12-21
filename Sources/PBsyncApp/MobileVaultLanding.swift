@@ -113,7 +113,7 @@ import PBsyncCore
         let value = biometric ? "" : credential
         clearCredential()
         model.message = ""
-        model.run(landingActivity: location.remote ? "正在连接 WebDAV" : "正在解锁…") {
+        model.run(landingActivity: location.remote ? "正在连接服务器" : "正在解锁…") {
             do {
                 if biometric {
                     try await model.useBiometrics(location, enabling: false)

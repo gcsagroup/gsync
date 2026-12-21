@@ -348,6 +348,7 @@ final class AssistantUiTest {
             expect("保存为 Markdown");
             click("取消");
             click("同步");
+            expect("服务器同步");
             expect("开启同步");
             expect("恢复到新文件");
             expect("保存恢复密钥");

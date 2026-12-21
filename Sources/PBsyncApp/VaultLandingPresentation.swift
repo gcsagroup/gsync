@@ -45,17 +45,18 @@ struct MobileVaultLabel: Equatable {
         if location.remote {
             guard let url = URL(string: location.display), let host = url.host, !host.isEmpty else {
                 name = "远端保险库"
-                source = "WebDAV"
+                source = "服务器"
                 return
             }
             let server = host + (url.port.map { ":" + String($0) } ?? "")
             let directory = url.lastPathComponent
-            if directory.isEmpty || directory.contains("/") || directory.lowercased() == "dav" {
+            // 常用服务入口只显示主机名，实际连接和凭据查找仍使用原地址。
+            if directory.isEmpty || directory.contains("/") || ["dav", "webdav"].contains(directory.lowercased()) {
                 name = server
-                source = "WebDAV"
+                source = "服务器"
             } else {
                 name = directory
-                source = "WebDAV · " + server
+                source = "服务器 · " + server
             }
         } else {
             let file = ((location.child ?? location.display) as NSString).lastPathComponent
@@ -82,7 +83,8 @@ enum VaultLandingFeedback {
                 case "无法解锁，请核对主密码或恢复密钥。", "目标已存在，请更换文件名或保存位置。",
                      "无法保存保险库，请检查目录权限和可用空间。", "请选择 Gsync 保险库文件。",
                      "无法打开远端保险库，请检查地址和访问凭据。", "远端目录已有保险库或无法访问。",
-                     "此目录已有保险库，请解锁。", "WebDAV 连接中断。",
+                     "此目录已有保险库，请解锁。", "与服务器的连接已中断。",
+                     "请输入以 https:// 开头的服务器地址。", "无法确认目录为空，请检查服务器地址和访问权限。",
                      "本机生物识别解锁不可用。请使用主密码或恢复密钥。",
                      "文件授权已失效，请重新选择保险库。", "请选择所示保险库的父目录。":
                     return reason

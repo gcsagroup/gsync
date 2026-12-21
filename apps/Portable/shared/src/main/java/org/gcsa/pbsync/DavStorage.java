@@ -35,7 +35,7 @@ public final class DavStorage {
         if (url == null || !url.username().isEmpty() || !url.password().isEmpty()
                 || url.query() != null || url.fragment() != null
                 || (!url.isHttps() && !Arrays.asList("127.0.0.1", "localhost", "::1").contains(url.host()))) {
-            throw new VaultException("请输入 HTTPS WebDAV 目录。");
+            throw new VaultException("请输入以 https:// 开头的服务器地址。");
         }
         root = url.encodedPath().endsWith("/") ? url : url.newBuilder().addPathSegment("").build();
         authorization = Credentials.basic(username, new String(password), UTF_8);
@@ -70,7 +70,7 @@ public final class DavStorage {
         Request op = request(root).header("Depth", "1").method("PROPFIND",
             RequestBody.create(body, MediaType.get("application/xml; charset=utf-8"))).build();
         try (Response reply = HTTP.newCall(op).execute()) {
-            if (reply.code() != 207 || reply.body() == null) throw new VaultException("无法确认目录为空，请检查 WebDAV 地址和权限。");
+            if (reply.code() != 207 || reply.body() == null) throw new VaultException("无法确认目录为空，请检查服务器地址和访问权限。");
             return SpaceSession.readLimited(reply.body().byteStream(), 1024 * 1024);
         }
     }

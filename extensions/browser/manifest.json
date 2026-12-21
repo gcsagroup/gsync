@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Gsync 收藏夹与保险库",
   "version": "2.1.6",
-  "description": "连接已配对的 Gsync 或 WebDAV 保险库，合并收藏并向当前网站填充所选凭据。",
+  "description": "连接已配对的 Gsync 或服务器上的保险库，合并收藏并向当前网站填充所选凭据。",
   "permissions": [
     "bookmarks",
     "storage",

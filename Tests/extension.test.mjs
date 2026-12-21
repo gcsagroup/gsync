@@ -1,8 +1,36 @@
+// 浏览器扩展的行为回归，使用合成的页面和浏览器接口，不请求真实服务器。
 import test from 'node:test';import assert from 'node:assert/strict';import {webcrypto} from 'node:crypto';
 import {originOf,sameOrigin,delta,canonical,validateRemote} from '../extensions/browser/policy.mjs';
 import {encrypt,decrypt} from '../extensions/browser/crypto.mjs';
 import {BookmarkSync} from '../extensions/browser/bookmarks.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
+
+// 已保存的连接模式仍能恢复。页面使用服务器名称，未授权时不向后台发送连接请求。
+test('设置页隐藏协议名并保留原服务器地址', async t => {
+  const fields = {};
+  const remoteAddress = 'https://example.test/webdav/';
+  const actions = [];
+  globalThis.document = {getElementById: id => fields[id] ??= {}};
+  globalThis.browser = {
+    storage: {local: {get: async () => ({connectionMode: 'webdav', remoteAddress})}},
+    permissions: {request: async () => false},
+    runtime: {sendMessage: async ({action}) => { actions.push(action); return {ok: true}; }}
+  };
+  t.after(() => { delete globalThis.document; delete globalThis.browser; });
+  await import('../extensions/browser/options.mjs');
+  assert.equal(fields.mode.textContent, '连接服务器');
+  assert.equal(fields.address.value, remoteAddress);
+  await fields.local.onclick();
+  assert.equal(fields.mode.textContent, '本地配对');
+  await fields.remote.onclick();
+  assert.equal(fields.status.textContent, '请允许扩展访问此服务器');
+  assert.deepEqual(actions, ['useLocal']);
+  globalThis.browser.permissions.request = async () => true;
+  await fields.remote.onclick();
+  assert.equal(fields.mode.textContent, '连接服务器');
+  assert.deepEqual(actions, ['useLocal', 'unlockRemote']);
+});
+
 test('HTTPS 精确匹配拒绝伪装、明文和用户信息',()=>{assert.equal(originOf('http://example.com'),null);assert.equal(originOf('https://user@example.com'),null);assert.ok(sameOrigin('https://example.com/a','https://example.com:443/b'));assert.ok(!sameOrigin('https://example.com','https://example.com.evil.test'));assert.ok(!sameOrigin('https://example.com','https://example.com:444'));});
 test('只传播相对基线的真实变化与显式删除',()=>{const a={id:'a',kind:'bookmark',title:'A',urls:['https://example.com'],order:0};const b={...a,id:'b',title:'B'};const baseline={a:canonical(a),b:canonical(b)};assert.deepEqual(delta([a],baseline),{items:[],deleted:['b']});assert.deepEqual(delta([a,b],baseline),{items:[],deleted:[]});});
 test('加密原生消息校验身份、方向和篡改',async()=>{const token=Buffer.alloc(32,7).toString('base64'),request=await encrypt({command:'test'},token),response=await encrypt({ok:true},token,request);assert.deepEqual(await decrypt(response,token,request),{ok:true});await assert.rejects(decrypt(request,token,request));await assert.rejects(decrypt({...response,id:crypto.randomUUID()},token,request));const bytes=Buffer.from(response.sealed,'base64');bytes[20]^=1;await assert.rejects(decrypt({...response,sealed:bytes.toString('base64')},token,request));});

@@ -53,6 +53,6 @@ final class SyncTarget {
     }
 
     private static VaultException invalid() {
-        return new VaultException("无法确认 WebDAV 目录为空，请更换目录。");
+        return new VaultException("无法确认服务器目录为空，请更换目录。");
     }
 }

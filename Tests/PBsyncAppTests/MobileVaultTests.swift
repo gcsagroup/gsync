@@ -103,10 +103,13 @@ final class MobileVaultTests: XCTestCase {
         let address = "https://user:secret@example.org:8443/private/team/?token=value"
         let remote = MobileVaultLabel(VaultLocation(display: address, permission: nil))
         XCTAssertEqual(remote.name, "team")
-        XCTAssertEqual(remote.source, "WebDAV · example.org:8443")
-        let root = MobileVaultLabel(VaultLocation(display: "https://example.org/dav/", permission: nil))
-        XCTAssertEqual(root.name, "example.org")
-        XCTAssertEqual(root.source, "WebDAV")
+        XCTAssertEqual(remote.source, "服务器 · example.org:8443")
+        // 服务入口不能被误当作保险库名称，保留真实主机用于识别。
+        for path in ["dav", "WebDAV"] {
+            let root = MobileVaultLabel(VaultLocation(display: "https://example.org/\(path)/", permission: nil))
+            XCTAssertEqual(root.name, "example.org")
+            XCTAssertEqual(root.source, "服务器")
+        }
     }
 
     /// 文件提供方和原生层的错误均可能携带路径，凭据错误应保留可操作的提示。
@@ -120,8 +123,10 @@ final class MobileVaultTests: XCTestCase {
             XCTAssertFalse(message.contains("read error"))
             XCTAssertFalse(message.contains("/private"))
         }
-        let guidance = "无法解锁，请核对主密码或恢复密钥。"
-        XCTAssertEqual(VaultLandingFeedback.message(for: PBError.invalid(guidance)), guidance)
+        for guidance in ["无法解锁，请核对主密码或恢复密钥。", "与服务器的连接已中断。",
+                         "请输入以 https:// 开头的服务器地址。", "无法确认目录为空，请检查服务器地址和访问权限。"] {
+            XCTAssertEqual(VaultLandingFeedback.message(for: PBError.invalid(guidance)), guidance)
+        }
     }
 
     /// 覆盖全部非空字符组合及长度边界。断言不打印任何候选密码。

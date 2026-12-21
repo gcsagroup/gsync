@@ -277,9 +277,9 @@ public final class RemoteVault implements RevisionBackend {
         byte[] probe=MessageDigest.getInstance("SHA-256").digest(salt); String ref=hash(probe);
         int first=dav.objectRequest(ref,probe,null).code();
         check(first==201 || first==204 || first==412,"服务拒绝条件探针。");
-        check(dav.objectRequest(ref,probe,null).code()==412,"WebDAV 未执行仅创建条件，此连接只读。");
+        check(dav.objectRequest(ref,probe,null).code()==412,"服务器无法防止覆盖已有文件，此连接只读。");
         int stale=dav.objectRequest(ref,probe,"\"pbsync-impossible-probe-tag\"").code();
-        check(stale==412 || stale==428,"WebDAV 未拒绝过期提交，此连接只读。");
+        check(stale==412 || stale==428,"服务器无法防止覆盖较新的改动，此连接只读。");
         writable=true;
     }
     static JSONObject indexRow(JSONObject rev,String hash,JSONArray branches) throws Exception {

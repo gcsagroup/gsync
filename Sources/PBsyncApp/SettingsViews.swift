@@ -24,7 +24,7 @@ struct ConnectionView: View {
                 Picker("存储方式", selection: $model.settings.kind) {
                     Text("仅保存在本机").tag(StorageConfiguration.Kind.local)
                     Text("文件夹／网盘目录").tag(StorageConfiguration.Kind.folder)
-                    Text("WebDAV／NAS").tag(StorageConfiguration.Kind.webdav)
+                    Text("服务器").tag(StorageConfiguration.Kind.webdav)
                     Text("本地云验证").tag(StorageConfiguration.Kind.localCloud)
                 }
                 if model.settings.kind == .folder {

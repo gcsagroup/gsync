@@ -263,19 +263,19 @@ struct UnifiedVaultView: View {
 
     private var connection: some View {
         let creating = createRemote || restoringRemote
-        return VaultForm(title: "连接服务器", primary: restoringRemote ? "恢复到空 WebDAV 目录" : "连接",
+        return VaultForm(title: "连接服务器", primary: restoringRemote ? "恢复到服务器空目录" : "连接",
                          disabled: address.isEmpty || master.isEmpty || (creating && master != confirm),
                          cancel: { showRemote=false }, submit: connectServer) {
-            TextField("WebDAV 地址",text:$address)
+            TextField("服务器地址",text:$address)
                 #if os(iOS)
                 .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                 #endif
-            TextField("WebDAV 用户名",text:$user)
+            TextField("用户名",text:$user)
                 #if os(iOS)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 #endif
-            SecureField("WebDAV 访问密码",text:$access)
-            if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
+            SecureField("服务器密码",text:$access)
+            if !restoringRemote { Toggle("在本机记住服务器账号和密码",isOn:$remember) }
             SecureField(creating ? "保险库主密码":"主密码或恢复密钥",text:$master)
             if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in master=""; confirm="" } }
             if creating { SecureField("确认主密码",text:$confirm) }
@@ -285,10 +285,10 @@ struct UnifiedVaultView: View {
     private func connectServer() {
         let location=VaultLocation(display:address,permission:nil), key=master, login=access
         showRemote=false
-        model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接 WebDAV") {
+        model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接服务器") {
             if restoringRemote {
                 _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
-                model.message="已恢复到 WebDAV"
+                model.message="已恢复到服务器"
             } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
         }
     }
@@ -352,7 +352,7 @@ struct UnifiedVaultView: View {
                     Button("导出完整备份") { prepare(.backup) }
                     Button("恢复到新保险库") { prepare(.restore) }
                     if model.recent?.remote==false {
-                        Button("恢复到空 WebDAV 目录") {
+                        Button("恢复到服务器空目录") {
                             address=""; user=""; access=""; master=""; confirm=""; restoringRemote=true; showRemote=true
                         }
                     }

@@ -162,7 +162,7 @@ enum DesktopVaultPage {
     private func inspect(_ server: DesktopVaultServer) {
         let epoch = model.epoch
         model.message = ""
-        model.run(landingActivity: "正在连接 WebDAV") {
+        model.run(landingActivity: "正在连接服务器") {
             let directory = try await server.inspect()
             guard model.epoch == epoch else { return }
             page = directory == .existing ? .unlock(.connected(server)) : .create(server)
