@@ -180,8 +180,8 @@ final class LibraryUi {
     }
 
     /** 调整触控边界，不接管输入类型、显隐与系统自动填充策略。 */
-    void styleField(EditText field) {
-        // 地址和模型联想需要各自的焦点回调，边框状态交给系统处理。
+    void styleField(TextView field) {
+        // 地址输入框和模型选择入口共用聚焦边框，保留各自的点击与焦点处理。
         android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused}, shape(SURFACE, 13, ACCENT));
         background.addState(new int[0], shape(CANVAS, 13, BORDER));
@@ -265,7 +265,7 @@ final class LibraryUi {
         plate.setImageResource(icon);
         plate.setColorFilter(selected ? ACCENT : MUTED);
         plate.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        plate.setBackground(shape(selected ? TINT : SURFACE, 16, 0));
+        // 底栏只用图标和文字标记选中，按下及悬停也保持透明。
         view.addView(plate, new LinearLayout.LayoutParams(dp(57), dp(31)));
         TextView title = text(label, 12, selected ? ACCENT : MUTED, selected);
         title.setPadding(0, dp(3), 0, 0);
@@ -274,8 +274,50 @@ final class LibraryUi {
         view.setSelected(selected);
         view.setContentDescription(label);
         view.setFocusable(true);
-        view.setBackground(ripple(SURFACE, 14, 0));
+        view.setDefaultFocusHighlightEnabled(false);
         view.setOnClickListener(v -> click.run());
         return view;
+    }
+
+    /** 复用系统按钮及其关闭、校验回调。按可用宽度排版，长文案和大字号改为纵排。 */
+    void sheetActions(android.app.AlertDialog dialog, int width) {
+        Button primary = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        Button cancel = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+        Button extra = dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
+        java.util.List<Button> actions = new java.util.ArrayList<>();
+        int widest = 0;
+        for (Button button : new Button[]{cancel, extra, primary}) {
+            if (button == null || button.getVisibility() != View.VISIBLE) continue;
+            actions.add(button);
+            button.setAllCaps(false);
+            button.setTextSize(16);
+            widest = Math.max(widest, (int)Math.ceil(button.getPaint().measureText(button.getText().toString())) + dp(26));
+        }
+        if (actions.isEmpty() || !(actions.get(0).getParent() instanceof LinearLayout bar)) return;
+        boolean stack = actions.size() > 1 && widest * actions.size() + dp(40 + 10 * (actions.size()-1)) > width;
+        bar.removeAllViews();
+        bar.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        bar.setPadding(dp(20), dp(12), dp(20), dp(16));
+        for (Button button : actions) {
+            boolean main = button == primary;
+            button.setBackgroundTintList(null);
+            button.setStateListAnimator(null);
+            button.setBackground(ripple(main ? ACCENT : SURFACE, 15, main ? 0 : BORDER));
+            button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                new int[]{main ? 0x99ffffff : MUTED, main ? SURFACE : ACCENT}));
+            button.setGravity(Gravity.CENTER);
+            button.setSingleLine(false);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinHeight(dp(50));
+            button.setMinimumHeight(dp(50));
+            button.setPadding(dp(8), dp(8), dp(8), dp(8));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(stack ? -1 : 0, -2, stack ? 0 : 1);
+            if (bar.getChildCount() > 0) {
+                if (stack) params.topMargin = dp(10);
+                else params.setMarginStart(dp(10));
+            }
+            bar.addView(button, params);
+        }
     }
 }

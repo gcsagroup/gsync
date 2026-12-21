@@ -7,6 +7,10 @@
 #include <objbase.h>
 #include <iostream>
 namespace pb {
+// 与 Darwin 探测保持同一契约，Windows 使用产品中的 DAV 目录解析器。
+bool appleInspect(const char* url,const char* user,const char* access,const std::string& identity,PBCancelled){
+    return inspectWebDAV(wide(url),wide(user),wide(access),true,identity);
+}
 std::string appleUUID(){
     GUID id{}; wchar_t out[40]{};
     if(FAILED(CoCreateGuid(&id)) || StringFromGUID2(id,out,40)!=39) throw Fault("无法生成测试标识。");
@@ -109,9 +113,24 @@ int wmain(int argc,wchar_t** argv) {
         call(v,"recover",{{"books",false},{"id",id},{"expected",removed.at("id")}});
         if(argc==3) {
             const auto address=utf8(argv[2]);
-            call(restored.get(),"restoreRemote",{{"address",address},{"user","fixture"},{"access","fixture-only"},{"password","remote-fixture"}});
+            // 探测不能写库。错误主密码、锁定和错误库身份都必须拒绝；成功后只用远端密钥续传。
+            std::string resume;
+            auto sync=[&](PBVault* source,int mode,const char* password,bool locked=false) {
+                PBBuffer key{},failure{};
+                int status=pb_sync(source,mode,address.c_str(),"fixture","fixture-only",password,
+                    locked ? +[](){return 1;} : +[](){return 0;},&key,&failure);
+                if(key.data) resume=base64(Bytes(key.data,key.data+key.size));
+                pb_release(key); pb_release(failure);
+                return status;
+            };
+            ensure(sync(v,0,"")==1 && !sync(v,2,"wrong") && sync(v,0,"")==1,"探测或错误密码写入了目录");
+            ensure(sync(v,2,"abi-fixture")==1 && !resume.empty(),"未能建立同步");
+            ensure(sync(restored.get(),0,"")==2 && !sync(restored.get(),2,"backup-fixture"),"未复核空目录");
+            ensure(sync(restored.get(),1,"abi-fixture")!=0,"同一保险库连接失败");
+            auto other=open(root/"other.gsync",true,"other-fixture");
+            ensure(!sync(other.get(),0,"") && !sync(other.get(),1,"abi-fixture"),"接受了不同身份的库");
             PBBuffer error{};
-            Session remote(pb_remote(address.c_str(),"fixture","fixture-only","remote-fixture",0,&error),pb_close);
+            Session remote(pb_remote(address.c_str(),"fixture","fixture-only","abi-fixture",0,&error),pb_close);
             ensure(remote && call(remote.get(),"site",{{"origin","https://apple.example.test"}}).size()==1,"ABI 远端索引恢复失败");
             ensure(call(remote.get(),"attachment",{{"id",id},{"attachment",attachment}})==call(restored.get(),"attachment",{{"id",id},{"attachment",attachment}}),
                    "ABI 远端附件恢复失败");
@@ -123,6 +142,12 @@ int wmain(int argc,wchar_t** argv) {
             unreachable=false;
             (void)call(remote.get(),"save",request);
             ensure(call(remote.get(),"site",{{"origin","https://receipt.example.test"}}).size()==1,"重复保存了回执丢失的新账号");
+            request["url"]="https://upload.example.test/";
+            call(v,"save",request);
+            ensure(!sync(v,3,resume.c_str(),true) && !sync(v,3,"wrong"),"锁定或错误授权仍在同步");
+            ensure(sync(v,3,resume.c_str())==2 && sync(v,3,resume.c_str())==1,"双向同步或重复合并失败");
+            ensure(call(v,"site",{{"origin","https://receipt.example.test"}}).size()==1 &&
+                   call(remote.get(),"site",{{"origin","https://upload.example.test"}}).size()==1,"同步后两端不一致");
         }
         bool rejected=false;
         try { (void)open(backup,false,"wrong"); } catch(const Fault&){rejected=true;}

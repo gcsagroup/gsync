@@ -38,6 +38,17 @@ final class AssistantApi {
         @Override public String toString() { return provider.label; }
         Config select(String name) { return new Config(provider, address, key, name); }
 
+        /** 内置云端地址缺少认证时不自动发请求。自建兼容服务和 Ollama 仍可免密列出模型。 */
+        boolean canListModels() {
+            try {
+                HttpUrl url = endpoint(true);
+                return !key.isEmpty() || provider == Provider.OLLAMA
+                    || !url.host().equals(HttpUrl.get(provider.addresses[0]).host());
+            } catch (IOException invalidAddress) {
+                return false;
+            }
+        }
+
         HttpUrl endpoint(boolean list) throws IOException {
             HttpUrl base = HttpUrl.parse(address);
             if (base == null || !base.username().isEmpty() || !base.password().isEmpty()

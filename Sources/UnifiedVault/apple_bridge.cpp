@@ -9,6 +9,7 @@
 #include <cstdlib>
 namespace pb {
 std::string appleUUID();
+bool appleInspect(const char*,const char*,const char*,const std::string&,PBCancelled);
 std::shared_ptr<VaultTransport> appleDAV(const char*,const char*,const char*);
 }
 using namespace pb;
@@ -23,6 +24,8 @@ struct PBVault {
     std::string device;
     std::optional<PendingWrite> pending;
     bool canPresentKey;
+    // 仅供当前绑定的独立连接使用。断开、换库或锁定后销毁整个句柄。
+    int64_t localVersion=-1, remoteVersion=-1;
 };
 namespace {
 Path fromUTF8(std::string_view text) {
@@ -117,6 +120,11 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
     if(op=="deviceKey") {
         if(!dynamic_cast<const SqlVault*>(&store)) throw Fault("设备解锁只适用于本地文件。");
         auto key=store.recoveryKey(); auto encoded=base64(key); secureClear(key.data(),key.size()); return encoded;
+    }
+    if(op=="syncIdentity") {
+        auto local=dynamic_cast<SqlVault*>(&store);
+        if(!local) throw Fault("仅本地保险库可开启同步。");
+        return local->identity()+"."+base64(local->fileSalt());
     }
     if(op=="identity") return store.identity();
     if(op=="snapshot") {
@@ -219,6 +227,59 @@ extern "C" PBBuffer pb_take_recovery_key(PBVault* vault) {
         vault->canPresentKey=false;
         return result;
     } catch (...) { return {}; }
+}
+namespace {
+// Swift Task 的取消标记只在调用栈内读取。即使锁定时服务器仍在响应，也禁止下一次读写。
+class SyncTransport final : public VaultTransport {
+    std::shared_ptr<VaultTransport> inner;
+    PBCancelled cancelled;
+    void check() const { if(cancelled()) throw Fault("保险库已锁定。"); }
+public:
+    SyncTransport(std::shared_ptr<VaultTransport> source,PBCancelled stop):inner(std::move(source)),cancelled(stop) {}
+    ObjectResponse fetch(std::string_view name,std::string_view tag) override {
+        check(); auto result=inner->fetch(name,tag); check(); return result;
+    }
+    ObjectResponse publish(std::string_view name,const Bytes& data,std::string_view tag) override {
+        check(); auto result=inner->publish(name,data,tag); check(); return result;
+    }
+};
+}
+
+// 探测和初始化分开，确认时重新检查空目录。续传只接受原远端密钥，绝不自动重建。
+extern "C" int pb_sync(PBVault* vault,int mode,const char* url,const char* user,const char* access,
+                       const char* credential,PBCancelled cancelled,PBBuffer* key,PBBuffer* error) {
+    try {
+        auto local=dynamic_cast<SqlVault*>(vault->store.get());
+        if(!local || !cancelled || cancelled() || mode<0 || mode>3) throw Fault("同步会话不可用。");
+        if(mode==0) return appleInspect(url,user,access,local->identity(),cancelled)?2:1;
+        if(!*credential) throw Fault("请输入解锁凭据。");
+        auto transport=std::make_shared<SyncTransport>(appleDAV(url,user,access),cancelled);
+        std::shared_ptr<RevisionStore> remote;
+        const auto before=local->generation();
+        bool changed=false;
+        if(mode==2) {
+            local->verifyMasterPassword(credential);
+            if(cancelled() || appleInspect(url,user,access,local->identity(),cancelled))
+                throw Fault("同步目录已变化，请返回重新检查。");
+            remote=restoreRemoteVault(transport,credential,*local);
+            vault->remoteVersion=1;
+        } else {
+            remote=openRemoteVault(transport,credential,false,mode==3);
+            if(remote->identity()!=local->identity()) throw Fault("该目录属于其他保险库，请更换目录。");
+            auto version=remote->generation();
+            if(mode==3 && version<vault->remoteVersion) throw Fault("远端版本已回退，请检查同步目录。");
+            if(mode!=3 || before!=vault->localVersion || version!=vault->remoteVersion)
+                changed=synchronizeVault(*local,*remote);
+            vault->remoteVersion=version;
+        }
+        vault->localVersion=before;
+        if(mode!=3) {
+            auto bytes=remote->recoveryKey();
+            struct Wipe { Bytes& value; ~Wipe(){secureClear(value.data(),value.size());} } wipe{bytes};
+            *key=copy(std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size()));
+        }
+        return changed?2:1;
+    } catch(const std::exception& e) { *error=copy(e.what()); return 0; }
 }
 extern "C" int pb_call(PBVault* handle,const char* op,const char* json,PBBuffer* result,PBBuffer* error) {
     try { *result=copy(dispatch(*handle,op,Json::parse(json)).dump()); return 1; }

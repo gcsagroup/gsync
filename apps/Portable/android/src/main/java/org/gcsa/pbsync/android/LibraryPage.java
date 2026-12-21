@@ -43,12 +43,10 @@ final class LibraryPage extends LinearLayout {
         this.menu = menu;
         setOrientation(VERTICAL);
         LayoutParams searchSize = new LayoutParams(-1, -2);
-        searchSize.setMargins(dp(18), dp(4), dp(18), dp(16));
+        searchSize.setMargins(dp(18), dp(4), dp(18), dp(4));
         addView(searchBar(query, search), searchSize);
 
         FrameLayout surface = new FrameLayout(owner);
-        surface.setBackground(ui.sheetBackground());
-        surface.setClipToOutline(true);
         addView(surface, new LayoutParams(-1, 0, 1));
         list = new ListView(owner);
         list.setDivider(null);
@@ -86,14 +84,14 @@ final class LibraryPage extends LinearLayout {
     /** 键盘弹出时让列表占用剩余高度，避免新增按钮遮住搜索结果。 */
     void keyboard(boolean visible) {
         add.setVisibility(visible || trash ? GONE : VISIBLE);
-        list.setPadding(0, dp(9), 0, dp(visible || trash ? 12 : 92));
+        list.setPadding(0, dp(4), 0, dp(visible || trash ? 12 : 92));
     }
 
     private LinearLayout searchBar(String query, Consumer<String> search) {
         LinearLayout bar = ui.row();
         bar.setBaselineAligned(false);
         bar.setPadding(dp(12), 0, dp(3), 0);
-        bar.setBackground(ui.shape(SURFACE, 17, BORDER));
+        bar.setBackground(ui.shape(CANVAS, 17, BORDER));
         bar.addView(ui.icon(Icon.SEARCH, 22, MUTED), dp(28), dp(48));
         EditText input = new EditText(getContext());
         input.setTextSize(16);
@@ -109,7 +107,7 @@ final class LibraryPage extends LinearLayout {
         input.setHint(trash ? "搜索回收站" : bookmarks ? "搜索标题、网址" : "搜索标题、用户名或网址");
         input.setText(query);
         input.setSelection(input.length());
-        input.setOnFocusChangeListener((v, focused) -> bar.setBackground(ui.shape(SURFACE, 17, focused ? ACCENT : BORDER)));
+        input.setOnFocusChangeListener((v, focused) -> bar.setBackground(ui.shape(focused ? SURFACE : CANVAS, 17, focused ? ACCENT : BORDER)));
         input.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(v.getWindowToken(), 0);

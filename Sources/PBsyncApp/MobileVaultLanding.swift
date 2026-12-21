@@ -107,7 +107,7 @@ import PBsyncCore
         let value = biometric ? "" : credential
         clearCredential()
         model.message = ""
-        model.run(landingActivity: location.remote ? "正在连接 WebDAV" : "正在解锁保险库") {
+        model.run(landingActivity: location.remote ? "正在连接 WebDAV" : "正在解锁…") {
             do {
                 if biometric {
                     try await model.useBiometrics(location, enabling: false)
@@ -134,11 +134,11 @@ import PBsyncCore
     private func welcome(_ window: MobileVaultLayout) -> some View {
         VStack(spacing: 16) {
             MobileVaultActions(window: window, open: { begin(open) }, create: { begin(create) }, connect: { begin(connect) })
-            feedback
+            if let activity = model.landingActivity { Text(activity) } else { feedback }
             generatorButton
         }
         .frame(maxWidth: MobileVaultLayout.maximumWidth)
-        .modifier(LandingProgress(activity: model.landingActivity))
+        .disabled(model.busy)
     }
 
     private func unlockPanel(_ location: VaultLocation) -> some View {
@@ -146,8 +146,16 @@ import PBsyncCore
             locationRow(location)
             credentialField(location)
             Button { unlock(location) } label: {
-                Text("解锁").font(.headline).frame(maxWidth: .infinity, minHeight: 54)
+                // 保留大字号下的原按钮高度，读屏只报告一次当前操作。
+                Text("解锁").font(.headline).opacity(model.landingActivity == nil ? 1 : 0)
+                    .frame(maxWidth: .infinity, minHeight: 54)
                     .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay {
+                        if model.landingActivity != nil {
+                            ProgressView().progressViewStyle(.circular).tint(.white).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(Text(model.landingActivity ?? "解锁"))
             }
             .buttonStyle(.plain)
             if !location.remote, let name = biometricName {
@@ -162,7 +170,7 @@ import PBsyncCore
         }
         .padding(20)
         .frame(maxWidth: 500)
-        .modifier(LandingProgress(activity: model.landingActivity))
+        .disabled(model.busy)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(.secondary.opacity(0.14)))
     }
@@ -247,17 +255,6 @@ import PBsyncCore
         } label: {
             Label("密码生成器", systemImage: "die.face.5").font(.body.weight(.medium)).frame(minHeight: 48)
         }
-    }
-}
-
-/// 提交期间保持布局尺寸，从触控及读屏中同时移除旧表单。
-private struct LandingProgress: ViewModifier {
-    let activity: String?
-
-    func body(content: Content) -> some View {
-        content.opacity(activity == nil ? 1 : 0).accessibilityHidden(activity != nil)
-            .allowsHitTesting(activity == nil)
-            .overlay { if let activity { ProgressView(activity) } }
     }
 }
 #endif

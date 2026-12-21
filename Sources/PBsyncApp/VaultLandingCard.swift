@@ -20,10 +20,12 @@ private struct VaultLandingButton:ButtonStyle {
 
 /// 两个 Apple 客户端共用的恢复密钥面板。在用户点击导出时才把文本交给系统选择器。
 struct RecoveryKeyCard: View {
+    var vaultName: String = ""
     let key: String
     let copy: () -> Bool
     let finish: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
     @State private var exporting = false
     @State private var document: ExportDocument?
     @State private var feedback = ""
@@ -35,13 +37,20 @@ struct RecoveryKeyCard: View {
                     HStack(spacing: 12) {
                         Image(systemName: "lock.fill").foregroundStyle(.white).frame(width: 36, height: 36)
                             .background(pbsyncAccent, in: RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
-                        Text("保存恢复密钥").font(.headline).accessibilityAddTraits(.isHeader)
+                        VStack(alignment: .leading) {
+                            Text("保存恢复密钥").font(.headline).accessibilityAddTraits(.isHeader)
+                            if !vaultName.isEmpty { Text(vaultName).font(.subheadline).foregroundStyle(.secondary) }
+                        }
                     }
                     .padding(.bottom, 6)
                     Text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。").font(.callout)
-                    Text(key).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
+                    Text(key).font(.system(.body,design:.monospaced))
+                        #if os(macOS)
+                        .textSelection(.enabled)
+                        #endif
+                        .privacySensitive().opacity(phase == .active ? 1 : 0)
                         .fixedSize(horizontal:false,vertical:true).padding(12)
-                        .frame(maxWidth:.infinity,alignment:.leading).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                        .frame(maxWidth:.infinity,alignment:.leading).background(pbsyncAccent.opacity(0.1),in:RoundedRectangle(cornerRadius:12))
                     ViewThatFits(in:.horizontal) {
                         HStack(spacing:8) { actions }
                         VStack(spacing:8) { actions }
@@ -50,13 +59,19 @@ struct RecoveryKeyCard: View {
                     Button("我已保存", action:finish).buttonStyle(VaultLandingButton(primary:true))
                 }
                 .padding(22).frame(maxWidth: 464, alignment: .leading)
+                #if os(macOS)
                 .background(scheme == .dark ? Color(white: 0.13) : .white, in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.secondary.opacity(0.16)))
                 .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
                 .padding(16).frame(maxWidth: .infinity, minHeight: area.size.height)
+                #else
+                .frame(maxWidth: .infinity, minHeight: area.size.height)
+                #endif
             }
         }
+        #if os(macOS)
         .background((scheme == .dark ? Color(white: 0.08) : Color(red: 0.957, green: 0.969, blue: 0.965)).ignoresSafeArea())
+        #endif
         .fileExporter(isPresented:$exporting, document:document, contentType:.plainText,
                       defaultFilename:"PB Sync 恢复密钥.txt") { result in
             switch result {

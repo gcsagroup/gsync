@@ -22,6 +22,22 @@ struct UnifiedRow: Codable, Identifiable {
     @Published private(set) var epoch = UUID()
     #if os(macOS)
     let bridge=AppModel(unifiedOnly:true)
+    #else
+    let sync = MobileVaultSync()
+    private var pendingRefresh = false
+
+    /// 下载只刷新列表，不重置空闲锁定的计时器，也不改写编辑器打开时的版本。
+    func refreshImported() {
+        guard session != nil else { return }
+        if busy { pendingRefresh = true; return }
+        let token = epoch
+        busy = true
+        Task {
+            defer { finish(token) }
+            do { try await load() }
+            catch { if epoch == token { report(error) } }
+        }
+    }
     #endif
     private var lastActivity=Date()
     func touch() { lastActivity=Date() }
@@ -34,17 +50,29 @@ struct UnifiedRow: Codable, Identifiable {
         bridge.advanceUnifiedSessions(); bridge.fillPermit=nil; bridge.unifiedStores=[:]; bridge.states=[:]; bridge.entries=[]
         bridge.clearClipboard()
         #endif
+        #if os(iOS)
+        sync.stop()
+        pendingRefresh = false
+        #endif
         let previous=session
         landingActivity=nil; session=nil; rows=[]; trail=[]; more=false; busy=false; message=""
         Task { await previous?.lock() }
     }
+    private func finish(_ token: UUID) {
+        guard token == epoch else { return }
+        landingActivity = nil; busy = false
+        #if os(iOS)
+        if pendingRefresh { pendingRefresh = false; refreshImported() }
+        #endif
+    }
+
     func run(landingActivity label:String?=nil, _ action: @escaping () async throws -> Void) {
         guard !busy else { return }
         touch(); busy=true; landingActivity = session == nil ? label:nil
         if landingActivity == nil { message="" }
         let token=epoch
         Task {
-            defer { if epoch==token { landingActivity=nil; busy=false } }
+            defer { finish(token) }
             do { try await action() } catch { if epoch==token { report(error) } }
         }
     }
@@ -73,6 +101,13 @@ struct UnifiedRow: Codable, Identifiable {
             let passwords=UnifiedFeatureStore(session:opened,bookmarks:false), identity=try await passwords.identity()
             let bookmarkID=Coding.stableID("unified-bookmarks-"+identity.uuidString.lowercased())
             #endif
+            #if os(iOS)
+            var syncIdentity: String?
+            if !location.remote {
+                let value = try await opened.perform("syncIdentity", request: Data("{}".utf8))
+                syncIdentity = try JSONDecoder().decode(String.self, from: value)
+            }
+            #endif
             let recoveryKey = create ? try await opened.recoveryKey():nil
             // 首批内容准备好再发布会话。后台锁定或读取失败时关闭本次句柄，保留原最近位置。
             guard token==epoch else { throw PBError.locked }
@@ -83,7 +118,13 @@ struct UnifiedRow: Codable, Identifiable {
             bridge.states=[bookmarkID:SpaceState(name:"收藏夹",kind:.bookmarks),identity:SpaceState(name:"密码库",kind:.vault)]
             #endif
             touch(); recent=location; books=true; trash=false; trail=[]; message=""
+            let old = session
             display(first); session=opened
+            #if os(iOS)
+            if let syncIdentity { sync.start(self, location: location, identity: syncIdentity) }
+            else { sync.stop() }
+            #endif
+            if let old { Task { await old.lock() } }
             return recoveryKey
         } catch {
             await opened.lock()
@@ -102,6 +143,9 @@ struct UnifiedRow: Codable, Identifiable {
         let token=epoch, request=try JSONSerialization.data(withJSONObject:fields)
         let data=try await session.perform(op,request:request)
         guard token==epoch else { throw PBError.locked }
+        #if os(iOS)
+        if ["save","attach","delete","recover","commit"].contains(op) { sync.edited() }
+        #endif
         return data
     }
     /// 设备解锁材料由系统保护，按所选路径隔离，授权文件只保存在应用私有目录。

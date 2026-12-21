@@ -15,6 +15,8 @@
 		1FF227B8078046E2A17E4ED3 /* DesktopVaultLanding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 088D26FF0EF74086A8785889 /* DesktopVaultLanding.swift */; };
 		3AB0C17CAF0E427099070808 /* DesktopVaultServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4BD18671894A508D0F7774 /* DesktopVaultServer.swift */; };
 		CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */; };
+		903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694C2A83FA4942F79D477514 /* MobileVaultSync.swift */; };
+		039472522655470F9CCD3CB9 /* MobileSyncPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */; };
 		A1F7E81E151244A4A420BDB9 /* MobileVaultLanding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */; };
 		C6AFCDDA541B44F2BAA5D463 /* VaultPasswordGeneratorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */; };
 		DA4EEB763EB342ACB1FCFB14 /* VaultLandingPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D523BA541F314B37BC05B6B9 /* VaultLandingPresentation.swift */; };
@@ -131,6 +133,8 @@
 		088D26FF0EF74086A8785889 /* DesktopVaultLanding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopVaultLanding.swift; sourceTree = "<group>"; };
 		4A4BD18671894A508D0F7774 /* DesktopVaultServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopVaultServer.swift; sourceTree = "<group>"; };
 		5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultActions.swift; sourceTree = "<group>"; };
+		694C2A83FA4942F79D477514 /* MobileVaultSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultSync.swift; sourceTree = "<group>"; };
+		EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSyncPage.swift; sourceTree = "<group>"; };
 		78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultLanding.swift; sourceTree = "<group>"; };
 		49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPasswordGeneratorView.swift; sourceTree = "<group>"; };
 		D523BA541F314B37BC05B6B9 /* VaultLandingPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLandingPresentation.swift; sourceTree = "<group>"; };
@@ -280,6 +284,8 @@
 				A0B52A89E9E9E1D91633AD66 /* UnifiedPairing.swift */,
 				99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */,
 				5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */,
+				694C2A83FA4942F79D477514 /* MobileVaultSync.swift */,
+				EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */,
 				78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */,
 				49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */,
 				D37CF8ADA76E4C80AC981BCF /* DesktopVaultControls.swift */,
@@ -515,6 +521,8 @@
 				295D9B37618C944CE0F3C8B5 /* UnifiedPairing.swift in Sources */,
 				EFB61373767AC24C6CE0E5A0 /* UnifiedVaultView.swift in Sources */,
 				CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */,
+				903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */,
+				039472522655470F9CCD3CB9 /* MobileSyncPage.swift in Sources */,
 				A1F7E81E151244A4A420BDB9 /* MobileVaultLanding.swift in Sources */,
 				C6AFCDDA541B44F2BAA5D463 /* VaultPasswordGeneratorView.swift in Sources */,
 				DA4EEB763EB342ACB1FCFB14 /* VaultLandingPresentation.swift in Sources */,

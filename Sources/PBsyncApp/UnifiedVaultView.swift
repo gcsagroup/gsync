@@ -45,36 +45,24 @@ struct UnifiedVaultView: View {
     @State private var attachmentID=""
     @State private var pendingPicker=false
     @State private var showPairing=false
+    @State private var showingSync=false
     @State private var chosen: VaultLocation?
     var body: some View {
         Group {
-            if model.session != nil, let key=recoveryToSave {
-                RecoveryKeyCard(key:key, copy:{
-                    #if os(macOS)
-                    return model.bridge.copy(key)
-                    #else
-                    AppModel.copyLocal(key)
-                    return true
-                    #endif
-                }, finish:{ recoveryToSave=nil })
-            } else if model.session == nil {
+            if model.session == nil {
                 landing.disabled(model.busy)
             } else {
-                NavigationStack {
-                    VStack {
-                        library
-                        if !model.message.isEmpty { Text(model.message).font(.callout).padding(8) }
+                #if os(macOS)
+                if let key = recoveryToSave { recoveryPanel(key) } else { unlocked }
+                #else
+                unlocked
+                    .sheet(isPresented: Binding(get: { recoveryToSave != nil }, set: { if !$0 { recoveryToSave = nil } })) {
+                        if let key = recoveryToSave {
+                            recoveryPanel(key).presentationDetents([.height(430), .large])
+                                .interactiveDismissDisabled()
+                        }
                     }
-                    .disabled(model.busy)
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    #endif
-                    .navigationTitle(model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
-                    .toolbar {
-                        if model.busy { ProgressView() }
-                        Button("锁定") { model.lock() }
-                    }
-                }
+                #endif
             }
         }
         .simultaneousGesture(TapGesture().onEnded { model.touch() })
@@ -84,14 +72,13 @@ struct UnifiedVaultView: View {
         .background(UnifiedApproval(bridge:model.bridge))
         #endif
         .sheet(isPresented:$askRecoveryPassword) {
-            Form {
-                SecureField("保险库主密码",text:$master)
-                Button("查看恢复密钥") {
-                    let key=master; master=""; askRecoveryPassword=false
-                    model.run { recoveryToSave=try await model.requestRecoveryKey(password:key) }
-                }.disabled(master.isEmpty)
-                Button("取消") { master=""; askRecoveryPassword=false }
-            }.formStyle(.grouped).padding().onDisappear { master="" }
+            VaultForm(title: "保存恢复密钥", primary: "查看恢复密钥", disabled: master.isEmpty,
+                      cancel: { master=""; askRecoveryPassword=false }, submit: {
+                let key=master; master=""; askRecoveryPassword=false
+                model.run { recoveryToSave=try await model.requestRecoveryKey(password:key) }
+            }) {
+                SecureField("保险库主密码", text:$master)
+            }.onDisappear { master="" }
         }
         .sheet(isPresented:$showRemote) { connection }
         .sheet(isPresented: $showOutput, onDismiss: dismissOutput) { output }
@@ -107,9 +94,45 @@ struct UnifiedVaultView: View {
         // 使用系统语义字号，表单和列表随用户的动态字体设置缩放。
         .font(.callout)
         .onChange(of:model.epoch) { _,_ in
-            recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
+            showingSync=false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
         }
     }
+    private func recoveryPanel(_ key: String) -> some View {
+        RecoveryKeyCard(vaultName: model.recent.map { MobileVaultLabel($0).name } ?? "", key:key, copy:{
+            #if os(macOS)
+            return model.bridge.copy(key)
+            #else
+            AppModel.copyLocal(key)
+            return true
+            #endif
+        }, finish:{ recoveryToSave=nil })
+    }
+
+    private var unlocked: some View {
+        NavigationStack {
+            VStack {
+                #if os(iOS)
+                if showingSync, let location = model.recent {
+                    syncPage(location)
+                } else { library }
+                #else
+                library
+                #endif
+                if !model.message.isEmpty { Text(model.message).font(.callout).padding(8) }
+            }
+            .disabled(model.busy)
+            #if os(iOS)
+            .safeAreaInset(edge: .bottom, spacing: 0) { navigation }
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .navigationTitle(showingSync ? "同步" : model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
+            .toolbar {
+                if model.busy { ProgressView() }
+                Button("锁定") { model.lock() }
+            }
+        }
+    }
+
     /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
     private func presentPendingPicker() {
         if pendingPicker { pendingPicker=false; picking=true }
@@ -122,6 +145,51 @@ struct UnifiedVaultView: View {
         }
     }
     #if os(iOS)
+    /// 自绘底栏避免系统选中胶囊和悬停背景。按钮保留选中语义与完整点击区。
+    private var navigation: some View {
+        HStack(spacing: 0) {
+            tab("收藏夹", "star", !showingSync && model.books) { browse(true) }
+            tab("密码库", "key", !showingSync && !model.books) { browse(false) }
+            tab("同步", "cloud", showingSync) { showingSync = true; model.message = "" }
+        }
+        .disabled(model.busy)
+        .background(Color(uiColor: .systemBackground))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func tab(_ title: String, _ icon: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: selected ? icon + ".fill" : icon).font(.title3)
+                Text(title).font(.caption)
+            }
+            .foregroundStyle(selected ? pbsyncAccent : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 62).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func browse(_ books: Bool) {
+        showingSync = false
+        guard books != model.books else { return }
+        model.run { model.books = books; model.trail = []; model.trash = false; try await model.load() }
+    }
+
+    private func syncPage(_ location: VaultLocation) -> some View {
+        let file = try? model.deviceBinding(location)
+        let enabled = file.map { BiometricUnlock.configured($0) } ?? false
+        let biometric = file == nil ? nil : BiometricUnlock.name.map { (enabled ? "关闭 " : "启用 ") + $0 + " 解锁" }
+        return MobileSyncPage(channel: model.sync, location: location,
+            backup: { prepare(.backup) }, restore: { prepare(.restore) },
+            recovery: { master=""; askRecoveryPassword=true }, biometric: biometric,
+            toggleBiometric: {
+                guard let file else { return }
+                model.run {
+                    if enabled { try BiometricUnlock.remove(file) }
+                    else { try await model.useBiometrics(location, enabling: true) }
+                }
+            })
+    }
+
     // iPhone 和 iPad 共享入口，文件选择和登录信息仍由原窗口持有。锁定时销毁密码框与独立生成器。
     @MainActor private var landing: some View {
         MobileVaultLanding(model: model, chosen: $chosen, open: chooseExisting, authorize: authorizeFolder, create: {
@@ -160,68 +228,68 @@ struct UnifiedVaultView: View {
     }
 
     private var connection: some View {
-        Form {
+        let creating = createRemote || restoringRemote
+        return VaultForm(title: "连接服务器", primary: restoringRemote ? "恢复到空 WebDAV 目录" : "连接",
+                         disabled: address.isEmpty || master.isEmpty || (creating && master != confirm),
+                         cancel: { showRemote=false }, submit: connectServer) {
             TextField("WebDAV 地址",text:$address)
             TextField("WebDAV 用户名",text:$user)
             SecureField("WebDAV 访问密码",text:$access)
             if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
-            SecureField(createRemote || restoringRemote ? "保险库主密码":"主密码或恢复密钥",text:$master)
+            SecureField(creating ? "保险库主密码":"主密码或恢复密钥",text:$master)
             if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in master=""; confirm="" } }
-            if createRemote || restoringRemote { SecureField("确认主密码",text:$confirm) }
-            Button(restoringRemote ? "恢复到空 WebDAV 目录":"连接") {
-                guard !master.isEmpty, !(createRemote || restoringRemote) || master==confirm else { return }
-                let location=VaultLocation(display:address,permission:nil), key=master, login=access
-                master=""; access=""; confirm=""; showRemote=false
-                model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接 WebDAV") {
-                    if restoringRemote {
-                        _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
-                        model.message="已恢复到 WebDAV"
-                    } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
-                }
-            }.disabled(address.isEmpty || master.isEmpty || ((createRemote || restoringRemote) && master != confirm))
-            Button("取消") { master=""; access=""; confirm=""; showRemote=false }
-        }.formStyle(.grouped).padding()
+            if creating { SecureField("确认主密码",text:$confirm) }
+        }.onDisappear { master=""; access=""; confirm="" }
     }
-    /// 取消或下滑关闭时丢弃授权与口令。备份和恢复仍需等表单关闭后再选目录。
-    private func dismissOutput() {
-        if action == .create {
-            creationFolder = nil
-            master = ""
-            confirm = ""
+
+    private func connectServer() {
+        let location=VaultLocation(display:address,permission:nil), key=master, login=access
+        showRemote=false
+        model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接 WebDAV") {
+            if restoringRemote {
+                _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
+                model.message="已恢复到 WebDAV"
+            } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
         }
-        presentPendingPicker()
+    }
+
+    /// 目录选择器关闭后再展示文件名和密码。取消表单时不保留授权或口令。
+    private func dismissOutput() {
+        creationFolder=nil; master=""; confirm=""
+        if pendingBackup != nil { confirmReplace=true }
     }
 
     private var output: some View {
-        Form {
+        let target = VaultSave.location(folder: creationFolder, filename: filename)
+        let title = action == .create ? "新建保险库" : action == .backup ? "完整备份" : "恢复到新文件"
+        return VaultForm(title: title, primary: action == .create ? "创建" : "保存",
+                         disabled: target == nil || master.isEmpty || master != confirm || model.busy,
+                         cancel: { showOutput=false }, submit: {
+            guard let target, !model.busy else { return }
+            let key = master
+            showOutput=false
+            if action == .create {
+                model.run(landingActivity: "正在创建保险库") {
+                    recoveryToSave = try await model.open(target, password: key, create: true)
+                }
+            } else {
+                guard let folder = creationFolder, let name = target.child else { return }
+                do { try saveCopy(folder, name, key) } catch { model.report(error) }
+            }
+        }) {
             TextField("文件名",text:$filename)
             SecureField("目标保险库主密码",text:$master)
             SecureField("确认主密码",text:$confirm)
-            if action == .create {
-                let target = VaultSave.location(folder: creationFolder, filename: filename)
-                Button("创建") {
-                    guard let target, !model.busy else { return }
-                    let key = master
-                    master = ""
-                    confirm = ""
-                    showOutput = false
-                    model.run(landingActivity: "正在创建保险库") {
-                        recoveryToSave = try await model.open(target, password: key, create: true)
-                    }
-                }
-                .disabled(target == nil || master.isEmpty || master != confirm || model.busy)
-            } else {
-                Button("选择保存目录") { pendingPicker=true; showOutput=false }
-                    .disabled(master.isEmpty || master != confirm || filename.isEmpty || filename.hasPrefix(".") || filename.contains("/"))
-            }
-            Button("取消") { master=""; confirm=""; showOutput=false }
-        }.formStyle(.grouped).padding()
+        }
     }
+
     private var library: some View {
         VStack {
+            #if os(macOS)
             Picker("内容",selection:Binding(get:{model.books},set:{ books in
                 model.run { model.books=books; model.trail=[]; try await model.load() }
             })) { Text("收藏夹").tag(true); Text("密码库").tag(false) }.pickerStyle(.segmented)
+            #endif
             HStack {
                 if let folder=model.trail.last {
                     Button("返回 · "+folder.title) { model.run { model.trail.removeLast(); try await model.load() } }
@@ -236,6 +304,7 @@ struct UnifiedVaultView: View {
                     Button(model.trash ? "返回条目":"回收站") {
                         model.run { model.trash.toggle(); model.trail=[]; try await model.load() }
                     }
+                    #if os(macOS)
                     if let location=model.recent, let name=BiometricUnlock.name, let file=try? model.deviceBinding(location) {
                         if BiometricUnlock.configured(file) {
                             Button("关闭 "+name+" 解锁") { model.run { try BiometricUnlock.remove(file) } }
@@ -251,6 +320,7 @@ struct UnifiedVaultView: View {
                             address=""; user=""; access=""; master=""; confirm=""; restoringRemote=true; showRemote=true
                         }
                     }
+                    #endif
                 }
             }
             List {
@@ -280,7 +350,7 @@ struct UnifiedVaultView: View {
     }
     private func prepare(_ next: FileAction) {
         action=next; filename=next == .backup ? "保险库备份.gsync":"恢复的保险库.gsync"
-        master=""; confirm=""; showOutput=true
+        master=""; confirm=""; creationFolder=nil; picking=true
     }
     private func edit(_ row:UnifiedRow) async throws {
         let data=try await model.call("detail",["books":model.books,"id":row.id])
@@ -314,10 +384,10 @@ struct UnifiedVaultView: View {
         }
     }
     private func selected(_ url:URL) throws {
-        if action == .create {
+        if action == .create || action == .backup || action == .restore {
             // 先取得目录书签再显示表单，取消选址或授权失败时不收集口令、不创建文件。
             creationFolder = try VaultLocation.file(url)
-            filename = "我的保险库.gsync"
+            if action == .create { filename = "我的保险库.gsync" }
             master = ""
             confirm = ""
             showOutput = true
@@ -368,15 +438,17 @@ struct UnifiedVaultView: View {
             }
             return
         }
-        let key=master
-        master=""; confirm=""
-        let name=filename.lowercased().hasSuffix(".gsync") ? filename:filename+".gsync"
+    }
+
+    private func saveCopy(_ folder: VaultLocation, _ name: String, _ key: String) throws {
+        let (url, _) = try folder.resolve()
+        // 备份替换确认等待原表单关闭，避免两个模态窗口同时争用呈现。
         let file=url.appendingPathComponent(name)
         let granted=url.startAccessingSecurityScopedResource()
         // 导出和恢复默认独占创建；替换旧备份需要系统界面明确确认。
         if action == .backup && FileManager.default.fileExists(atPath:file.path) {
             if granted { url.stopAccessingSecurityScopedResource() }
-            pendingBackup=(url,name,key); confirmReplace=true
+            pendingBackup=(url,name,key)
         } else {
             if granted { url.stopAccessingSecurityScopedResource() }
             exportBackup(url,name,key,false)
@@ -389,6 +461,13 @@ struct UnifiedVaultView: View {
             let granted=url.startAccessingSecurityScopedResource()
             defer { if granted { url.stopAccessingSecurityScopedResource() } }
             _=try await model.call("backup",["path":url.appendingPathComponent(name).path,"password":pass,"replace":replace])
+            #if os(iOS)
+            if action == .restore {
+                let restored = try VaultLocation.file(url, child: name)
+                try await model.open(restored, password: pass, create: false)
+                showingSync = false
+            }
+            #endif
             model.message="已校验并保存 "+name
         }
     }
@@ -404,8 +483,12 @@ private struct VaultEntryForm: View {
     @State private var deleting=false
     // 显隐属于这次编辑。锁定或切换条目时，父视图销毁表单，新表单默认隐藏。
     @State private var passwordVisible=false
+    #if os(iOS)
+    @State private var generating=false
+    #endif
     var body: some View {
-        Form {
+        VaultForm(title: value.item.isEmpty ? "新增条目" : "编辑条目", primary: "保存",
+                  disabled: value.title.isEmpty, cancel: { dismiss() }, submit: { onSave(value) }) {
             TextField("标题",text:$value.title)
             if value.kind != "folder" { TextField("网址",text:$value.url) }
             if value.kind=="login" {
@@ -428,6 +511,14 @@ private struct VaultEntryForm: View {
                         .buttonStyle(.borderless).help(passwordVisible ? "隐藏密码":"显示密码")
                     }
                 }
+                #if os(iOS)
+                Button { generating = true } label: {
+                    Label("密码生成器", systemImage: "die.face.5").frame(minHeight: 44)
+                }
+                .sheet(isPresented: $generating) {
+                    VaultPasswordGeneratorView(fill: { value.password = $0; passwordVisible = false })
+                }
+                #endif
             }
             TextField("备注",text:$value.notes,axis:.vertical)
             if !value.item.isEmpty {
@@ -442,8 +533,7 @@ private struct VaultEntryForm: View {
                     Button("移到回收站",role:.destructive) { deleting=true }
                 }
             }
-            HStack { Button("取消") { dismiss() }; Button("保存") { onSave(value) }.disabled(value.title.isEmpty) }
-        }.formStyle(.grouped).padding()
+        }
         .confirmationDialog("将此条目移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
     }
 
@@ -454,5 +544,33 @@ private struct VaultEntryForm: View {
             }
         }
         Button("添加附件") { onFile(false,"") }
+    }
+}
+
+/// 表单内容共享，iOS 将操作固定在键盘上方，桌面沿用普通表单按钮。
+private struct VaultForm<Content: View>: View {
+    let title, primary: String
+    let disabled: Bool
+    let cancel, submit: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            Form { content() }
+                .scrollDismissesKeyboard(.interactively)
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    MobileActions(title: primary, disabled: disabled, cancel: cancel, submit: submit)
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #else
+        Form {
+            content()
+            HStack { Button("取消", action: cancel); Button(primary, action: submit).disabled(disabled) }
+        }.formStyle(.grouped).padding()
+        #endif
     }
 }

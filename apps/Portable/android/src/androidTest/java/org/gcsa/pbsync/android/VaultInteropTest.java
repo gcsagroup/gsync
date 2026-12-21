@@ -95,8 +95,12 @@ public final class VaultInteropTest extends Instrumentation {
         // 失败后恢复原表单和切换入口，无需重建解锁页。
         card.setActivity(VaultLandingView.Operation.UNLOCK);
         check(!location.isEnabled(), "验证期间仍可切库");
+        var spinner = (android.widget.ProgressBar)find((View)submit.getParent(), android.widget.ProgressBar.class, null);
+        check(spinner != null && spinner.isIndeterminate() && spinner.getVisibility() == View.VISIBLE
+            && submit.length() == 0, "解锁按钮应仅显示旋转进度");
         card.setActivity(null);
         check(location.isEnabled() && field.isEnabled() && submit.isEnabled()
+            && spinner.getVisibility() == View.GONE && submit.getContentDescription() == null
             && "解锁".contentEquals(submit.getText()), "验证结束后不能原地重试");
         for (int[] viewport : new int[][]{{448, 920}, {320, 640}, {448, 460}, {240, 380}, {640, 340}, {448, 920}}) {
             int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
@@ -106,7 +110,7 @@ public final class VaultInteropTest extends Instrumentation {
             check(viewport[1] < 600 ? mark.getRight() <= title.getLeft() : mark.getBottom() <= title.getTop(),
                 "品牌区未适配可用高度");
             View box = (View)field.getParent();
-            check(box.getBottom() <= submit.getTop() && box.getWidth() == submit.getWidth()
+            check(box.getBottom() <= ((View)submit.getParent()).getTop() && box.getWidth() == submit.getWidth()
                 && submit.getHeight() >= ui.dp(52), "解锁按钮未独占整行或点击区域过小");
             check(location.getHeight() >= ui.dp(48) && name.getWidth() > 0, "切换入口无法点击");
             if (viewport[1] == 920) {
@@ -278,7 +282,9 @@ public final class VaultInteropTest extends Instrumentation {
                     int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
                     // 在同一 UI 回调中检查提交帧，任务完成快慢不影响验收。
-                    check(find(root, Button.class, "正在解锁…") == form && form.isShown()
+                    View spinner = find((View)form.getParent(), android.widget.ProgressBar.class, null);
+                    check(spinner != null && spinner.isShown() && ((Button)form).length() == 0
+                        && "正在解锁…".contentEquals(form.getContentDescription()) && form.isShown()
                         && form.getHeight() == height, "解锁进度未保留原按钮");
                     check(password.isShown() && password.length() == 0 && !password.isEnabled()
                         && !form.isEnabled() && !eye.isEnabled(), "验证时凭据未清空或允许重复操作");

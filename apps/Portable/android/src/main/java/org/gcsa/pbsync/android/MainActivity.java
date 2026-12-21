@@ -213,6 +213,8 @@ public final class MainActivity extends Activity {
         } else if (currentPage == Page.SYNC) {
             page.addView(scroll(syncContent()), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
+            // 列表与搜索区共用整页底色，避免空目录看起来像一张从底部弹出的表单。
+            page.setBackgroundColor(SURFACE);
             try {
                 showLibrary(page);
             } catch (Exception error) {
@@ -268,7 +270,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = ui.column();
         boolean browsing = currentPage == Page.LIBRARY;
         boolean nested = browsing && (folder != null || trash);
-        header.setPadding(dp(nested ? 4 : 20), dp(10), dp(8), dp(10));
+        header.setPadding(dp(nested ? 4 : 20), dp(nested ? 4 : 10), dp(8), dp(nested ? 4 : 10));
         LinearLayout bar = ui.row();
         bar.setBaselineAligned(false);
         Entry current = browsing ? folderSummary() : null;
@@ -326,7 +328,7 @@ public final class MainActivity extends Activity {
     private void updateStatus() {
         if (status == null) return;
         String label = notice;
-        if (label.isEmpty() && currentPage == Page.LIBRARY && session != null) {
+        if (label.isEmpty() && currentPage == Page.LIBRARY && folder == null && !trash && session != null) {
             label = libraryName.replaceFirst("(?i)\\.gsync$", "");
             if (VaultLocations.remote(locations.recent())) label += "  ·  WebDAV";
         }
@@ -505,6 +507,7 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         for(Entry row:allRows) if(row.id().equals(id)) folderTrail.put(id,row);
         folder = id;
+        notice = "";
         searchQuery = "";
         show();
     }
@@ -913,12 +916,19 @@ public final class MainActivity extends Activity {
         if (busy) return;
         SpaceSession current = session;
         dismissKeyboard();
+        // 已进入具体目录时直接沿用其标识，避免新建时枚举整库或因同名目录选错位置。
+        String parent = bookmarks ? folder : null;
+        if (selected == null && (!bookmarks || parent != null)) {
+            showEditor(null, kind, null, parent);
+            return;
+        }
         boolean needFolders = bookmarks;
-        work(()->new EditorData(selected==null?null:current.draft(selected.id()),needFolders?current.storage().folders():java.util.Collections.emptyList()),
-            data->showEditor(data.draft(),kind,data.folders()),false);
+        work(() -> new EditorData(selected == null ? null : current.draft(selected.id()),
+                needFolders ? current.storage().folders() : null),
+            data -> showEditor(data.draft(), kind, data.folders(), parent), false);
     }
     private record EditorData(SpaceSession.Draft draft,List<Entry> folders) {}
-    private void showEditor(SpaceSession.Draft draft, String kind,List<Entry> directoryOptions) {
+    private void showEditor(SpaceSession.Draft draft, String kind, List<Entry> directoryOptions, String parentAtOpen) {
         Entry row = draft == null ? null : draft.entry();
         try {
             LinearLayout fields = fields();
@@ -943,12 +953,12 @@ public final class MainActivity extends Activity {
             notes.setMaxLines(4);
             addField(fields, notes, "备注");
             List<Entry> folders = new ArrayList<>();
-            android.widget.Spinner destination = new android.widget.Spinner(this);
-            if (bookmarks) {
+            android.widget.Spinner destination = directoryOptions == null ? null : new android.widget.Spinner(this);
+            if (destination != null) {
                 List<String> names = new ArrayList<>();
                 names.add("根目录");
                 int current = 0;
-                String selectedParent = row == null ? folder : row.parent();
+                String selectedParent = row == null ? parentAtOpen : row.parent();
                 for (Entry entry : directoryOptions) {
                     if (!entry.kind().equals("folder") || (row != null && row.id().equals(entry.id()))) continue;
                     folders.add(entry);
@@ -982,8 +992,12 @@ public final class MainActivity extends Activity {
                 RemoteVault.Pending pending;
                 @Override public void onClick(View view) {
                     if (busy) return;
-                    int index = destination.getSelectedItemPosition() - 1;
-                    String parent = index >= 0 ? folders.get(index).id() : null;
+                    String parent = parentAtOpen;
+                    if (destination != null) {
+                        int index = destination.getSelectedItemPosition();
+                        parent = index > 0 ? folders.get(index - 1).id() : null;
+                    }
+                    String targetParent = parent;
                     String name = title.getText().toString(), link = url.getText().toString();
                     String account = username.getText().toString(), value = password.getText().toString(), memo = notes.getText().toString();
                     dialog.setCancelable(false);
@@ -992,12 +1006,12 @@ public final class MainActivity extends Activity {
                         if (pending != null) {
                             if (!current.confirmed(pending)) throw new VaultException("远端历史中尚未找到本次提交，请稍后再核对。");
                         } else current.save(row == null ? null : row.id(), kind, name, link, account,
-                            value, memo, parent, draft == null ? null : draft.version());
+                            value, memo, targetParent, draft == null ? null : draft.version());
                         return null;
                     }, ignored -> {
                         password.getText().clear();
                         dialog.dismiss();
-                        setStatus("已保存");
+                        notice = "";
                         show();
                     }, true, error -> {
                         if (error instanceof RemoteVault.Pending unconfirmed) {
@@ -1020,7 +1034,7 @@ public final class MainActivity extends Activity {
 
     void mutate(Mutation action) {
         work(() -> { action.run(); return null; }, ignored -> {
-            setStatus("已保存");
+            notice = "";
             show();
         });
     }
@@ -1093,6 +1107,7 @@ public final class MainActivity extends Activity {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
         int width = getWindow().getDecorView().getWidth();
+        ui.sheetActions(dialog, Math.min(width, dp(520)));
         window.setLayout(width > 0 ? Math.min(width, dp(520)) : -1, -2);
     }
 

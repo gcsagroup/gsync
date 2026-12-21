@@ -32,7 +32,10 @@ final class TestSyncUi {
         runner.untilUi(action, 90000, () -> {
             View button = visible(Button.class, action);
             if (button == null || !button.hasWindowFocus()) return false;
+            // 主操作应占据至少三分之一的弹窗宽度，避免回退到右下角小文字按钮。
             View root = button.getRootView();
+            if (button.getWidth() == 0) return false;
+            check(button.getWidth() * 3 >= root.getWidth(), "弹窗主按钮过窄");
             for (int i = 0; i < pairs.length; i += 2) {
                 TextView label = (TextView)find(root, TextView.class, pairs[i]);
                 EditText input = root.findViewById(label.getLabelFor());
@@ -74,7 +77,10 @@ final class TestSyncUi {
         try {
             unlock();
             click("开启同步");
-            enter("连接", "WebDAV 目录地址", url, "用户名", "fixture", "服务器密码", "fixture-only");
+            enter("连接", "服务器地址", url, "用户名", "fixture", "密码", "fixture-only");
+            // 返回后重查目录，旧的主密码和已探测授权不能复用。
+            click("返回");
+            enter("连接", "服务器地址", url, "用户名", "fixture", "密码", "fixture-only");
             enter("确认", "确认当前主密码", MASTER);
             ready();
             check(binding.exists(), "未保存本机授权");

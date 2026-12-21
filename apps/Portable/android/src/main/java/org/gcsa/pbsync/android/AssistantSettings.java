@@ -7,11 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import android.view.inputmethod.InputMethodManager;
 import java.util.function.Consumer;
 
 import static org.gcsa.pbsync.android.AssistantApi.*;
@@ -21,22 +17,28 @@ import static org.gcsa.pbsync.android.LibraryUi.*;
 final class AssistantSettings {
     private final MainActivity owner;
     private final LibraryUi ui;
-    private final AssistantApi api = new AssistantApi();
-    private final ExecutorService queue = Executors.newSingleThreadExecutor();
-    private final AutoCompleteTextView address, model;
+    private final AutoCompleteTextView address;
     private final EditText key;
-    private final TextView status;
+    private final TextView status, model;
+    private final FrameLayout content;
+    private ScrollView form;
+    private AssistantModelPicker picker;
+    private String modelId = "";
     private Provider provider;
-    private int revision;
-    private boolean loading;
 
     AssistantSettings(MainActivity owner, LibraryUi ui) {
         this.owner = owner;
         this.ui = ui;
         address = suggestions("API 地址");
-        model = suggestions("选择或输入模型");
+        content = new FrameLayout(owner);
+        model = ui.text("", 16, INK, false);
+        ui.styleField(model);
+        model.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        model.setFocusable(true);
         key = owner.input("API 密钥", "", true);
         status = ui.text("", 13, MUTED, false);
+        status.setVisibility(View.GONE);
+        status.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
 
@@ -48,7 +50,7 @@ final class AssistantSettings {
         ui.styleField(field);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        field.setDropDownHeight(ui.dp(180));
+        field.setDropDownHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         return field;
     }
 
@@ -79,48 +81,96 @@ final class AssistantSettings {
         address.addTextChangedListener(watch(() -> {
             // 端点更改后不能沿用上一个服务的认证材料，即使用户立刻点击获取列表。
             key.setText("");
-            model.setText("", false);
-            invalidate();
+            select("");
         }));
-        key.addTextChangedListener(watch(this::invalidate));
+        key.addTextChangedListener(watch(() -> feedback("")));
         address.setOnClickListener(v -> address.showDropDown());
         address.setOnFocusChangeListener((v, focus) -> { if (focus) address.showDropDown(); });
-        owner.addField(fields, model, "模型");
+        owner.addFieldLabel(fields, model, "模型");
+        fields.addView(model, new LinearLayout.LayoutParams(-1, -2));
         fields.addView(status);
-        model.setOnClickListener(v -> load());
-        model.setOnFocusChangeListener((v, focused) -> { if (focused) load(); });
+        form = owner.scroll(fields);
+        content.addView(form);
         AlertDialog dialog = new AlertDialog.Builder(owner).setTitle(switchOnly ? "切换模型" : "AI 模型与 API")
-            .setView(owner.scroll(fields)).setPositiveButton(switchOnly ? "切换" : "保存设置", null)
+            .setView(content).setPositiveButton(switchOnly ? "切换" : "保存设置", null)
             .setNegativeButton("取消", null).create();
+        if (switchOnly) choose(dialog, true);
         owner.protect(dialog, () -> {
-            queue.shutdownNow();
-            invalidate();
+            if (picker != null) picker.close();
             key.setText("");
+        });
+        model.setOnClickListener(v -> choose(dialog, false));
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            if (!switchOnly && picker != null) returnToForm(dialog);
+            else dialog.dismiss();
         });
         Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         save.setOnClickListener(v -> {
+            if (picker != null) {
+                String choice = picker.choice();
+                if (choice.isEmpty()) { feedback("请选择或输入模型"); return; }
+                select(choice);
+                if (!switchOnly) { returnToForm(dialog); return; }
+            }
             Config config = value();
             try {
                 okhttp3.HttpUrl endpoint = config.endpoint(false);
                 if (!endpoint.isHttps() && !android.security.NetworkSecurityPolicy.getInstance()
                         .isCleartextTrafficPermitted(endpoint.host())) {
-                    status.setText("此版本仅支持 HTTPS 地址");
+                    feedback("此版本仅支持 HTTPS 地址");
                     return;
                 }
             }
-            catch (java.io.IOException error) { status.setText(error.getMessage()); return; }
-            if (config.model().isEmpty()) { status.setText("请选择或输入模型"); return; }
+            catch (java.io.IOException error) { feedback(error.getMessage()); return; }
+            if (config.model().isEmpty()) { feedback("请选择或输入模型"); return; }
             if (owner.work(() -> { store.save(config); return config; }, result -> {
                 dialog.dismiss();
                 saved.accept(result);
             }, false, error -> {
-                status.setText("无法保存模型设置，请重试");
+                feedback("无法保存模型设置，请重试");
                 save.setEnabled(true);
             })) save.setEnabled(false);
         });
-        if (switchOnly) model.post(() -> {
-            if (dialog.isShowing()) { model.requestFocus(); model.selectAll(); load(); }
-        });
+    }
+
+    /** 在同一受保护的窗口内切换内容，不叠加下拉窗口，也不嵌套两个滚动容器。 */
+    private void choose(AlertDialog dialog, boolean switchOnly) {
+        address.dismissDropDown();
+        hideKeyboard();
+        form.setVisibility(View.GONE);
+        picker = new AssistantModelPicker(owner, ui, value());
+        content.addView(picker, new FrameLayout.LayoutParams(-1, -2));
+        picker.requestFocus();
+        if (!switchOnly) {
+            dialog.setTitle("选择模型");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("确定");
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("返回");
+        }
+    }
+
+    private void hideKeyboard() {
+        if (content.isAttachedToWindow())
+            owner.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
+    }
+
+    private void returnToForm(AlertDialog dialog) {
+        hideKeyboard();
+        picker.close();
+        content.removeView(picker);
+        picker = null;
+        form.setVisibility(View.VISIBLE);
+        model.requestFocus();
+        dialog.setTitle("AI 模型与 API");
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("保存设置");
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("取消");
+    }
+
+    private void select(String id) {
+        modelId = id;
+        model.setText(id.isEmpty() ? "选择或输入模型" : display(id));
+        model.setTextColor(id.isEmpty() ? MUTED : INK);
+        model.setContentDescription(id.isEmpty() ? "选择或输入模型" : "选择模型，" + display(id));
+        status.setVisibility(View.GONE);
     }
 
     private void configure(Config initial) {
@@ -128,94 +178,20 @@ final class AssistantSettings {
         boolean local = android.security.NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1");
         String[] urls = local ? provider.addresses : new String[]{provider.addresses[0]};
         address.setAdapter(new ArrayAdapter<>(owner, android.R.layout.simple_dropdown_item_1line, urls));
-        address.setDropDownHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         address.setText(initial == null ? provider.addresses[0] : initial.address(), false);
         key.setText(initial == null ? "" : initial.key());
-        model.setText(initial == null ? "" : initial.model(), false);
+        select(initial == null ? "" : initial.model());
     }
 
     private Config value() {
         return new Config(provider, address.getText().toString().trim(), key.getText().toString().trim(),
-            model.getText().toString().trim());
+            modelId);
     }
 
-    private void invalidate() {
-        revision++;
-        loading = false;
-        api.cancel();
-        model.dismissDropDown();
-        model.setAdapter(null);
-        status.setText("");
-    }
-
-    private void load() {
-        if (queue.isShutdown() || loading) return;
-        if (model.getAdapter() != null) { model.showDropDown(); return; }
-        Config config = value();
-        int token = ++revision;
-        loading = true;
-        status.setText("获取模型中…");
-        queue.execute(() -> {
-            try {
-                List<String> names = api.models(config);
-                owner.runOnUiThread(() -> {
-                    if (revision != token) return;
-                    loading = false;
-                    status.setText(names.isEmpty() ? "暂无模型，可手动输入" : "");
-                    if (names.isEmpty()) return;
-                    Models adapter = new Models(names);
-                    model.setAdapter(adapter);
-                    if (model.hasFocus()) {
-                        if (config.model().equals(value().model())) model.showDropDown();
-                        else adapter.getFilter().filter(value().model(), model);
-                    }
-                });
-            } catch (Exception error) {
-                owner.runOnUiThread(() -> {
-                    if (revision != token) return;
-                    loading = false;
-                    status.setText("无法获取模型，可手动输入");
-                });
-            }
-        });
-    }
-
-    private final class Models extends ArrayAdapter<String> {
-        private final List<String> all;
-        Models(List<String> names) {
-            super(owner, android.R.layout.simple_dropdown_item_1line, new ArrayList<>(names));
-            all = names;
-        }
-
-        @Override public View getView(int index, View recycled, ViewGroup parent) {
-            TextView label = (TextView)super.getView(index, recycled, parent);
-            label.setText(display(getItem(index)));
-            return label;
-        }
-
-        // 用原始 ID 提交，支持从中间输入版本号或界面上的可读名称。
-        private final Filter filter = new Filter() {
-            @Override protected FilterResults performFiltering(CharSequence constraint) {
-                String query = constraint == null ? "" : constraint.toString().toLowerCase(Locale.ROOT);
-                List<String> matches = new ArrayList<>();
-                for (String id : all) {
-                    if (id.toLowerCase(Locale.ROOT).contains(query)
-                            || display(id).toLowerCase(Locale.ROOT).contains(query)) matches.add(id);
-                }
-                FilterResults result = new FilterResults();
-                result.count = matches.size();
-                result.values = matches;
-                return result;
-            }
-            @Override @SuppressWarnings("unchecked")
-            protected void publishResults(CharSequence constraint, FilterResults result) {
-                setNotifyOnChange(false);
-                clear();
-                addAll((List<String>)result.values);
-                notifyDataSetChanged();
-            }
-        };
-        @Override public Filter getFilter() { return filter; }
+    private void feedback(String message) {
+        if (picker != null) { picker.feedback(message); return; }
+        status.setText(message);
+        status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private static TextWatcher watch(Runnable changed) {

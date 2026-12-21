@@ -18,15 +18,17 @@ final class SyncDialogs {
         this.channel = channel;
     }
 
-    void begin() {
+    void begin() { begin("", ""); }
+
+    // 从确认页返回时仅恢复地址和用户名，重新连接必须重新输入服务器密码。
+    private void begin(String url, String username) {
         LinearLayout form = app.fields();
-        EditText address = app.input("https://", "", false);
-        EditText user = app.input("用户名", "", false);
-        EditText secret = app.input("服务器密码", "", true);
-        app.addField(form, address, "WebDAV 目录地址");
+        EditText address = app.input("https://example.com/dav/", url, false);
+        EditText user = app.input("请输入用户名", username, false);
+        EditText secret = app.input("请输入密码", "", true);
+        app.addField(form, address, "服务器地址");
         app.addField(form, user, "用户名");
-        app.addField(form, secret, "服务器密码");
-        form.addView(ui.text("请选择空目录，或存有同一保险库的目录。连接后仍使用本地文件。", 14, MUTED, false));
+        app.addField(form, secret, "密码");
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle("开启同步").setView(app.scroll(form))
             .setNegativeButton("取消", null).setPositiveButton("连接", null).create();
         app.protect(dialog, () -> secret.getText().clear());
@@ -40,13 +42,16 @@ final class SyncDialogs {
     private void confirm(WebDavSync.Candidate candidate) {
         boolean existing = candidate.existing;
         LinearLayout form = app.fields();
+        form.addView(ui.text("同步目录", 13, MUTED, true));
         form.addView(ui.text(candidate.dav.address(), 15, ACCENT, true));
-        form.addView(ui.text(existing ? "将合并本地与远端的修改，并在本机记住连接。"
-            : "远端将沿用当前主密码。本机会记住连接，解锁后自动双向同步。", 15, MUTED, false));
+        form.addView(ui.text(existing ? "仅可同步同一个保险库。验证后会合并两端的改动。"
+            : "远端将沿用当前主密码。你仍使用本地库，解锁后自动双向同步。", 15, MUTED, false));
         EditText master = app.input(existing ? "远端主密码或恢复密钥" : "当前主密码", "", true);
         app.addField(form, master, existing ? "远端解锁凭据" : "确认当前主密码");
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(existing ? "连接已有保险库" : "同步到空目录？")
-            .setView(app.scroll(form)).setNegativeButton("取消", null).setPositiveButton("确认", null).create();
+        form.addView(ui.text("此设备将记住同步连接。", 14, MUTED, false));
+        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(existing ? "连接已有保险库" : "将当前保险库同步到空目录？")
+            .setView(app.scroll(form)).setNegativeButton("返回", (d, which) -> begin(candidate.dav.address(), candidate.user))
+            .setPositiveButton("确认", null).create();
         app.protect(dialog, () -> {
             master.getText().clear();
             channel.cancel(candidate);

@@ -28,6 +28,7 @@ final class VaultLandingView extends ScrollView {
     private final TextView title, operation;
     private LibraryUi.PasswordEye eye;
     private Button unlockButton;
+    private ProgressBar unlockSpinner;
 
     /** 区分原位验证与需要从其他弹窗返回的操作，不依赖提示文字判断状态。 */
     enum Operation {
@@ -115,7 +116,9 @@ final class VaultLandingView extends ScrollView {
         boolean unlocking = task == Operation.UNLOCK;
         if (task != null && eye != null) eye.mask();
         if (unlockButton != null) {
-            unlockButton.setText(unlocking ? task.label : "解锁");
+            unlockButton.setText(unlocking ? "" : "解锁");
+            unlockButton.setContentDescription(unlocking ? task.label : null);
+            unlockSpinner.setVisibility(unlocking ? VISIBLE : GONE);
             setControlsEnabled(sheet, !unlocking);
         }
         boolean overlay = task != null && !unlocking;
@@ -138,7 +141,16 @@ final class VaultLandingView extends ScrollView {
         button.setMinimumHeight(ui.dp(56));
         button.setMinHeight(ui.dp(56));
         button.setBackground(ui.ripple(ACCENT, 16, 0));
-        body.addView(button, -1, -2);
+        // 动画覆盖在原按钮中央，按钮保留触控范围和读屏焦点，进度不额外占一行。
+        FrameLayout slot = new FrameLayout(getContext());
+        slot.addView(button, new FrameLayout.LayoutParams(-1, -2));
+        unlockSpinner = new ProgressBar(getContext());
+        unlockSpinner.setIndeterminate(true);
+        unlockSpinner.setIndeterminateTintList(ColorStateList.valueOf(SURFACE));
+        unlockSpinner.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        unlockSpinner.setVisibility(GONE);
+        slot.addView(unlockSpinner, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        body.addView(slot, -1, -2);
     }
 
     /** 整个库名区域都可以切换，读屏只报告一项操作。展示名称不能作为文件或服务器地址回传。 */

@@ -67,6 +67,29 @@ public actor UnifiedVaultSession {
         scope?.stopAccessingSecurityScopedResource()
         scope = nil
     }
+    /// 同步操作只在独立的本地连接执行，检查不写入，续传禁止重建。
+    public enum SyncStep: Int32, Sendable { case inspect, connect, initialize, resume }
+
+    /// 检查时标志表示已存在，其余步骤表示本地列表发生改变。仅绑定成功时返回远端授权。
+    public func synchronize(_ step: SyncStep, address: String, user: String, access: String,
+                            credential: String = "") throws -> (flag: Bool, key: Data?) {
+        guard let handle else { throw PBError.locked }
+        guard ![address, user, access, credential].contains(where: { $0.contains("\0") }) else {
+            throw PBError.invalid("连接信息包含无效字符。")
+        }
+        var key = PBBuffer(), error = PBBuffer()
+        defer { pb_release(key) }
+        let result = pb_sync(handle, step.rawValue, address, user, access, credential,
+                             { Task.isCancelled ? 1 : 0 }, &key, &error)
+        guard result != 0 else { throw Self.failure(error) }
+        try Task.checkCancellation()
+        if step == .connect || step == .initialize {
+            guard key.size == 32, let bytes = key.data else { throw PBError.damaged }
+            return (result == 2, Data(bytes: bytes, count: key.size))
+        }
+        return (result == 2, nil)
+    }
+
     /// 编解码仅发生在 Swift/C++ 的内存边界。原生层负责磁盘格式、ETag 与站点授权范围。
     public func perform(_ operation: String, request: Data) throws -> Data {
         guard let handle else { throw PBError.locked }

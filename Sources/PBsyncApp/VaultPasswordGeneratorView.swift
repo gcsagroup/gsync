@@ -1,10 +1,12 @@
-// 两端共用独立生成器。只响应用户主动复制，不填入主密码或写入保险库。
+// 首页和账号编辑器共用生成器。只有显式确认才能填入账号草稿。
 import SwiftUI
 
 @MainActor struct VaultPasswordGeneratorView: View {
     #if os(macOS)
     let copyToClipboard: (String) -> Bool
     @State private var copyFailed = false
+    #else
+    var fill: ((String) -> Void)? = nil
     #endif
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -56,8 +58,12 @@ import SwiftUI
                     preview
                     length
                     groupPicker
-                    Button(action: copy) {
-                        Label(copied ? "已复制" : "复制密码", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Button {
+                        guard !candidate.isEmpty, phase == .active else { return }
+                        if let fill { fill(candidate); dismiss() } else { copy() }
+                    } label: {
+                        Label(fill == nil ? (copied ? "已复制" : "复制密码") : "填入密码",
+                              systemImage: fill == nil ? (copied ? "checkmark" : "doc.on.doc") : "key.fill")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent)

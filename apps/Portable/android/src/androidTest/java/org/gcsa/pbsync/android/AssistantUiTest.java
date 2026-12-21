@@ -162,6 +162,77 @@ final class AssistantUiTest {
         expect("HTTP 请求");
     }
 
+    /** 进入非默认子目录后，新建直接写入当前目录，编辑仍可改位置。 */
+    private void checkNestedCreation() {
+        click("收藏夹");
+        click("收藏夹栏");
+        click("网络基础");
+        expect("0 项");
+        click("空间操作");
+        click("新建文件夹");
+        type("标题", "子目录");
+        runner.untilUi("新建文件夹隐藏目录", () -> visible(TextView.class, "所在目录") == null);
+        click("保存");
+        // 标题也会出现在仍未关闭的输入框中，等待目录计数确认事务和列表刷新都已完成。
+        expect("1 项");
+        expect("子目录");
+        click("新增收藏");
+        type("标题", "子目录收藏");
+        type("网址", "https://example.test/nested");
+        runner.untilUi("新增收藏隐藏目录", () -> visible(TextView.class, "所在目录") == null);
+        click("保存");
+        expect("2 项");
+        expect("子目录收藏");
+        runner.untilUi("保存不显示多余状态", () -> visible(TextView.class, "已保存") == null);
+        click("子目录收藏");
+        expect("所在目录");
+        click("关闭");
+    }
+
+    /** 两个入口必须在同一窗口内滚动，滚动后搜索与提交位置不变。 */
+    private void checkModelList(String action) {
+        int[] bounds = new int[2];
+        runner.untilUi("长列表可滚动", () -> {
+            ListView list = (ListView)visible(ListView.class, "可选模型");
+            EditText input = field("搜索或输入模型 ID");
+            if (list == null || list.getCount() != 81 || !list.canScrollVertically(1)) return false;
+            View button = find(list.getRootView(), Button.class, action);
+            check(button != null && list.getRootView() == input.getRootView(), "列表浮出了表单");
+            int[] point = new int[2];
+            input.getLocationInWindow(point);
+            bounds[0] = point[1] + input.getHeight();
+            button.getLocationInWindow(point);
+            bounds[1] = point[1];
+            list.getLocationInWindow(point);
+            check(point[1] >= bounds[0] && point[1] + list.getHeight() <= bounds[1], "列表遮挡了搜索或按钮");
+            list.scrollListBy(list.getHeight());
+            return true;
+        });
+        runner.untilUi("滚动后控件仍可操作", () -> {
+            ListView list = (ListView)visible(ListView.class, "可选模型");
+            if (list.getFirstVisiblePosition() == 0) return false;
+            View button = find(list.getRootView(), Button.class, action);
+            int[] point = new int[2];
+            button.getLocationInWindow(point);
+            check(button.isShown() && point[1] == bounds[1], "滚动影响了按钮");
+            EditText input = field("搜索或输入模型 ID");
+            input.getLocationInWindow(point);
+            check(point[1] + input.getHeight() == bounds[0], "滚动影响了搜索框");
+            list.setSelection(list.getCount() - 1);
+            return true;
+        });
+        runner.untilUi("末行完整可见并可点选", () -> {
+            ListView list = (ListView)visible(ListView.class, "可选模型");
+            if (list.getLastVisiblePosition() != list.getCount() - 1) return false;
+            View last = list.getChildAt(list.getChildCount() - 1);
+            return last.getBottom() <= list.getHeight() && list.performItemClick(last, list.getCount() - 1, 0);
+        });
+        runner.untilUi("选中对应的原始模型", () -> {
+            ListView list = (ListView)visible(ListView.class, "可选模型");
+            return "Other Model-9，other-model-9，已选中".equals(list.getChildAt(list.getChildCount() - 1).getContentDescription());
+        });
+    }
+
     void verify(boolean render, boolean ime) throws Exception {
         this.render = render;
         VaultLocations locations = new VaultLocations(app);
@@ -196,6 +267,19 @@ final class AssistantUiTest {
             expect("开启同步");
             expect("恢复到新文件");
             expect("保存恢复密钥");
+            // 导航在选中、悬停和按下时均无底板或水波纹，保留图标和标题的选中语义。
+            runner.untilUi("底栏无背景", () -> {
+                View title = visible(TextView.class, "AI 助手");
+                if (title == null || !(title.getParent() instanceof ViewGroup tab)
+                    || !(tab.getParent() instanceof ViewGroup bar)) return false;
+                int selected = 0;
+                for (int i = 0; i < bar.getChildCount(); i++) {
+                    ViewGroup entry = (ViewGroup)bar.getChildAt(i);
+                    if (entry.isSelected()) selected++;
+                    check(entry.getBackground() == null && entry.getChildAt(0).getBackground() == null, "底栏存在背景");
+                }
+                return selected == 1;
+            });
             render("sync");
             String location = "应用保险库目录 / " + path.getFileName();
             runner.untilUi("默认折叠库位置", () -> visible(TextView.class, location) == null);
@@ -248,28 +332,29 @@ final class AssistantUiTest {
             render("welcome");
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("输入消息…", false);
             click("模型设置");
+            click("选择或输入模型");
+            type("搜索或输入模型 ID", "manual-model");
+            runner.untilUi("空密钥不发起模型请求", () -> visible(ProgressBar.class, "正在获取模型") == null);
+            click("确定");
+            expect("Manual Model");
             type("API 地址", server.address());
+            type("API 密钥", "fixture-denied");
+            click("选择或输入模型");
+            expect("获取失败，可手动输入模型 ID");
+            type("搜索或输入模型 ID", "manual");
+            runner.untilUi("手填后收起提示", () -> visible(TextView.class, "获取失败，可手动输入模型 ID") == null);
+            click("返回");
             type("API 密钥", "fixture-key");
-            runner.untilUi("点击加载模型", () -> {
-                View model = field("选择或输入模型");
-                if (model == null) return false;
-                model.requestFocus();
-                model.performClick();
-                return true;
-            });
-            runner.untilUi("返回可筛选列表", () -> {
-                var model = (AutoCompleteTextView)field("选择或输入模型");
-                if (model.getAdapter() == null || model.getAdapter().getCount() != 2) return false;
-                model.setText("astra");
-                return true;
-            });
+            click("选择或输入模型");
+            checkModelList("确定");
+            type("搜索或输入模型 ID", "astra");
             runner.untilUi("模型按子串过滤", () -> {
-                var model = (AutoCompleteTextView)field("选择或输入模型");
-                if (model.getAdapter().getCount() != 1) return false;
-                model.setText(model.getAdapter().getItem(0).toString(), false);
-                model.dismissDropDown();
-                return true;
+                ListView list = (ListView)visible(ListView.class, "可选模型");
+                if (list == null || list.getCount() != 1 || list.getChildCount() != 1) return false;
+                return list.performItemClick(list.getChildAt(0), 0, 0);
             });
+            click("确定");
+            expect("GPT-6.3 Astra");
             click("保存设置");
             expect("切换模型，GPT-6.3 Astra");
             AssistantStore store = new AssistantStore(app, path.toString(), identity);
@@ -278,6 +363,12 @@ final class AssistantUiTest {
             check(new AssistantStore(app, path.toString(), "different-id").load() == null, "同路径换库后沿用了旧设置");
             click("切换模型，GPT-6.3 Astra");
             expect("切换模型");
+            runner.untilUi("当前模型置顶并选中", () -> {
+                ListView list = (ListView)visible(ListView.class, "可选模型");
+                return list != null && list.getChildCount() > 0
+                    && "GPT-6.3 Astra，gpt-6.3-astra，已选中".equals(list.getChildAt(0).getContentDescription());
+            });
+            checkModelList("切换");
             click("取消");
             type("输入消息…", "你好");
             click("发送");
@@ -300,6 +391,9 @@ final class AssistantUiTest {
             runner.untilUi("清除草稿和历史", () -> visible(TextView.class, "保留草稿") == null
                 && visible(TextView.class, "你好，很高兴帮你整理收藏。") == null);
             verifyReading(session, store, server);
+            // 阅读测试用离线页面替换了整个 Activity，先恢复包含底部导航的真实页面。
+            runner.runOnMainSync(screen::show);
+            checkNestedCreation();
         } finally {
             if (screen != null) runner.runOnMainSync(screen::finish);
             locations.remember(previous);

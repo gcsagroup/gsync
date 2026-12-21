@@ -29,13 +29,23 @@ final class FixtureModel implements AutoCloseable {
                 var source = okio.Okio.buffer(okio.Okio.source(client));
                 String request = source.readUtf8LineStrict();
                 int size = 0;
+                boolean denyList = false;
                 String header;
                 while (!(header = source.readUtf8LineStrict()).isEmpty()) {
+                    if (header.equalsIgnoreCase("Authorization: Bearer fixture-denied")) denyList = true;
                     if (header.startsWith("Content-Length: ")) size = Integer.parseInt(header.substring(16));
                 }
                 String reply;
                 if (request.startsWith("GET /v1/models ")) {
-                    reply = "{\"data\":[{\"id\":\"gpt-6.3-astra\"},{\"id\":\"other\"}]}";
+                    // 模拟无列表权限的兼容网关，允许验证失败后仍能填写模型。
+                    if (denyList) {
+                        client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".getBytes(UTF_8));
+                        continue;
+                    }
+                    // 长列表覆盖跨屏滚动、行复用和筛选后的选择。
+                    JSONArray models = new JSONArray().put(new JSONObject().put("id", "gpt-6.3-astra"));
+                    for (int i = 0; i < 80; i++) models.put(new JSONObject().put("id", "other-model-" + i));
+                    reply = new JSONObject().put("data", models).toString();
                 } else {
                     if (!request.startsWith("POST /v1/chat/completions ") || size < 1 || size > 200000)
                         throw new AssertionError("模型请求格式错误");

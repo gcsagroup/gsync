@@ -25,6 +25,17 @@ public class AssistantContractsTest {
         assertEquals("/ollama/api/chat", local.endpoint(false).encodedPath());
     }
 
+    /** 防止未填写密钥时向默认云端发起无效请求，同时保留免密服务。 */
+    @Test public void avoidsPrematureModelRequests() {
+        for (Provider provider : Provider.values()) {
+            Config empty = new Config(provider, provider.addresses[0], "", "");
+            assertEquals(provider == Provider.OLLAMA, empty.canListModels());
+            assertTrue(new Config(provider, provider.addresses[0], "fixture", "").canListModels());
+        }
+        assertTrue(new Config(Provider.OPENAI, "https://gateway.example.test/v1", "", "").canListModels());
+        assertFalse(new Config(Provider.OPENAI, "", "fixture", "").canListModels());
+    }
+
     @Test public void refusesCredentialsInUrlsAndPrivateArticleHosts() throws Exception {
         for (String url : new String[]{"http://example.org", "https://user:key@example.org",
                 "https://example.org?token=value", "file:///data/test"}) {
