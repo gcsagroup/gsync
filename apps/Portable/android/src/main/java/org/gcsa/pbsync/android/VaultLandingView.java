@@ -26,12 +26,11 @@ final class VaultLandingView extends ScrollView {
     private final ImageView mark;
     private final TextView title, operation;
     private LibraryUi.PasswordEye eye;
-    private Button unlockButton;
-    private ProgressBar unlockSpinner;
+    private ProgressButton unlockButton;
 
     /** 区分原位验证与需要从其他弹窗返回的操作，不依赖提示文字判断状态。 */
     enum Operation {
-        UNLOCK("正在解锁…"), CREATE("正在创建保险库"), CONNECT("正在连接服务器");
+        UNLOCK("正在解锁…"), CREATE("正在创建保险库");
         final String label;
         Operation(String label) { this.label = label; }
     }
@@ -89,7 +88,7 @@ final class VaultLandingView extends ScrollView {
             body.addView(fields);
         }
         footer = ui.column();
-        controls.addView(footer);
+        if (welcome) controls.addView(footer);
     }
 
     /** 只调整品牌区和边距，键盘开合不重建凭据控件，避免中断输入法或丢失选区。 */
@@ -100,11 +99,10 @@ final class VaultLandingView extends ScrollView {
         boolean compact = height < ui.dp(welcome ? welcomeHeight : 600);
         int maxWidth = welcome && width >= ui.dp(600) ? 800 : 460;
         int margin = Math.max(ui.dp(width < ui.dp(360) ? 16 : 24), (width - ui.dp(maxWidth)) / 2);
-        // 高屏只把部分余量分给快捷操作，主表单保持紧凑。键盘出现时这段间距自动收起。
+        // 高屏余量留给品牌区和表单下方，三个操作按钮始终紧邻。
         int extra = welcome ? 0 : Math.max(0, Math.min(ui.dp(56), (height - ui.dp(680)) / 4));
-        int bottom = compact ? ui.dp(10) : welcome ? ui.dp(56) : ui.dp(20) + extra / 2;
+        int bottom = compact ? ui.dp(10) : welcome ? ui.dp(56) : ui.dp(32) + extra;
         controls.setPadding(margin, 0, margin, bottom);
-        if (!welcome) footer.setPadding(0, ui.dp(compact ? 16 : 24) + extra, 0, 0);
         header.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         int inset = ui.dp(compact ? 12 : height < ui.dp(730) ? 22 : 32) + extra / 8;
         header.setPadding(0, inset, 0, inset);
@@ -116,14 +114,12 @@ final class VaultLandingView extends ScrollView {
         super.onMeasure(widthSpec, heightSpec);
     }
 
-    /** 解锁时保留库名和凭据布局，仅更新原按钮。新建和连接沿用各自的进度提示。 */
+    /** 只有新建从其他窗口返回后需要整页提示，登录服务器的进度由登录弹窗管理。 */
     void setActivity(Operation task) {
         boolean unlocking = task == Operation.UNLOCK;
         if (task != null && eye != null) eye.mask();
         if (unlockButton != null) {
-            unlockButton.setText(unlocking ? "" : "解锁");
-            unlockButton.setContentDescription(unlocking ? task.label : null);
-            unlockSpinner.setVisibility(unlocking ? VISIBLE : GONE);
+            unlockButton.showProgress(unlocking ? task.label : null);
             setControlsEnabled(controls, !unlocking);
         }
         boolean overlay = task != null && !unlocking;
@@ -142,22 +138,14 @@ final class VaultLandingView extends ScrollView {
     }
 
     private void primary(Button button) {
-        button.setTextSize(ui.bodySize());
-        button.setMinimumHeight(ui.dp(52));
-        button.setMinHeight(ui.dp(52));
-        button.setBackground(ui.ripple(ACCENT, 12, 0));
-        // 动画覆盖在原按钮中央，按钮保留触控范围和读屏焦点，进度不额外占一行。
-        FrameLayout slot = new FrameLayout(getContext());
-        slot.addView(button, new FrameLayout.LayoutParams(-1, -2));
-        unlockSpinner = new ProgressBar(getContext());
-        unlockSpinner.setIndeterminate(true);
-        unlockSpinner.setIndeterminateTintList(ColorStateList.valueOf(SURFACE));
-        unlockSpinner.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        unlockSpinner.setVisibility(GONE);
-        slot.addView(unlockSpinner, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        ui.styleUnlockButton(button, true);
+        unlockButton = new ProgressButton(button, ui);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
         size.topMargin = ui.dp(16);
-        body.addView(slot, size);
+        body.addView(unlockButton, size);
+        // 先预留新建和连接的位置，避免生物识别入口或错误提示隔开两行按钮。
+        footer.setPadding(0, ui.dp(12), 0, 0);
+        body.addView(footer);
     }
 
     /** 整个库名区域都可以切换，读屏只报告一项操作。展示名称不能作为文件或服务器地址回传。 */
@@ -203,19 +191,17 @@ final class VaultLandingView extends ScrollView {
         field.setOnFocusChangeListener((v, focused) ->
             fields.setBackground(ui.shape(SURFACE, 12, focused ? ACCENT : BORDER)));
         box.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
-        eye = ui.new PasswordEye(field, "解锁凭据");
+        eye = ui.new PasswordEye(field, "主密码或恢复密钥");
         eye.setBackground(ui.ripple(0, 14, 0));
         box.addView(eye, ui.dp(48), ui.dp(48));
         fields.addView(box);
-        unlockButton = unlock;
-        unlock.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         primary(unlock);
     }
 
-    /** 两种首页共用新建、连接和独立生成器。解锁页通过库名切换文件，避免重复提供打开入口。 */
+    /** 解锁页通过库名切换文件，只保留新建和连接。独立生成器只在欢迎页展示。 */
     void actions(Runnable open, Runnable create, Runnable connect, Runnable generate) {
         if (!welcome) {
-            footer.addView(new VaultUnlockActions(getContext(), ui, create, connect, generate));
+            footer.addView(new VaultUnlockActions(getContext(), ui, create, connect));
             return;
         }
         body.addView(new VaultWelcomeActions(getContext(), ui, open, create, connect));

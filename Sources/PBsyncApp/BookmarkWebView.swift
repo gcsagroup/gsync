@@ -1,3 +1,4 @@
+// 展示用户选中的网址和处理结果，系统文件选择器的错误不直接显示。
 import SwiftUI
 import UniformTypeIdentifiers
 import PBsyncCore
@@ -42,7 +43,7 @@ struct BookmarkWebView: View {
                                 Text(row.address).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 if let result = results[row.id] {
                                     Text(result.summary).font(.callout)
-                                    if !result.usageChecked { Text("未能核对样式资源").font(.caption) }
+                                    if !result.usageChecked { Text("网页排版可能不完整").font(.caption) }
                                 }
                             }
                             Spacer()
@@ -53,7 +54,7 @@ struct BookmarkWebView: View {
                         Button {
                             if !expanded.insert(row.id).inserted { expanded.remove(row.id) }
                         } label: {
-                            Label("\(open ? "收起" : "展开")缺失资源（\(issues.count) 项）",
+                            Label("\(open ? "收起" : "展开")未保存的内容（\(issues.count) 项）",
                                   systemImage: open ? "chevron.down" : "chevron.right")
                         }
                         .buttonStyle(.borderless)
@@ -63,7 +64,7 @@ struct BookmarkWebView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(issue.name).font(.callout.bold())
                                     Text(issue.url).font(.caption).foregroundStyle(.secondary)
-                                    Text(issue.reason).font(.callout)
+                                    Text(issue.explanation).font(.callout)
                                 }.textSelection(.enabled).padding(.leading, 16)
                             }
                         }
@@ -92,7 +93,7 @@ struct BookmarkWebView: View {
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let folder): start(folder)
-            case .failure(let error): if (error as NSError).code != NSUserCancelledError { notice = error.localizedDescription }
+            case .failure(let error): if (error as NSError).code != NSUserCancelledError { notice = "无法访问所选文件夹，请重新选择" }
             }
         }
         .onDisappear { job?.cancel() }
@@ -109,7 +110,7 @@ struct BookmarkWebView: View {
             if let parent {
                 let target = parent.appendingPathComponent("PB Sync-" + UUID().uuidString.prefix(8), isDirectory: true)
                 do { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false); folder = target }
-                catch { notice = error.localizedDescription; return }
+                catch { notice = "无法创建文件夹，请换一个保存位置"; return }
             }
             await BookmarkWeb.runReporting(included, action: mode, directory: folder) { row, status in
                 await MainActor.run { results[row.id] = status }

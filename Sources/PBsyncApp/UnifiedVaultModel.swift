@@ -121,7 +121,12 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
     }
     /// 两端锁屏和系统文件选择器共用提示策略，不直接透传文件提供方或原生异常。
     func report(_ error: Error) {
-        message = session == nil ? VaultLandingFeedback.message(for: error) : error.localizedDescription
+        guard session != nil else { message = VaultLandingFeedback.message(for: error); return }
+        #if os(iOS)
+        message = MobileVaultFeedback.message(for: error)
+        #else
+        message = error.localizedDescription
+        #endif
     }
 
     /// 调用方已验证文件缺失。仅同步当前记录，临时选中的文件失效不会清除上一个成功解锁的位置。

@@ -89,7 +89,7 @@ final class SqlVault implements VaultExchange.Local {
                 if(scalar(db,"PRAGMA application_id")!=0x50425332 || scalar(db,"PRAGMA user_version")!=3)
                     throw new VaultException("保险库格式不受支持。");
                 try(Cursor row=db.rawQuery("SELECT name,identity FROM vault_info WHERE singleton=1",null)) {
-                    if(!row.moveToFirst()) throw new VaultException("保险库缺少身份信息。");
+                    if(!row.moveToFirst()) throw new VaultException("无法识别这个保险库，请检查文件是否完整。");
                     return new SqlVault(db,key,salt,row.getString(0),row.getString(1),file);
                 }
             } catch(Exception e) { db.close(); throw e; }
@@ -133,7 +133,7 @@ final class SqlVault implements VaultExchange.Local {
     /** 将本地或远端的一致快照导出为可直接打开的统一保险库。任何失败都保留上一次备份。 */
     static void backup(Context context,RevisionBackend source,Path destination,char[] password,boolean replace) throws Exception {
         if(source instanceof SqlVault local && Files.exists(destination) && Files.isSameFile(local.file,destination))
-            throw new VaultException("备份目标与已打开保险库相同。");
+            throw new VaultException("请换一个文件保存备份，避免覆盖正在使用的保险库。");
         Path temp=destination.resolveSibling(".pbsync-backup-"+UUID.randomUUID()+".tmp");
         SqlVault created=create(context,temp,password);
         try {
@@ -165,7 +165,7 @@ final class SqlVault implements VaultExchange.Local {
                 Cursor integrity=verified.db.rawQuery("PRAGMA integrity_check",null)) {
                 if(!integrity.moveToFirst() || !"ok".equals(integrity.getString(0)) || integrity.moveToNext() ||
                    scalar(verified.db,"SELECT count(*) FROM versions v LEFT JOIN items i ON v.item=i.id WHERE i.id IS NULL")!=0)
-                    throw new VaultException("备份完整性验证失败。");
+                    throw new VaultException("无法确认备份是否完整，请重新备份。");
                 verified.visitHistory((books,current,row)->{
                     JSONObject item=row.getJSONObject("item"); JSONArray parents=row.getJSONArray("parents");
                     for(int i=0;i<parents.length();i++) if(scalar(verified.db,"SELECT count(*) FROM versions WHERE revision=? AND item=?",
@@ -233,7 +233,7 @@ final class SqlVault implements VaultExchange.Local {
     private static final String BODIES="SELECT body FROM versions JOIN items ON versions.revision=items.revision WHERE bookmarks=?";
     public JSONObject revision(boolean books,String id) throws Exception {
         try(Cursor row=db.rawQuery(BODIES+" AND items.id=?",new String[]{books?"1":"0",id})) {
-            if(!row.moveToFirst()) throw new VaultException("条目不存在。");
+            if(!row.moveToFirst()) throw new VaultException("这条记录已不存在。");
             return (JSONObject)VaultWire.decode(row.getBlob(0));
         }
     }
@@ -292,7 +292,7 @@ final class SqlVault implements VaultExchange.Local {
         JSONArray parents=row.getJSONArray("parents"), urls=item.getJSONArray("urls");
         try(Cursor prior=db.rawQuery("SELECT revision,bookmarks FROM items WHERE id=?",new String[]{id})) {
             if(prior.moveToFirst() ? parents.length()!=1 || !prior.getString(0).equals(parents.getString(0)) || (prior.getInt(1)!=0)!=books
-                                  : parents.length()!=0) throw new VaultException("条目已被修改。");
+                                  : parents.length()!=0) throw new VaultException("内容已更改，请重新打开后再保存。");
         }
         byte[] body=VaultWire.encode(row);
         try { db.execSQL("INSERT INTO versions(revision,item,body) VALUES(?,?,?)",new Object[]{revision,id,body}); }
@@ -343,7 +343,7 @@ final class SqlVault implements VaultExchange.Local {
     private void commitRows(boolean books,long generation,JSONArray revisions,int start) throws Exception {
         db.beginTransaction();
         try {
-            if(generation()!=generation) throw new VaultException("保险库已被其他会话修改，请刷新。");
+            if(generation()!=generation) throw new VaultException("保险库已在别处更改，请刷新后再试。");
             for(int i=start;i<revisions.length();i++) append(db,books,revisions.getJSONObject(i));
             db.execSQL("UPDATE vault_info SET generation=generation+1 WHERE singleton=1");
             db.setTransactionSuccessful();
@@ -355,7 +355,7 @@ final class SqlVault implements VaultExchange.Local {
     public Map<String, Head> syncHeads() throws Exception {
         if (document != null) document.checkSource();
         if (scalar(db, "SELECT EXISTS(SELECT 1 FROM versions v LEFT JOIN items i ON v.item=i.id WHERE i.id IS NULL)") != 0)
-            throw new VaultException("本地保险库索引不完整。");
+            throw new VaultException("本机保险库数据不完整，请检查备份。");
         Map<String, Head> heads = new HashMap<>();
         try (Cursor rows = db.rawQuery("SELECT id,bookmarks,revision FROM items", null)) {
             while (rows.moveToNext()) heads.put(rows.getString(0), new Head(rows.getInt(1) != 0, rows.getString(2)));
@@ -369,7 +369,7 @@ final class SqlVault implements VaultExchange.Local {
         try (Cursor rows = db.rawQuery("SELECT revision,body FROM versions WHERE item=?", new String[]{id})) {
             while (rows.moveToNext()) {
                 JSONObject row = (JSONObject)VaultWire.decode(rows.getBlob(1));
-                if (!rows.getString(0).equals(row.getString("id"))) throw new VaultException("历史修订标识不一致。");
+                if (!rows.getString(0).equals(row.getString("id"))) throw new VaultException("历史记录不一致，请检查备份。");
                 history.add(row);
             }
         }
@@ -401,7 +401,7 @@ final class SqlVault implements VaultExchange.Local {
                 Head head = entry.getValue();
                 try (Cursor row = db.rawQuery("SELECT body FROM versions WHERE item=? AND revision=?",
                         new String[]{entry.getKey(), head.revision()})) {
-                    if (!row.moveToFirst()) throw new VaultException("缺少当前修订。");
+                    if (!row.moveToFirst()) throw new VaultException("找不到最新版本，请检查备份。");
                     writeIndex(db, head.books(), (JSONObject)VaultWire.decode(row.getBlob(0)));
                 }
             }

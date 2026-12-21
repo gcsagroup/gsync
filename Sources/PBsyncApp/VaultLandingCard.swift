@@ -52,7 +52,7 @@ struct RecoveryKeyCard: View {
                         }
                     }
                     .padding(.bottom, 6)
-                    Text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。").font(noteFont)
+                    Text("拿到密钥的人就能解锁保险库。保存的文件没有加密，请与保险库分开保管。").font(noteFont)
                     Text(key).font(keyFont)
                         #if os(macOS)
                         .textSelection(.enabled)

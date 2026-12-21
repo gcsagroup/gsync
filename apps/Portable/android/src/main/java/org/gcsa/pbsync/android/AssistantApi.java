@@ -20,6 +20,18 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** 只接受明确的对话消息，不持有保险库。列表查询与对话各自拥有可取消的 HTTP 客户端。 */
 final class AssistantApi {
+    /** 只根据状态码提供下一步建议，不展示服务器原文、请求地址或密钥。 */
+    static final class ServiceFailure extends IOException {
+        ServiceFailure(int status) {
+            super(switch (status) {
+                case 401, 403 -> "无法使用这个模型，请检查服务密钥和使用权限。";
+                case 404 -> "找不到服务或模型，请检查服务地址和模型名称。";
+                case 429 -> "请求过多或额度不足，请稍后再试或检查剩余额度。";
+                default -> status >= 500 ? "模型服务暂时不可用，请稍后再试。" : "请求未完成，请检查模型设置。";
+            });
+        }
+    }
+
     enum Provider {
         OPENAI("OpenAI", "https://api.openai.com/v1/chat/completions"),
         CLAUDE("Claude", "https://api.anthropic.com/v1/messages"),
@@ -54,7 +66,7 @@ final class AssistantApi {
             if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                     || base.fragment() != null || base.query() != null
                     || (!base.isHttps() && !base.host().equals("127.0.0.1") && !base.host().equals("localhost")))
-                throw new IOException("请输入 HTTPS 地址或本机回环地址");
+                throw new IOException("请输入以 https:// 开头的服务地址。本机服务也可使用 http://localhost。");
             String path = base.encodedPath().replaceFirst("/+$", "");
             switch (provider) {
                 case OLLAMA -> {
@@ -120,7 +132,7 @@ final class AssistantApi {
         if (payload == null) call.timeout().timeout(20, TimeUnit.SECONDS);
         try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null)
-                throw new IOException("模型服务响应异常 · HTTP " + response.code());
+                throw new ServiceFailure(response.code());
             return new JSONObject(new String(SpaceSession.readLimited(response.body().byteStream(), 2 * 1024 * 1024), UTF_8));
         }
     }

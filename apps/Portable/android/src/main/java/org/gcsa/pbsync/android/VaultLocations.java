@@ -60,7 +60,7 @@ final class VaultLocations {
         if (remote(location)) {
             Uri uri = Uri.parse(location);
             String host = uri.getHost();
-            if (host == null || host.isEmpty()) return new Label("远端保险库", "服务器", true);
+            if (host == null || host.isEmpty()) return new Label("服务器上的保险库", "服务器", true);
             if (uri.getPort() > 0) host += ":" + uri.getPort();
             String directory = uri.getLastPathSegment();
             // 常用服务入口只显示主机名，实际连接和凭据查找仍使用原地址。
@@ -88,7 +88,7 @@ final class VaultLocations {
     /** 只在解锁后的同步页展示路径，不把授权查询参数当作文件名。 */
     String display(String location) {
         if (location.startsWith(directory().toString() + "/"))
-            return "应用保险库目录 / " + new java.io.File(location).getName();
+            return "应用内 / " + new java.io.File(location).getName();
         if (remote(location)) return location;
         Uri uri = Uri.parse(location);
         String name = uri.getQueryParameter("pbsyncLocalName");
@@ -144,7 +144,7 @@ final class VaultLocations {
         name = name.trim();
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")
                 || name.indexOf('\0') >= 0)
-            throw new VaultException("请输入单个保险库文件名。");
+            throw new VaultException("请输入文件名，不要填写路径。");
         if (!hasVaultSuffix(name)) name += ".gsync";
         if (name.getBytes(StandardCharsets.UTF_8).length > 255) throw new VaultException("保险库文件名过长。");
         return name;
@@ -152,7 +152,7 @@ final class VaultLocations {
     /** 新建、备份和恢复必须指定系统目录，缺少目标时禁止回退到应用目录。 */
     String newLocation(Uri tree, String name) throws IOException {
         if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree))
-            throw new VaultException("请选择本地目录。");
+            throw new VaultException("请选择本机上的文件夹。");
         // 单独记录文件名，重开时由 resolve 通过授权核对目录身份。
         return tree.buildUpon().appendQueryParameter("pbsyncLocalName", filename(name)).build().toString();
     }
@@ -240,7 +240,7 @@ final class VaultLocations {
                             throw new VaultException("请选择 .gsync 保险库文件。");
                         }
                         Path file=path.resolve(child);
-                        if (Files.isSymbolicLink(file)) throw new VaultException("保险库路径不能是符号链接。");
+                        if (Files.isSymbolicLink(file)) throw new VaultException("请直接选择原保险库文件，不能使用快捷方式。");
                         return file;
                     }
                 }
@@ -248,9 +248,9 @@ final class VaultLocations {
         } catch (IOException unavailable) {
             throw unavailable;
         } catch (Exception unavailable) {
-            throw new VaultException("该文件位置不支持原地事务读写，请选择可写的本地目录。", unavailable);
+            throw new VaultException("无法在这里安全保存改动，请选择本机上可以写入的文件夹。", unavailable);
         }
-        throw new VaultException("该文件位置不支持原地事务读写，请选择可写的本地目录。");
+        throw new VaultException("无法在这里安全保存改动，请选择本机上可以写入的文件夹。");
     }
     /** 仅使用当前地址对应的登录材料，地址作为 GCM 附加认证数据阻止跨服务器复用。 */
     boolean hasLogin(String url) { return url.equals(preferences.getString("server", null)); }

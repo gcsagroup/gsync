@@ -55,11 +55,11 @@ final class RemoteRestore {
             JSONObject winner = null;
             for (JSONObject row : local.itemHistory(entry.getKey())) {
                 if (!entry.getKey().equals(row.getJSONObject("item").getString("id")))
-                    throw new VaultException("本地条目身份不一致。");
+                    throw new VaultException("本机的记录不一致，请检查备份。");
                 if (head.revision().equals(row.getString("id"))) winner = row;
                 else visitor.row(head.books(), false, row);
             }
-            if (winner == null) throw new VaultException("本地条目缺少当前修订。");
+            if (winner == null) throw new VaultException("本机缺少最新版本，请检查备份。");
             visitor.row(head.books(), true, winner);
         }
         if (version != local.generation()) throw new VaultException("本地有新改动，请重新连接。");

@@ -28,7 +28,7 @@ final class VaultWelcomeActions extends LinearLayout {
         setShowDividers(SHOW_DIVIDER_MIDDLE);
         addAction("打开保险库", "选择本地保险库", R.drawable.vault_open, open);
         addAction("新建保险库", "创建本地加密文件", R.drawable.vault_create, create);
-        addAction("连接服务器", "访问远端保险库", R.drawable.vault_cloud, connect);
+        addAction("连接服务器", "打开服务器上的保险库", R.drawable.vault_cloud, connect);
     }
 
     private void addAction(String title, String hint, int artwork, Runnable action) {

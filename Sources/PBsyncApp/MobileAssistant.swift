@@ -46,7 +46,7 @@ import PBsyncCore
             if let data = try Keychain.read(account: account, allowInteraction: false) {
                 config = try JSONDecoder().decode(AssistantConfig.self, from: data)
             }
-        } catch { lines.append(Line(text: "无法读取模型设置，请重新配置。")) }
+        } catch { lines.append(Line(text: "无法读取模型设置，请重新填写。")) }
     }
 
     func stop() {
@@ -84,7 +84,7 @@ import PBsyncCore
     func save(_ value: AssistantConfig) throws {
         guard owner != nil, !account.isEmpty, progress.isEmpty else { throw PBError.locked }
         _ = try value.endpoint(list: false)
-        guard !value.model.isEmpty, value.model.utf16.count <= 256 else { throw PBError.invalid("请选择或输入模型 ID。") }
+        guard !value.model.isEmpty, value.model.utf16.count <= 256 else { throw PBError.invalid("请选择或输入模型名称。") }
         do { try Keychain.save(JSONEncoder().encode(value), account: account) }
         catch { throw PBError.invalid("模型设置保存失败，请重试。") }
         let question = pendingQuestion
@@ -178,12 +178,12 @@ import PBsyncCore
             let pages = try await reader.read(items.map(\.url))
             try Task.checkCancellation()
             let details = zip(items, pages).map { item, page in
-                item.title + " · " + (page.text.isEmpty ? "待补读 " + page.reason : "已读")
+                item.title + " · " + (page.text.isEmpty ? "未读完 · " + page.reason : "已读")
             }
             let count = pages.filter { !$0.text.isEmpty }.count
             let record = Line(text: "已读 \(count) / \(items.count) 篇", details: details)
             lines.append(record)
-            guard count > 0 else { throw PBError.invalid("未取得完整正文，请换一批收藏。") }
+            guard count > 0 else { throw PBError.invalid("没能读完这些网页，请换一批收藏。") }
             progress = "正在分析"
             let prompt = try catalog.prompt(scope.question, items: items, pages: pages)
             let answer = try await AssistantService.chat(config, [AssistantTurn(user: true, text: prompt)])

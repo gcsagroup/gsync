@@ -1,3 +1,4 @@
+// 系统自动填充只能展示本次请求匹配的账号，错误提示不包含原始网站响应或文件路径。
 import AuthenticationServices
 import SwiftUI
 import PBsyncCore
@@ -64,7 +65,25 @@ import UIKit
         }
         return SpaceState(name:"保险库",kind:.vault,revisions:Array(revisions.values))
     }
-    func show(_ error: Error) { self.error = (error as? PBError)?.localizedDescription ?? "凭据请求未完成，未提供秘密。" }
+    /// 系统弹窗只显示可操作的固定提示，不能将原生错误、网站响应或登录信息带入窗口。
+    func show(_ error: Error) {
+        guard let failure = error as? PBError else {
+            self.error = "操作未完成，请重试。"
+            return
+        }
+        switch failure {
+        case .wrongSecret, .invalid("无法解锁，请核对主密码或恢复密钥。"), .invalid("主密码错误或远端块认证失败。"):
+            self.error = "无法解锁，请检查保险库主密码。"
+        case .invalid("无法打开远端保险库，请检查地址和访问凭据。"), .unauthorized:
+            self.error = "无法访问保险库，请先在主应用中重新打开它。"
+        case .invalid("此账号已有通行密钥，无需重复创建。"):
+            self.error = failure.localizedDescription
+        case .unsupported:
+            self.error = "暂不支持这个网站或应用的请求。"
+        default:
+            self.error = "操作未完成，请在主应用中确认保险库可以正常打开。"
+        }
+    }
     func unlock() async {
         guard let location, !busy else { return }
         busy=true; defer { busy=false; password=""; access="" }
@@ -125,7 +144,7 @@ import UIKit
             guard request.clientDataHash.count == 32, request.supportedAlgorithms.contains(where: { $0.rawValue == -7 }) else { throw PBError.unsupported }
             if #available(macOS 15, iOS 18, *), let excluded = request.excludedCredentials {
                 for item in state?.items ?? [] {
-                    if let data = item.sourceData["pbsync.passkey.v1"], let existing = try? Coding.decode(PasskeyMaterial.self, from: data), existing.relyingParty == identity.relyingPartyIdentifier.lowercased(), excluded.contains(where: { $0.credentialID == existing.credentialID }) { throw PBError.invalid("此账号已有被排除的通行密钥，未重复创建。") }
+                    if let data = item.sourceData["pbsync.passkey.v1"], let existing = try? Coding.decode(PasskeyMaterial.self, from: data), existing.relyingParty == identity.relyingPartyIdentifier.lowercased(), excluded.contains(where: { $0.credentialID == existing.credentialID }) { throw PBError.invalid("此账号已有通行密钥，无需重复创建。") }
                 }
             }
             let material = try PasskeyMaterial(relyingParty: identity.relyingPartyIdentifier, userName: identity.userName, userHandle: identity.userHandle)
@@ -161,15 +180,15 @@ struct ProviderView: View {
                     Text(location.display).font(.caption).textSelection(.enabled)
                     if location.remote {
                         TextField("用户名",text:$model.user)
-                        SecureField("服务器密码",text:$model.access)
+                        SecureField("登录密码",text:$model.access)
                     }
                 }
-                SecureField("主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }
+                SecureField("保险库主密码", text: $model.password).textFieldStyle(.roundedBorder).onSubmit { Task { await model.unlock() } }
                 Button("解锁并核对网站") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).disabled(model.password.isEmpty || model.busy)
-                if model.location == nil { Text("请先在 PB Sync App 创建保险库并确认共享容器已获签名授权。").font(.caption) }
+                if model.location == nil { Text("请先在主应用中打开或新建保险库，再试一次。").font(.caption) }
             } else if model.registration != nil { Button("确认创建通行密钥") { Task { await model.register() } }.buttonStyle(.borderedProminent) }
             else {
-                if model.items.isEmpty { Text("没有精确匹配此服务的凭据。未获得服务身份时不会猜测。").foregroundStyle(.secondary) }
+                if model.items.isEmpty { Text("未找到与当前网站或应用匹配的账号。为保护账号安全，已停止自动填充。").foregroundStyle(.secondary) }
                 List(model.items) { item in Button { Task { await model.select(item) } } label: { VStack(alignment: .leading) { Text(item.title); Text(item.fields["username"] ?? item.kind.label).font(.caption).foregroundStyle(.secondary) } } }
             }
             if let error = model.error { Text(error).foregroundStyle(.red).font(.callout) }

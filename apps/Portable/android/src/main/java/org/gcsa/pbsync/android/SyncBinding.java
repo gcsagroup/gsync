@@ -41,14 +41,14 @@ final class SyncBinding {
         try {
             String sealed = Base64.getEncoder().encodeToString(cipher.getIV()) + "." +
                 Base64.getEncoder().encodeToString(cipher.doFinal(plain));
-            if (!prefs.edit().putString(slot, sealed).commit()) throw new VaultException("同步授权未能保存，请重新连接。");
+            if (!prefs.edit().putString(slot, sealed).commit()) throw new VaultException("无法保存同步设置，请重新连接。");
         } finally { Arrays.fill(plain, (byte)0); }
     }
 
     /** 只在本地库已解锁期间读取，调用者在本轮结束后清除远端密钥。 */
     JSONObject read() throws Exception {
         String[] parts = prefs.getString(slot, "").split("[.]", 2);
-        if (parts.length != 2) throw new VaultException("本机授权无效，请断开后重新连接。");
+        if (parts.length != 2) throw new VaultException("登录信息已失效，请断开同步后重新连接。");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, locations.key(false),
             new GCMParameterSpec(128, Base64.getDecoder().decode(parts[0])));
@@ -60,6 +60,6 @@ final class SyncBinding {
 
     /** 断开只删除当前文件对应的授权，不修改任何一端的保险库。 */
     void remove() throws VaultException {
-        if (!prefs.edit().remove(slot).commit()) throw new VaultException("无法移除同步授权，请重试。");
+        if (!prefs.edit().remove(slot).commit()) throw new VaultException("未能断开同步，请重试。");
     }
 }

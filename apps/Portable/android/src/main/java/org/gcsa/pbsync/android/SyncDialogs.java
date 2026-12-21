@@ -43,14 +43,14 @@ final class SyncDialogs {
     private void confirm(WebDavSync.Candidate candidate) {
         boolean existing = candidate.existing;
         LinearLayout form = app.fields();
-        form.addView(ui.text("同步目录", ui.captionSize(), MUTED, true));
+        form.addView(ui.text("同步文件夹", ui.captionSize(), MUTED, true));
         form.addView(ui.text(candidate.dav.address(), ui.bodySize(), ACCENT, true));
-        form.addView(ui.text(existing ? "仅可同步同一个保险库。验证后会合并两端的改动。"
-            : "远端将沿用当前主密码。你仍使用本地库，解锁后自动双向同步。", ui.bodySize(), MUTED, false));
-        EditText master = app.input(existing ? "远端主密码或恢复密钥" : "当前主密码", "", true);
-        app.addField(form, master, existing ? "远端解锁凭据" : "确认当前主密码");
-        form.addView(ui.text("此设备将记住同步连接。", ui.captionSize(), MUTED, false));
-        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(existing ? "连接已有保险库" : "将当前保险库同步到空目录？")
+        form.addView(ui.text(existing ? "请确认这是同一个保险库。解锁后会合并手机和服务器上的改动。"
+            : "服务器上的副本使用相同的主密码。以后解锁本机保险库时会自动同步。", ui.bodySize(), MUTED, false));
+        EditText master = app.input(existing ? "主密码或恢复密钥" : "当前主密码", "", true);
+        app.addField(form, master, existing ? "解锁服务器上的保险库" : "确认当前主密码");
+        form.addView(ui.text("本机会保存登录信息，用于自动同步。", ui.captionSize(), MUTED, false));
+        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(existing ? "连接已有保险库" : "同步到空文件夹？")
             .setView(app.scroll(form)).setNegativeButton("返回", (d, which) -> begin(candidate.dav.address(), candidate.user))
             .setPositiveButton("确认", null).create();
         app.protect(dialog, () -> {
@@ -58,7 +58,7 @@ final class SyncDialogs {
             channel.cancel(candidate);
         });
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (master.length() == 0) { master.setError("请输入解锁凭据"); return; }
+            if (master.length() == 0) { master.setError(existing ? "请输入主密码或恢复密钥" : "请输入主密码"); return; }
             channel.confirm(candidate, app.take(master));
             dialog.dismiss();
         });
@@ -66,7 +66,7 @@ final class SyncDialogs {
 
     void unlink() {
         app.protect(new AlertDialog.Builder(app).setTitle("断开同步？")
-            .setMessage("停止此设备的自动同步并移除连接授权。本地和远端文件都会保留。")
+            .setMessage("此设备将停止同步并删除保存的登录信息。手机和服务器上的文件都会保留。")
             .setNegativeButton("取消", null).setPositiveButton("断开同步", (dialog, which) -> channel.unlink()).create());
     }
 }

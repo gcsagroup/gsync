@@ -71,10 +71,10 @@ final class SyncPage {
     void connection(WebDavSync sync, SyncDialogs dialogs) {
         section("服务器同步");
         if (!sync.linked()) {
-            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "本地与远端自动双向同步",
+            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "手机和服务器上的改动会自动同步",
                 sync.busy() ? null : dialogs::begin);
         } else {
-            String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启双向同步" : "同步需要处理";
+            String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启自动同步" : "同步未完成";
             TextView title = ui.text(state, ui.bodySize(), INK, true);
             title.setPadding(ui.dp(6), ui.dp(12), 0, ui.dp(4));
             title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);

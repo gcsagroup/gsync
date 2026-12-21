@@ -30,12 +30,12 @@ final class AssistantSelection {
         strip.addView(choices);
         view.addView(strip);
         if (!related.isEmpty() && related.size() < all.size())
-            chip(choices, (related.size() > LIMIT ? "相关前 " + LIMIT : "相关 " + related.size()) + " 篇", related);
+            chip(choices, (related.size() > LIMIT ? "最相关的 " + LIMIT : "相关 " + related.size()) + " 篇", related);
         if (all.size() > LIMIT) chip(choices, "前 " + LIMIT + " 篇", all.subList(0, LIMIT));
         else chip(choices, "全部 " + all.size() + " 篇", all);
         chip(choices, "自选", null);
         TextView disclosure = ui.text("将向 " + destination + " 发送所选标题、网页正文"
-            + (classification(question) ? "和候选目录名" : ""), 13, MUTED, false);
+            + (classification(question) ? "和可选的文件夹名称" : ""), 13, MUTED, false);
         disclosure.setPadding(0, ui.dp(10), 0, ui.dp(10));
         view.addView(disclosure);
         read = ui.button("", true, () -> {

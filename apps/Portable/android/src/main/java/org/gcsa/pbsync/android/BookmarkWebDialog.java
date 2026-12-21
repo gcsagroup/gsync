@@ -21,7 +21,7 @@ import java.util.zip.*;
 final class BookmarkWebDialog {
     static final int SAVE = 32;
     private static final String[] FORMATS = {"check", "md", "pdf", "html"};
-    private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML"};
+    private static final String[] ACTIONS = {"检查链接", "保存为 Markdown", "保存为 PDF", "保存为 HTML"};
     private final MainActivity owner;
     private final LibraryUi ui;
     private AlertDialog dialog;
@@ -116,14 +116,14 @@ final class BookmarkWebDialog {
             TextView text = label(old, 16);
             String summary = results[g] == null ? "等待处理" : results[g].status();
             int count = getChildrenCount(g);
-            String toggle = count == 0 ? "" : "\n" + (open ? "收起" : "展开") + "缺失资源（" + count + " 项）";
+            String toggle = count == 0 ? "" : "\n" + (open ? "收起" : "展开") + "未保存的内容（" + count + " 项）";
             text.setText(getGroup(g).title() + "\n" + summary + toggle);
             return text;
         }
         @Override public View getChildView(int g, int c, boolean last, View old, ViewGroup parent) {
             TextView text = label(old, 32);
             BookmarkPages.MissingResource issue = getChild(g, c);
-            text.setText(issue.name() + "\n" + issue.url() + "\n" + issue.reason());
+            text.setText(issue.name() + "\n" + issue.url() + "\n" + issue.explanation());
             text.setTextIsSelectable(true);
             return text;
         }
@@ -132,7 +132,7 @@ final class BookmarkWebDialog {
     private void start(List<BookmarkURL> rows, String format) {
         File directory;
         try { directory = Files.createTempDirectory(owner.getCacheDir().toPath(), "bookmark-pages-").toFile(); }
-        catch (IOException error) { toast("无法创建导出暂存目录"); return; }
+        catch (IOException error) { toast("无法准备导出文件，请检查剩余空间"); return; }
         BookmarkPages pages = new BookmarkPages(owner);
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(4, rows.size()));
         AtomicInteger next = new AtomicInteger();
@@ -210,12 +210,14 @@ final class BookmarkWebDialog {
                 BookmarkPages.Result result;
                 try { result = pages.process(row, i, format, directory); }
                 catch (InterruptedIOException e) { result = new BookmarkPages.Result("请求超时或已取消", null); }
-                catch (java.net.UnknownHostException e) { result = new BookmarkPages.Result("无法解析网站域名", null); }
-                catch (javax.net.ssl.SSLException e) { result = new BookmarkPages.Result("网站证书或安全连接异常", null); }
+                catch (java.net.UnknownHostException e) { result = new BookmarkPages.Result("找不到这个网站，请检查网址", null); }
+                catch (javax.net.ssl.SSLException e) { result = new BookmarkPages.Result("无法与网站建立安全连接", null); }
                 catch (Exception e) {
-                    String message = e.getMessage();
-                    if (message != null && message.contains("CLEARTEXT")) message = "系统限制明文 HTTP";
-                    result = new BookmarkPages.Result(message == null ? "无法连接" : message, null);
+                    String message = "无法处理这个网页，请检查网络和保存位置";
+                    if (e instanceof BookmarkPages.PageFailure) message = e.getMessage();
+                    else if (e.getMessage() != null && e.getMessage().contains("CLEARTEXT"))
+                        message = "系统已阻止不安全的连接，请使用以 https:// 开头的网址";
+                    result = new BookmarkPages.Result(message, null);
                 }
                 BookmarkPages.Result answer = result;
                 owner.runOnUiThread(() -> {

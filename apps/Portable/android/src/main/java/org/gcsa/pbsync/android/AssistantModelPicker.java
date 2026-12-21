@@ -54,7 +54,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         LinearLayout bar = ui.row();
         bar.setBackground(ui.shape(CANVAS, 14, BORDER));
         bar.addView(ui.icon(Icon.SEARCH, 21, MUTED), ui.dp(42), ui.dp(50));
-        query = owner.input("搜索或输入模型 ID", "", false);
+        query = owner.input("搜索或输入模型名称", "", false);
         query.setBackground(null);
         query.setPadding(0, 0, 0, 0);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH |
@@ -146,7 +146,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         if (list.getFirstVisiblePosition() != 0 || (list.getChildCount() > 0 && list.getChildAt(0).getTop() < 0)) list.setSelection(0);
         // 搜索无匹配时保持窗口高度，避免用户连续输入时面板上下跳动。
         list.setVisibility(all.isEmpty() && progress.getVisibility() != VISIBLE ? GONE : VISIBLE);
-        if (!all.isEmpty() && rows.matches.isEmpty()) feedback("可直接使用输入的模型 ID");
+        if (!all.isEmpty() && rows.matches.isEmpty()) feedback("可以直接使用输入的模型名称");
     }
 
     private void load() {
@@ -180,7 +180,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
                     progress.setVisibility(GONE);
                     filter();
                     retry.setVisibility(VISIBLE);
-                    if (query.length() == 0) feedback("获取失败，可手动输入模型 ID");
+                    if (query.length() == 0) feedback("未能加载列表，可以手动输入模型名称");
                 });
             }
         });

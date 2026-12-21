@@ -142,7 +142,7 @@ final class LibraryPage extends LinearLayout {
     String display(List<Entry> entries, boolean searching) {
         adapter.entries = entries;
         adapter.notifyDataSetChanged();
-        empty.setText(searching ? "没有匹配的条目" : trash ? "回收站为空"
+        empty.setText(searching ? "没有找到匹配的内容" : trash ? "回收站为空"
             : bookmarks ? "这里还没有收藏" : "还没有保存账号");
         empty.setVisibility(entries.isEmpty() ? VISIBLE : GONE);
         return (searching ? "找到 " : "") + entries.size() + (moreAvailable ? "+ 项" : " 项");

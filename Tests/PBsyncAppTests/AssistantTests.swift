@@ -4,6 +4,15 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class AssistantTests: XCTestCase {
+    /// 用户可以区分需要修改设置还是稍后重试，不需要识别服务状态码。
+    func testServiceErrorsExplainNextSteps() {
+        XCTAssertTrue(AssistantService.failureMessage(status: 401).contains("密钥"))
+        XCTAssertTrue(AssistantService.failureMessage(status: 404).contains("地址"))
+        XCTAssertTrue(AssistantService.failureMessage(status: 429).contains("额度"))
+        XCTAssertTrue(AssistantService.failureMessage(status: 503).contains("稍后再试"))
+        XCTAssertFalse(AssistantService.failureMessage(status: 418).contains("418"))
+    }
+
     func testModelSearchPreservesIDAndRejectsPartialSearch() {
         let id = "gpt-4o-mini"
         let models = [id, "gpt-4o", "other"]

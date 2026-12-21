@@ -143,7 +143,7 @@ public final class SpaceSession implements AutoCloseable {
             kind = item.getString("kind");
         }
         if (!Arrays.asList("bookmark", "folder", "login").contains(kind) || title.trim().isEmpty()) {
-            throw new VaultException("请输入有效的条目标题。");
+            throw new VaultException("请填写标题。");
         }
         item.put("title", title).put("notes", notes);
         if (!kind.equals("folder")) {
@@ -157,7 +157,7 @@ public final class SpaceSession implements AutoCloseable {
             if (parent == null) item.remove("parentID");
             else {
                 item.put("parentID", id(parent));
-                if (effectiveParent(item, latest) == null) throw new VaultException("目标目录无效。");
+                if (effectiveParent(item, latest) == null) throw new VaultException("请重新选择文件夹。");
             }
         }
         append(next, history, previous, item, false);
@@ -491,7 +491,7 @@ public final class SpaceSession implements AutoCloseable {
         return value.toLowerCase(Locale.ROOT);
     }
     private static String requireID(String value) throws IOException {
-        if (value == null) throw new VaultException("请选择条目。");
+        if (value == null) throw new VaultException("请先选择一条记录。");
         return id(value);
     }
     private static String hex(byte[] bytes) {

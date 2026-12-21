@@ -22,7 +22,7 @@ public final class AttachmentBlocks {
     }
     static JSONObject create(RevisionBackend store,String id,String name,byte[] data,JSONObject prior) throws Exception {
         if(name.isEmpty() || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>1024 || data.length>MAX)
-            throw new VaultException("附件名称无效或超过 10 MiB。");
+            throw new VaultException("请检查附件名称，文件大小不能超过 10 MB。");
         Map<String,String> refs=new HashMap<>();
         JSONArray previous=prior==null?null:prior.optJSONArray("chunks");
         if(previous!=null) for(int i=0;i<previous.length();i++) {

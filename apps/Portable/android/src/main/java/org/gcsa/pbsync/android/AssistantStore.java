@@ -69,7 +69,7 @@ final class AssistantStore {
         store.load(null);
         SecretKey existing = (SecretKey)store.getKey(ALIAS, null);
         if (existing != null) return existing;
-        if (!create) throw new java.io.IOException("请重新配置模型");
+        if (!create) throw new java.io.IOException("请重新选择模型");
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)

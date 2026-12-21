@@ -35,13 +35,14 @@ class BuildReceiptTests(unittest.TestCase):
     def test_apple_display_names(self):
         """工程重新生成后，启动器和系统凭据提供器应保留相同的品牌写法。"""
         spec=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8').splitlines()
-        for provider, names in ((False, ['Mac','iOS']),(True, ['ProviderMac','ProviderIOS'])):
-            display='PB Sync 凭据' if provider else 'PB Sync'
+        # 手机系统设置里用“自动填充”说明用途，桌面扩展保留现有名称。
+        for display, names in (('PB Sync', ['Mac','iOS']), ('PB Sync 凭据', ['ProviderMac']),
+                               ('PB Sync 自动填充', ['ProviderIOS'])):
             self.assertEqual(sum(line.strip()=='CFBundleDisplayName: '+display for line in spec),len(names))
             for name in names:
                 info=plistlib.loads((ROOT/'apps/Apple/Resources'/f'{name}-Info.plist').read_bytes())
                 self.assertEqual(info['CFBundleDisplayName'],display)
-                self.assertEqual(info['CFBundleName'],display if provider else '$(PRODUCT_NAME)')
+                self.assertEqual(info['CFBundleName'],display if name.startswith('Provider') else '$(PRODUCT_NAME)')
 
 
 class WindowsPublishTests(unittest.TestCase):

@@ -191,13 +191,13 @@ private struct AssistantReadingScope: View {
         let all = scope.catalog.articles
         let selected = assistant.chosen
         let host = URL(string: assistant.config.address)?.host ?? assistant.config.provider.rawValue
-        let directories = AssistantCatalog.classification(scope.question) ? "和候选目录名" : ""
+        let directories = AssistantCatalog.classification(scope.question) ? "和可选的文件夹名称" : ""
         return VStack(alignment: .leading, spacing: 12) {
             Text("要阅读哪些收藏？").font(.subheadline.weight(.semibold))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     if !scope.related.isEmpty && scope.related.count < all.count {
-                        choice(scope.related.count > 12 ? "相关前 12 篇" : "相关 \(scope.related.count) 篇", scope.related)
+                        choice(scope.related.count > 12 ? "最相关的 12 篇" : "相关 \(scope.related.count) 篇", scope.related)
                     }
                     choice(all.count > 12 ? "前 12 篇" : "全部 \(all.count) 篇", all)
                     Button("自选") { assistant.sheet = .selection }

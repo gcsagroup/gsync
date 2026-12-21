@@ -56,7 +56,8 @@ public final class VaultInteropTest extends Instrumentation {
         check(find(root,TextView.class,"数据库路径")==null,"锁屏不应显示数据库路径");
         check((find(root,TextView.class,"切换")!=null)==recent,"切换入口与当前状态不符");
         check((find(root,Button.class,"打开保险库")==null)==recent,"首次打开与切换入口重复");
-        for(String action:new String[]{"新建保险库","连接服务器","密码生成器"})
+        check((find(root, Button.class, "密码生成器") == null) == recent, "独立密码生成器只应在欢迎页显示");
+        for(String action:new String[]{"新建保险库","连接服务器"})
             check(find(root,Button.class,action)!=null,"首屏缺少"+action);
         check((find(root,VaultWelcomeActions.class,null)==null)==recent,"欢迎页和解锁页入口混用");
         check(find(root,TextView.class,"保险库文件不存在，请重新选择。")==null
@@ -107,10 +108,10 @@ public final class VaultInteropTest extends Instrumentation {
         checkTextSize((TextView)name, narrow ? 14 : 15);
         checkTextSize(field, narrow ? 14 : 15);
         checkTextSize(submit, narrow ? 14 : 15);
-        int[] invoked = new int[3];
-        card.actions(() -> {}, () -> invoked[0]++, () -> invoked[1]++, () -> invoked[2]++);
+        int[] invoked = new int[2];
+        card.actions(() -> {}, () -> invoked[0]++, () -> invoked[1]++, () -> { throw new AssertionError("解锁页不应调用生成器"); });
         VaultUnlockActions shortcuts = (VaultUnlockActions)find(card, VaultUnlockActions.class, null);
-        check(shortcuts != null && shortcuts.getChildCount() == 3, "解锁页缺少快捷操作");
+        check(shortcuts != null && shortcuts.getChildCount() == 2, "解锁页只应显示新建和连接");
         // 失败后恢复原表单和切换入口，无需重建解锁页。
         card.setActivity(VaultLandingView.Operation.UNLOCK);
         check(!location.isEnabled(), "验证期间仍可切库");
@@ -123,7 +124,7 @@ public final class VaultInteropTest extends Instrumentation {
             && "解锁".contentEquals(submit.getText()), "验证结束后不能原地重试");
         // 空凭据截图的第一个视口与运行窗口的字号档位对应，后续重排继续验证选区。
         int[] small = {320, 640}, large = {448, 920};
-        int[][] viewports = {narrow ? small : large, narrow ? large : small, {448, 460}, {240, 380}, {640, 340}, large};
+        int[][] viewports = {narrow ? small : large, narrow ? large : small, {448, 460}, {200, 380}, {640, 340}, large};
         for (int[] viewport : viewports) {
             int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
             card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -145,13 +146,13 @@ public final class VaultInteropTest extends Instrumentation {
             check(((View)box.getParent()).getBottom() <= ((View)submit.getParent()).getTop() && box.getWidth() == submit.getWidth()
                 && submit.getHeight() >= ui.dp(52), "解锁按钮未独占整行或点击区域过小");
             check(location.getHeight() >= ui.dp(48) && name.getWidth() > 0, "切换入口无法点击");
-            verifyShortcuts(shortcuts, ui, viewport[0]);
+            verifyShortcuts(card, submit, shortcuts, ui, viewport[0]);
             if (viewport[1] == 920) {
                 android.graphics.Rect area = new android.graphics.Rect();
                 submit.getDrawingRect(area);
                 card.offsetDescendantRectToMyCoords(submit, area);
                 check(area.centerY() > height / 2 && area.bottom < height, "解锁按钮不在手机下半屏");
-                // 高屏仍要给快捷操作留出空间，品牌区不应沉到屏幕中部。
+                // 收紧按钮间距后，品牌区仍应保持在高屏的上部。
                 mark.getDrawingRect(area);
                 card.offsetDescendantRectToMyCoords(mark, area);
                 check(area.top <= height / 4, "解锁页顶部留白过大");
@@ -164,21 +165,53 @@ public final class VaultInteropTest extends Instrumentation {
             check(field.getSelectionStart() == 2 && field.getSelectionEnd() == 4
                 && "layout-fixture".contentEquals(field.getText()), "重排丢失输入或选区");
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < invoked.length; i++) {
             check(shortcuts.getChildAt(i).performClick() && invoked[i] == 1, "快捷操作与实际行为不符");
         }
     }
 
-    /** 常用手机宽度下三项并排，窄到无法放下文字时允许纵排，每项始终保留点击面积。 */
-    private static void verifyShortcuts(VaultUnlockActions shortcuts, LibraryUi ui, int width) {
+    /** 两个次按钮紧跟解锁，等分可用宽度且外沿对齐。极窄窗口换行后也要保留完整按钮。 */
+    private static void verifyShortcuts(VaultLandingView card, Button submit, VaultUnlockActions shortcuts,
+                                        LibraryUi ui, int width) {
+        android.graphics.Rect primary = new android.graphics.Rect(), row = new android.graphics.Rect();
+        submit.getDrawingRect(primary);
+        shortcuts.getDrawingRect(row);
+        card.offsetDescendantRectToMyCoords(submit, primary);
+        card.offsetDescendantRectToMyCoords(shortcuts, row);
+        int gap = ui.dp(12);
+        check(row.top - primary.bottom == gap && row.left == primary.left && row.right == primary.right,
+            "次按钮未紧靠解锁或外沿未对齐");
         boolean horizontal = shortcuts.getOrientation() == android.widget.LinearLayout.HORIZONTAL;
-        if (width >= 320 && shortcuts.getResources().getConfiguration().fontScale <= 1.3f)
-            check(horizontal, "快捷操作未能在手机上并排显示");
+        float scale = shortcuts.getResources().getConfiguration().fontScale;
+        if (width >= 320 && scale <= 1.3f) check(horizontal, "常规手机宽度下应并排显示");
+        if (width == 200 && scale >= 1f) check(!horizontal, "极窄窗口未切换到纵排");
+        View first = shortcuts.getChildAt(0), second = shortcuts.getChildAt(1);
+        if (horizontal) {
+            check(Math.abs(first.getWidth() - second.getWidth()) <= 1
+                && first.getWidth() + gap + second.getWidth() == primary.width()
+                && first.getTop() == second.getTop(), "次按钮未等分整行或间距不一致");
+        } else {
+            check(first.getWidth() == primary.width() && second.getWidth() == primary.width()
+                && second.getTop() - first.getBottom() == gap, "纵排按钮未占满整行或间距不一致");
+        }
         for (int i = 0; i < shortcuts.getChildCount(); i++) {
             Button action = (Button)shortcuts.getChildAt(i);
-            check(action.getHeight() >= ui.dp(48) && action.getWidth() >= ui.dp(48)
-                && action.isEnabled() && action.isClickable(), "快捷操作热区不足");
-            if (horizontal) check(action.getLineCount() == 1, "快捷操作标题换行");
+            check(action.isEnabled() && action.isClickable(), "次按钮无法点击");
+            check(action.getTextSize() == submit.getTextSize() && action.getCurrentTextColor() == LibraryUi.ACCENT,
+                "次按钮字号或颜色不符");
+            // 图标只装饰原生按钮，图文整体居中，标题仍是独立的读屏名称。
+            var icon = action.getCompoundDrawablesRelative()[0];
+            String title = i == 0 ? "新建保险库" : "连接服务器";
+            check(icon != null && icon.getBounds().width() > 0 && title.contentEquals(action.getText()),
+                "次按钮缺少前置图标或标题");
+            if (action.getLineCount() == 1) {
+                float content = icon.getBounds().width() + action.getCompoundDrawablePadding()
+                    + action.getPaint().measureText(title);
+                check(Math.abs(action.getWidth() - 2 * action.getPaddingStart() - content) <= ui.dp(2),
+                    "次按钮图标与文字未一起居中");
+            }
+            if (horizontal) check(action.getLineCount() == 1 && action.getHeight() == submit.getHeight(),
+                "并排按钮标题换行或高度与解锁不一致");
         }
     }
 
@@ -200,7 +233,7 @@ public final class VaultInteropTest extends Instrumentation {
     }
 
     /** 在实际窗口中点选和取消，验证底部面板仍受安全窗口保护，不应改变当前库。 */
-    private void checkLandingSheets(MainActivity screen, String current) {
+    private void checkLandingSheets(MainActivity screen, String current) throws Exception {
         untilUi("打开本地保险库列表", () -> {
             if (current == null) return clickButton("打开保险库");
             View label = visible(TextView.class, "切换");
@@ -223,15 +256,29 @@ public final class VaultInteropTest extends Instrumentation {
         untilUi("连接入口", () -> clickButton("连接服务器"));
         // 服务器登录和保险库解锁是两套凭据，检查字段和提示的对应关系，不读取实际输入。
         untilUi("连接服务器表单", () -> {
-            View remember = visible(android.widget.CheckBox.class, "在本机记住服务器账号和密码");
-            if (remember == null) return false;
+            var remember = (android.widget.Switch)visible(android.widget.Switch.class, "记住用户名和密码");
+            if (remember == null || remember.getWidth() == 0) return false;
             View form = remember.getRootView();
             checkFieldHint(form, "服务器地址", "https://example.com/dav/");
             checkFieldHint(form, "用户名", "请输入用户名");
-            checkFieldHint(form, "服务器密码", "请输入服务器密码");
+            checkFieldHint(form, "密码", "请输入密码");
+            ViewGroup fields = (ViewGroup)remember.getParent();
+            View password = form.findViewById(find(fields, TextView.class, "密码").getLabelFor());
+            check(fields.indexOfChild(password) + 1 == fields.indexOfChild(remember)
+                && fields.indexOfChild(remember) < fields.indexOfChild(find(fields, TextView.class, "解锁保险库")),
+                "记住登录信息不能放在保险库主密码下方");
+            int touchHeight = Math.round(48 * remember.getResources().getDisplayMetrics().density);
+            check(remember.getWidth() == password.getWidth() && remember.getHeight() >= touchHeight,
+                "记住登录信息应占据整行，保留足够的点击高度");
+            // 记住凭据必须由用户主动选择，回环失败测试前恢复默认关闭。
+            check(!remember.isChecked(), "记住登录信息应默认关闭");
+            remember.performClick();
+            check(remember.isChecked(), "记住登录信息无法开启");
+            remember.performClick();
             checkFieldHint(form, "解锁保险库", "主密码或恢复密钥");
             return true;
         });
+        if (current == null) ServerLoginUiTest.verifyRetry(this);
         dismissLandingSheet("服务器地址");
         untilUi("取消后保留首屏", () -> visible(TextView.class, current == null ? "打开保险库" : current) != null);
     }
@@ -344,10 +391,10 @@ public final class VaultInteropTest extends Instrumentation {
                     EditText password = (EditText)find(root, EditText.class, null);
                     password.setText("ui-fixture");
                     password.setSelection(1,4);
-                    View eye=find(root,Button.class,"显示解锁凭据");
-                    check(eye!=null && eye.performClick() && password.getTransformationMethod()==null,"解锁凭据未显示");
+                    View eye=find(root,Button.class,"显示主密码或恢复密钥");
+                    check(eye!=null && eye.performClick() && password.getTransformationMethod()==null,"主密码或恢复密钥未显示");
                     check(password.getSelectionStart()==1 && password.getSelectionEnd()==4,"显隐丢失选区");
-                    check(eye.performClick() && password.getTransformationMethod()!=null,"解锁凭据未遮盖");
+                    check(eye.performClick() && password.getTransformationMethod()!=null,"主密码或恢复密钥未遮盖");
                     View form = find(root, Button.class, "解锁");
                     int height = form.getHeight();
                     password.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
@@ -358,8 +405,10 @@ public final class VaultInteropTest extends Instrumentation {
                         && form.getHeight() == height, "解锁进度未保留原按钮");
                     check(password.isShown() && password.length() == 0 && !password.isEnabled()
                         && !form.isEnabled() && !eye.isEnabled(), "验证时凭据未清空或允许重复操作");
-                    View generator = find(root, Button.class, "密码生成器");
-                    check(generator.isShown() && !generator.isEnabled(), "验证时底部入口移位或仍可点击");
+                    for (String title : new String[]{"新建保险库", "连接服务器"}) {
+                        View action = find(root, Button.class, title);
+                        check(action != null && action.isShown() && !action.isEnabled(), "验证时底部入口移位或仍可点击");
+                    }
                 } catch(Throwable t) { problem.set(t); }
             });
             if(problem.get()!=null) throw new AssertionError(problem.get());
@@ -408,7 +457,7 @@ public final class VaultInteropTest extends Instrumentation {
         var states = new java.util.ArrayList<String>();
         runOnMainSync(() -> {
             for (String state : new String[]{"Gsync","切换","新建保险库","创建","正在创建保险库",
-                    "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络和解锁材料。"}) {
+                    "锁定","我已保存","复制","文件已保存","操作未完成，请检查文件、网络或主密码。"}) {
                 if (visible(TextView.class,state) != null) states.add(state);
             }
         });

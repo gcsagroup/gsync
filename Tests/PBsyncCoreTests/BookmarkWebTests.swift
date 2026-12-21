@@ -57,7 +57,10 @@ final class BookmarkWebTests: XCTestCase {
         let result = try XCTUnwrap(reports["/resource-errors"])
         let rows = Dictionary(uniqueKeysWithValues: result.issues.map { ($0.url, $0) })
         XCTAssertEqual(rows.count, 5)
+        // 保留原始诊断用于核对，界面只显示用户能理解的原因。
         XCTAssertEqual(rows[base + "/403"]?.reason, "HTTP 403 · 访问受限")
+        XCTAssertEqual(rows[base + "/403"]?.explanation, "访问受限")
+        XCTAssertEqual(rows[base + "/static/css/main.css"]?.explanation, "无法识别这个文件的格式")
         XCTAssertEqual(rows[base + "/410"]?.reason, "HTTP 410 · 资源不存在")
         XCTAssertEqual(rows[base + "/500"]?.reason, "HTTP 500 · 服务器出错")
         XCTAssertEqual(rows[base + "/static/css/main.css"]?.reason, "不支持此资源的响应类型（text/css）")
@@ -98,8 +101,8 @@ final class BookmarkWebTests: XCTestCase {
         let paths = (0..<12).map { "/concurrent/\($0)" } + ["/head", "/redirect", "/404", "/410", "/401", "/403", "/429", "/500", "file:///tmp/book", "https://user:pass@localhost/"]
         let results = await run(paths)
         XCTAssertEqual(results.count, paths.count)
-        XCTAssertEqual(results["/head"], "可访问 · HTTP 200")
-        XCTAssertEqual(results["/redirect"], "可访问 · HTTP 200")
+        XCTAssertEqual(results["/head"], "可访问")
+        XCTAssertEqual(results["/redirect"], "可访问")
         for (path, status) in [("/404", "链接失效"), ("/410", "链接失效"), ("/401", "访问受限"), ("/403", "访问受限"), ("/429", "请求受限"), ("/500", "网站暂时出错")] {
             XCTAssertTrue(results[path]?.hasPrefix(status) == true)
         }
@@ -114,7 +117,7 @@ final class BookmarkWebTests: XCTestCase {
             let result = await run(["/redirect", "/plain", "/empty", "/binary", "/oversize", "/404"], action: action)
             XCTAssertTrue(result["/redirect"]?.hasPrefix("已保存") == true)
             XCTAssertTrue(result["/plain"]?.hasPrefix("已保存") == true)
-            XCTAssertEqual(result["/empty"], "没有可保存的静态正文")
+            XCTAssertEqual(result["/empty"], "没有找到可保存的正文")
             XCTAssertEqual(result["/oversize"], "网页超过 2 MB")
             XCTAssertTrue(result["/binary"]?.contains("类型") == true)
             let file = folder.appendingPathComponent("1-同名_测试." + action.rawValue)

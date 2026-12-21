@@ -67,7 +67,7 @@ final class WebDavSync implements AutoCloseable {
                 main.post(() -> finish(imported, "", success));
             } catch (Exception failure) {
                 String message = failure instanceof VaultException ? MainActivity.message(failure)
-                    : failure instanceof javax.crypto.AEADBadTagException ? "无法验证同步凭据，请核对密钥或重新连接。"
+                    : failure instanceof javax.crypto.AEADBadTagException ? "无法验证同步信息，请检查主密码或恢复密钥，或重新连接。"
                     : "同步未完成，请检查网络、服务器和访问权限。";
                 main.post(() -> finish(false, message, null));
             }
@@ -140,7 +140,7 @@ final class WebDavSync implements AutoCloseable {
             try (candidate; SqlVault local = open(key)) {
                 if (!candidate.existing) {
                     local.verifyMasterPassword(password);
-                    if (SyncTarget.inspect(candidate.dav, local.identity())) throw new VaultException("目录已变化，请重新连接。");
+                    if (SyncTarget.inspect(candidate.dav, local.identity())) throw new VaultException("文件夹内容已更改，请重新连接。");
                     RemoteVault.restore(candidate.dav, password, local);
                 }
                 try (RemoteVault remote = new RemoteVault(candidate.dav, password)) {
@@ -189,7 +189,7 @@ final class WebDavSync implements AutoCloseable {
     private boolean exchange(SqlVault local, RemoteVault remote, String url, String user,
                              char[] login, long floor) throws Exception {
         long version = local.generation(), base = remote.generation();
-        if (base < Math.max(lastRemote, floor)) throw new VaultException("远端版本已回退，请核对同步目录。");
+        if (base < Math.max(lastRemote, floor)) throw new VaultException("服务器上的版本比上次更旧，请检查同步文件夹。");
         if (version == lastLocal && base == lastRemote) return false;
         boolean imported = VaultExchange.synchronize(local, remote, base);
         if (revoked) throw new VaultException("保险库已锁定。");

@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -280,7 +279,7 @@ public final class MainActivity extends Activity {
             case LIBRARY -> trash ? "回收站" : current == null ? libraryTitle(bookmarks) : current.title();
         };
         if (nested) {
-            bar.addView(ui.iconButton(Icon.LEFT, trash ? "返回条目" : "返回上一级", () -> {
+            bar.addView(ui.iconButton(Icon.LEFT, trash ? "返回列表" : "返回上一级", () -> {
                 if (busy) return;
                 if (trash) setTrash(false);
                 else changeFolder(current == null ? null : current.parent());
@@ -318,7 +317,7 @@ public final class MainActivity extends Activity {
         lock.setBackground(ui.ripple(0, 16, 0));
         bar.addView(lock, dp(48), dp(48));
         if (browsing && !trash) {
-            bar.addView(ui.iconButton(Icon.MORE, "空间操作", this::showSpaceActions), dp(48), dp(48));
+            bar.addView(ui.iconButton(Icon.MORE, "更多操作", this::showSpaceActions), dp(48), dp(48));
         }
         header.addView(bar);
         updateStatus();
@@ -400,7 +399,8 @@ public final class MainActivity extends Activity {
                 }
                 char[] password = take(master);
                 if (VaultLocations.remote(target)) {
-                    if (locations.hasLogin(target)) openRemote(target, null, null, password, false);
+                    if (locations.hasLogin(target)) openSession(Operation.UNLOCK,
+                        () -> openRemote(target, null, null, password, false), opened -> enter(target, opened));
                     else connect(target, password);
                 } else openLocal(target, password, false);
             };
@@ -437,9 +437,9 @@ public final class MainActivity extends Activity {
         SyncPage sync = new SyncPage(ui, VaultLocations.label(location), locations.display(location));
         if (remote) {
             sync.section("服务器");
-            sync.action(Icon.RELOAD, "刷新远端数据", "直接读写服务器上的保险库", () -> {
+            sync.action(Icon.RELOAD, "刷新服务器数据", "改动直接保存在服务器上", () -> {
                 SpaceSession opened = session;
-                work(() -> opened.storage().generation(), ignored -> setStatus("已刷新远端数据"));
+                work(() -> opened.storage().generation(), ignored -> setStatus("已刷新服务器数据"));
             });
         } else if (syncChannel != null) {
             sync.connection(syncChannel, new SyncDialogs(this, ui, syncChannel));
@@ -451,7 +451,7 @@ public final class MainActivity extends Activity {
         if (!remote && (biometric.available() || biometric.configured(location))) {
             sync.section("本机安全");
             if (biometric.configured(location)) {
-                sync.action(Icon.FINGERPRINT, "关闭生物识别解锁", "仅移除此设备的解锁授权", () -> work(() -> {
+                sync.action(Icon.FINGERPRINT, "关闭生物识别解锁", "仅在这台设备上关闭", () -> work(() -> {
                     biometric.remove(location);
                     return null;
                 }, ignored -> { setStatus(""); show(); }));
@@ -526,7 +526,7 @@ public final class MainActivity extends Activity {
             long generation=current.storage().generation();
             boolean continuing=after!=null && savedGeneration==generation;
             var result=current.directory(parent,continuing?after:null,65);
-            if(generation!=current.storage().generation()) throw new VaultException("读取期间保险库已变化，请刷新目录。");
+            if(generation!=current.storage().generation()) throw new VaultException("保险库内容已更改，请刷新后重试。");
             return new DirectoryResult(result,generation,continuing);
         },result->{
             globalRows=global;
@@ -628,7 +628,7 @@ public final class MainActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(uri, rights & data.getFlags());
                 if (request == PICK_DIRECTORY) createLocal(name -> locations.newLocation(uri, name));
                 else selectLocal(VaultDocument.withTree(this, uri));
-            } catch (SecurityException denied) { setStatus("文件提供方未授予持久读写权限。"); }
+            } catch (SecurityException denied) { setStatus("无法长期访问这个文件，请选择本机上可读写的文件。"); }
         }
     }
 
@@ -693,7 +693,7 @@ public final class MainActivity extends Activity {
             if (opened.storage() instanceof SqlVault local)
                 syncChannel = new WebDavSync(this, local, this::syncChanged);
         } catch (Exception failure) {
-            notice = "无法读取本机同步授权，本地保险库仍可使用。";
+            notice = "无法读取同步设置，仍可使用本机保险库。";
         }
         if (recoveryExport.resume(this, location, opened)) return;
         if(fileActions.resume(opened)) return;
@@ -785,7 +785,7 @@ public final class MainActivity extends Activity {
         } catch (Exception error) {
             if (biometricPrompt == signal) cancelBiometric();
             setStatus(enable ? "本机无法启用生物识别解锁。"
-                : "本机生物识别密钥不可用。请使用主密码解锁，或从同步页关闭后重新启用。");
+                : "无法使用生物识别解锁。请使用主密码解锁，或从同步页关闭后重新启用。");
         }
     }
 
@@ -815,53 +815,54 @@ public final class MainActivity extends Activity {
         else openSession(Operation.UNLOCK, verify, finish);
     }
 
-    /** 直接打开远端保险库，不与本地文件建立同步关系。 */
+    /** 直连只在打开成功后关闭登录窗口，失败由当前窗口接收，不能覆盖首屏的状态。 */
     private void connect(String initial, char[] supplied) {
-        if (busy) return;
-        LinearLayout fields = fields();
-        EditText address = input("https://example.com/dav/", initial, false);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText user = input("请输入用户名", "", false);
-        EditText secret = input("请输入服务器密码", "", true);
-        EditText master = input("主密码或恢复密钥", "", true);
-        if (supplied != null) { master.setText(supplied, 0, supplied.length); Arrays.fill(supplied, '\0'); }
-        addField(fields, address, "服务器地址");
-        addField(fields, user, "用户名");
-        addField(fields, secret, "服务器密码");
-        addField(fields, master, "解锁保险库");
-        CheckBox remember = new CheckBox(this);
-        remember.setTextSize(ui.bodySize());
-        remember.setText("在本机记住服务器账号和密码");
-        fields.addView(remember);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接服务器").setView(scroll(fields))
-            .setNegativeButton("取消", null).setPositiveButton("连接", (d, w) ->
-                openRemote(address.getText().toString().trim(), user.getText().toString(),
-                    take(secret), take(master), remember.isChecked())).create();
-        protect(dialog);
+        if (busy) {
+            if (supplied != null) Arrays.fill(supplied, '\0');
+            return;
+        }
+        setStatus("");
+        ServerLoginDialog login = new ServerLoginDialog(this, ui, initial, supplied);
+        login.show((url, user, secret, master, remember) -> work(
+            () -> openRemote(url, user, secret, master, remember),
+            opened -> {
+                login.dismiss();
+                enter(url, opened);
+            }, false, error -> login.failed(message(error))));
     }
 
-    /** 远端后端只接收 HTTP 传输，只有服务器确认解锁后才能记住地址和访问凭据。 */
-    private void openRemote(String url, String user, char[] secret, char[] master, boolean remember) {
-        openSession(user == null ? Operation.UNLOCK : Operation.CONNECT, () -> {
-            char[] access = secret;
-            try {
-                String username = user;
-                if (access == null) {
-                    String[] pair = locations.login(url);
-                    username = pair[0];
-                    access = pair[1].toCharArray();
-                }
-                DavStorage transport = new DavStorage(url, username, access);
-                SpaceSession opened = bind(new RemoteVault(transport, master));
+    /** 工作线程独占凭据副本。仅在服务器确认解锁后保存登录信息，复用已保存账号时不覆盖授权。 */
+    private SpaceSession openRemote(String url, String user, char[] secret, char[] master, boolean remember)
+            throws VaultException {
+        char[] access = secret;
+        try {
+            boolean saved = user == null;
+            if (saved) {
                 try {
-                    if (user != null) locations.storeLogin(url, username, access, remember);
-                    return opened;
-                } catch (Exception error) { opened.close(); throw error; }
-            } finally {
-                if (access != null) Arrays.fill(access, '\0');
-                Arrays.fill(master, '\0');
+                    String[] pair = locations.login(url);
+                    user = pair[0];
+                    access = pair[1].toCharArray();
+                } catch (Exception error) {
+                    throw new VaultException("无法读取已保存的登录信息，请重新连接服务器。", error);
+                }
             }
-        }, opened -> enter(url, opened));
+            DavStorage transport = new DavStorage(url, user, access);
+            SpaceSession opened = bind(new RemoteVault(transport, master));
+            try {
+                if (!saved) locations.storeLogin(url, user, access, remember);
+                return opened;
+            } catch (Exception error) {
+                opened.close();
+                throw new VaultException("无法保存登录信息，请关闭“记住用户名和密码”后重试。", error);
+            }
+        } catch (VaultException failure) {
+            throw failure;
+        } catch (Exception error) {
+            throw new VaultException(ServerLoginFeedback.message(error), error);
+        } finally {
+            if (access != null) Arrays.fill(access, '\0');
+            Arrays.fill(master, '\0');
+        }
     }
 
     private void choose(Entry row) {
@@ -869,7 +870,7 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         ActionMenu menu = new ActionMenu();
         if (trash) {
-            menu.add(Icon.RESTORE, "恢复条目", () -> mutate(() -> session.restoreItem(row.id())));
+            menu.add(Icon.RESTORE, "恢复", () -> mutate(() -> session.restoreItem(row.id())));
         } else {
             if (row.kind().equals("folder")) {
                 menu.add(Icon.FOLDER, "打开文件夹", () -> changeFolder(row.id()));
@@ -887,7 +888,7 @@ public final class MainActivity extends Activity {
                     java.util.Collections.singletonList(new SpaceSession.BookmarkURL(row.title(), row.url()))));
             }
             menu.add(Icon.ATTACH, "附件", () -> fileActions.attachments(session, row.id(), bookmarks));
-            menu.add(Icon.EDIT, row.editable() ? "查看与编辑" : "查看条目", () -> edit(row, row.kind()));
+            menu.add(Icon.EDIT, row.editable() ? "查看与编辑" : "查看详情", () -> edit(row, row.kind()));
             if (bookmarks) {
                 menu.add(Icon.UP, "上移", () -> mutate(() -> session.move(row.id(), -1)));
                 menu.add(Icon.MOVE_DOWN, "下移", () -> mutate(() -> session.move(row.id(), 1)));
@@ -959,7 +960,7 @@ public final class MainActivity extends Activity {
             android.widget.Spinner destination = directoryOptions == null ? null : new android.widget.Spinner(this);
             if (destination != null) {
                 List<String> names = new ArrayList<>();
-                names.add("根目录");
+                names.add("最外层");
                 int current = 0;
                 String selectedParent = row == null ? parentAtOpen : row.parent();
                 for (Entry entry : directoryOptions) {
@@ -970,7 +971,7 @@ public final class MainActivity extends Activity {
                 }
                 destination.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
                 destination.setSelection(current);
-                addFieldLabel(fields, destination, "所在目录");
+                addFieldLabel(fields, destination, "所在文件夹");
                 fields.addView(destination);
             }
             String heading = row != null ? row.title() : switch (kind) {
@@ -1007,7 +1008,7 @@ public final class MainActivity extends Activity {
                     dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
                     work(() -> {
                         if (pending != null) {
-                            if (!current.confirmed(pending)) throw new VaultException("远端历史中尚未找到本次提交，请稍后再核对。");
+                            if (!current.confirmed(pending)) throw new VaultException("还无法确认服务器是否已保存这次改动，请稍后再检查。");
                         } else current.save(row == null ? null : row.id(), kind, name, link, account,
                             value, memo, targetParent, draft == null ? null : draft.version());
                         return null;
@@ -1019,14 +1020,14 @@ public final class MainActivity extends Activity {
                     }, true, error -> {
                         if (error instanceof RemoteVault.Pending unconfirmed) {
                             pending = unconfirmed;
-                            submit.setText("核对提交");
+                            submit.setText("检查是否已保存");
                             disableEditor(fields);
                         }
                         dialog.setTitle(message(error));
                         Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
                         cancel.setEnabled(true);
                         cancel.setOnClickListener(v -> protect(new AlertDialog.Builder(MainActivity.this)
-                            .setMessage("关闭后不能恢复当前会话中的草稿。").setNegativeButton("继续编辑", null)
+                            .setMessage("关闭后，未保存的内容会丢失。").setNegativeButton("继续编辑", null)
                             .setPositiveButton("关闭", (d, w) -> dialog.dismiss()).create()));
                     });
                 }
@@ -1120,7 +1121,7 @@ public final class MainActivity extends Activity {
         if (error instanceof java.nio.file.FileSystemException || error instanceof java.io.FileNotFoundException
                 || error instanceof SecurityException) return "无法访问文件，请检查位置和读写权限。";
         if (error instanceof java.io.EOFException) return "文件内容不完整，请检查所选文件。";
-        return "操作未完成，请检查文件、网络和解锁材料。";
+        return "操作未完成，请检查文件、网络或主密码。";
     }
 
     LinearLayout fields() {

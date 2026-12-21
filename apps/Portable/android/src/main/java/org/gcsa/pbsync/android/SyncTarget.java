@@ -15,11 +15,11 @@ final class SyncTarget {
         var manifest = dav.objectRequest("manifest.pbv", null, null);
         if (manifest.code() == 200) {
             JSONObject header = (JSONObject)VaultWire.decode(manifest.data());
-            if (!identity.equals(header.getString("id"))) throw new VaultException("该目录属于其他保险库，请更换目录。");
+            if (!identity.equals(header.getString("id"))) throw new VaultException("这个文件夹里是另一个保险库，请换一个文件夹。");
             return true;
         }
         if (manifest.code() == 401 || manifest.code() == 403) throw new VaultException("请核对服务器账号和访问权限。");
-        if (manifest.code() != 404) throw new VaultException("无法检查远端保险库。");
+        if (manifest.code() != 404) throw new VaultException("无法查看服务器上的保险库，请检查连接。");
         requireEmpty(dav.address(), dav.directoryListing());
         return false;
     }
@@ -40,7 +40,7 @@ final class SyncTarget {
             if (parser.getDepth() == 1 && (!dav || !"multistatus".equals(name))) throw invalid();
             if (!dav) continue;
             if ("response".equals(name) && ++responses > 1)
-                throw new VaultException("目录已有其他内容，请选择空目录或同一保险库。");
+                throw new VaultException("请选择空文件夹，或选择存有同一个保险库的文件夹。");
             if ("href".equals(name)) {
                 String href = parser.nextText().trim();
                 if (self || href.isEmpty() || !root.equals(root.resolve(href))) throw invalid();
@@ -53,6 +53,6 @@ final class SyncTarget {
     }
 
     private static VaultException invalid() {
-        return new VaultException("无法确认服务器目录为空，请更换目录。");
+        return new VaultException("无法确认这个文件夹是否为空，请换一个文件夹。");
     }
 }

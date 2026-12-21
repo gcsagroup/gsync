@@ -57,7 +57,7 @@ final class AssistantPage implements AutoCloseable {
                 owner.runOnUiThread(() -> {
                     if (closed) return;
                     loading = false;
-                    toast("无法读取模型设置，请重新配置");
+                    toast("无法读取模型设置，请重新填写");
                 });
             }
         });
@@ -153,7 +153,7 @@ final class AssistantPage implements AutoCloseable {
             boolean any = false;
             for (Page page : pages) any |= page.ready();
             if (!any) {
-                complete(token, () -> chat.reply("没有取得完整正文，展开待补读记录可查看原因。"));
+                complete(token, () -> chat.reply("没能读完这些网页，请展开阅读记录查看原因。"));
                 return;
             }
             String prompt = books.prompt(question, items, pages);
@@ -161,7 +161,7 @@ final class AssistantPage implements AutoCloseable {
             Answer answer;
             try { answer = books.answer(question, items, pages, reply); }
             catch (Exception invalid) {
-                complete(token, () -> chat.reply("分类结果不完整或编号无效，未移动任何收藏。"));
+                complete(token, () -> chat.reply("分类结果有误，未移动任何收藏。请重新整理。"));
                 return;
             }
             Analysis result = new Analysis(books.generation, question, items, pages, answer);
@@ -182,7 +182,7 @@ final class AssistantPage implements AutoCloseable {
             lines.add(items.get(i).title() + " · " + (page.ready() ? "已读" : page.reason()));
         }
         int pending = items.size() - read;
-        chat.details("已读 " + read + " 篇" + (pending == 0 ? "" : " · " + pending + " 篇待补读"), lines.toString());
+        chat.details("已读 " + read + " 篇" + (pending == 0 ? "" : " · " + pending + " 篇未读完"), lines.toString());
     }
 
     private void showAnswer(Analysis result) {
@@ -218,7 +218,7 @@ final class AssistantPage implements AutoCloseable {
         }, false, error -> {
             loading = false;
             preview.setEnabled(true);
-            chat.reply("无法确认分类已保存，请检查保险库是否有变化，刷新后重新整理。");
+            chat.reply("无法确认分类是否已保存，请刷新后检查收藏夹。");
         })) preview.setEnabled(false);
         else { loading = false; toast("保险库正忙，请稍后重试"); }
     }
@@ -246,8 +246,8 @@ final class AssistantPage implements AutoCloseable {
         job = network.submit(() -> {
             try { request.run(token); }
             catch (Exception failure) {
-                String reason = failure instanceof java.io.IOException && failure.getMessage() != null
-                    && (failure.getMessage().startsWith("模型服务响应异常") || failure.getMessage().startsWith("正文过长"))
+                String reason = failure instanceof AssistantApi.ServiceFailure
+                        || "正文过长，请减少选择的篇数".equals(failure.getMessage())
                     ? failure.getMessage() : "请求未完成，请检查网络和模型设置。";
                 complete(token, () -> chat.reply(reason));
             }

@@ -1,12 +1,18 @@
+// 网页检查与离线保存共用下载边界，界面不显示网络异常中的原始地址或系统诊断。
 import Foundation
 import WebKit
 import BookmarkReader
+
+/// 网页工具和助手阅读使用相同的中文提示，跳转失败时不要求用户理解状态码。
+func webpageStatus(_ code: Int) -> String {
+    (300..<400).contains(code) ? "网页跳转未完成" : String(cString: pb_http_status(Int32(code)))
+}
 
 public enum WebAction: String, CaseIterable, Sendable {
     case check, md, pdf, html
     public var label: String {
         switch self {
-        case .check: return "检测有效性"
+        case .check: return "检查链接"
         case .md: return "Markdown"
         case .pdf: return "PDF"
         case .html: return "HTML"
@@ -36,6 +42,19 @@ public struct WebResourceIssue: Sendable, Identifiable {
     public let url: String
     public let reason: String
     public var id: String { url }
+
+    /// 保留原生导出结果供诊断，界面只展示失败原因，不显示网站返回的格式标识。
+    public var explanation: String {
+        if reason.hasPrefix("HTTP "), let divider = reason.range(of: " · ") {
+            let detail = String(reason[divider.upperBound...])
+            return detail == "未完成重定向" ? "网页跳转未完成" : detail
+        }
+        if reason.hasPrefix("不支持此资源的响应类型") || reason.hasPrefix("服务器未提供可识别") {
+            return "无法识别这个文件的格式"
+        }
+        if reason.contains("访问策略") { return "为保护隐私，已跳过这个链接" }
+        return reason == "未取得资源响应" ? "未能下载这个文件" : reason
+    }
 }
 
 public struct WebExportResult: Sendable {
@@ -49,7 +68,7 @@ public struct WebExportResult: Sendable {
 
     public var status: String {
         let warning = issues.isEmpty ? "" : "（页面使用的资源有 \(issues.count) 项未能保存）"
-        return summary + warning + (usageChecked ? "" : "（未能核对样式资源）")
+        return summary + warning + (usageChecked ? "" : "（网页排版可能不完整）")
     }
 }
 
@@ -94,11 +113,13 @@ public enum BookmarkWeb {
                     } catch let error as URLError {
                         switch error.code {
                         case .timedOut: return (item, WebExportResult("请求超时"))
-                        case .appTransportSecurityRequiresSecureConnection: return (item, WebExportResult("系统限制明文 HTTP"))
+                        case .appTransportSecurityRequiresSecureConnection: return (item, WebExportResult("系统已阻止不安全的连接，请使用以 https:// 开头的网址"))
                         case .cancelled: return (item, WebExportResult("已取消"))
-                        default: return (item, WebExportResult("无法连接 · \(error.localizedDescription)"))
+                        case .cannotFindHost, .dnsLookupFailed: return (item, WebExportResult("找不到这个网站，请检查网址"))
+                        default: return (item, WebExportResult("无法连接网站，请检查网络"))
                         }
-                    } catch { return (item, WebExportResult(error.localizedDescription)) }
+                    } catch let error as PBError { return (item, WebExportResult(error.localizedDescription)) }
+                    catch { return (item, WebExportResult("未能保存网页，请检查保存位置和剩余空间")) }
                 }
             }
             for _ in 0..<concurrency { enqueue() }
@@ -123,7 +144,7 @@ public enum BookmarkWeb {
         func fetch(_ method: String) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
             var request = URLRequest(url: original); request.httpMethod = method
             let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse, webURL(http.url) else { throw PBError.invalid("无效的网页响应") }
+            guard let http = response as? HTTPURLResponse, webURL(http.url) else { throw PBError.invalid("无法读取网页内容") }
             return (bytes, http)
         }
         let checking = action == .check
@@ -132,7 +153,7 @@ public enum BookmarkWeb {
             (bytes, response) = try await fetch("GET")
         }
         let code = response.statusCode
-        let status = String(cString: pb_http_status(Int32(code))) + " · HTTP \(code)"
+        let status = webpageStatus(code)
         guard !checking, (200..<300).contains(code) else { return WebExportResult(status) }
         let mime = response.mimeType?.lowercased() ?? ""
         let nativePDF = mime == "application/pdf" && action == .pdf
@@ -157,14 +178,14 @@ public enum BookmarkWeb {
         var issues: [WebResourceIssue] = []
         var usageChecked = true
         if nativePDF {
-            guard data.starts(with: Data("%PDF-".utf8)) else { throw PBError.invalid("网页未返回有效的 PDF") }
+            guard data.starts(with: Data("%PDF-".utf8)) else { throw PBError.invalid("下载的 PDF 文件无法打开") }
         } else {
             let text = try decode(data, charset: response.textEncodingName)
             let source = response.url!.absoluteString
             let page = text.utf8CString.withUnsafeBufferPointer {
                 pb_archive_new(action.rawValue, item.title, source, $0.baseAddress, $0.count - 1, isHTML ? 1 : 0)
             }
-            guard let page else { throw PBError.invalid("没有可保存的静态正文") }
+            guard let page else { throw PBError.invalid("没有找到可保存的正文") }
             defer { pb_archive_free(page) }
             let resources = URLSession(configuration: config, delegate: PageRedirects(document: source), delegateQueue: nil)
             defer { resources.invalidateAndCancel() }
@@ -210,7 +231,7 @@ public enum BookmarkWeb {
                let text = String(data: data, encoding: .init(rawValue: CFStringConvertEncodingToNSStringEncoding(code))) { return text }
         }
         if let text = String(data: data, encoding: .utf8) { return text }
-        throw PBError.invalid("无法识别网页字符编码")
+        throw PBError.invalid("无法读取网页文字")
     }
 
     private enum ResourceResponse {
@@ -224,13 +245,13 @@ public enum BookmarkWeb {
             var req = URLRequest(url: url)
             req.timeoutInterval = 8
             let (stream, response) = try await session.bytes(for: req)
-            guard let http = response as? HTTPURLResponse, let resolved = http.url else { return .failed("无效的资源响应") }
+            guard let http = response as? HTTPURLResponse, let resolved = http.url else { return .failed("无法下载这个文件") }
             if !(200..<300).contains(http.statusCode) {
                 if (300..<400).contains(http.statusCode), let location = http.value(forHTTPHeaderField: "Location"),
                    let next = URL(string: location, relativeTo: resolved)?.absoluteURL,
                    !webURL(next) || pb_archive_accepts_url(source, next.absoluteString) == 0 ||
                    (resolved.scheme == "https" && next.scheme == "http") {
-                    return .failed("重定向地址受访问策略限制")
+                    return .failed("为保护隐私，已停止跳转")
                 }
                 return .http(http.statusCode)
             }
@@ -246,13 +267,13 @@ public enum BookmarkWeb {
         } catch let error as URLError {
             switch error.code {
             case .timedOut: return .failed("请求超时")
-            case .cannotFindHost, .dnsLookupFailed: return .failed("无法解析资源域名")
-            case .cannotConnectToHost: return .failed("无法连接资源服务器")
+            case .cannotFindHost, .dnsLookupFailed: return .failed("找不到文件所在的网站")
+            case .cannotConnectToHost: return .failed("无法连接文件所在的网站")
             case .notConnectedToInternet: return .failed("网络未连接")
-            case .httpTooManyRedirects: return .failed("重定向过多")
-            default: return .failed(error.localizedDescription)
+            case .httpTooManyRedirects: return .failed("网页跳转次数过多")
+            default: return .failed("未能下载文件，请检查网络")
             }
-        } catch { return .failed(error.localizedDescription) }
+        } catch { return .failed("未能下载文件，请稍后重试") }
     }
 
     private static func loadResources(_ page: OpaquePointer, session: URLSession, source: String) async throws {
@@ -264,7 +285,7 @@ public enum BookmarkWeb {
             await withTaskGroup(of: (Int, ResourceResponse).self) { group in
                 for i in index..<end {
                     guard let url = URL(string: String(cString: pb_archive_url(page, i))) else {
-                        pb_archive_fail(page, i, "资源网址无效")
+                        pb_archive_fail(page, i, "文件链接无效")
                         continue
                     }
                     group.addTask { (i, await downloadResource(url, source: source, session: session)) }
@@ -285,7 +306,7 @@ public enum BookmarkWeb {
         }
         try Task.checkCancellation()
         for i in index..<pb_archive_count(page) {
-            pb_archive_fail(page, i, total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "网页资源下载时间已用完")
+            pb_archive_fail(page, i, total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "下载超时，请重试")
         }
     }
 

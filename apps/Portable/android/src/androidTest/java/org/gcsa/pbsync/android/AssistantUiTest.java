@@ -185,7 +185,7 @@ final class AssistantUiTest {
         type("搜索标题、网址", "DNS");
         expect("找到 1 项");
         type("搜索标题、网址", "无匹配结果");
-        expect("没有匹配的条目");
+        expect("没有找到匹配的内容");
         click("清除搜索");
         expect("3 项");
         runner.untilUi("长按收藏", () -> {
@@ -203,10 +203,10 @@ final class AssistantUiTest {
             return true;
         });
         click("取消");
-        click("空间操作");
+        click("更多操作");
         click("回收站");
         expect("回收站为空");
-        click("返回条目");
+        click("返回列表");
         expect("3 项");
         expect("HTTP 请求");
     }
@@ -217,10 +217,10 @@ final class AssistantUiTest {
         click("收藏夹栏");
         click("网络基础");
         expect("0 项");
-        click("空间操作");
+        click("更多操作");
         click("新建文件夹");
         type("标题", "子目录");
-        runner.untilUi("新建文件夹隐藏目录", () -> visible(TextView.class, "所在目录") == null);
+        runner.untilUi("新建文件夹隐藏目录", () -> visible(TextView.class, "所在文件夹") == null);
         click("保存");
         // 标题也会出现在仍未关闭的输入框中，等待目录计数确认事务和列表刷新都已完成。
         expect("1 项");
@@ -228,19 +228,19 @@ final class AssistantUiTest {
         click("新增收藏");
         type("标题", "子目录收藏");
         type("网址", "https://example.test/nested");
-        runner.untilUi("新增收藏隐藏目录", () -> visible(TextView.class, "所在目录") == null);
+        runner.untilUi("新增收藏隐藏目录", () -> visible(TextView.class, "所在文件夹") == null);
         click("保存");
         expect("2 项");
         expect("子目录收藏");
         runner.untilUi("保存不显示多余状态", () -> visible(TextView.class, "已保存") == null);
         click("子目录收藏");
-        expect("所在目录");
+        expect("所在文件夹");
         click("关闭");
     }
 
     /** 实际弹出输入法，验证候选区与操作栏仍有点击高度，搜索键只收起输入法。 */
     private void checkPickerKeyboard(String action) {
-        String hint = "搜索或输入模型 ID";
+        String hint = "搜索或输入模型名称";
         runner.untilUi("模型搜索获取焦点", () -> {
             EditText query = field(hint);
             return query != null && query.hasWindowFocus() && query.requestFocus();
@@ -276,7 +276,7 @@ final class AssistantUiTest {
         int[] bounds = new int[2];
         runner.untilUi("长列表可滚动", () -> {
             ListView list = (ListView)visible(ListView.class, "可选模型");
-            EditText input = field("搜索或输入模型 ID");
+            EditText input = field("搜索或输入模型名称");
             // 数据回调与 ListView 重排在不同帧。第一帧仍可能只有旧行或尚未消化筛选定位。
             if (list == null || list.getCount() != 81 || list.isLayoutRequested() || list.getChildCount() == 0
                     || list.getHeight() <= 0 || !list.canScrollVertically(1)) return false;
@@ -299,7 +299,7 @@ final class AssistantUiTest {
             int[] point = new int[2];
             button.getLocationInWindow(point);
             check(button.isShown() && point[1] == bounds[1], "滚动影响了按钮");
-            EditText input = field("搜索或输入模型 ID");
+            EditText input = field("搜索或输入模型名称");
             input.getLocationInWindow(point);
             check(point[1] + input.getHeight() == bounds[0], "滚动影响了搜索框");
             list.setSelection(list.getCount() - 1);
@@ -394,7 +394,7 @@ final class AssistantUiTest {
                 return true;
             });
             render("sync");
-            String location = "应用保险库目录 / " + path.getFileName();
+            String location = "应用内 / " + path.getFileName();
             runner.untilUi("默认折叠库位置", () -> visible(TextView.class, location) == null);
             click("本地保险库");
             expect(location);
@@ -458,18 +458,18 @@ final class AssistantUiTest {
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("输入消息…", false);
             click("模型设置");
             click("选择或输入模型");
-            type("搜索或输入模型 ID", "manual-model");
+            type("搜索或输入模型名称", "manual-model");
             runner.untilUi("空密钥不发起模型请求", () -> visible(ProgressBar.class, "正在获取模型") == null);
             click("确定");
             expect("Manual Model");
-            type("API 地址", server.address());
-            type("API 密钥", "fixture-denied");
+            type("服务地址", server.address());
+            type("服务密钥", "fixture-denied");
             click("选择或输入模型");
-            expect("获取失败，可手动输入模型 ID");
-            type("搜索或输入模型 ID", "manual");
-            runner.untilUi("手填后收起提示", () -> visible(TextView.class, "获取失败，可手动输入模型 ID") == null);
+            expect("未能加载列表，可以手动输入模型名称");
+            type("搜索或输入模型名称", "manual");
+            runner.untilUi("手填后收起提示", () -> visible(TextView.class, "未能加载列表，可以手动输入模型名称") == null);
             click("返回");
-            type("API 密钥", "fixture-key");
+            type("服务密钥", "fixture-key");
             click("选择或输入模型");
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkPickerKeyboard("确定");
             checkModelList("确定");
@@ -478,7 +478,7 @@ final class AssistantUiTest {
                 ListView list = (ListView)visible(ListView.class, "可选模型");
                 return list != null && list.getCount() == 81 && visible(TextView.class, "重新获取模型") != null;
             });
-            type("搜索或输入模型 ID", "astra");
+            type("搜索或输入模型名称", "astra");
             runner.untilUi("模型按子串过滤", () -> {
                 ListView list = (ListView)visible(ListView.class, "可选模型");
                 if (list == null || list.getCount() != 1 || list.getChildCount() != 1) return false;

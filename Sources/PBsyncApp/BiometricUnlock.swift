@@ -1,3 +1,4 @@
+// 仅在用户启用后使用系统生物识别解锁本机保险库，不将系统错误码展示给用户。
 import Foundation
 import LocalAuthentication
 import PBsyncCore
@@ -73,17 +74,17 @@ enum BiometricUnlock {
             status = SecItemAdd(entry as CFDictionary, nil)
         }
         if status == errSecMissingEntitlement {
-            throw PBError.invalid("系统钥匙串尚未授权此应用签名，请使用具备钥匙串权限的开发签名版本。")
+            throw PBError.invalid("此版本无法启用生物识别，请使用主密码或恢复密钥。")
         }
         guard status == errSecSuccess else {
-            throw PBError.invalid("无法保存本机生物识别密钥（钥匙串状态 \(status)）。")
+            throw PBError.invalid("无法保存生物识别设置，请稍后重试。")
         }
         #endif
     }
 
     static func read(_ file: URL, context: LAContext) throws -> Data? {
         context.localizedFallbackTitle = ""
-        context.localizedReason = "解锁 PB Sync 当前空间"
+        context.localizedReason = "解锁当前保险库"
         #if os(macOS)
         return try MacBiometricUnlock.read(file, authentication: context)
         #else

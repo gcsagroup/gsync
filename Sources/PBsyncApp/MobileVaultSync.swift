@@ -16,7 +16,7 @@ struct MobileSyncTarget: Codable {
               url.user == nil, url.password == nil, url.fragment == nil, url.query == nil,
               url.scheme?.lowercased() == "https" ||
               (url.scheme?.lowercased() == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host))
-        else { throw PBError.invalid("请输入 HTTPS 服务器地址。") }
+        else { throw PBError.invalid("请输入以 https:// 开头的服务器地址。") }
         value.address = text.hasSuffix("/") ? text : text + "/"
         return value
     }
@@ -45,7 +45,7 @@ struct MobileSyncTarget: Codable {
                 address = target.address
                 now()
             }
-        } catch { errorText = "无法读取同步授权，请检查钥匙串。" }
+        } catch { errorText = "无法读取登录信息，请解锁设备后重试。" }
     }
 
     private func binding() throws -> MobileSyncTarget? {
@@ -88,7 +88,7 @@ struct MobileSyncTarget: Codable {
             do { try await action() }
             catch {
                 guard !Task.isCancelled else { return }
-                errorText = (error as? PBError)?.localizedDescription ?? "同步失败，请检查连接。"
+                errorText = MobileVaultFeedback.message(for: error, fallback: "同步未完成，请检查网络和服务器设置。")
             }
             guard !Task.isCancelled else { return }
             busy = false
@@ -132,7 +132,7 @@ struct MobileSyncTarget: Codable {
             timer?.cancel()
             if let connection { Task { await connection.lock() } }
             connection = nil; address = ""; completed = nil; errorText = ""
-        } catch { errorText = "无法移除同步授权。" }
+        } catch { errorText = "未能断开同步，请重试。" }
     }
 
     func edited() {

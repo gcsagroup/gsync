@@ -8,6 +8,15 @@ import static org.gcsa.pbsync.android.AssistantApi.*;
 
 /** 不访问网络，覆盖地址推导、模型展示及不应读取的站点。 */
 public class AssistantContractsTest {
+    /** 失败提示区分需要修改设置与等待重试的情况，不要求用户理解状态码。 */
+    @Test public void serviceFailuresExplainNextSteps() {
+        assertTrue(new ServiceFailure(401).getMessage().contains("密钥"));
+        assertTrue(new ServiceFailure(404).getMessage().contains("地址"));
+        assertTrue(new ServiceFailure(429).getMessage().contains("额度"));
+        assertTrue(new ServiceFailure(503).getMessage().contains("稍后再试"));
+        assertFalse(new ServiceFailure(418).getMessage().contains("418"));
+    }
+
     @Test public void derivesEndpointsWithoutChangingModelId() throws Exception {
         String[][] paths = {
             {"/v1/models", "/v1/chat/completions"}, {"/v1/models", "/v1/messages"},

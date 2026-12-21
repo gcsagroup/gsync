@@ -57,7 +57,7 @@ public actor AssistantPageReader {
                 try Task.checkCancellation()
                 guard let url = target, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
                       let host = url.host(percentEncoded: true), !host.isEmpty else {
-                    return AssistantArticle(reason: "仅支持公开 HTTPS 网页")
+                    return AssistantArticle(reason: "只能阅读以 https:// 开头的公开网页")
                 }
                 let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
                 let addresses = try await PublicPageConnection.resolve(name)
@@ -66,10 +66,13 @@ public actor AssistantPageReader {
                     target = URL(string: location, relativeTo: url)?.absoluteURL
                     continue
                 }
-                guard response.status == 200 else { return AssistantArticle(reason: "HTTP \(response.status)") }
+                guard response.status == 200 else {
+                    let reason = (200..<300).contains(response.status) ? "没有找到正文" : webpageStatus(response.status)
+                    return AssistantArticle(reason: reason)
+                }
                 return try extract(url, response)
             }
-        } catch { return AssistantArticle(reason: "未取得有效正文") }
+        } catch { return AssistantArticle(reason: "未能读取网页，请稍后再试") }
         return AssistantArticle(reason: "网页跳转次数过多")
     }
 
@@ -77,7 +80,7 @@ public actor AssistantPageReader {
     static func extract(_ url: URL, _ response: StaticPageResponse) throws -> AssistantArticle {
         let info = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: response.headers)
         let html = ["text/html", "application/xhtml+xml"].contains(info?.mimeType ?? "")
-        guard html || info?.mimeType == "text/plain" else { return AssistantArticle(reason: "非文本网页") }
+        guard html || info?.mimeType == "text/plain" else { return AssistantArticle(reason: "网页没有可读的文字") }
         let source = try BookmarkWeb.decode(response.body, charset: info?.textEncodingName)
         let result = source.utf8CString.withUnsafeBufferPointer {
             pb_ai_page(url.absoluteString, $0.baseAddress, $0.count - 1, html ? 1 : 0)
@@ -86,8 +89,8 @@ public actor AssistantPageReader {
         defer { pb_free_page(result) }
         struct Page: Decodable { let text, next, reason: String; let previous: Bool }
         let page = try JSONDecoder().decode(Page.self, from: Data(bytes: result, count: strlen(result)))
-        if page.previous || !page.next.isEmpty { return AssistantArticle(reason: "分页正文未读完") }
-        if page.text.utf16.count > 24_000 { return AssistantArticle(reason: "超出单篇阅读上限") }
+        if page.previous || !page.next.isEmpty { return AssistantArticle(reason: "未能读完所有页面") }
+        if page.text.utf16.count > 24_000 { return AssistantArticle(reason: "文章太长，无法读完") }
         return AssistantArticle(text: page.text, reason: page.reason)
     }
 }

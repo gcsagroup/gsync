@@ -8,6 +8,7 @@ struct MobileActions: View {
     let title: String
     var cancelTitle = "取消"
     var disabled = false
+    var progress: String?
     let cancel: () -> Void
     let submit: () -> Void
 
@@ -27,8 +28,14 @@ struct MobileActions: View {
                 .frame(maxWidth: .infinity, minHeight: 38)
         }.buttonStyle(.bordered)
         Button(action: submit) {
+            // 保留原标题的尺寸，避免进度出现后改变等宽布局或触发横纵切换。
             Text(title).fixedSize(horizontal: true, vertical: false)
+                .opacity(progress == nil ? 1 : 0)
                 .frame(maxWidth: .infinity, minHeight: 38)
+                .overlay {
+                    if progress != nil { ProgressView().tint(.white).accessibilityHidden(true) }
+                }
+                .accessibilityLabel(Text(progress ?? title))
         }.buttonStyle(.borderedProminent).disabled(disabled)
     }
 }
@@ -87,16 +94,16 @@ struct MobileSyncPage: View {
         .sheet(isPresented: $connecting) { MobileSyncSetup(channel: channel) }
         .confirmationDialog("断开同步？", isPresented: $unlinking, titleVisibility: .visible) {
             Button("断开同步", role: .destructive) { channel.unlink() }
-        } message: { Text("停止此设备的双向同步并移除连接授权。本地和远端数据都会保留。") }
+        } message: { Text("此设备将停止同步并删除保存的登录信息。手机和服务器上的文件都会保留。") }
     }
 
     private var connection: some View {
         Section("服务器同步") {
             if channel.address.isEmpty {
-                row("开启同步", "本地与远端自动双向同步", "cloud") { connecting = true }
+                row("开启同步", "手机和服务器上的改动会自动同步", "cloud") { connecting = true }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启双向同步" : "同步需要处理").font(.subheadline.weight(.semibold))
+                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启自动同步" : "同步未完成").font(.subheadline.weight(.semibold))
                     Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let date = channel.completed {
@@ -142,14 +149,14 @@ private struct MobileSyncSetup: View {
         NavigationStack {
             Form {
                 if let existing {
-                    Section("同步目录") {
+                    Section("同步文件夹") {
                         Text(target.address)
-                        Text(existing ? "仅可同步同一个保险库。验证后会合并两端的改动。" :
-                             "远端将沿用当前主密码。你仍使用本地库，解锁后自动双向同步。").foregroundStyle(.secondary)
+                        Text(existing ? "请确认这是同一个保险库。解锁后会合并手机和服务器上的改动。" :
+                             "服务器上的副本使用相同的主密码。以后解锁本机保险库时会自动同步。").foregroundStyle(.secondary)
                     }
                     Section {
-                        SecureField(existing ? "请输入远端主密码或恢复密钥" : "请输入本地保险库主密码", text: $credential)
-                    } header: { Text(existing ? "远端解锁凭据" : "确认当前主密码") } footer: { Text("此设备将记住同步连接。") }
+                        SecureField(existing ? "请输入主密码或恢复密钥" : "请输入本地保险库主密码", text: $credential)
+                    } header: { Text(existing ? "解锁服务器上的保险库" : "确认当前主密码") } footer: { Text("本机会保存登录信息，用于自动同步。") }
                 } else {
                     Section("服务器地址") {
                         TextField("https://example.com/dav/", text: $target.address).keyboardType(.URL)
@@ -165,7 +172,7 @@ private struct MobileSyncSetup: View {
             .contentMargins(.top, 8, for: .scrollContent)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空目录")
+            .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空文件夹")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 MobileActions(title: channel.busy ? "连接中…" : existing == nil ? "连接" : "确认",

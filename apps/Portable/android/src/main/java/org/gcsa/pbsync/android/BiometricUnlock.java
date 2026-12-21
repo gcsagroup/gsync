@@ -97,7 +97,7 @@ final class BiometricUnlock {
         String alias = alias(location);
         byte[] nonce = Base64.getDecoder().decode(preferences.getString(alias + ".nonce", ""));
         SecretKey key = (SecretKey) keyStore().getKey(alias, null);
-        if (key == null || nonce.length != 12) throw new IOException("本机生物识别密钥不可用。");
+        if (key == null || nonce.length != 12) throw new IOException("无法使用生物识别解锁。");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, nonce));
         return cipher;

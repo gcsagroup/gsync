@@ -39,7 +39,7 @@ final class VaultFileActions {
                 }
             }
             return new Options(labels,choices);
-        },options->app.protect(new AlertDialog.Builder(app).setTitle("条目附件").setItems(options.labels.toArray(new String[0]),
+        },options->app.protect(new AlertDialog.Builder(app).setTitle("附件").setItems(options.labels.toArray(new String[0]),
             (d,w)->pick(options.choices.get(w))).setNegativeButton("取消",null).create()),false);
     }
     private record Options(List<String> labels,List<Pending> choices) {}
@@ -73,7 +73,7 @@ final class VaultFileActions {
             try { app.getContentResolver().takePersistableUriPermission(selected, data.getFlags() & grants); }
             catch (SecurityException denied) {
                 selected = null; pending = null;
-                app.setStatus("目录不支持持久访问，请重新选择。");
+                app.setStatus("无法保留访问权限，请换一个文件夹。");
                 return true;
             }
         }
@@ -85,16 +85,16 @@ final class VaultFileActions {
         if(pending==null || selected==null) return false;
         Pending op=pending; Uri uri=selected; selected=null; pending=null;
         try {
-            if(!op.vault.equals(session.storage().identity())) { app.setStatus("文件操作对应另一保险库。"); return false; }
+            if(!op.vault.equals(session.storage().identity())) { app.setStatus("请切换回刚才的保险库再试。"); return false; }
             if(op.mode==Mode.BACKUP || op.mode==Mode.RESTORE) { app.show(); backupForm(session,uri,op.mode==Mode.BACKUP); }
             else app.mutate(()->{
                 session.select(op.books);
                 try {
-                    if(!session.draft(op.item).version().equals(op.version)) throw new VaultException("条目已变化，请重新选择附件。");
+                    if(!session.draft(op.item).version().equals(op.version)) throw new VaultException("内容已更改，请重新选择附件。");
                     if(op.mode==Mode.EXPORT) {
                         byte[] data=session.attachment(op.item,op.attachment);
                         try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")) {
-                            if(out==null) throw new VaultException("无法打开导出目标。");
+                            if(out==null) throw new VaultException("无法保存到这里，请换一个位置。");
                             out.write(data);
                         } finally { Arrays.fill(data,(byte)0); }
                     } else {
@@ -117,13 +117,14 @@ final class VaultFileActions {
     private void backupForm(SpaceSession session,Uri tree,boolean backup) {
         LinearLayout form=app.fields();
         EditText name=app.input("文件名",backup?"保险库备份.gsync":"恢复的保险库.gsync",false);
-        EditText pass=app.input("目标主密码","",true), repeat=app.input("确认主密码","",true);
-        app.addField(form,name,"文件名"); app.addField(form,pass,"目标主密码"); app.addField(form,repeat,"确认主密码");
+        String passwordLabel = backup ? "备份文件的主密码" : "新保险库的主密码";
+        EditText pass=app.input(passwordLabel,"",true), repeat=app.input("确认主密码","",true);
+        app.addField(form,name,"文件名"); app.addField(form,pass,passwordLabel); app.addField(form,repeat,"确认主密码");
         AlertDialog dialog=new AlertDialog.Builder(app).setTitle(backup?"完整备份":"恢复到新文件").setView(app.scroll(form))
             .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         app.protect(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(pass.length()==0 || !android.text.TextUtils.equals(pass.getText(),repeat.getText())) { repeat.setError("两次输入须一致"); return; }
+            if(pass.length()==0 || !android.text.TextUtils.equals(pass.getText(),repeat.getText())) { repeat.setError("两次输入的密码不一致"); return; }
             try {
                 String target = locations.newLocation(tree, name.getText().toString());
                 char[] password = app.take(pass);

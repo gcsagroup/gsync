@@ -129,6 +129,18 @@ final class MobileVaultTests: XCTestCase {
         }
     }
 
+    /// 服务器登录与保险库主密码分开说明，内部版本检查及未知诊断不能原样展示。
+    func testMobileVaultMessagesDescribeTheNextStep() {
+        let login = PBError.invalid("无法打开远端保险库，请检查地址和访问凭据。")
+        XCTAssertEqual(VaultLandingFeedback.message(for: login), "无法打开保险库，请检查服务器地址、用户名和密码。")
+        let readOnly = PBError.invalid("服务未提供强 ETag，此保险库只读。")
+        let message = MobileVaultFeedback.message(for: readOnly)
+        XCTAssertTrue(message.contains("只能查看"))
+        XCTAssertFalse(message.contains("ETag"))
+        let diagnostic = PBError.invalid("private https://example.test/secret/")
+        XCTAssertEqual(MobileVaultFeedback.message(for: diagnostic, fallback: "请检查连接。"), "请检查连接。")
+    }
+
     /// 覆盖全部非空字符组合及长度边界。断言不打印任何候选密码。
     func testEverySelectedCharacterGroupIsPresentAndNoOthersAreUsed() {
         let groups = VaultPasswordGenerator.CharacterGroup.allCases

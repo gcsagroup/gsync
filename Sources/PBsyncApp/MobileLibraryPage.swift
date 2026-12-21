@@ -98,7 +98,7 @@ import SwiftUI
         .confirmationDialog("恢复这条记录？", isPresented: Binding(
             get: { recovery != nil }, set: { if !$0 { recovery = nil } }
         ), titleVisibility: .visible, presenting: recovery) { row in
-            Button("恢复条目") { recover(row) }
+            Button("恢复") { recover(row) }
         } message: { row in Text(row.title) }
     }
 
@@ -143,7 +143,7 @@ import SwiftUI
                 } label: {
                     Image(systemName: "chevron.left").foregroundStyle(pbsyncAccent)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
-                }.accessibilityLabel(model.trash ? "返回条目" : "返回上一级")
+                }.accessibilityLabel(model.trash ? "返回列表" : "返回上一级")
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -170,7 +170,7 @@ import SwiftUI
                     Button("回收站", systemImage: "trash") { model.browseDirectory(model.trail, trash: true) }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 48).contentShape(Rectangle())
-                }.accessibilityLabel("保险库操作").foregroundStyle(pbsyncAccent)
+                }.accessibilityLabel("更多操作").foregroundStyle(pbsyncAccent)
             }
         }
         .padding(.leading, nested ? 2 : 16).padding(.trailing, 6).padding(.vertical, nested ? 4 : 6)
@@ -211,7 +211,7 @@ import SwiftUI
         .contentMargins(.bottom, focused || model.trash ? 8 : 80, for: .scrollContent)
         .overlay {
             if visible.isEmpty && !waiting && !model.busy {
-                Text(failed ? "搜索失败，请重试" : searching ? "没有匹配的条目" :
+                Text(failed ? "搜索失败，请重试" : searching ? "没有找到匹配的内容" :
                         model.trash ? "回收站为空" : model.books ? "这里还没有收藏" : "还没有保存账号")
                     .foregroundStyle(.secondary).padding().allowsHitTesting(false)
             }
@@ -251,7 +251,7 @@ import SwiftUI
                 Button { recovery = row } label: {
                     Image(systemName: "arrow.uturn.backward").foregroundStyle(pbsyncAccent)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
-                }.accessibilityLabel("恢复条目")
+                }.accessibilityLabel("恢复")
             } else if systemFolder {
                 Button { open(row) } label: {
                     Image(systemName: "chevron.right").foregroundStyle(.secondary)

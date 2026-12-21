@@ -28,7 +28,7 @@ public final class RemoteVault implements RevisionBackend {
         private final String operation;
         private final long base;
         Pending(String operation,long base,IOException cause) {
-            super("保存结果待确认，请重连后核对。",cause);
+            super("还不能确认是否保存成功，请重新连接后检查。",cause);
             this.operation=operation;
             this.base=base;
         }
@@ -55,11 +55,20 @@ public final class RemoteVault implements RevisionBackend {
     public RemoteVault(DavStorage dav,char[] password,byte[] recovery) throws Exception {
         this.dav=dav;
         var reply=dav.objectRequest(MANIFEST,null,null);
-        check(reply.code()==200,"远端保险库不存在或无法访问。");
+        // 首次读取清单时尚未验证主密码。按服务器状态提示下一步，不回显响应正文或重定向地址。
+        if (reply.code() != 200) throw new VaultException(switch (reply.code()) {
+            case 401 -> "登录失败，请核对服务器用户名和密码。";
+            case 403 -> "此账号无权访问该保险库，请检查服务器权限。";
+            case 404 -> "此目录下未找到保险库，请检查服务器地址和目录。";
+            case 408, 504 -> "连接服务器超时，请稍后重试。";
+            case 429 -> "请求过于频繁，请稍后重试。";
+            case 301, 302, 303, 307, 308 -> "服务器要求跳转，请填写最终的保险库地址。";
+            default -> reply.code() >= 500 ? "服务器暂时不可用，请稍后重试。" : "无法读取保险库，请检查服务器地址。";
+        });
         JSONObject header=(JSONObject)VaultWire.decode(reply.data());
         id=header.getString("id"); salt=(byte[])header.get("salt");
-        check(salt.length==32 && UUID.fromString(id).toString().equals(id),"保险库标识无效。");
-        check(recovery==null || recovery.length==32,"恢复密钥长度无效。");
+        check(salt.length==32 && UUID.fromString(id).toString().equals(id),"无法识别这个保险库，请检查文件是否完整。");
+        check(recovery==null || recovery.length==32,"恢复密钥不完整，请检查后重新输入。");
         byte[] candidate=recovery==null ? RecoveryKey.candidate(password) : null;
         key=recovery!=null ? recovery.clone() : candidate!=null ? candidate : derive(password,salt);
         try {
@@ -102,10 +111,10 @@ public final class RemoteVault implements RevisionBackend {
         try { code=dav.objectRequest(MANIFEST,packet,null).code(); }
         catch(IOException error) {
             var checkBack=dav.objectRequest(MANIFEST,null,null);
-            check(checkBack.code()==200 && Arrays.equals(packet,checkBack.data()),"恢复回执不明，请重新打开目标核对。");
+            check(checkBack.code()==200 && Arrays.equals(packet,checkBack.data()),"还不能确认是否恢复成功，请重新打开保险库检查。");
             return;
         }
-        check(code==201 || code==204,"目标已存在或恢复未发布。");
+        check(code==201 || code==204,"文件已存在，或恢复未完成。请检查保存位置。");
     }
     private static void check(boolean valid,String message) throws IOException { if(!valid) throw new VaultException(message); }
     static String hash(byte[] data) throws Exception {
@@ -115,7 +124,7 @@ public final class RemoteVault implements RevisionBackend {
         return name+".pbo";
     }
     static String slot(boolean books,String id) throws IOException {
-        check(UUID.fromString(id).toString().equals(id),"条目标识无效。");
+        check(UUID.fromString(id).toString().equals(id),"无法识别这条记录。");
         return (books?"b/":"p/")+id.substring(0,2);
     }
     private Cipher cipher(int mode,String kind,byte[] iv) throws Exception {
@@ -125,7 +134,7 @@ public final class RemoteVault implements RevisionBackend {
         return cipher;
     }
     private JSONObject unpack(byte[] sealed,String kind) throws Exception {
-        check(sealed.length>=28,"远端密文不完整。");
+        check(sealed.length>=28,"服务器上的数据不完整。");
         byte[] clear=cipher(Cipher.DECRYPT_MODE,kind,Arrays.copyOf(sealed,12)).doFinal(sealed,12,sealed.length-12);
         try { return (JSONObject)VaultWire.decode(clear); } finally { Arrays.fill(clear,(byte)0); }
     }
@@ -139,23 +148,23 @@ public final class RemoteVault implements RevisionBackend {
     }
     private void install(DavStorage.ObjectReply reply,JSONObject header) throws Exception {
         check(header.getInt("format")==3 && header.getInt("epoch")==1 && id.equals(header.getString("id")) &&
-            Arrays.equals(salt,(byte[])header.get("salt")),"远端保险库身份已变化。");
+            Arrays.equals(salt,(byte[])header.get("salt")),"服务器上的保险库已更换，请重新连接。");
         JSONObject next=unpack((byte[])header.get("sealed"),"manifest");
-        check(next.getLong("generation")>=0 && next.getJSONObject("pages").length()<=512,"远端清单结构无效。");
-        check(next.has("lookup") && next.getJSONObject("lookup").length()<=256,"远端保险库缺少新版查询索引。");
+        check(next.getLong("generation")>=0 && next.getJSONObject("pages").length()<=512,"无法读取服务器上的保险库，请检查备份。");
+        check(next.has("lookup") && next.getJSONObject("lookup").length()<=256,"服务器上的保险库格式过旧，请先更新保险库。");
         root=next; etag=reply.tag();
     }
     private void refresh() throws Exception {
         var reply=dav.objectRequest(MANIFEST,null,etag);
         if(reply.code()==304) return;
-        check(reply.code()==200,"连接中断，无法核对远端版本。");
+        check(reply.code()==200,"连接已中断，无法检查服务器上的改动。");
         install(reply,(JSONObject)VaultWire.decode(reply.data()));
     }
     JSONObject block(String ref,String kind) throws Exception {
         boolean index=kind.startsWith("lookup/") || kind.startsWith("group/") || kind.startsWith("rows/");
         if(index && indexBytes.containsKey(ref)) return unpack(indexBytes.get(ref),kind);
         var reply=dav.objectRequest(ref,null,null);
-        check(reply.code()==200 && hash(reply.data()).equals(ref),"远端对象缺失或摘要错误。");
+        check(reply.code()==200 && hash(reply.data()).equals(ref),"服务器上的部分数据缺失或损坏。");
         JSONObject value=unpack(reply.data(),kind);
         if(index) {
             if(indexSize+reply.data().length>8*1024*1024 || indexBytes.size()>=128) { indexSize=0; indexBytes.clear(); }
@@ -168,8 +177,8 @@ public final class RemoteVault implements RevisionBackend {
         int code=dav.objectRequest(ref,bytes,null).code();
         if(code==412) {
             var found=dav.objectRequest(ref,null,null);
-            check(found.code()==200 && Arrays.equals(found.data(),bytes),"远端对象摘要冲突。");
-        } else check(code==201 || code==204,"上传远端对象失败。");
+            check(found.code()==200 && Arrays.equals(found.data(),bytes),"服务器上已有不同的内容，请刷新后再试。");
+        } else check(code==201 || code==204,"未能上传到服务器，请稍后重试。");
         return ref;
     }
     private JSONObject page(String slot) throws Exception {
@@ -204,7 +213,7 @@ public final class RemoteVault implements RevisionBackend {
         while(!pending.isEmpty()) {
             String ref=pending.pop(); if(!seen.add(ref)) continue;
             JSONObject entry=block(ref,"entry/"+item),revision=entry.getJSONObject("revision");
-            check(item.equals(revision.getJSONObject("item").getString("id")),"历史条目标识错误。");
+            check(item.equals(revision.getJSONObject("item").getString("id")),"历史记录与当前内容不符。");
             visitor.row(books,ref.equals(head),revision);
             JSONArray parents=entry.getJSONArray("previous");
             for(int i=0;i<parents.length();i++) pending.push(parents.getString(i));
@@ -276,7 +285,7 @@ public final class RemoteVault implements RevisionBackend {
         if(writable) return;
         byte[] probe=MessageDigest.getInstance("SHA-256").digest(salt); String ref=hash(probe);
         int first=dav.objectRequest(ref,probe,null).code();
-        check(first==201 || first==204 || first==412,"服务拒绝条件探针。");
+        check(first==201 || first==204 || first==412,"无法确认服务器能否安全保存改动，请检查写入权限。");
         check(dav.objectRequest(ref,probe,null).code()==412,"服务器无法防止覆盖已有文件，此连接只读。");
         int stale=dav.objectRequest(ref,probe,"\"pbsync-impossible-probe-tag\"").code();
         check(stale==412 || stale==428,"服务器无法防止覆盖较新的改动，此连接只读。");
@@ -318,9 +327,9 @@ public final class RemoteVault implements RevisionBackend {
         String operation=revisions.getJSONObject(revisions.length()-1).getString("id");
         for(int attempt=0;attempt<4;attempt++) {
             refresh();
-            check(etag!=null && root.getLong("generation")>=base,"服务缺少强版本标识或清单已回退。");
+            check(etag!=null && root.getLong("generation")>=base,"无法确认服务器上的版本是否最新，已停止保存。");
             long seq=root.getLong("generation");
-            if (exactGeneration && seq != base) throw new VaultException("远端数据已变化，请重试。");
+            if (exactGeneration && seq != base) throw new VaultException("服务器上的内容已更改，请重试。");
             JSONObject next=new JSONObject(root.toString());
             RemoteLookup lookup=new RemoteLookup(this,next.getJSONObject("lookup"));
             Map<String,JSONObject> changes=new HashMap<>();
@@ -330,7 +339,7 @@ public final class RemoteVault implements RevisionBackend {
                 if(!changes.containsKey(slot)) changes.put(slot,new JSONObject(page(slot).toString()));
                 JSONObject p=changes.get(slot),old=p.optJSONObject(id);
                 if(old != null && rev.getString("id").equals(old.getString("revision"))) continue;
-                check(old != null || rev.getJSONArray("parents").length() == 0, "远端条目的父版本缺失。");
+                check(old != null || rev.getJSONArray("parents").length() == 0, "服务器上的历史记录不完整。");
                 JSONArray history=new JSONArray(),branches=old==null?new JSONArray():old.getJSONArray("branches");
                 if(old!=null) history.put(old.getString("hash"));
                 String h=put(new JSONObject().put("revision",rev).put("previous",history),"entry/"+id);
@@ -356,10 +365,10 @@ public final class RemoteVault implements RevisionBackend {
                 throw pending;
             }
             if(result==412) continue;
-            check(result==201 || result==204,"清单更新失败，修改尚未确认。");
+            check(result==201 || result==204,"无法确认改动是否已保存，请重新连接后检查。");
             root=next; etag=null; return;
         }
-        throw new VaultException("远端正在变化，请稍后重试。");
+        throw new VaultException("服务器上的内容正在更新，请稍后重试。");
     }
     public void close(){Arrays.fill(key,(byte)0); cache.clear(); indexBytes.clear(); indexSize=0; root=null; etag=null;}
 }

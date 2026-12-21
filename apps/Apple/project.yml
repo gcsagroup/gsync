@@ -88,7 +88,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: PB Sync
-        NSFaceIDUsageDescription: 使用面容 ID 解锁此设备上的 PB Sync 数据空间。
+        NSFaceIDUsageDescription: 使用面容 ID 解锁这台设备上的保险库。
         PBsyncSharedContainer: true
         NSUserActivityTypes: [ASCredentialExchangeActivityType]
         UILaunchScreen: {}
@@ -166,8 +166,8 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDisplayName: PB Sync 凭据
-        CFBundleName: PB Sync 凭据
+        CFBundleDisplayName: PB Sync 自动填充
+        CFBundleName: PB Sync 自动填充
         PBsyncSharedContainer: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui

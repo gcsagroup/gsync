@@ -29,7 +29,7 @@ final class AssistantSettings {
     AssistantSettings(MainActivity owner, LibraryUi ui) {
         this.owner = owner;
         this.ui = ui;
-        address = suggestions("API 地址");
+        address = suggestions("服务地址");
         content = new FrameLayout(owner);
         model = new TextView(owner);
         ui.styleField(model);
@@ -37,7 +37,7 @@ final class AssistantSettings {
         model.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.vault_next, 0);
         model.setCompoundDrawablePadding(ui.dp(8));
         model.setFocusable(true);
-        key = owner.input("API 密钥", "", true);
+        key = owner.input("服务密钥", "", true);
         status = ui.text("", ui.captionSize(), MUTED, false);
         status.setVisibility(View.GONE);
         status.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), 0);
@@ -62,7 +62,7 @@ final class AssistantSettings {
         provider = initial == null ? Provider.OPENAI : initial.provider();
         if (!switchOnly) {
             Spinner protocols = new Spinner(owner);
-            protocols.setContentDescription("服务协议");
+            protocols.setContentDescription("服务商");
             protocols.setAdapter(new ArrayAdapter<>(owner, android.R.layout.simple_spinner_dropdown_item, Provider.values()));
             protocols.setSelection(provider.ordinal());
             protocols.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -73,11 +73,11 @@ final class AssistantSettings {
                     configure(null);
                 }
             });
-            owner.addFieldLabel(fields, protocols, "服务协议");
+            owner.addFieldLabel(fields, protocols, "服务商");
             fields.addView(protocols, -1, ui.dp(48));
-            owner.addField(fields, address, "API 地址");
-            owner.addFieldLabel(fields, key, "API 密钥");
-            fields.addView(ui.passwordRow(key, "API 密钥"));
+            owner.addField(fields, address, "服务地址");
+            owner.addFieldLabel(fields, key, "服务密钥");
+            fields.addView(ui.passwordRow(key, "服务密钥"));
         }
         configure(initial);
         address.addTextChangedListener(watch(() -> {
@@ -94,7 +94,7 @@ final class AssistantSettings {
         fields.addView(status);
         form = owner.scroll(fields);
         content.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(owner).setTitle(switchOnly ? "切换模型" : "AI 模型与 API")
+        AlertDialog dialog = new AlertDialog.Builder(owner).setTitle(switchOnly ? "切换模型" : "模型设置")
             .setView(content).setPositiveButton(switchOnly ? "切换" : "保存设置", null)
             .setNegativeButton("取消", null).create();
         if (switchOnly) choose(dialog, true);
@@ -120,7 +120,7 @@ final class AssistantSettings {
                 okhttp3.HttpUrl endpoint = config.endpoint(false);
                 if (!endpoint.isHttps() && !android.security.NetworkSecurityPolicy.getInstance()
                         .isCleartextTrafficPermitted(endpoint.host())) {
-                    feedback("此版本仅支持 HTTPS 地址");
+                    feedback("服务地址请以 https:// 开头");
                     return;
                 }
             }
@@ -163,7 +163,7 @@ final class AssistantSettings {
         picker = null;
         form.setVisibility(View.VISIBLE);
         model.requestFocus();
-        dialog.setTitle("AI 模型与 API");
+        dialog.setTitle("模型设置");
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("保存设置");
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("取消");
     }

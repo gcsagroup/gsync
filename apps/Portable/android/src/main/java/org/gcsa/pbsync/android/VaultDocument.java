@@ -43,7 +43,7 @@ final class VaultDocument implements AutoCloseable {
         name = uri.getQueryParameter("pbsyncLocalName");
         if (!"com.android.externalstorage.documents".equals(uri.getAuthority()) || !DocumentsContract.isTreeUri(uri)
                 || name == null || !VaultLocations.hasVaultSuffix(name) || !name.equals(VaultLocations.filename(name)))
-            throw new VaultException("请选择本机存储中的目录并授予读写权限。");
+            throw new VaultException("请选择本机上的文件夹，并允许读写。");
         resolver = app.getContentResolver();
         tree = uri.buildUpon().clearQuery().build();
         parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
@@ -63,9 +63,9 @@ final class VaultDocument implements AutoCloseable {
             while (cursor.moveToNext()) {
                 String entry = cursor.getString(1);
                 if ((name + "-journal").equals(entry) || (name + "-wal").equals(entry))
-                    throw new VaultException("保险库存在未完成的事务，请先在原设备关闭并恢复。");
+                    throw new VaultException("上次保存未完成，请先在原设备上关闭并重新打开保险库。");
                 if (!wanted.equalsIgnoreCase(entry)) continue;
-                if (result != null || !wanted.equals(entry)) throw new VaultException("存在大小写冲突或重名文件。");
+                if (result != null || !wanted.equals(entry)) throw new VaultException("有同名或仅大小写不同的文件，请先重命名。");
                 result = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
             }
         }
@@ -132,7 +132,7 @@ final class VaultDocument implements AutoCloseable {
                 out.getFD().sync();
             }
             byte[] next = digest.digest();
-            if (!Arrays.equals(next, fingerprint(temp, null))) throw new VaultException("写入校验失败，原文件已保留。");
+            if (!Arrays.equals(next, fingerprint(temp, null))) throw new VaultException("无法确认文件已完整保存，原文件已保留。");
             if (baseline != null) {
                 if (current == null || !Arrays.equals(baseline, fingerprint(current, null)))
                     throw new VaultException("原文件已被移动或修改，请重新打开。");

@@ -45,7 +45,7 @@ struct AssistantConfig: Codable, Equatable, Sendable {
     }
 
     func endpoint(list: Bool) throws -> URL {
-        let invalid = PBError.invalid("请检查 API 地址。")
+        let invalid = PBError.invalid("请检查服务地址和服务密钥。")
         guard var parts = URLComponents(string: address), let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               !key.contains(where: { $0.isNewline }) else { throw invalid }
@@ -53,7 +53,7 @@ struct AssistantConfig: Codable, Equatable, Sendable {
         #if DEBUG
         if parts.scheme == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host) { secure = true }
         #endif
-        guard secure else { throw PBError.invalid("请使用 HTTPS 地址。") }
+        guard secure else { throw PBError.invalid("服务地址请以 https:// 开头。") }
         var path = parts.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         switch provider {
@@ -152,6 +152,17 @@ enum AssistantService {
         return request
     }
 
+    /// 仅使用状态码给出可操作的建议，服务返回的正文可能包含请求地址和密钥。
+    static func failureMessage(status: Int) -> String {
+        switch status {
+        case 401, 403: return "无法使用这个模型，请检查服务密钥和使用权限。"
+        case 404: return "找不到服务或模型，请检查服务地址和模型名称。"
+        case 429: return "请求过多或额度不足，请稍后再试或检查剩余额度。"
+        case 500...: return "模型服务暂时不可用，请稍后再试。"
+        default: return "请求未完成，请检查模型设置。"
+        }
+    }
+
     private static func send(_ request: URLRequest) async throws -> Object {
         try Task.checkCancellation()
         let options = URLSessionConfiguration.ephemeral
@@ -163,7 +174,7 @@ enum AssistantService {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw PBError.unavailable }
         guard (200...299).contains(http.statusCode) else {
-            throw PBError.invalid("模型服务响应异常 · HTTP \(http.statusCode)")
+            throw PBError.invalid(failureMessage(status: http.statusCode))
         }
         var data = Data()
         for try await byte in bytes {

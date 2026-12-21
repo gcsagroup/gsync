@@ -48,12 +48,13 @@ import PBsyncCore
                     case .checking:
                         ProgressView().accessibilityLabel("检查保险库位置")
                     case .unlock(let location):
-                        unlockForm(location, extra: extra)
+                        unlockForm(location)
                     }
                 }
                 .padding(.horizontal, window.inset)
                 .padding(.vertical, compact ? 12 : 24)
-                .padding(.bottom, extra / 2)
+                // 高屏余量放在表单外，保持两行按钮之间的距离不变。
+                .padding(.bottom, extra)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -146,7 +147,7 @@ import PBsyncCore
         .disabled(model.busy)
     }
 
-    private func unlockForm(_ location: VaultLocation, extra: CGFloat) -> some View {
+    private func unlockForm(_ location: VaultLocation) -> some View {
         VStack(spacing: 16) {
             VStack(spacing: 0) {
                 locationRow(location)
@@ -155,26 +156,15 @@ import PBsyncCore
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focus == nil ? Color.secondary.opacity(0.25) : accent))
-            Button { unlock(location) } label: {
-                // 保留大字号下的原按钮高度，读屏只报告一次当前操作。
-                Text("解锁").font(.subheadline.weight(.semibold)).opacity(model.landingActivity == nil ? 1 : 0)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay {
-                        if model.landingActivity != nil {
-                            ProgressView().progressViewStyle(.circular).tint(.white).accessibilityHidden(true)
-                        }
-                    }
-                    .accessibilityLabel(Text(model.landingActivity ?? "解锁"))
-            }
-            .buttonStyle(.plain)
+            MobileUnlockActions(
+                accent: accent, activity: model.landingActivity, unlock: { unlock(location) },
+                create: { begin(create) }, connect: { begin(connect) }
+            )
             if !location.remote, let name = biometricName {
                 Button("使用 \(name) 解锁") { unlock(location, biometric: true) }
                     .frame(minHeight: 44)
             }
             feedback
-            MobileUnlockActions(create: { begin(create) }, connect: { begin(connect) }, generate: showGenerator)
-                .padding(.top, focus == nil ? 8 + extra : 0)
         }
         .frame(maxWidth: 460)
         .disabled(model.busy)
@@ -209,7 +199,7 @@ import PBsyncCore
             if !location.remote && location.child == nil {
                 // 单文件授权不一定能创建 SQLite 事务日志，保留用户主动补授父目录权限的入口。
                 Menu {
-                    Button("授权保险库所在目录") { begin { authorize(location) } }
+                    Button("允许访问保险库所在文件夹") { begin { authorize(location) } }
                 } label: {
                     Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                 }.accessibilityLabel("位置选项")
@@ -234,7 +224,7 @@ import PBsyncCore
                 focus = revealed ? .visible : .masked
             } label: {
                 Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
-            }.accessibilityLabel(revealed ? "隐藏解锁凭据" : "显示解锁凭据")
+            }.accessibilityLabel(revealed ? "隐藏主密码或恢复密钥" : "显示主密码或恢复密钥")
         }
         .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 56)
     }

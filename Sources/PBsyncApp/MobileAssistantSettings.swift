@@ -60,9 +60,9 @@ import PBsyncCore
                 })) {
                     ForEach(AssistantProvider.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.menu).assistantField()
-                Text("API 地址").font(.footnote)
+                Text("服务地址").font(.footnote)
                 HStack {
-                    TextField("API 地址", text: Binding(get: { draft.address }, set: { draft.setAddress($0) }))
+                    TextField("服务地址", text: Binding(get: { draft.address }, set: { draft.setAddress($0) }))
                         .keyboardType(.URL)
                     Menu {
                         #if DEBUG
@@ -74,13 +74,13 @@ import PBsyncCore
                     } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
                     .accessibilityLabel("使用默认地址")
                 }.assistantField()
-                Text("API 密钥").font(.footnote)
+                Text("服务密钥").font(.footnote)
                 HStack {
-                    if visible { TextField("API 密钥", text: $draft.key) }
-                    else { SecureField("API 密钥", text: $draft.key) }
+                    if visible { TextField("服务密钥", text: $draft.key) }
+                    else { SecureField("服务密钥", text: $draft.key) }
                     Button { visible.toggle() } label: {
                         Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                    }.accessibilityLabel(visible ? "隐藏密钥" : "显示密钥")
+                    }.accessibilityLabel(visible ? "隐藏服务密钥" : "显示服务密钥")
                 }.assistantField()
                 Text("模型").font(.footnote)
                 Button {
@@ -130,7 +130,7 @@ private struct AssistantModelPicker: View {
         VStack(spacing: 8) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("搜索或输入模型 ID", text: $query).focused($editing)
+                TextField("搜索或输入模型名称", text: $query).focused($editing)
                     .submitLabel(.search).onSubmit { editing = false }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: query) { _, _ in selected = "" }
@@ -146,11 +146,11 @@ private struct AssistantModelPicker: View {
                 }
             }.assistantField().padding(.horizontal, 20)
             if !loading && query.isEmpty && source.canList && (failed || models.isEmpty) {
-                Text(failed ? "获取失败，可刷新或手动输入模型 ID" : "暂无可选模型，请手动输入")
+                Text(failed ? "未能加载列表，可以手动输入模型名称" : "暂无可选模型，请手动输入")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if !loading && !options.typed.isEmpty && options.rows.isEmpty {
-                Text("可直接使用输入的模型 ID").font(.footnote).foregroundStyle(.secondary)
+                Text("可以直接使用输入的模型名称").font(.footnote).foregroundStyle(.secondary)
             }
             List(options.rows, id: \.self) { id in
                 Button {

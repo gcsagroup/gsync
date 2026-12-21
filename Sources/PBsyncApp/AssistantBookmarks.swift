@@ -109,7 +109,7 @@ struct AssistantCatalog: Decodable, Sendable {
             struct Move: Decodable { let id, folder: Int; let newFolder: String? }
             let moves: [Move]
         }
-        let invalid = PBError.invalid("分类结果不完整或编号无效，未移动任何收藏。")
+        let invalid = PBError.invalid("分类结果有误，未移动任何收藏。请重新整理。")
         let json = answer.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"(?i)^\x60{3}(json)?\s*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\s*\x60{3}$"#, with: "", options: .regularExpression)

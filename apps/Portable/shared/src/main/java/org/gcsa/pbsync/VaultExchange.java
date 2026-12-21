@@ -30,7 +30,7 @@ public final class VaultExchange {
 
     /** 仅交换同一保险库的历史。并发变化、未知回执或锁定中断时，下一轮从两边当前指针重新计算。 */
     public static boolean synchronize(Local local, RemoteVault remote, long remoteBase) throws Exception {
-        if (!local.identity().equals(remote.identity())) throw new VaultException("该目录属于其他保险库。");
+        if (!local.identity().equals(remote.identity())) throw new VaultException("这个文件夹里是另一个保险库。");
         return new VaultExchange(local, remote).run(remoteBase);
     }
 
@@ -61,13 +61,13 @@ public final class VaultExchange {
         // 两个空间分别按精确代次条件提交。部分提交后仅由下一轮修订去重恢复，不回滚另一端。
         if (bookmarks.length() > 0) peer.publishSync(true, base++, bookmarks);
         if (passwords.length() > 0) peer.publishSync(false, base++, passwords);
-        if (peer.generation() != base) throw new VaultException("远端有新改动，将重新同步。");
+        if (peer.generation() != base) throw new VaultException("服务器上有新改动，将重新同步。");
         local.importChanges(version, missing, winners);
         return !winners.isEmpty();
     }
 
     private static VaultException inconsistent() {
-        return new VaultException("保险库修订历史不一致，已停止本次同步。");
+        return new VaultException("两边的历史记录不一致，已停止本次同步。");
     }
 
     private static void add(Map<String, JSONObject> history, JSONObject row, String id, boolean books) throws Exception {

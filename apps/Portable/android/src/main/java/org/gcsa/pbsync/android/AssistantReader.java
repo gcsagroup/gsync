@@ -69,9 +69,9 @@ final class AssistantReader implements AutoCloseable {
                 if (Thread.currentThread().isInterrupted()) break;
                 // OkHttp 可绕过 DNS 直接连接 IP 字面量，故每一跳也单独核验。
                 if (url == null || !url.isHttps() || !url.username().isEmpty() || !url.password().isEmpty())
-                    return new Page("", "仅支持公开 HTTPS 网页");
+                    return new Page("", "只能阅读以 https:// 开头的公开网页");
                 if (url.host().matches("[0-9.]+") || url.host().contains(":")) {
-                    if (!publicAddress(InetAddress.getByName(url.host()))) return new Page("", "非公开地址");
+                    if (!publicAddress(InetAddress.getByName(url.host()))) return new Page("", "无法访问非公开网页");
                 }
                 Call call = http.newCall(new Request.Builder().url(url).build());
                 call.timeout().deadlineNanoTime(deadline);
@@ -80,21 +80,21 @@ final class AssistantReader implements AutoCloseable {
                         url = url.resolve(response.header("Location"));
                         continue;
                     }
-                    if (!response.isSuccessful()) return new Page("", "HTTP " + response.code());
+                    if (!response.isSuccessful()) return new Page("", BookmarkPages.pageStatus(response.code()));
                     ResponseBody body = response.body();
                     MediaType type = body == null ? null : body.contentType();
                     String mime = type == null ? "" : type.type() + "/" + type.subtype();
                     boolean html = mime.equals("text/html") || mime.equals("application/xhtml+xml");
-                    if (!html && !mime.equals("text/plain")) return new Page("", "非文本网页");
+                    if (!html && !mime.equals("text/plain")) return new Page("", "网页没有可读的文字");
                     byte[] data = SpaceSession.readLimited(body.byteStream(), 2 * 1024 * 1024);
                     byte[] json = BookmarkPages.article(url.toString().getBytes(UTF_8),
                         new String(data, type.charset(UTF_8)).getBytes(UTF_8), html);
                     JSONObject article = new JSONObject(new String(json, UTF_8));
                     if (article.optBoolean("previous") || !article.optString("next").isEmpty())
-                        return new Page("", "分页正文未读完");
+                        return new Page("", "未能读完所有页面");
                     String text = article.getString("text");
                     if (text.isEmpty()) return new Page("", article.getString("reason"));
-                    if (text.length() > 24000) return new Page("", "超出单篇阅读上限");
+                    if (text.length() > 24000) return new Page("", "文章太长，无法读完");
                     Page result = new Page(text, "");
                     synchronized (cache) {
                         if (!closed && !Thread.currentThread().isInterrupted()) {
@@ -107,7 +107,7 @@ final class AssistantReader implements AutoCloseable {
             }
         } catch (Exception unavailable) {
             // 不把带 URL 的网络异常暴露给模型或写入聊天。
-            return new Page("", "未取得有效正文");
+            return new Page("", "没有找到正文");
         }
         return new Page("", "未能完成读取");
     }

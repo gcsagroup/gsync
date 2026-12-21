@@ -29,6 +29,17 @@ final class TestSyncUi {
         });
     }
 
+    // 首批列表加载时导航会暂缓切换。以目标页真正选中为准，避免把点击回调当作切换成功。
+    private void selectTab(String label) {
+        runner.untilUi("切换到" + label, 90000, () -> {
+            View tab = visible(android.widget.LinearLayout.class, label);
+            if (tab == null) return false;
+            if (tab.isSelected()) return true;
+            if (tab.isEnabled()) tab.performClick();
+            return false;
+        });
+    }
+
     private void enter(String action, String... pairs) {
         runner.untilUi(action, 90000, () -> {
             View button = visible(Button.class, action);
@@ -54,13 +65,13 @@ final class TestSyncUi {
             input.setText(MASTER);
             return button.performClick();
         });
-        click("同步");
+        selectTab("同步");
     }
 
     private void ready() {
         runner.untilUi("同步完成", 90000, () -> {
-            check(visible(TextView.class, "同步需要处理") == null, "同步连接失败");
-            return visible(TextView.class, "已开启双向同步") != null;
+            check(visible(TextView.class, "同步未完成") == null, "同步连接失败");
+            return visible(TextView.class, "已开启自动同步") != null;
         });
     }
 
@@ -98,9 +109,9 @@ final class TestSyncUi {
             }
             unlock();
             ready();
-            click("密码库");
+            selectTab("密码库");
             runner.untilUi("自动拉取远端账号", () -> visible(TextView.class, "sync test") != null);
-            click("同步");
+            selectTab("同步");
             click("断开同步");
             runner.untilUi("确认仅移除本机授权", () -> {
                 View title = visible(TextView.class, "断开同步？");
@@ -111,11 +122,30 @@ final class TestSyncUi {
                  var remote = new RemoteVault(dav, MASTER.toCharArray())) {
                 check(local.entries(false, false).size() == 1 && remote.entries(false, false).size() == 1, "断开误删数据");
             }
+            // 直连成功且未开启记住密码时会清除历史登录。仅在没有已存账号的专用模拟器验证此路径。
+            if (!app.getSharedPreferences("vault-locations-v2", Context.MODE_PRIVATE).contains("server")) {
+                verifyServerLogin(url, locations);
+            }
         } finally {
             runner.runOnMainSync(activity::finish);
             locations.remember(previous);
             if (binding.exists()) binding.remove();
             Files.deleteIfExists(file);
         }
+    }
+
+    /** 登录正确但主密码错误时留在弹窗，只改主密码即可打开刚同步的服务器保险库。 */
+    private void verifyServerLogin(String url, VaultLocations locations) {
+        click("锁定");
+        click("连接服务器");
+        enter("连接", "服务器地址", url, "用户名", "fixture", "密码", "fixture-only", "解锁保险库", "wrong-fixture");
+        runner.untilUi("区分服务器密码和保险库主密码", 90000,
+            () -> visible(TextView.class, "无法解锁，请核对主密码或恢复密钥。") != null);
+        enter("连接", "解锁保险库", MASTER);
+        runner.untilUi("成功后关闭登录表单并进入服务器保险库", 90000, () ->
+            visible(Button.class, "锁定") != null && visible(Button.class, "连接") == null
+                && url.equals(locations.recent()) && !locations.hasLogin(url));
+        selectTab("密码库");
+        runner.untilUi("读取服务器条目", () -> visible(TextView.class, "sync test") != null);
     }
 }

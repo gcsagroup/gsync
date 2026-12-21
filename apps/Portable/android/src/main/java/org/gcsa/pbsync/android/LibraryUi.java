@@ -230,7 +230,7 @@ final class LibraryUi {
         return line;
     }
 
-    /** 欢迎页、解锁页和账号编辑器共用骰子入口，调用方决定生成结果的用途。 */
+    /** 欢迎页和账号编辑器共用骰子入口，调用方决定生成结果的用途。 */
     Button generatorButton(Runnable generate) {
         Button generator = button("密码生成器", false, generate);
         generator.setTextSize(bodySize());
@@ -256,6 +256,14 @@ final class LibraryUi {
         view.setBackground(ripple(primary ? ACCENT : SURFACE, 15, primary ? 0 : BORDER));
         view.setOnClickListener(v -> click.run());
         return view;
+    }
+
+    /** 解锁表单的三个按钮共用字号、圆角和最小高度，只用配色区分主次。 */
+    void styleUnlockButton(Button button, boolean primary) {
+        button.setTextSize(bodySize());
+        button.setMinimumHeight(dp(52));
+        button.setMinHeight(dp(52));
+        button.setBackground(ripple(primary ? ACCENT : TINT, 12, 0));
     }
 
     TextView iconButton(Icon icon, String title, Runnable click) {

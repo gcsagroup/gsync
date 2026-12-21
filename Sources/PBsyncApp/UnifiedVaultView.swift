@@ -37,6 +37,7 @@ struct UnifiedVaultView: View {
     @State private var restoringRemote=false
     @State private var createRemote=false
     @State private var showRemote=false
+    @State private var loginError = ""
     @State private var showOutput=false
     @State private var creationFolder: VaultLocation?
     @State private var picking=false
@@ -234,6 +235,8 @@ struct UnifiedVaultView: View {
             address = model.recent?.remote == true ? model.recent?.display ?? "" : ""
             createRemote = false
             restoringRemote = false
+            remember = false
+            loginError = ""
             master = ""
             confirm = ""
             access = ""
@@ -263,33 +266,65 @@ struct UnifiedVaultView: View {
 
     private var connection: some View {
         let creating = createRemote || restoringRemote
-        return VaultForm(title: "连接服务器", primary: restoringRemote ? "恢复到服务器空目录" : "连接",
+        let connecting = !restoringRemote && model.busy
+        return VaultForm(title: "登录服务器", primary: restoringRemote ? "恢复到空文件夹" : "连接",
+                         progress: connecting ? (creating ? "正在创建保险库" : "正在连接服务器") : nil,
                          disabled: address.isEmpty || master.isEmpty || (creating && master != confirm),
                          cancel: { showRemote=false }, submit: connectServer) {
-            TextField("服务器地址",text:$address)
-                #if os(iOS)
-                .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                #endif
-            TextField("用户名",text:$user)
-                #if os(iOS)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-                #endif
-            SecureField("服务器密码",text:$access)
-            if !restoringRemote { Toggle("在本机记住服务器账号和密码",isOn:$remember) }
-            SecureField(creating ? "保险库主密码":"主密码或恢复密钥",text:$master)
-            if !restoringRemote { Toggle("在空目录中新建保险库",isOn:$createRemote).onChange(of:createRemote) { _,_ in master=""; confirm="" } }
-            if creating { SecureField("确认主密码",text:$confirm) }
-        }.onDisappear { master=""; access=""; confirm="" }
+            // 记住登录信息仅针对服务器账号，保险库主密码单独输入。
+            Section {
+                TextField("服务器地址", text: $address)
+                    #if os(iOS)
+                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    #endif
+                TextField("用户名", text: $user)
+                    #if os(iOS)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    #endif
+                SecureField("密码", text: $access)
+                if !restoringRemote { Toggle("记住用户名和密码", isOn: $remember) }
+            }
+            Section(creating ? "设置保险库主密码" : "解锁保险库") {
+                if !restoringRemote {
+                    Toggle("在空文件夹中新建保险库", isOn: $createRemote)
+                        .onChange(of: createRemote) { _, _ in master = ""; confirm = "" }
+                }
+                SecureField(creating ? "主密码" : "主密码或恢复密钥", text: $master)
+                if creating { SecureField("确认主密码", text: $confirm) }
+            }
+            if !loginError.isEmpty {
+                Text(verbatim: loginError).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .interactiveDismissDisabled(connecting)
+        .disabled(connecting)
+        .onDisappear { master=""; access=""; confirm=""; loginError="" }
     }
 
     private func connectServer() {
         let location=VaultLocation(display:address,permission:nil), key=master, login=access
-        showRemote=false
-        model.run(landingActivity:createRemote ? "正在创建保险库":"正在连接服务器") {
-            if restoringRemote {
+        if restoringRemote {
+            showRemote=false
+            model.run {
                 _=try await model.call("restoreRemote",["address":location.display,"user":user,"access":login,"password":key])
                 model.message="已恢复到服务器"
-            } else { recoveryToSave=try await model.open(location,password:key,create:createRemote,user:user,access:login,remember:remember) }
+            }
+            return
+        }
+        // 登录进度和失败都留在当前表单，后台锁定后旧请求不能再发布错误或关闭新表单。
+        let epoch = model.epoch
+        loginError = ""
+        model.run {
+            do {
+                let recovery = try await model.open(location, password: key, create: createRemote,
+                                                    user: user, access: login, remember: remember)
+                guard epoch == model.epoch else { return }
+                showRemote = false
+                recoveryToSave = recovery
+            } catch {
+                guard epoch == model.epoch else { return }
+                loginError = VaultLandingFeedback.message(for: error, fallback: "无法连接服务器，请检查地址和网络。")
+            }
         }
     }
 
@@ -318,7 +353,7 @@ struct UnifiedVaultView: View {
             }
         }) {
             TextField("文件名",text:$filename)
-            SecureField("目标保险库主密码",text:$master)
+            SecureField(action == .backup ? "备份文件的主密码" : "新保险库的主密码", text: $master)
             SecureField("确认主密码",text:$confirm)
         }
     }
@@ -334,11 +369,11 @@ struct UnifiedVaultView: View {
                     Button("返回 · "+folder.title) { model.run { model.trail.removeLast(); try await model.load() } }
                 }
                 Spacer()
-                Menu("保险库操作") {
+                Menu("更多操作") {
                     Button(model.books ? "新增收藏":"新增账号") { editor=VaultEditor(parent:model.trail.last?.id ?? "",kind:model.books ? "bookmark":"login") }
                     if model.books { Button("新建文件夹") { editor=VaultEditor(parent:model.trail.last?.id ?? "",kind:"folder") } }
                     Button("浏览器配对") { showPairing=true }
-                    Button(model.trash ? "返回条目":"回收站") {
+                    Button(model.trash ? "返回列表":"回收站") {
                         model.run { model.trash.toggle(); model.trail=[]; try await model.load() }
                     }
                     if let location=model.recent, let name=BiometricUnlock.name, let file=try? model.deviceBinding(location) {
@@ -368,7 +403,7 @@ struct UnifiedVaultView: View {
                         }
                     } label: { Label(row.title,systemImage:row.kind=="folder" ? "folder":(model.books ? "bookmark":"key")) }
                     .contextMenu {
-                        if model.trash { Button("恢复条目") { model.run { try await recover(row) } } }
+                        if model.trash { Button("恢复") { model.run { try await recover(row) } } }
                         else { Button("查看与编辑") { model.run { try await edit(row) } } }
                     }
                 }
@@ -444,7 +479,7 @@ struct UnifiedVaultView: View {
             let name=URL(fileURLWithPath:previous.display).lastPathComponent
             let location=try VaultLocation.file(url,child:name)
             guard url.appendingPathComponent(name).standardizedFileURL.path==URL(fileURLWithPath:previous.display).standardizedFileURL.path
-            else { throw PBError.invalid("请选择所示保险库的父目录。") }
+            else { throw PBError.invalid("请选择保险库文件所在的文件夹。") }
             chosen = location
             return
         }
@@ -469,7 +504,7 @@ struct UnifiedVaultView: View {
                     var bytes=Data()
                     while let chunk=try handle.read(upToCount:min(262144,limit-bytes.count+1)), !chunk.isEmpty {
                         bytes.append(chunk)
-                        guard bytes.count<=limit else { throw PBError.invalid("单个附件不能超过 10 MiB。") }
+                        guard bytes.count<=limit else { throw PBError.invalid("每个附件不能超过 10 MB。") }
                     }
                     args["name"]=url.lastPathComponent; args["data"]=bytes.base64EncodedString()
                     _=try await model.call("attach",args)
@@ -605,7 +640,7 @@ private struct VaultEntryForm: View {
                 }
             }
         }
-        .confirmationDialog("将此条目移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
+        .confirmationDialog("移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
     }
 
     @ViewBuilder private var attachmentActions: some View {
@@ -622,6 +657,7 @@ private struct VaultEntryForm: View {
 private struct VaultForm<Content: View>: View {
     let title, primary: String
     var compact = false
+    var progress: String?
     let disabled: Bool
     let cancel, submit: () -> Void
     @ViewBuilder let content: () -> Content
@@ -635,7 +671,7 @@ private struct VaultForm<Content: View>: View {
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
-                    MobileActions(title: primary, disabled: disabled, cancel: cancel, submit: submit)
+                    MobileActions(title: primary, disabled: disabled, progress: progress, cancel: cancel, submit: submit)
                 }
         }
         .presentationDetents(compact ? [.medium, .large] : [.large])

@@ -58,7 +58,7 @@ final class RecoveryKeyExport {
         LinearLayout.LayoutParams block = new LinearLayout.LayoutParams(-1, -2);
         block.topMargin = ui.dp(14);
         form.addView(value, block);
-        TextView note = ui.text("持有密钥即可解锁此保险库。导出的 TXT 文件未加密，请与保险库分开保管。", 14, MUTED, false);
+        TextView note = ui.text("拿到密钥的人就能解锁保险库。保存的文件没有加密，请与保险库分开保管。", 14, MUTED, false);
         note.setPadding(0, ui.dp(12), 0, ui.dp(14));
         note.setLineSpacing(ui.dp(3), 1);
         form.addView(note);
@@ -110,7 +110,7 @@ final class RecoveryKeyExport {
     boolean resume(MainActivity app, String current, SpaceSession session) {
         if (!returned) return false;
         if (session == null) {
-            app.setStatus(destination == null ? "" : "请解锁原保险库以完成密钥导出。");
+            app.setStatus(destination == null ? "" : "请解锁原保险库，继续保存恢复密钥。");
             return true;
         }
         Uri target = destination;
@@ -120,7 +120,7 @@ final class RecoveryKeyExport {
         returned = false;
         vaultId = location = null;
         destination = null;
-        if (!matches) { app.setStatus("已取消原保险库的密钥导出。"); return false; }
+        if (!matches) { app.setStatus("已取消保存恢复密钥。"); return false; }
         if (target == null) { app.show(); app.showRecoveryKey(session, ""); return true; }
         boolean queued = app.work(() -> {
             // 不申请持久 URI 权限。只向本次选择器返回的内容提供方写入，无临时明文文件。
