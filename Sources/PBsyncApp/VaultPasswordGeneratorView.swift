@@ -76,6 +76,7 @@ import SwiftUI
         }
         .font(.subheadline)
         .presentationDetents([.height(480), .large])
+        .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         #endif
     }
@@ -86,6 +87,15 @@ import SwiftUI
         .subheadline
         #else
         .body
+        #endif
+    }
+
+    // 手机版减少预览和字符按钮的圆角，桌面沿用原来的尺寸。
+    private var panelRadius: CGFloat {
+        #if os(iOS)
+        12
+        #else
+        16
         #endif
     }
 
@@ -109,7 +119,7 @@ import SwiftUI
             .accessibilityLabel("重新生成")
         }
         .padding(12).frame(minHeight: 88)
-        .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
+        .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: panelRadius))
     }
 
     #if os(iOS)
@@ -142,7 +152,7 @@ import SwiftUI
                         .font(valueFont.weight(.medium)).frame(maxWidth: .infinity, minHeight: groupHeight)
                         .foregroundStyle(selected ? Color.white : Color.primary)
                         .background(selected ? Color(red: 0, green: 0.42, blue: 0.35) : unselectedColor,
-                                    in: RoundedRectangle(cornerRadius: 16))
+                                    in: RoundedRectangle(cornerRadius: panelRadius))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(group.label)

@@ -55,10 +55,10 @@ struct AssistantSettingsButton: View {
                 let narrow = bounds.size.width < 360
                 let compact = bounds.size.height < 400 || typeSize >= .xxLarge
                 let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
-                VStack(spacing: compact ? 12 : 18) {
+                VStack(spacing: compact ? 12 : 16) {
                     if !compact {
-                        Image(systemName: "sparkles").font(.system(size: 32)).foregroundStyle(pbsyncAccent)
-                            .frame(width: 66, height: 66).background(pbsyncAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 24))
+                        Image(systemName: "sparkles").font(.system(size: 30)).foregroundStyle(pbsyncAccent)
+                            .accessibilityHidden(true)
                     }
                     Text("有什么可以帮你？")
                         .font(narrow ? .callout : .title3).fontWeight(.medium)
@@ -68,7 +68,7 @@ struct AssistantSettingsButton: View {
                         preset("对比观点", "arrow.left.arrow.right", .purple, "对比我收藏的文章，找出相同与不同的观点。")
                         preset("阅读顺序", "list.number", .orange, "根据我的收藏推荐阅读顺序，并说明理由。")
                     }.font(narrow ? .footnote : .subheadline)
-                }.padding(.horizontal, 18).padding(.vertical, compact ? 8 : 20).frame(minHeight: bounds.size.height)
+                }.padding(.horizontal, 16).padding(.vertical, compact ? 8 : 20).frame(minHeight: bounds.size.height)
             }.scrollDismissesKeyboard(.interactively)
         }
     }
@@ -83,7 +83,7 @@ struct AssistantSettingsButton: View {
                 Text(title).fontWeight(.medium)
             }
             .padding(14).frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
     }
 
@@ -98,7 +98,7 @@ struct AssistantSettingsButton: View {
                             HStack { ProgressView(); Text(assistant.progress).foregroundStyle(.secondary) }
                         }
                         Color.clear.frame(height: 1).id("end")
-                    }.padding(.horizontal, 18)
+                    }.padding(.horizontal, 16)
                     // 用整个消息区的底边判断位置，长对话中的末行可能尚未由 LazyVStack 创建。
                     .background {
                         GeometryReader { content in
@@ -147,7 +147,7 @@ struct AssistantSettingsButton: View {
         }
         .padding(14)
         .background(line.user ? pbsyncAccent.opacity(0.12) : Color.secondary.opacity(0.07),
-                    in: RoundedRectangle(cornerRadius: 18))
+                    in: RoundedRectangle(cornerRadius: 12))
         .frame(maxWidth: .infinity, alignment: line.user ? .trailing : .leading)
     }
 
@@ -176,8 +176,8 @@ struct AssistantSettingsButton: View {
                         .background(pbsyncAccent.opacity(!busy && empty ? 0.35 : 1), in: Circle())
                 }.accessibilityLabel(busy ? "停止" : "发送").disabled(assistant.applying || (!busy && empty))
             }
-        }.padding(7).background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(pbsyncAccent.opacity(0.18)))
+        }.padding(7).background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(pbsyncAccent.opacity(0.18)))
             .padding(.horizontal, 16).padding(.vertical, 10)
     }
 }
@@ -256,6 +256,7 @@ private struct AssistantChecklist<Item: Identifiable>: View where Item.ID == Str
             MobileActions(title: reviewing ? "应用分类" : "确定", disabled: selection.isEmpty,
                           cancel: cancel, submit: { submit(selection) })
         }.font(.subheadline).tint(pbsyncAccent)
+        .presentationCornerRadius(18)
     }
 }
 #endif

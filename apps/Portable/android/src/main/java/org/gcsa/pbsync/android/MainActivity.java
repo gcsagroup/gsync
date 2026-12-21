@@ -203,18 +203,17 @@ public final class MainActivity extends Activity {
             return;
         }
         landing = null;
+        // 三个内容页都从标题连续铺到导航，分组只用行间距与细分隔线。
         LinearLayout page = ui.column();
+        page.setBackgroundColor(SURFACE);
         screen.addView(page, new LinearLayout.LayoutParams(-1, 0, 1f));
         page.addView(header());
 
         if (currentPage == Page.ASSISTANT) {
-            page.setBackgroundColor(SURFACE);
             page.addView(assistant.view(), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else if (currentPage == Page.SYNC) {
             page.addView(scroll(syncContent()), new LinearLayout.LayoutParams(-1, 0, 1f));
         } else {
-            // 列表与搜索区共用整页底色，避免空目录看起来像一张从底部弹出的表单。
-            page.setBackgroundColor(SURFACE);
             try {
                 showLibrary(page);
             } catch (Exception error) {
@@ -270,8 +269,8 @@ public final class MainActivity extends Activity {
         LinearLayout header = ui.column();
         boolean browsing = currentPage == Page.LIBRARY;
         boolean nested = browsing && (folder != null || trash);
-        int inset = dp(nested || ui.compact() ? 4 : 10);
-        header.setPadding(dp(nested ? 4 : 20), inset, dp(8), inset);
+        int inset = dp(nested || ui.compact() ? 4 : 6);
+        header.setPadding(dp(nested ? 2 : 16), inset, dp(8), inset);
         LinearLayout bar = ui.row();
         bar.setBaselineAligned(false);
         Entry current = browsing ? folderSummary() : null;

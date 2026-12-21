@@ -12,7 +12,7 @@ import android.widget.LinearLayout;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 欢迎页的三个等权入口。手机竖排，宽屏横排；整张卡片是一个可聚焦的原生按钮。 */
+/** 欢迎页的三个等权入口。手机竖排，宽屏横排；每个入口是一个可聚焦的原生按钮。 */
 final class VaultWelcomeActions extends LinearLayout {
     private final LibraryUi ui;
     private int layoutWidth;
@@ -21,6 +21,11 @@ final class VaultWelcomeActions extends LinearLayout {
         super(context);
         this.ui = ui;
         setBaselineAligned(false);
+        // 原生分隔线随排列方向切换，不在三个入口外重复绘制卡片边框。
+        var divider = ui.shape(BORDER, 0, 0);
+        divider.setSize(1, 1);
+        setDividerDrawable(divider);
+        setShowDividers(SHOW_DIVIDER_MIDDLE);
         addAction("打开保险库", "选择本地保险库", R.drawable.vault_open, open);
         addAction("新建保险库", "创建本地加密文件", R.drawable.vault_create, create);
         addAction("连接服务器", "访问远端保险库", R.drawable.vault_cloud, connect);
@@ -40,7 +45,7 @@ final class VaultWelcomeActions extends LinearLayout {
         button.setTextSize(ui.bodySize());
         button.setSingleLine(false);
         button.setLineSpacing(ui.dp(4), 1);
-        button.setBackground(ui.ripple(SURFACE, 20, BORDER));
+        button.setBackground(ui.ripple(0, 10, 0));
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(artwork, 0, 0, 0);
         addView(button);
     }
@@ -58,6 +63,7 @@ final class VaultWelcomeActions extends LinearLayout {
             boolean narrow = width < ui.dp(340);
             boolean tiny = width < ui.dp(270);
             setOrientation(wide ? HORIZONTAL : VERTICAL);
+            setDividerPadding(ui.dp(wide ? 18 : 4));
             for (int i = 0; i < getChildCount(); i++) {
                 Button button = (Button)getChildAt(i);
                 var icons = button.getCompoundDrawablesRelative();
@@ -69,18 +75,16 @@ final class VaultWelcomeActions extends LinearLayout {
                 button.setCompoundDrawablesRelative(wide ? null : icon, wide ? icon : null, arrow, null);
                 button.setCompoundDrawablePadding(ui.dp(denseColumns ? 6 : narrow ? 10 : 16));
                 button.setGravity(wide ? Gravity.CENTER : Gravity.START | Gravity.CENTER_VERTICAL);
-                int side = ui.dp(tiny ? 10 : wide || narrow ? 14 : 20);
+                int side = ui.dp(wide ? 12 : 4);
                 int vertical = ui.dp(denseColumns ? 8 : 14);
                 button.setPadding(side, vertical, side, vertical);
-                int height = ui.dp(wide ? 156 : narrow ? 84 : 96);
+                int height = ui.dp(wide ? 136 : narrow ? 76 : 82);
                 button.setMinHeight(height);
                 button.setMinimumHeight(height);
                 LayoutParams params = (LayoutParams)button.getLayoutParams();
                 params.width = wide ? 0 : LayoutParams.MATCH_PARENT;
                 params.height = wide ? LayoutParams.MATCH_PARENT : LayoutParams.WRAP_CONTENT;
                 params.weight = wide ? 1 : 0;
-                params.leftMargin = i > 0 && wide ? ui.dp(14) : 0;
-                params.topMargin = i > 0 && !wide ? ui.dp(12) : 0;
             }
         }
         super.onMeasure(widthSpec, heightSpec);

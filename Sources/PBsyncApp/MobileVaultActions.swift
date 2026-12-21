@@ -15,10 +15,12 @@ struct MobileVaultActions: View {
     }
 
     var body: some View {
-        let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 12))
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 0))
         layout {
             action("打开保险库", detail: "选择本地保险库", image: "VaultOpen", perform: open)
+            if !wide { Divider() }
             action("新建保险库", detail: "创建本地加密文件", image: "VaultCreate", perform: create)
+            if !wide { Divider() }
             action("连接服务器", detail: "访问远端保险库", image: "VaultCloud", perform: connect)
         }
         .frame(maxWidth: wide ? MobileVaultLayout.maximumWidth : 460)
@@ -43,16 +45,46 @@ struct MobileVaultActions: View {
                     Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, wide || narrow ? 14 : 20)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: stacked ? 156 : (narrow ? 84 : 96))
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.secondary.opacity(0.16)))
-            .contentShape(RoundedRectangle(cornerRadius: 20))
+            .padding(.horizontal, wide ? 12 : 4)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: wide ? 136 : (narrow ? 76 : 82))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityHint(detail)
+    }
+}
+
+/// 解锁页只显示三个辅助操作。优先等宽排列，动态字体放不下完整标签时才改为纵排。
+struct MobileUnlockActions: View {
+    let create, connect, generate: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) { items(stacked: false) }
+            VStack(spacing: 0) { items(stacked: true) }
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func items(stacked: Bool) -> some View {
+        shortcut("新建保险库", icon: "plus.circle", stacked: stacked, action: create)
+        shortcut("连接服务器", icon: "cloud", stacked: stacked, action: connect)
+        shortcut("密码生成器", icon: "die.face.5", stacked: stacked, action: generate)
+    }
+
+    private func shortcut(_ title: String, icon: String, stacked: Bool, action: @escaping () -> Void) -> some View {
+        let layout = stacked ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
+        return Button(action: action) {
+            layout {
+                Image(systemName: icon).font(.title3).foregroundStyle(.tint).frame(width: 24).accessibilityHidden(true)
+                Text(title).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: !stacked, vertical: true)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: stacked ? 48 : 64, alignment: stacked ? .leading : .center)
+            .contentShape(Rectangle())
+        }
     }
 }
 #endif

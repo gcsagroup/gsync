@@ -46,21 +46,32 @@ struct MobileSyncPage: View {
     var body: some View {
         List {
             let label = MobileVaultLabel(location)
+            // 当前库是唯一带底色的摘要行，其余操作直接使用原生列表分隔线。
             Button { expanded.toggle() } label: {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
-                            .frame(width: 44, height: 44).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                            .font(.title3).foregroundStyle(.tint).frame(width: 32)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(verbatim: label.name).font(.callout.weight(.semibold)).lineLimit(expanded ? nil : 1).truncationMode(.middle)
-                            Text(label.source).font(.footnote)
+                            Text(label.source).font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .foregroundStyle(.tint).frame(width: 28)
                     }
-                    if expanded { Text(verbatim: location.display).font(.footnote).privacySensitive() }
-                }.foregroundStyle(.white).padding(.vertical, 8)
-            }.listRowBackground(Color(red: 0, green: 0.36, blue: 0.30))
+                    if expanded {
+                        Text(verbatim: location.display).font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true).privacySensitive()
+                    }
+                }
+                .padding(8).frame(maxWidth: .infinity, minHeight: 68)
+                .background(pbsyncAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowSeparator(.hidden)
             if !location.remote { connection }
             Section("备份与恢复") {
                 row("完整备份", "保存保险库的加密副本", "icloud.and.arrow.up", backup)
@@ -71,6 +82,7 @@ struct MobileSyncPage: View {
                 Section("解锁与安全") { row(biometric, "", "lock", toggleBiometric) }
             }
         }
+        .listStyle(.plain)
         .textCase(nil)
         .sheet(isPresented: $connecting) { MobileSyncSetup(channel: channel) }
         .confirmationDialog("断开同步？", isPresented: $unlinking, titleVisibility: .visible) {
@@ -104,16 +116,17 @@ struct MobileSyncPage: View {
 
     private func row(_ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon).frame(width: 30)
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.body).frame(width: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.frame(minHeight: 54).contentShape(Rectangle())
+            }.frame(minHeight: 48).contentShape(Rectangle())
         }
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 }
 
@@ -149,6 +162,7 @@ private struct MobileSyncSetup: View {
                 if !channel.errorText.isEmpty { Text(channel.errorText).foregroundStyle(.red) }
             }
             .font(.subheadline)
+            .contentMargins(.top, 8, for: .scrollContent)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空目录")
@@ -171,6 +185,7 @@ private struct MobileSyncSetup: View {
         }
         .interactiveDismissDisabled(channel.busy)
         .presentationDetents([.medium, .large])
+        .presentationCornerRadius(18)
         .presentationContentInteraction(.scrolls)
         .presentationDragIndicator(.visible)
         .onDisappear { credential = ""; target = MobileSyncTarget() }

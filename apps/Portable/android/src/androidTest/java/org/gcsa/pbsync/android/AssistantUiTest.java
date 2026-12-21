@@ -373,6 +373,14 @@ final class AssistantUiTest {
                 boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
                 checkTextSize((TextView)visible(TextView.class, "同步"), narrow ? 17 : 20);
                 checkTextSize(source, narrow ? 12 : 13);
+                // 备份与同步的标题左侧对齐，操作行不要因分组容器叠加而被压窄。
+                View backup = visible(TextView.class, "完整备份");
+                View sync = visible(TextView.class, "开启同步");
+                if (backup == null || sync == null || backup.getWidth() == 0) return false;
+                int[] first = new int[2], second = new int[2];
+                backup.getLocationInWindow(first);
+                sync.getLocationInWindow(second);
+                check(first[0] == second[0], "同步分组操作没有对齐");
                 // 在标准测试宽度下，备份和恢复说明不应有单字落到下一行。更大字号允许折行。
                 var config = screen.getResources().getConfiguration();
                 if (config.screenWidthDp >= 320 && config.fontScale <= 1.3f) {

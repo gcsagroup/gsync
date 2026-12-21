@@ -48,21 +48,24 @@ final class AssistantChatView {
         welcome = ui.column();
         welcome.setGravity(Gravity.CENTER_HORIZONTAL);
         welcome.setPadding(0, ui.dp(compact ? 6 : 14), 0, ui.dp(compact ? 8 : 16));
-        TextView mark = ui.text("✦", 38, ACCENT, false);
-        mark.setGravity(Gravity.CENTER);
-        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        mark.setBackground(ui.shape(TINT, 24, 0));
-        if (!compact) welcome.addView(mark, ui.dp(66), ui.dp(66));
+        if (!compact) {
+            TextView mark = ui.text("✦", 32, ACCENT, false);
+            mark.setGravity(Gravity.CENTER);
+            mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            welcome.addView(mark);
+        }
         TextView heading = ui.text("有什么可以帮你？", narrow ? 16 : 19, INK, true);
         heading.setGravity(Gravity.CENTER);
-        heading.setPadding(0, ui.dp(compact ? 4 : 18), 0, ui.dp(compact ? 12 : 26));
+        heading.setPadding(0, ui.dp(compact ? 4 : 8), 0, ui.dp(compact ? 12 : 16));
         welcome.addView(heading);
         LinearLayout actions = ui.row();
         actions.addView(preset(Icon.SORT, "整理收藏", "帮我整理收藏夹，按主题分类。", ACCENT, 0xffeaf6f2));
+        actions.addView(new Space(owner), ui.dp(10), 0);
         actions.addView(preset(Icon.FILE, "总结要点", "总结我收藏的文章，列出关键要点。", 0xff3c6595, 0xffedf3fb));
         welcome.addView(actions);
         LinearLayout more = ui.row();
         more.addView(preset(Icon.COMPARE, "对比观点", "对比我收藏的文章，找出相同与不同的观点。", 0xff725593, 0xfff4eff9));
+        more.addView(new Space(owner), ui.dp(10), 0);
         more.addView(preset(Icon.READING, "阅读顺序", "根据我的收藏推荐阅读顺序，并说明理由。", 0xff976027, 0xfffbf3e8));
         welcome.addView(more);
         thread.addView(welcome);
@@ -84,7 +87,7 @@ final class AssistantChatView {
         thread.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> updateJump.run());
 
         LinearLayout composer = ui.column();
-        composer.setBackground(ui.shape(CANVAS, 20, BORDER));
+        composer.setBackground(ui.shape(CANVAS, 14, BORDER));
         composer.setPadding(ui.dp(10), ui.dp(3), ui.dp(6), ui.dp(5));
         draft = owner.input("输入消息…", "", false);
         draft.setSingleLine(false);
@@ -95,7 +98,7 @@ final class AssistantChatView {
         draft.setBackground(null);
         draft.setPadding(ui.dp(5), ui.dp(8), ui.dp(6), ui.dp(4));
         draft.setOnFocusChangeListener((v, focused) ->
-            composer.setBackground(ui.shape(CANVAS, 20, focused ? ACCENT : BORDER)));
+            composer.setBackground(ui.shape(CANVAS, 14, focused ? ACCENT : BORDER)));
         composer.addView(draft);
         LinearLayout controls = ui.row();
         model = ui.text("选择模型", ui.captionSize(), ACCENT, true);
@@ -138,14 +141,15 @@ final class AssistantChatView {
         action.setTextColor(INK);
         action.setSingleLine(false);
         action.setPadding(ui.dp(14), ui.dp(compact ? 39 : 48), ui.dp(10), ui.dp(compact ? 12 : 14));
-        action.setBackground(ui.ripple(fill, 18, 0));
+        action.setBackground(ui.ripple(fill, 12, 0));
         tile.addView(action, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams glyph = new FrameLayout.LayoutParams(ui.dp(26), ui.dp(30));
         glyph.setMarginStart(ui.dp(15));
         glyph.topMargin = ui.dp(compact ? 6 : 11);
         tile.addView(ui.icon(icon, 21, color), glyph);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, -2, 1);
-        size.setMargins(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
+        // 行内仅保留两列之间的间隔，外沿与下方输入框对齐。
+        size.setMargins(0, ui.dp(5), 0, ui.dp(5));
         tile.setLayoutParams(size);
         return tile;
     }
@@ -187,7 +191,7 @@ final class AssistantChatView {
         thread.setGravity(Gravity.TOP);
         TextView message = ui.text(question, ui.bodySize(), INK, false);
         message.setTextIsSelectable(true);
-        message.setBackground(ui.shape(TINT, 16, 0));
+        message.setBackground(ui.shape(TINT, 12, 0));
         message.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
         size.gravity = Gravity.END;

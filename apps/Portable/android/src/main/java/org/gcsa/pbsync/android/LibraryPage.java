@@ -44,7 +44,7 @@ final class LibraryPage extends LinearLayout {
         this.menu = menu;
         setOrientation(VERTICAL);
         LayoutParams searchSize = new LayoutParams(-1, -2);
-        searchSize.setMargins(dp(18), dp(4), dp(18), dp(4));
+        searchSize.setMargins(dp(16), dp(4), dp(16), dp(4));
         searchInput = new EditText(owner);
         addView(searchBar(query, search), searchSize);
 
@@ -76,10 +76,10 @@ final class LibraryPage extends LinearLayout {
         add.setTextColor(SURFACE);
         add.setTextSize(28);
         add.setElevation(dp(4));
-        add.setBackground(ui.ripple(ACCENT, 20, 0));
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.END | Gravity.BOTTOM);
-        corner.setMarginEnd(dp(20));
-        corner.bottomMargin = dp(18);
+        add.setBackground(ui.ripple(ACCENT, 16, 0));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END | Gravity.BOTTOM);
+        corner.setMarginEnd(dp(16));
+        corner.bottomMargin = dp(16);
         surface.addView(add, corner);
         keyboard(false);
     }
@@ -87,14 +87,14 @@ final class LibraryPage extends LinearLayout {
     /** 键盘弹出时让列表占用剩余高度，避免新增按钮遮住搜索结果。 */
     void keyboard(boolean visible) {
         add.setVisibility(visible || trash ? GONE : VISIBLE);
-        list.setPadding(0, dp(4), 0, dp(visible || trash ? 12 : 92));
+        list.setPadding(0, dp(4), 0, dp(visible || trash ? 8 : 80));
     }
 
     private LinearLayout searchBar(String query, Consumer<String> search) {
         LinearLayout bar = ui.row();
         bar.setBaselineAligned(false);
         bar.setPadding(dp(12), 0, dp(3), 0);
-        bar.setBackground(ui.shape(CANVAS, 17, BORDER));
+        bar.setBackground(ui.shape(CANVAS, 12, BORDER));
         bar.addView(ui.icon(Icon.SEARCH, 22, MUTED), dp(28), dp(48));
         EditText input = searchInput;
         input.setTextSize(ui.bodySize());
@@ -110,7 +110,7 @@ final class LibraryPage extends LinearLayout {
         input.setHint(trash ? "搜索回收站" : bookmarks ? "搜索标题、网址" : "搜索标题、用户名或网址");
         input.setText(query);
         input.setSelection(input.length());
-        input.setOnFocusChangeListener((v, focused) -> bar.setBackground(ui.shape(focused ? SURFACE : CANVAS, 17, focused ? ACCENT : BORDER)));
+        input.setOnFocusChangeListener((v, focused) -> bar.setBackground(ui.shape(focused ? SURFACE : CANVAS, 12, focused ? ACCENT : BORDER)));
         input.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(v.getWindowToken(), 0);
@@ -176,13 +176,13 @@ final class LibraryPage extends LinearLayout {
         ItemRow() {
             LinearLayout row = ui.row();
             row.setPadding(dp(8), 0, dp(8), 0);
-            main.setPadding(dp(12), dp(11), dp(4), dp(11));
-            main.setMinimumHeight(dp(70));
-            main.setBackground(ui.ripple(SURFACE, 16, 0));
+            main.setPadding(dp(8), dp(9), dp(4), dp(9));
+            main.setMinimumHeight(dp(64));
+            main.setBackground(ui.ripple(0, 10, 0));
             main.setFocusable(true);
             main.setOnClickListener(v -> open.accept(item));
             main.setOnLongClickListener(v -> { menu.accept(item); return true; });
-            main.addView(icon, dp(42), dp(42));
+            main.addView(icon, dp(40), dp(40));
             LinearLayout labels = ui.column();
             // 同站点的链接以及相似的账号名经常只在结尾不同。
             title.setMaxLines(2);
@@ -193,14 +193,14 @@ final class LibraryPage extends LinearLayout {
             labels.addView(detail);
             detail.setPadding(0, dp(3), 0, 0);
             LayoutParams text = new LayoutParams(0, -2, 1);
-            text.setMarginStart(dp(ui.compact() ? 10 : 14));
+            text.setMarginStart(dp(12));
             main.addView(labels, text);
             row.addView(main, new LayoutParams(0, -2, 1));
             row.addView(options, dp(48), dp(54));
             root.addView(row);
             LayoutParams divider = new LayoutParams(-1, ui.dp(0.65f));
-            divider.setMarginStart(dp(ui.compact() ? 72 : 76));
-            divider.setMarginEnd(dp(18));
+            divider.setMarginStart(dp(68));
+            divider.setMarginEnd(dp(16));
             root.addView(line, divider);
             root.setTag(this);
         }
@@ -221,7 +221,7 @@ final class LibraryPage extends LinearLayout {
                 icon.setTextSize(22);
                 icon.setText(new String(Character.toChars(glyph.code)));
             }
-            icon.setBackground(ui.shape(folder || login ? TINT : 0xffedf1f8, login ? 21 : 13, 0));
+            icon.setBackground(ui.shape(folder || login ? TINT : 0xffedf1f8, login ? 20 : 10, 0));
             icon.setTextColor(folder || login ? ACCENT : 0xff466481);
             title.setText(item.title());
             String sub = folder ? "" : login && !item.username().isEmpty() ? item.username() : item.url();

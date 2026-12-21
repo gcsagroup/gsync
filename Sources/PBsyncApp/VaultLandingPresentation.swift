@@ -17,13 +17,18 @@ enum MobileVaultDestination: Equatable {
     }
 }
 
-/// 以安全区内的可用宽度决定三张卡片能否并排。大字号优先保留完整说明，宽屏也限制内容行宽。
+/// 首屏仅按安全区内的可用空间排版。大字号优先保留入口说明，宽屏限制内容行宽。
 struct MobileVaultLayout {
     static let minimumRowWidth: CGFloat = 580
     static let maximumWidth: CGFloat = 800
     let width: CGFloat
 
     var inset: CGFloat { width < 360 ? 16 : 24 }
+
+    /// 只分配高屏的部分余量，软键盘压缩窗口时让出间距，避免快捷操作被挤到屏幕外。
+    static func unlockExtraHeight(available: CGFloat) -> CGFloat {
+        min(56, max(0, (available - 680) / 4))
+    }
 
     func usesColumns(scaledMinimum: CGFloat, accessibility: Bool) -> Bool {
         let available = min(Self.maximumWidth, width - 2 * inset)

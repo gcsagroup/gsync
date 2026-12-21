@@ -61,6 +61,7 @@ struct UnifiedVaultView: View {
                     .sheet(isPresented: Binding(get: { recoveryToSave != nil }, set: { if !$0 { recoveryToSave = nil } })) {
                         if let key = recoveryToSave {
                             recoveryPanel(key).presentationDetents([.height(430), .large])
+                                .presentationCornerRadius(18)
                                 .interactiveDismissDisabled()
                         }
                     }
@@ -630,6 +631,7 @@ private struct VaultForm<Content: View>: View {
         NavigationStack {
             Form { content() }
                 .font(.subheadline)
+                .contentMargins(.top, 8, for: .scrollContent)
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
@@ -637,6 +639,7 @@ private struct VaultForm<Content: View>: View {
                 }
         }
         .presentationDetents(compact ? [.medium, .large] : [.large])
+        .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
         #else
         Form {

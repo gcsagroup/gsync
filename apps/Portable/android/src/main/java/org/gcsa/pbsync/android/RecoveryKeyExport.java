@@ -25,11 +25,11 @@ final class RecoveryKeyExport {
     /** 密钥只在受保护的底部面板内显示；复制经敏感剪贴板，禁止系统选区菜单绕过标记。 */
     void show(MainActivity app, LibraryUi ui, String current, SpaceSession session, String feedback) throws Exception {
         LinearLayout form = app.fields();
-        form.setPadding(ui.dp(22), ui.dp(22), ui.dp(22), ui.dp(18));
+        form.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(16));
         LinearLayout heading = ui.row();
-        heading.addView(ui.badge(Icon.KEY, 26, ACCENT, TINT), ui.dp(48), ui.dp(48));
+        heading.addView(ui.badge(Icon.KEY, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
         LinearLayout labels = ui.column();
-        labels.setPadding(ui.dp(14), 0, 0, 0);
+        labels.setPadding(ui.dp(12), 0, 0, 0);
         TextView title = ui.text("保存恢复密钥", ui.headingSize(), INK, true);
         title.setAccessibilityHeading(true);
         labels.addView(title);
@@ -49,17 +49,17 @@ final class RecoveryKeyExport {
         value.setGravity(Gravity.CENTER);
         value.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         value.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
-        value.setBackground(ui.shape(TINT, 16, 0));
-        value.setPadding(ui.dp(16), ui.dp(18), ui.dp(16), ui.dp(18));
+        value.setBackground(ui.shape(TINT, 12, 0));
+        value.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
         value.setLineSpacing(ui.dp(4), 1);
         byte[] key = session.deviceKey();
         try { value.setText(Base64.getEncoder().encodeToString(key)); }
         finally { Arrays.fill(key, (byte)0); }
         LinearLayout.LayoutParams block = new LinearLayout.LayoutParams(-1, -2);
-        block.topMargin = ui.dp(20);
+        block.topMargin = ui.dp(14);
         form.addView(value, block);
         TextView note = ui.text("持有密钥即可解锁此保险库。导出的 TXT 文件未加密，请与保险库分开保管。", 14, MUTED, false);
-        note.setPadding(0, ui.dp(14), 0, ui.dp(18));
+        note.setPadding(0, ui.dp(12), 0, ui.dp(14));
         note.setLineSpacing(ui.dp(3), 1);
         form.addView(note);
 

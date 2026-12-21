@@ -38,6 +38,7 @@ import PBsyncCore
         .font(.subheadline)
         .tint(pbsyncAccent)
         .presentationContentInteraction(.scrolls)
+        .presentationCornerRadius(18)
         .presentationDragIndicator(.visible)
     }
 
@@ -104,8 +105,8 @@ import PBsyncCore
 private extension View {
     func assistantField() -> some View {
         padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(pbsyncAccent.opacity(0.18)))
+            .background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(pbsyncAccent.opacity(0.18)))
     }
 }
 

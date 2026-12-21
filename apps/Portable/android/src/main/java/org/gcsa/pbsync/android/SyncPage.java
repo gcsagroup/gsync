@@ -1,6 +1,5 @@
 package org.gcsa.pbsync.android;
 
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -18,37 +17,33 @@ final class SyncPage {
     SyncPage(LibraryUi ui, VaultLocations.Label vault, String location) {
         this.ui = ui;
         content = ui.column();
-        int inset = ui.dp(ui.compact() ? 14 : 18);
-        content.setPadding(inset, ui.dp(4), inset, ui.dp(24));
+        int inset = ui.dp(16);
+        content.setPadding(inset, ui.dp(4), inset, ui.dp(16));
+        // 只有当前库使用浅色底，下面的操作直接在页面上分组。
         LinearLayout summary = ui.column();
-        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{0xff073e36, ACCENT});
-        background.setCornerRadius(ui.dp(22));
-        summary.setBackground(background);
-        int vertical = ui.dp(ui.compact() ? 12 : 20);
-        summary.setPadding(ui.dp(16), vertical, ui.dp(12), vertical);
+        summary.setBackground(ui.shape(TINT, 12, 0));
+        summary.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
         LinearLayout current = ui.row();
         current.setBaselineAligned(false);
         current.setFocusable(true);
         current.setMinimumHeight(ui.dp(54));
-        current.addView(ui.badge(vault.remote() ? Icon.CLOUD : Icon.FOLDER, 25, SURFACE, 0x26ffffff),
-            ui.dp(46), ui.dp(46));
+        current.addView(ui.icon(vault.remote() ? Icon.CLOUD : Icon.FOLDER, 23, ACCENT), ui.dp(32), ui.dp(48));
         LinearLayout labels = ui.column();
-        labels.setPadding(ui.dp(14), 0, ui.dp(8), 0);
-        TextView name = ui.text(vault.name(), ui.headingSize(), SURFACE, true);
+        labels.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        TextView name = ui.text(vault.name(), ui.headingSize(), INK, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         labels.addView(name);
-        TextView source = ui.text(vault.source(), ui.captionSize(), 0xffc4eae2, false);
+        TextView source = ui.text(vault.source(), ui.captionSize(), MUTED, false);
         source.setPadding(0, ui.dp(4), 0, 0);
         source.setSingleLine();
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         labels.addView(source);
         current.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = ui.icon(Icon.DOWN, 23, SURFACE);
+        TextView arrow = ui.icon(Icon.DOWN, 22, ACCENT);
         current.addView(arrow, ui.dp(28), ui.dp(48));
-        TextView path = ui.text(location, ui.captionSize(), SURFACE, false);
-        path.setPadding(0, ui.dp(16), 0, 0);
+        TextView path = ui.text(location, ui.captionSize(), MUTED, false);
+        path.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(6));
         path.setVisibility(View.GONE);
         String label = vault.name() + "，" + vault.source();
         current.setContentDescription(label + "，查看位置");
@@ -66,11 +61,9 @@ final class SyncPage {
     void section(String title) {
         TextView heading = ui.text(title, ui.captionSize(), MUTED, true);
         heading.setAccessibilityHeading(true);
-        heading.setPadding(ui.dp(5), ui.dp(ui.compact() ? 16 : 24), 0, ui.dp(8));
+        heading.setPadding(0, ui.dp(ui.compact() ? 14 : 20), 0, ui.dp(4));
         content.addView(heading);
         group = ui.column();
-        group.setPadding(ui.dp(12), ui.dp(4), ui.dp(10), ui.dp(4));
-        group.setBackground(ui.shape(SURFACE, 19, 0));
         content.addView(group);
     }
 
@@ -115,16 +108,16 @@ final class SyncPage {
     void action(Icon icon, String label, String detail, Runnable run) {
         if (group.getChildCount() > 0) {
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
-            size.setMarginStart(ui.dp(56));
+            size.setMarginStart(ui.dp(48));
             group.addView(ui.divider(), size);
         }
         LinearLayout row = ui.row();
         row.setBaselineAligned(false);
-        row.setBackground(ui.ripple(SURFACE, 14, 0));
-        row.setMinimumHeight(ui.dp(ui.compact() ? 68 : 76));
-        int vertical = ui.dp(ui.compact() ? 8 : 12);
-        row.setPadding(ui.dp(4), vertical, ui.dp(4), vertical);
-        row.addView(ui.badge(icon, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
+        row.setBackground(ui.ripple(0, 10, 0));
+        row.setMinimumHeight(ui.dp(64));
+        int vertical = ui.dp(8);
+        row.setPadding(0, vertical, 0, vertical);
+        row.addView(ui.icon(icon, 22, ACCENT), ui.dp(36), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);
         labels.addView(ui.text(label, ui.bodySize(), INK, true));

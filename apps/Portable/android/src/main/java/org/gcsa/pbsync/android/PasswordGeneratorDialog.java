@@ -53,7 +53,7 @@ final class PasswordGeneratorDialog {
     void show(EditText target) {
         LinearLayout form = owner.fields();
         LinearLayout panel = ui.row();
-        panel.setBackground(ui.shape(TINT, 16, 0));
+        panel.setBackground(ui.shape(TINT, 12, 0));
         panel.setMinimumHeight(ui.dp(88));
         panel.setPadding(ui.dp(12), ui.dp(12), ui.dp(8), ui.dp(12));
         panel.addView(preview, new LinearLayout.LayoutParams(0, -2, 1));
@@ -133,7 +133,7 @@ final class PasswordGeneratorDialog {
 
     private void styleOption(CheckBox option) {
         option.setTextColor(option.isChecked() ? SURFACE : INK);
-        option.setBackground(ui.ripple(option.isChecked() ? ACCENT : CANVAS, 16, 0));
+        option.setBackground(ui.ripple(option.isChecked() ? ACCENT : CANVAS, 10, 0));
     }
 
     private void regenerate() {

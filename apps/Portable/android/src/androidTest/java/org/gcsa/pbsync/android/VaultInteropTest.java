@@ -102,10 +102,13 @@ public final class VaultInteropTest extends Instrumentation {
         Button submit = ui.button("解锁", true, () -> {});
         card.credentials(field, submit);
         boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
-        checkTextSize((TextView)name, narrow ? 16 : 18);
+        checkTextSize((TextView)name, narrow ? 14 : 15);
         checkTextSize(field, narrow ? 14 : 15);
         checkTextSize(submit, narrow ? 14 : 15);
-        card.actions(() -> {}, () -> {}, () -> {}, () -> {});
+        int[] invoked = new int[3];
+        card.actions(() -> {}, () -> invoked[0]++, () -> invoked[1]++, () -> invoked[2]++);
+        VaultUnlockActions shortcuts = (VaultUnlockActions)find(card, VaultUnlockActions.class, null);
+        check(shortcuts != null && shortcuts.getChildCount() == 3, "解锁页缺少快捷操作");
         // 失败后恢复原表单和切换入口，无需重建解锁页。
         card.setActivity(VaultLandingView.Operation.UNLOCK);
         check(!location.isEnabled(), "验证期间仍可切库");
@@ -135,14 +138,21 @@ public final class VaultInteropTest extends Instrumentation {
             int gap = libraryArea.top - brandArea.bottom;
             check(gap >= 0 && gap <= ui.dp(44), "应用名与库名重叠或间距过大");
             View box = (View)field.getParent();
-            check(box.getBottom() <= ((View)submit.getParent()).getTop() && box.getWidth() == submit.getWidth()
+            check(location.getParent() == box.getParent() && box.getTop() - location.getBottom() == ui.dp(1),
+                "库名和口令应在同一框内，仅用一条细线分隔");
+            check(((View)box.getParent()).getBottom() <= ((View)submit.getParent()).getTop() && box.getWidth() == submit.getWidth()
                 && submit.getHeight() >= ui.dp(52), "解锁按钮未独占整行或点击区域过小");
             check(location.getHeight() >= ui.dp(48) && name.getWidth() > 0, "切换入口无法点击");
+            verifyShortcuts(shortcuts, ui, viewport[0]);
             if (viewport[1] == 920) {
                 android.graphics.Rect area = new android.graphics.Rect();
                 submit.getDrawingRect(area);
                 card.offsetDescendantRectToMyCoords(submit, area);
                 check(area.centerY() > height / 2 && area.bottom < height, "解锁按钮不在手机下半屏");
+                // 高屏仍要给快捷操作留出空间，品牌区不应沉到屏幕中部。
+                mark.getDrawingRect(area);
+                card.offsetDescendantRectToMyCoords(mark, area);
+                check(area.top <= height / 4, "解锁页顶部留白过大");
             }
             if (field.length() == 0) {
                 if (options.containsKey("render")) renderLanding(screen, card, "landing");
@@ -151,6 +161,22 @@ public final class VaultInteropTest extends Instrumentation {
             }
             check(field.getSelectionStart() == 2 && field.getSelectionEnd() == 4
                 && "layout-fixture".contentEquals(field.getText()), "重排丢失输入或选区");
+        }
+        for (int i = 0; i < 3; i++) {
+            check(shortcuts.getChildAt(i).performClick() && invoked[i] == 1, "快捷操作与实际行为不符");
+        }
+    }
+
+    /** 常用手机宽度下三项并排，窄到无法放下文字时允许纵排，每项始终保留点击面积。 */
+    private static void verifyShortcuts(VaultUnlockActions shortcuts, LibraryUi ui, int width) {
+        boolean horizontal = shortcuts.getOrientation() == android.widget.LinearLayout.HORIZONTAL;
+        if (width >= 320 && shortcuts.getResources().getConfiguration().fontScale <= 1.3f)
+            check(horizontal, "快捷操作未能在手机上并排显示");
+        for (int i = 0; i < shortcuts.getChildCount(); i++) {
+            Button action = (Button)shortcuts.getChildAt(i);
+            check(action.getHeight() >= ui.dp(48) && action.getWidth() >= ui.dp(48)
+                && action.isEnabled() && action.isClickable(), "快捷操作热区不足");
+            if (horizontal) check(action.getLineCount() == 1, "快捷操作标题换行");
         }
     }
 

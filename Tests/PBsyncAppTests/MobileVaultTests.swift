@@ -72,6 +72,14 @@ final class MobileVaultTests: XCTestCase {
         XCTAssertEqual(MobileVaultDestination(target: remote, verified: nil), .unlock(remote))
     }
 
+    /// 解锁页在短屏和软键盘下收起多余间距，大屏限制额外留白。
+    func testUnlockSpacingUsesAvailableHeight() {
+        XCTAssertEqual(MobileVaultLayout.unlockExtraHeight(available: 340), 0)
+        XCTAssertEqual(MobileVaultLayout.unlockExtraHeight(available: 680), 0)
+        XCTAssertEqual(MobileVaultLayout.unlockExtraHeight(available: 800), 30)
+        XCTAssertEqual(MobileVaultLayout.unlockExtraHeight(available: 1200), 56)
+    }
+
     /// 旋转和分屏按窗口宽度切换，辅助字号不被压进三列。
     func testActionsFollowAvailableWidthAndTextSize() {
         for width: CGFloat in [320, 390, 430, 507] {

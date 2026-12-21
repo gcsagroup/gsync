@@ -33,7 +33,7 @@ final class LibraryUi {
         EDIT(0xe3c9), ATTACH(0xe226), OPEN(0xe89e), UP(0xe5d8), MOVE_DOWN(0xe5db),
         BACKUP(0xe2c3), KEY(0xe0da), FINGERPRINT(0xe90d), FOLDER_ADD(0xe2cc),
         TOOLS(0xe869), SORT(0xe164), COMPARE(0xe915), READING(0xe242),
-        ADD(0xe147), CLOUD(0xe2c2), DOWN(0xe5cf), RIGHT(0xe5cc),
+        CLOUD(0xe2c2), DOWN(0xe5cf), RIGHT(0xe5cc),
         LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
         final int code;
         Icon(int code) { this.code = code; }
@@ -204,7 +204,7 @@ final class LibraryUi {
     /** 底部弹窗使用上圆角，底边直接衔接系统导航。 */
     GradientDrawable sheetBackground() {
         GradientDrawable background = shape(SURFACE, 0, 0);
-        float radius = dp(26);
+        float radius = dp(18);
         background.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         return background;
     }
@@ -221,26 +221,6 @@ final class LibraryUi {
         field.setMinimumHeight(dp(50));
         field.setTextColor(INK);
         field.setHintTextColor(MUTED);
-    }
-
-    /** 图标、文字和右箭头对应同一操作；保留 Button 作为唯一的读屏焦点。 */
-    LinearLayout actionRow(Button button, Icon icon) {
-        LinearLayout row = row();
-        row.setBaselineAligned(false);
-        row.setMinimumHeight(dp(60));
-        row.setBackground(ripple(0, 14, 0));
-        row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.setOnClickListener(v -> button.performClick());
-        row.addView(icon(icon, 23, ACCENT), dp(34), dp(48));
-        button.setTextColor(INK);
-        button.setTextSize(bodySize());
-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        button.setPadding(dp(10), dp(10), 0, dp(10));
-        button.setMinHeight(dp(58));
-        button.setBackground(ripple(0, 12, 0));
-        row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(icon(Icon.RIGHT, 22, MUTED), dp(26), dp(48));
-        return row;
     }
 
     View divider() {

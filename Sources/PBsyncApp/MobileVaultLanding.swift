@@ -25,16 +25,10 @@ import PBsyncCore
     private var target: VaultLocation? { chosen ?? model.recent }
     private var accent: Color { scheme == .dark ? Color(red: 0.53, green: 0.87, blue: 0.78) : Color(red: 0, green: 0.42, blue: 0.35) }
     private var background: LinearGradient {
-        // 解锁时背景从品牌区连续延伸到操作区，只有输入框单独衬底。
-        let colors: [Color]
-        if scheme == .dark {
-            colors = [.black, Color(red: 0.04, green: 0.15, blue: 0.13), .black]
-        } else {
-            let top = Color(red: 0.96, green: 0.97, blue: 0.97)
-            colors = target == nil
-                ? [top, Color(red: 0.88, green: 0.95, blue: 0.93), .white]
-                : [top, Color(red: 0.92, green: 0.96, blue: 0.95), .white, .white]
-        }
+        // 欢迎和解锁共用整页背景，只有库选择与口令共用的输入区单独描边。
+        let colors: [Color] = scheme == .dark
+            ? [.black, Color(red: 0.04, green: 0.15, blue: 0.13), .black]
+            : [Color(red: 0.96, green: 0.97, blue: 0.97), Color(red: 0.93, green: 0.97, blue: 0.96), .white, .white]
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 
@@ -43,20 +37,23 @@ import PBsyncCore
             let window = MobileVaultLayout(width: area.size.width)
             ScrollView {
                 // 横屏、键盘与放大字体优先留给解锁按钮。输入时移除仅用于装饰的品牌区。
-                let compact = area.size.height < 680 || typeSize >= .xxLarge
-                VStack(spacing: compact ? 14 : 30) {
-                    if focus == nil { brand(compact: compact, height: area.size.height) }
+                let compact = area.size.height < 600 || typeSize.isAccessibilitySize
+                let extra: CGFloat = compact || focus != nil || target == nil ? 0 :
+                    MobileVaultLayout.unlockExtraHeight(available: area.size.height)
+                VStack(spacing: compact ? 12 : 28 + extra / 8) {
+                    if focus == nil { brand(compact: compact, height: area.size.height, extra: extra) }
                     switch MobileVaultDestination(target: target, verified: verified) {
                     case .welcome:
                         welcome(window)
                     case .checking:
                         ProgressView().accessibilityLabel("检查保险库位置")
                     case .unlock(let location):
-                        unlockForm(location)
+                        unlockForm(location, extra: extra)
                     }
                 }
                 .padding(.horizontal, window.inset)
                 .padding(.vertical, compact ? 12 : 24)
+                .padding(.bottom, extra / 2)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -130,8 +127,8 @@ import PBsyncCore
         }
     }
 
-    private func brand(compact short: Bool, height: CGFloat) -> some View {
-        let size: CGFloat = short ? 48 : (height < 730 ? 86 : 104)
+    private func brand(compact short: Bool, height: CGFloat, extra: CGFloat) -> some View {
+        let size: CGFloat = short ? 48 : (height < 730 ? 76 : 88) + extra / 4
         let layout = short ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
         return layout {
             Image("gsync").resizable().scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
@@ -149,15 +146,20 @@ import PBsyncCore
         .disabled(model.busy)
     }
 
-    private func unlockForm(_ location: VaultLocation) -> some View {
+    private func unlockForm(_ location: VaultLocation, extra: CGFloat) -> some View {
         VStack(spacing: 16) {
-            locationRow(location)
-            credentialField(location)
+            VStack(spacing: 0) {
+                locationRow(location)
+                Divider().padding(.leading, 48).padding(.trailing, 14)
+                credentialField(location)
+            }
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focus == nil ? Color.secondary.opacity(0.25) : accent))
             Button { unlock(location) } label: {
                 // 保留大字号下的原按钮高度，读屏只报告一次当前操作。
                 Text("解锁").font(.subheadline.weight(.semibold)).opacity(model.landingActivity == nil ? 1 : 0)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 12))
                     .overlay {
                         if model.landingActivity != nil {
                             ProgressView().progressViewStyle(.circular).tint(.white).accessibilityHidden(true)
@@ -171,10 +173,8 @@ import PBsyncCore
                     .frame(minHeight: 44)
             }
             feedback
-            Divider().padding(.top, 4)
-            secondary("新建保险库", icon: "plus.circle.fill", action: create)
-            secondary("连接服务器", icon: "cloud", action: connect)
-            generatorButton
+            MobileUnlockActions(create: { begin(create) }, connect: { begin(connect) }, generate: showGenerator)
+                .padding(.top, focus == nil ? 8 + extra : 0)
         }
         .frame(maxWidth: 460)
         .disabled(model.busy)
@@ -183,22 +183,26 @@ import PBsyncCore
     private func locationRow(_ location: VaultLocation) -> some View {
         let label = MobileVaultLabel(location)
         let stacked = typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
         return HStack(spacing: 4) {
             Button { begin(open) } label: {
                 layout {
                     if !stacked {
                         Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
-                            .frame(width: 44, height: 44).background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 13))
+                            .font(.body).foregroundStyle(accent).frame(width: 24)
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: label.name).font(.callout.weight(.semibold)).foregroundStyle(.primary)
+                        Text(verbatim: label.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         Text(verbatim: label.source).font(.footnote).foregroundStyle(.secondary)
                     }
                     .lineLimit(stacked ? 2 : 1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("切换").font(.footnote).fixedSize()
+                    HStack(spacing: 4) {
+                        Text("切换")
+                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                    }.font(.footnote).fixedSize()
                 }
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .accessibilityHint("选择其他保险库")
@@ -211,11 +215,12 @@ import PBsyncCore
                 }.accessibilityLabel("位置选项")
             }
         }
+        .padding(.horizontal, 14).padding(.vertical, 6)
     }
 
     private func credentialField(_ location: VaultLocation) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "lock.fill").foregroundStyle(.secondary).accessibilityHidden(true)
+        HStack(spacing: 10) {
+            Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
             Group {
                 if revealed { TextField("主密码或恢复密钥", text: $credential) }
                 else { SecureField("主密码或恢复密钥", text: $credential) }
@@ -231,20 +236,7 @@ import PBsyncCore
                 Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
             }.accessibilityLabel(revealed ? "隐藏解锁凭据" : "显示解锁凭据")
         }
-        .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 54)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(focus == nil ? Color.secondary.opacity(0.4) : accent))
-    }
-
-    private func secondary(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button { begin(action) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: icon).frame(width: 24)
-                Text(title).foregroundStyle(.primary)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.frame(minHeight: 44).contentShape(Rectangle())
-        }
+        .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 56)
     }
 
     @ViewBuilder private var feedback: some View {
@@ -253,12 +245,14 @@ import PBsyncCore
         }
     }
 
+    private func showGenerator() {
+        revealed = false
+        focus = nil
+        generator = true
+    }
+
     private var generatorButton: some View {
-        Button {
-            revealed = false
-            focus = nil
-            generator = true
-        } label: {
+        Button(action: showGenerator) {
             Label("密码生成器", systemImage: "die.face.5").font(.subheadline.weight(.medium)).frame(minHeight: 48)
         }
     }

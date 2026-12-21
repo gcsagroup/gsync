@@ -84,10 +84,10 @@ import SwiftUI
                     Button { create(model.books ? "bookmark" : "login") } label: {
                         Image(systemName: "plus").font(.title2.weight(.medium)).foregroundStyle(.white)
                             .frame(width: 56, height: 56)
-                            .background(pbsyncAccent, in: RoundedRectangle(cornerRadius: 19))
+                            .background(pbsyncAccent, in: RoundedRectangle(cornerRadius: 16))
                             .shadow(color: .black.opacity(0.14), radius: 5, y: 3)
                     }
-                    .accessibilityLabel(addTitle).padding(18)
+                    .accessibilityLabel(addTitle).padding(16)
                 }
             }
         }
@@ -173,7 +173,7 @@ import SwiftUI
                 }.accessibilityLabel("保险库操作").foregroundStyle(pbsyncAccent)
             }
         }
-        .padding(.leading, nested ? 2 : 18).padding(.trailing, 6).padding(.vertical, nested ? 4 : 8)
+        .padding(.leading, nested ? 2 : 16).padding(.trailing, 6).padding(.vertical, nested ? 4 : 6)
     }
 
     private var searchBar: some View {
@@ -189,8 +189,8 @@ import SwiftUI
             }
         }
         .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 48)
-        .background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(pbsyncAccent.opacity(focused ? 1 : 0.18)))
+        .background(pbsyncAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(pbsyncAccent.opacity(focused ? 1 : 0.18)))
         .padding(.horizontal, 16).padding(.vertical, 4)
     }
 
@@ -198,7 +198,7 @@ import SwiftUI
         List {
             ForEach(visible) { row in
                 entry(row)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 8))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
             }
             if model.more && !searching {
                 Button { model.run { try await model.load(append: true) } } label: {
@@ -208,7 +208,7 @@ import SwiftUI
             }
         }
         .listStyle(.plain).scrollDismissesKeyboard(.interactively)
-        .contentMargins(.bottom, focused || model.trash ? 8 : 88, for: .scrollContent)
+        .contentMargins(.bottom, focused || model.trash ? 8 : 80, for: .scrollContent)
         .overlay {
             if visible.isEmpty && !waiting && !model.busy {
                 Text(failed ? "搜索失败，请重试" : searching ? "没有匹配的条目" :
@@ -236,15 +236,15 @@ import SwiftUI
             Button { open(row) } label: {
                 HStack(spacing: 12) {
                     Image(systemName: folder ? "folder.fill" : model.books ? "globe" : "key.fill")
-                        .font(.title3).foregroundStyle(pbsyncAccent).frame(width: 42, height: 42)
-                        .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
+                        .font(.title3).foregroundStyle(pbsyncAccent).frame(width: 40, height: 40)
+                        .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(row.title).font(.subheadline.weight(.medium)).lineLimit(2)
                         if !detail.isEmpty {
                             Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         }
                     }.multilineTextAlignment(.leading)
-                }.padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                }.padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                     .contentShape(Rectangle())
             }
             if model.trash {
