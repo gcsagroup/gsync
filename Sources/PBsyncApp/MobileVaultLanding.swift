@@ -128,7 +128,7 @@ import PBsyncCore
         let layout = short ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
         return layout {
             Image("gsync").resizable().scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
-            Text("Gsync").font(short ? .title2.bold() : .largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text("Gsync").font(short ? .headline : .title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -148,7 +148,7 @@ import PBsyncCore
             credentialField(location)
             Button { unlock(location) } label: {
                 // 保留大字号下的原按钮高度，读屏只报告一次当前操作。
-                Text("解锁").font(.headline).opacity(model.landingActivity == nil ? 1 : 0)
+                Text("解锁").font(.subheadline.weight(.semibold)).opacity(model.landingActivity == nil ? 1 : 0)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .foregroundStyle(.white).background(Color(red: 0, green: 0.42, blue: 0.35), in: RoundedRectangle(cornerRadius: 16))
                     .overlay {
@@ -189,11 +189,11 @@ import PBsyncCore
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: label.name).font(.headline).foregroundStyle(.primary)
-                        Text(verbatim: label.source).font(.subheadline).foregroundStyle(.secondary)
+                        Text(verbatim: label.name).font(.callout.weight(.semibold)).foregroundStyle(.primary)
+                        Text(verbatim: label.source).font(.footnote).foregroundStyle(.secondary)
                     }
                     .lineLimit(stacked ? 2 : 1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("切换").font(.subheadline).fixedSize()
+                    Text("切换").font(.footnote).fixedSize()
                 }
                 .contentShape(Rectangle())
             }
@@ -244,7 +244,7 @@ import PBsyncCore
 
     @ViewBuilder private var feedback: some View {
         if !model.message.isEmpty {
-            Text(verbatim: model.message).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: model.message).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -254,7 +254,7 @@ import PBsyncCore
             focus = nil
             generator = true
         } label: {
-            Label("密码生成器", systemImage: "die.face.5").font(.body.weight(.medium)).frame(minHeight: 48)
+            Label("密码生成器", systemImage: "die.face.5").font(.subheadline.weight(.medium)).frame(minHeight: 48)
         }
     }
 }

@@ -30,13 +30,14 @@ final class VaultWelcomeActions extends LinearLayout {
         Button button = ui.button(title, false, action);
         SpannableString text = new SpannableString(title + "\n" + hint);
         int start = title.length() + 1;
-        text.setSpan(new RelativeSizeSpan(14f / 18), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        float detailScale = (float)ui.captionSize() / ui.bodySize();
+        text.setSpan(new RelativeSizeSpan(detailScale), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         text.setSpan(new ForegroundColorSpan(MUTED), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         text.setSpan(new TypefaceSpan("sans-serif"), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         button.setText(text);
         button.setContentDescription(title);
         button.setTextColor(INK);
-        button.setTextSize(18);
+        button.setTextSize(ui.bodySize());
         button.setSingleLine(false);
         button.setLineSpacing(ui.dp(4), 1);
         button.setBackground(ui.ripple(SURFACE, 20, BORDER));

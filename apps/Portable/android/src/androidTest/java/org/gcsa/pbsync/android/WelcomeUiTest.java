@@ -21,6 +21,10 @@ final class WelcomeUiTest {
         card.actions(() -> {}, () -> {}, () -> {}, () -> {});
         VaultWelcomeActions actions = (VaultWelcomeActions)card.body.getChildAt(0);
         check(actions.getChildCount() == 3, "欢迎页应提供三个入口");
+        // 模拟卡片尺寸不改变窗口字号档位，按实际运行设备验证系统缩放。
+        int body = screen.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 15;
+        checkTextSize((Button)actions.getChildAt(0), body);
+        checkTextSize((Button)find(card, Button.class, "密码生成器"), body);
         for (int[] viewport : new int[][]{{448, 920}, {320, 600}, {240, 380}, {640, 340}, {900, 400}, {390, 800}}) {
             int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
             card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -59,6 +63,7 @@ final class WelcomeUiTest {
         runner.untilUi("检查独立生成器", () -> {
             TextView preview = (TextView)visible(TextView.class, "生成的密码");
             if (preview == null || !preview.hasWindowFocus()) return false;
+            checkTextSize(preview, preview.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 15);
             candidate[0] = preview;
             var window = (WindowManager.LayoutParams)preview.getRootView().getLayoutParams();
             check((window.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0, "生成器缺少安全窗口保护");

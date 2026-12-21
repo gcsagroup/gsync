@@ -216,8 +216,8 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
 
     /** 名称和原始 ID 分行，避免同名模型混淆，长版本号允许自然换行。 */
     private final class Row extends LinearLayout {
-        final TextView title = ui.text("", 16, INK, true);
-        final TextView code = ui.text("", 13, MUTED, false);
+        final TextView title = ui.text("", ui.bodySize(), INK, true);
+        final TextView code = ui.text("", ui.captionSize(), MUTED, false);
         final TextView check = ui.text("✓", 19, ACCENT, true);
         Row() {
             super(AssistantModelPicker.this.owner);

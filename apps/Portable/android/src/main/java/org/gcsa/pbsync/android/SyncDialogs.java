@@ -43,13 +43,13 @@ final class SyncDialogs {
     private void confirm(WebDavSync.Candidate candidate) {
         boolean existing = candidate.existing;
         LinearLayout form = app.fields();
-        form.addView(ui.text("同步目录", 13, MUTED, true));
-        form.addView(ui.text(candidate.dav.address(), 15, ACCENT, true));
+        form.addView(ui.text("同步目录", ui.captionSize(), MUTED, true));
+        form.addView(ui.text(candidate.dav.address(), ui.bodySize(), ACCENT, true));
         form.addView(ui.text(existing ? "仅可同步同一个保险库。验证后会合并两端的改动。"
-            : "远端将沿用当前主密码。你仍使用本地库，解锁后自动双向同步。", 15, MUTED, false));
+            : "远端将沿用当前主密码。你仍使用本地库，解锁后自动双向同步。", ui.bodySize(), MUTED, false));
         EditText master = app.input(existing ? "远端主密码或恢复密钥" : "当前主密码", "", true);
         app.addField(form, master, existing ? "远端解锁凭据" : "确认当前主密码");
-        form.addView(ui.text("此设备将记住同步连接。", 14, MUTED, false));
+        form.addView(ui.text("此设备将记住同步连接。", ui.captionSize(), MUTED, false));
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle(existing ? "连接已有保险库" : "将当前保险库同步到空目录？")
             .setView(app.scroll(form)).setNegativeButton("返回", (d, which) -> begin(candidate.dav.address(), candidate.user))
             .setPositiveButton("确认", null).create();

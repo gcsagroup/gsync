@@ -87,7 +87,6 @@ final class AssistantChatView {
         composer.setBackground(ui.shape(CANVAS, 20, BORDER));
         composer.setPadding(ui.dp(10), ui.dp(3), ui.dp(6), ui.dp(5));
         draft = owner.input("输入消息…", "", false);
-        draft.setTextSize(narrow ? 14 : 15);
         draft.setSingleLine(false);
         draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         draft.setMaxLines(4);
@@ -99,7 +98,7 @@ final class AssistantChatView {
             composer.setBackground(ui.shape(CANVAS, 20, focused ? ACCENT : BORDER)));
         composer.addView(draft);
         LinearLayout controls = ui.row();
-        model = ui.text("选择模型", narrow ? 12 : 13, ACCENT, true);
+        model = ui.text("选择模型", ui.captionSize(), ACCENT, true);
         model.setSingleLine();
         model.setEllipsize(TextUtils.TruncateAt.END);
         model.setGravity(Gravity.CENTER_VERTICAL);
@@ -186,7 +185,7 @@ final class AssistantChatView {
         }
         thread.removeView(welcome);
         thread.setGravity(Gravity.TOP);
-        TextView message = ui.text(question, 16, INK, false);
+        TextView message = ui.text(question, ui.bodySize(), INK, false);
         message.setTextIsSelectable(true);
         message.setBackground(ui.shape(TINT, 16, 0));
         message.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
@@ -198,7 +197,7 @@ final class AssistantChatView {
     }
 
     void reply(String text) {
-        TextView message = ui.text(text, 16, INK, false);
+        TextView message = ui.text(text, ui.bodySize(), INK, false);
         message.setLineSpacing(ui.dp(4), 1);
         message.setTextIsSelectable(true);
         message.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(12));

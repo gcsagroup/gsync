@@ -33,7 +33,7 @@ final class ActionMenu {
                 row.setPadding(ui.dp(14), ui.dp(3), ui.dp(20), ui.dp(3));
                 int warning = 0xffb62c28;
                 row.addView(ui.icon(item.icon(), 22, item.destructive() ? warning : ACCENT), ui.dp(44), ui.dp(48));
-                row.addView(ui.text(item.label(), 16, item.destructive() ? warning : INK, false));
+                row.addView(ui.text(item.label(), ui.bodySize(), item.destructive() ? warning : INK, false));
                 return row;
             }
         };

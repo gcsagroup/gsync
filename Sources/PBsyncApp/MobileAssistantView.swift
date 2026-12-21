@@ -193,7 +193,7 @@ private struct AssistantReadingScope: View {
         let host = URL(string: assistant.config.address)?.host ?? assistant.config.provider.rawValue
         let directories = AssistantCatalog.classification(scope.question) ? "和候选目录名" : ""
         return VStack(alignment: .leading, spacing: 12) {
-            Text("要阅读哪些收藏？").font(.headline)
+            Text("要阅读哪些收藏？").font(.subheadline.weight(.semibold))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     if !scope.related.isEmpty && scope.related.count < all.count {
@@ -255,7 +255,7 @@ private struct AssistantChecklist<Item: Identifiable>: View where Item.ID == Str
             }.listStyle(.plain)
             MobileActions(title: reviewing ? "应用分类" : "确定", disabled: selection.isEmpty,
                           cancel: cancel, submit: { submit(selection) })
-        }.tint(pbsyncAccent)
+        }.font(.subheadline).tint(pbsyncAccent)
     }
 }
 #endif

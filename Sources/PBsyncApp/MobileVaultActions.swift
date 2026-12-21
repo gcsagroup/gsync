@@ -7,7 +7,7 @@ struct MobileVaultActions: View {
     let open: () -> Void
     let create: () -> Void
     let connect: () -> Void
-    @ScaledMetric(relativeTo: .body) private var rowMinimum = MobileVaultLayout.minimumRowWidth
+    @ScaledMetric(relativeTo: .subheadline) private var rowMinimum = MobileVaultLayout.minimumRowWidth
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var wide: Bool {
@@ -33,8 +33,8 @@ struct MobileVaultActions: View {
             layout {
                 Image(image).resizable().scaledToFit().frame(width: size, height: size).accessibilityHidden(true)
                 VStack(alignment: stacked ? .center : .leading, spacing: 5) {
-                    Text(title).font(.headline)
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(stacked ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)

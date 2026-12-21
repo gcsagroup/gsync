@@ -30,6 +30,15 @@ struct RecoveryKeyCard: View {
     @State private var document: ExportDocument?
     @State private var feedback = ""
 
+    // 手机说明和密钥共用正文大小，密钥保持等宽并允许完整换行。
+    #if os(iOS)
+    private let noteFont = Font.subheadline
+    private let keyFont = Font.subheadline.monospaced()
+    #else
+    private let noteFont = Font.callout
+    private let keyFont = Font.body.monospaced()
+    #endif
+
     var body: some View {
         GeometryReader { area in
             ScrollView {
@@ -43,8 +52,8 @@ struct RecoveryKeyCard: View {
                         }
                     }
                     .padding(.bottom, 6)
-                    Text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。").font(.callout)
-                    Text(key).font(.system(.body,design:.monospaced))
+                    Text("此密钥可解锁保险库。导出的 TXT 文件为明文，请妥善保管。").font(noteFont)
+                    Text(key).font(keyFont)
                         #if os(macOS)
                         .textSelection(.enabled)
                         #endif
@@ -55,7 +64,7 @@ struct RecoveryKeyCard: View {
                         HStack(spacing:8) { actions }
                         VStack(spacing:8) { actions }
                     }
-                    if !feedback.isEmpty { Text(feedback).font(.callout) }
+                    if !feedback.isEmpty { Text(feedback).font(noteFont) }
                     Button("我已保存", action:finish).buttonStyle(VaultLandingButton(primary:true))
                 }
                 .padding(22).frame(maxWidth: 464, alignment: .leading)

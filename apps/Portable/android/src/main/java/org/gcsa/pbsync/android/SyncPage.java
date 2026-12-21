@@ -35,11 +35,11 @@ final class SyncPage {
             ui.dp(46), ui.dp(46));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(14), 0, ui.dp(8), 0);
-        TextView name = ui.text(vault.name(), 20, SURFACE, true);
+        TextView name = ui.text(vault.name(), ui.headingSize(), SURFACE, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         labels.addView(name);
-        TextView source = ui.text(vault.source(), 14, 0xffc4eae2, false);
+        TextView source = ui.text(vault.source(), ui.captionSize(), 0xffc4eae2, false);
         source.setPadding(0, ui.dp(4), 0, 0);
         source.setSingleLine();
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -47,7 +47,7 @@ final class SyncPage {
         current.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         TextView arrow = ui.icon(Icon.DOWN, 23, SURFACE);
         current.addView(arrow, ui.dp(28), ui.dp(48));
-        TextView path = ui.text(location, 14, SURFACE, false);
+        TextView path = ui.text(location, ui.captionSize(), SURFACE, false);
         path.setPadding(0, ui.dp(16), 0, 0);
         path.setVisibility(View.GONE);
         String label = vault.name() + "，" + vault.source();
@@ -64,7 +64,7 @@ final class SyncPage {
     }
 
     void section(String title) {
-        TextView heading = ui.text(title, 14, MUTED, true);
+        TextView heading = ui.text(title, ui.captionSize(), MUTED, true);
         heading.setAccessibilityHeading(true);
         heading.setPadding(ui.dp(5), ui.dp(ui.compact() ? 16 : 24), 0, ui.dp(8));
         content.addView(heading);
@@ -78,11 +78,11 @@ final class SyncPage {
     void connection(WebDavSync sync, SyncDialogs dialogs) {
         section("WebDAV 同步");
         if (!sync.linked()) {
-            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "本地和服务器之间自动双向同步",
+            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "本地与远端自动双向同步",
                 sync.busy() ? null : dialogs::begin);
         } else {
             String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启双向同步" : "同步需要处理";
-            TextView title = ui.text(state, 16, INK, true);
+            TextView title = ui.text(state, ui.bodySize(), INK, true);
             title.setPadding(ui.dp(6), ui.dp(12), 0, ui.dp(4));
             title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             group.addView(title);
@@ -106,7 +106,7 @@ final class SyncPage {
     }
 
     private void note(String message, int color) {
-        TextView text = ui.text(message, 14, color, false);
+        TextView text = ui.text(message, ui.captionSize(), color, false);
         text.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6));
         group.addView(text);
     }
@@ -127,8 +127,8 @@ final class SyncPage {
         row.addView(ui.badge(icon, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);
-        labels.addView(ui.text(label, 16, INK, true));
-        TextView sub = ui.text(detail, 13, MUTED, false);
+        labels.addView(ui.text(label, ui.bodySize(), INK, true));
+        TextView sub = ui.text(detail, ui.captionSize(), MUTED, false);
         sub.setPadding(0, ui.dp(4), 0, 0);
         labels.addView(sub);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));

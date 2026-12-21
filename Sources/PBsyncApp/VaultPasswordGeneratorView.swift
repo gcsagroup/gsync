@@ -74,8 +74,18 @@ import SwiftUI
                 }
             }
         }
+        .font(.subheadline)
         .presentationDetents([.height(480), .large])
         .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    // 密码预览与字符选项同级，保持等宽预览和动态字体，不改桌面字级。
+    private var valueFont: Font {
+        #if os(iOS)
+        .subheadline
+        #else
+        .body
         #endif
     }
 
@@ -83,7 +93,7 @@ import SwiftUI
         HStack(spacing: 10) {
             // 保留原始字符串，仅在视图内自动换行；进入任务切换器时不显示明文。
             Text(verbatim: candidate)
-                .font(.body.monospaced()).multilineTextAlignment(.center)
+                .font(valueFont.monospaced()).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
                 .privacySensitive().opacity(phase == .active ? 1 : 0)
@@ -129,7 +139,7 @@ import SwiftUI
                 let selected = options.groups.contains(group)
                 Button { options.toggle(group) } label: {
                     Text(verbatim: group.rawValue)
-                        .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: groupHeight)
+                        .font(valueFont.weight(.medium)).frame(maxWidth: .infinity, minHeight: groupHeight)
                         .foregroundStyle(selected ? Color.white : Color.primary)
                         .background(selected ? Color(red: 0, green: 0.42, blue: 0.35) : unselectedColor,
                                     in: RoundedRectangle(cornerRadius: 16))

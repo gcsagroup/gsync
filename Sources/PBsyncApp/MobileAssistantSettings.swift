@@ -20,7 +20,7 @@ import PBsyncCore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(picking ? "选择模型" : "模型设置").font(.title3.bold()).padding(20)
+            Text(picking ? "选择模型" : "模型设置").font(.headline).padding(20)
             if !errorText.isEmpty { Text(errorText).foregroundStyle(.red).padding(.horizontal, 20) }
             if picking {
                 AssistantModelPicker(source: draft, switchOnly: switchOnly, cancel: {
@@ -35,6 +35,7 @@ import PBsyncCore
                 MobileActions(title: "保存设置", cancel: assistant.dismiss, submit: save)
             }
         }
+        .font(.subheadline)
         .tint(pbsyncAccent)
         .presentationContentInteraction(.scrolls)
         .presentationDragIndicator(.visible)
@@ -49,7 +50,7 @@ import PBsyncCore
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("服务商").font(.subheadline)
+                Text("服务商").font(.footnote)
                 Picker("服务商", selection: Binding(get: { draft.provider }, set: { provider in
                     if draft.provider != provider {
                         draft = AssistantConfig(provider: provider, address: provider.address)
@@ -58,7 +59,7 @@ import PBsyncCore
                 })) {
                     ForEach(AssistantProvider.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.menu).assistantField()
-                Text("API 地址").font(.subheadline)
+                Text("API 地址").font(.footnote)
                 HStack {
                     TextField("API 地址", text: Binding(get: { draft.address }, set: { draft.setAddress($0) }))
                         .keyboardType(.URL)
@@ -72,7 +73,7 @@ import PBsyncCore
                     } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
                     .accessibilityLabel("使用默认地址")
                 }.assistantField()
-                Text("API 密钥").font(.subheadline)
+                Text("API 密钥").font(.footnote)
                 HStack {
                     if visible { TextField("API 密钥", text: $draft.key) }
                     else { SecureField("API 密钥", text: $draft.key) }
@@ -80,7 +81,7 @@ import PBsyncCore
                         Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
                     }.accessibilityLabel(visible ? "隐藏密钥" : "显示密钥")
                 }.assistantField()
-                Text("模型").font(.subheadline)
+                Text("模型").font(.footnote)
                 Button {
                     visible = false
                     errorText = ""

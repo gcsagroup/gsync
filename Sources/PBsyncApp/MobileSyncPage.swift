@@ -16,6 +16,7 @@ struct MobileActions: View {
             HStack(spacing: 12) { buttons }
             VStack(spacing: 10) { buttons }
         }
+        .font(.subheadline)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
     }
@@ -51,8 +52,8 @@ struct MobileSyncPage: View {
                         Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
                             .frame(width: 44, height: 44).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: label.name).font(.headline).lineLimit(expanded ? nil : 1).truncationMode(.middle)
-                            Text(label.source).font(.subheadline)
+                            Text(verbatim: label.name).font(.callout.weight(.semibold)).lineLimit(expanded ? nil : 1).truncationMode(.middle)
+                            Text(label.source).font(.footnote)
                         }
                         Spacer()
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
@@ -62,9 +63,9 @@ struct MobileSyncPage: View {
             }.listRowBackground(Color(red: 0, green: 0.36, blue: 0.30))
             if !location.remote { connection }
             Section("备份与恢复") {
-                row("完整备份", "保存当前保险库的加密副本", "icloud.and.arrow.up", backup)
-                row("恢复到新文件", "恢复并打开新的本地保险库", "clock.arrow.circlepath", restore)
-                row("保存恢复密钥", "忘记主密码时可用密钥解锁", "key", recovery)
+                row("完整备份", "保存保险库的加密副本", "icloud.and.arrow.up", backup)
+                row("恢复到新文件", "恢复并打开新保险库", "clock.arrow.circlepath", restore)
+                row("保存恢复密钥", "忘记主密码时用它解锁", "key", recovery)
             }
             if let biometric {
                 Section("解锁与安全") { row(biometric, "", "lock", toggleBiometric) }
@@ -80,11 +81,11 @@ struct MobileSyncPage: View {
     private var connection: some View {
         Section("WebDAV 同步") {
             if channel.address.isEmpty {
-                row("开启同步", "本地和服务器之间自动双向同步", "cloud") { connecting = true }
+                row("开启同步", "本地与远端自动双向同步", "cloud") { connecting = true }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启双向同步" : "同步需要处理").font(.headline)
-                    Text(verbatim: channel.address).font(.subheadline).foregroundStyle(.secondary)
+                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启双向同步" : "同步需要处理").font(.subheadline.weight(.semibold))
+                    Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let date = channel.completed {
                         Text("上次同步  " + date.formatted(date: .abbreviated, time: .standard)).font(.footnote)
@@ -106,7 +107,7 @@ struct MobileSyncPage: View {
             HStack(spacing: 14) {
                 Image(systemName: icon).frame(width: 30)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).foregroundStyle(.primary)
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer()
@@ -147,6 +148,7 @@ private struct MobileSyncSetup: View {
                 }
                 if !channel.errorText.isEmpty { Text(channel.errorText).foregroundStyle(.red) }
             }
+            .font(.subheadline)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空目录")

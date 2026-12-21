@@ -30,17 +30,17 @@ final class RecoveryKeyExport {
         heading.addView(ui.badge(Icon.KEY, 26, ACCENT, TINT), ui.dp(48), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(14), 0, 0, 0);
-        TextView title = ui.text("保存恢复密钥", 21, INK, true);
+        TextView title = ui.text("保存恢复密钥", ui.headingSize(), INK, true);
         title.setAccessibilityHeading(true);
         labels.addView(title);
-        TextView name = ui.text(VaultLocations.label(current).name(), 14, MUTED, false);
+        TextView name = ui.text(VaultLocations.label(current).name(), ui.captionSize(), MUTED, false);
         name.setSingleLine();
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         labels.addView(name);
         heading.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         form.addView(heading);
 
-        TextView value = ui.text("", 17, INK, true);
+        TextView value = ui.text("", ui.bodySize(), INK, true);
         value.setSaveEnabled(false);
         value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         value.setContentDescription("保险库恢复密钥");

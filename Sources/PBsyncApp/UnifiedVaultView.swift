@@ -93,8 +93,12 @@ struct UnifiedVaultView: View {
             Button("替换",role:.destructive) { if let (url,name,key)=pendingBackup { exportBackup(url,name,key,true) }; pendingBackup=nil }
             Button("取消",role:.cancel) { pendingBackup=nil }
         }
-        // 使用系统语义字号，表单和列表随用户的动态字体设置缩放。
+        // 手机正文与列表、表单共用系统次标题字级，仍跟随动态字体缩放。
+        #if os(iOS)
+        .font(.subheadline)
+        #else
         .font(.callout)
+        #endif
         .onChange(of:model.epoch) { _,_ in
             page = .library; composing = false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
         }
@@ -128,7 +132,7 @@ struct UnifiedVaultView: View {
                 #else
                 library
                 #endif
-                if !model.message.isEmpty { Text(model.message).font(.callout).padding(8) }
+                if !model.message.isEmpty { Text(model.message).padding(8) }
             }
             .disabled(model.busy)
             #if os(iOS)
@@ -625,6 +629,7 @@ private struct VaultForm<Content: View>: View {
         #if os(iOS)
         NavigationStack {
             Form { content() }
+                .font(.subheadline)
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {

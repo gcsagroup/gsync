@@ -3,10 +3,29 @@
     <color name="launcher_background">#063D34</color>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#006B59</item>
+        <item name="android:alertDialogTheme">@style/MobileSheet</item>
+        <item name="android:spinnerDropDownItemStyle">@style/MobileSpinnerOption</item>
+        <item name="android:dropDownItemStyle">@style/MobileSuggestion</item>
         <item name="android:windowBackground">#F5F8F7</item>
         <item name="android:statusBarColor">#F5F8F7</item>
         <item name="android:navigationBarColor">#FFFFFF</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <!-- 原生弹窗和选择列表保留系统布局、触控与读屏行为，只收紧文本层级。 -->
+    <style name="MobileSheet" parent="@android:style/ThemeOverlay.Material.Dialog.Alert">
+        <item name="android:windowTitleStyle">@style/MobileSheetTitle</item>
+        <item name="android:textAppearanceListItemSmall">@android:style/TextAppearance.Material.Body1</item>
+        <item name="android:textAppearanceMedium">@android:style/TextAppearance.Material.Body1</item>
+    </style>
+    <style name="MobileSheetTitle" parent="@android:style/TextAppearance.Material.Title">
+        <item name="android:textSize">17sp</item>
+        <item name="android:maxLines">2</item>
+    </style>
+    <style name="MobileSpinnerOption" parent="@android:style/Widget.Material.DropDownItem.Spinner">
+        <item name="android:textSize">14sp</item>
+    </style>
+    <style name="MobileSuggestion" parent="@android:style/Widget.Material.DropDownItem">
+        <item name="android:textSize">14sp</item>
     </style>
 </resources>

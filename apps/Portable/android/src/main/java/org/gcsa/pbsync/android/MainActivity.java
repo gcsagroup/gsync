@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         BookmarkWebPDF.prepare();
         ui = new LibraryUi(this);
-        webTools = new BookmarkWebDialog(this, state);
+        webTools = new BookmarkWebDialog(this, ui, state);
         biometric = new BiometricUnlock(this);
         locations = new VaultLocations(this);
         fileActions = new VaultFileActions(this,locations);
@@ -289,21 +289,19 @@ public final class MainActivity extends Activity {
         }
         LinearLayout headingGroup = ui.column();
         LinearLayout titleLine = ui.row();
-        int titleSize = nested ? 21 : 25;
-        if (currentPage == Page.ASSISTANT) titleSize = ui.narrow() ? 17 : 20;
-        TextView title = ui.text(heading, titleSize, INK, true);
+        TextView title = ui.text(heading, nested ? ui.headingSize() : ui.pageTitleSize(), INK, true);
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setAccessibilityHeading(true);
         titleLine.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         titleLine.addView(title, new LinearLayout.LayoutParams(-2, -2, 1));
         if (browsing) {
-            count = ui.text("", 13, MUTED, false);
+            count = ui.text("", ui.captionSize(), MUTED, false);
             count.setPadding(dp(6), 0, dp(8), 0);
             titleLine.addView(count, -2, -2);
         }
         headingGroup.addView(titleLine, -2, -2);
-        status = ui.text("", 13, MUTED, false);
+        status = ui.text("", ui.captionSize(), MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(0, dp(2), dp(8), 0);
         headingGroup.addView(status);
@@ -448,9 +446,9 @@ public final class MainActivity extends Activity {
             sync.connection(syncChannel, new SyncDialogs(this, ui, syncChannel));
         }
         sync.section("备份与恢复");
-        sync.action(Icon.BACKUP, "完整备份", "保存当前保险库的加密副本", () -> fileActions.backup(session, true));
-        sync.action(Icon.RESTORE, "恢复到新文件", "恢复并打开新的本地保险库", () -> fileActions.backup(session, false));
-        sync.action(Icon.KEY, "保存恢复密钥", "忘记主密码时可用密钥解锁", this::verifyRecoveryPassword);
+        sync.action(Icon.BACKUP, "完整备份", "保存保险库的加密副本", () -> fileActions.backup(session, true));
+        sync.action(Icon.RESTORE, "恢复到新文件", "恢复并打开新保险库", () -> fileActions.backup(session, false));
+        sync.action(Icon.KEY, "保存恢复密钥", "忘记主密码时用它解锁", this::verifyRecoveryPassword);
         if (!remote && (biometric.available() || biometric.configured(location))) {
             sync.section("本机安全");
             if (biometric.configured(location)) {
@@ -834,6 +832,7 @@ public final class MainActivity extends Activity {
         master.setHint("主密码或恢复密钥");
         addField(fields, master, "解锁凭据");
         CheckBox remember = new CheckBox(this);
+        remember.setTextSize(ui.bodySize());
         remember.setText("在本机记住 WebDAV 登录信息");
         fields.addView(remember);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接服务器").setView(scroll(fields))
@@ -1146,7 +1145,7 @@ public final class MainActivity extends Activity {
     }
 
     void addFieldLabel(LinearLayout layout, View field, String label) {
-        TextView title = ui.text(label, 13, MUTED, true);
+        TextView title = ui.text(label, ui.captionSize(), MUTED, true);
         title.setPadding(dp(2), dp(ui.compact() ? 6 : 10), 0, dp(5));
         field.setId(View.generateViewId());
         title.setLabelFor(field.getId());
@@ -1156,7 +1155,6 @@ public final class MainActivity extends Activity {
     EditText input(String hint, String value, boolean secret) {
         EditText text = new EditText(this);
         text.setHint(hint);
-        text.setTextSize(16);
         text.setSingleLine(true);
         text.setInputType(InputType.TYPE_CLASS_TEXT |
             (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));

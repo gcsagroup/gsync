@@ -9,6 +9,7 @@ import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
+import android.util.TypedValue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +30,15 @@ public final class VaultInteropTest extends Instrumentation {
     static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
+
+    /** 按系统实际的 sp 换算核对窄屏与常规字号，兼容非线性字体缩放。 */
+    static void checkTextSize(TextView view, int sp) {
+        // 不把密码、密钥或输入值拼进失败报告。
+        check(view != null, "未找到待校验的文字控件");
+        float expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, view.getResources().getDisplayMetrics());
+        check(Math.abs(view.getTextSize() - expected) < 1, "预期 " + sp + "sp，实际 " + view.getTextSize() + "px");
+    }
+
     // 只在测试的合成页面和窗口中按控件类型与可见标签定位，避免依赖布局坐标。
     static View find(View view, Class<?> type,String label) {
         if(type.isInstance(view) && (label==null || label.equals(view.getContentDescription()) || (view instanceof TextView text && label.contentEquals(text.getText())))) return view;
@@ -91,6 +101,10 @@ public final class VaultInteropTest extends Instrumentation {
         EditText field = ((MainActivity)screen).input("主密码或恢复密钥", "", true);
         Button submit = ui.button("解锁", true, () -> {});
         card.credentials(field, submit);
+        boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
+        checkTextSize((TextView)name, narrow ? 16 : 18);
+        checkTextSize(field, narrow ? 14 : 15);
+        checkTextSize(submit, narrow ? 14 : 15);
         card.actions(() -> {}, () -> {}, () -> {}, () -> {});
         // 失败后恢复原表单和切换入口，无需重建解锁页。
         card.setActivity(VaultLandingView.Operation.UNLOCK);
@@ -102,7 +116,10 @@ public final class VaultInteropTest extends Instrumentation {
         check(location.isEnabled() && field.isEnabled() && submit.isEnabled()
             && spinner.getVisibility() == View.GONE && submit.getContentDescription() == null
             && "解锁".contentEquals(submit.getText()), "验证结束后不能原地重试");
-        for (int[] viewport : new int[][]{{448, 920}, {320, 640}, {448, 460}, {240, 380}, {640, 340}, {448, 920}}) {
+        // 空凭据截图的第一个视口与运行窗口的字号档位对应，后续重排继续验证选区。
+        int[] small = {320, 640}, large = {448, 920};
+        int[][] viewports = {narrow ? small : large, narrow ? large : small, {448, 460}, {240, 380}, {640, 340}, large};
+        for (int[] viewport : viewports) {
             int width = ui.dp(viewport[0]), height = ui.dp(viewport[1]);
             card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));

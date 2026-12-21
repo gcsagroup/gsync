@@ -27,7 +27,7 @@ final class PasswordGeneratorDialog {
     PasswordGeneratorDialog(MainActivity owner, LibraryUi ui) {
         this.owner = owner;
         this.ui = ui;
-        preview = ui.text("", 18, INK, false);
+        preview = ui.text("", ui.bodySize(), INK, false);
         preview.setTypeface(Typeface.MONOSPACE);
         preview.setGravity(Gravity.CENTER);
         preview.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -36,7 +36,7 @@ final class PasswordGeneratorDialog {
         preview.setSaveEnabled(false);
         preview.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         preview.setContentDescription("生成的密码");
-        lengthLabel = ui.text("", 15, INK, true);
+        lengthLabel = ui.text("", ui.bodySize(), INK, true);
         length = new SeekBar(owner);
         length.setContentDescription("密码长度");
         length.setMin(PasswordGenerator.MIN_LENGTH);
@@ -64,7 +64,7 @@ final class PasswordGeneratorDialog {
 
         LinearLayout slider = ui.row();
         slider.setPadding(0, ui.dp(12), 0, ui.dp(6));
-        slider.addView(ui.text("长度", 15, INK, true));
+        slider.addView(ui.text("长度", ui.bodySize(), INK, true));
         slider.addView(length, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
         slider.addView(lengthLabel);
         form.addView(slider);
@@ -112,7 +112,7 @@ final class PasswordGeneratorDialog {
         option.setText(text);
         option.setContentDescription(description);
         option.setChecked(true);
-        option.setTextSize(15);
+        option.setTextSize(ui.bodySize());
         option.setGravity(Gravity.CENTER);
         option.setPadding(0, 0, 0, 0);
         option.setMinimumHeight(ui.dp(48));

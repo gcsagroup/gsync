@@ -147,7 +147,7 @@ import SwiftUI
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(title).font(nested ? .title3.bold() : .title2.bold()).lineLimit(1)
+                    Text(title).font(nested ? .callout.weight(.semibold) : .headline).lineLimit(1)
                         .foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
                     if !waiting && !failed {
                         Text("\(visible.count)\(!searching && model.more ? "+" : "") 项")
@@ -239,9 +239,9 @@ import SwiftUI
                         .font(.title3).foregroundStyle(pbsyncAccent).frame(width: 42, height: 42)
                         .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(row.title).font(.body.weight(.medium)).lineLimit(2)
+                        Text(row.title).font(.subheadline.weight(.medium)).lineLimit(2)
                         if !detail.isEmpty {
-                            Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         }
                     }.multilineTextAlignment(.leading)
                 }.padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)

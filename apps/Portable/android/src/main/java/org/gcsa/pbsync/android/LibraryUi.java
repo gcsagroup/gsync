@@ -54,6 +54,12 @@ final class LibraryUi {
         return context.getResources().getConfiguration().screenWidthDp < 360;
     }
 
+    // 各页共用同一组基础字号（sp），字体缩放交给系统。图标、触控高度和间距独立设置。
+    int pageTitleSize() { return narrow() ? 17 : 20; }
+    int headingSize() { return narrow() ? 16 : 18; }
+    int bodySize() { return narrow() ? 14 : 15; }
+    int captionSize() { return narrow() ? 12 : 13; }
+
     /** 短屏和放大字体优先保留操作区。只缩减装饰与边距，字体仍跟随系统。 */
     boolean compact() {
         var config = context.getResources().getConfiguration();
@@ -203,8 +209,9 @@ final class LibraryUi {
         return background;
     }
 
-    /** 调整触控边界，不接管输入类型、显隐与系统自动填充策略。 */
+    /** 统一输入字号和触控边界，保留输入类型、显隐与系统自动填充策略。 */
     void styleField(TextView field) {
+        field.setTextSize(bodySize());
         // 地址输入框和模型选择入口共用聚焦边框，保留各自的点击与焦点处理。
         android.graphics.drawable.StateListDrawable background = new android.graphics.drawable.StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused}, shape(SURFACE, 13, ACCENT));
@@ -226,7 +233,7 @@ final class LibraryUi {
         row.setOnClickListener(v -> button.performClick());
         row.addView(icon(icon, 23, ACCENT), dp(34), dp(48));
         button.setTextColor(INK);
-        button.setTextSize(16);
+        button.setTextSize(bodySize());
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         button.setPadding(dp(10), dp(10), 0, dp(10));
         button.setMinHeight(dp(58));
@@ -246,7 +253,7 @@ final class LibraryUi {
     /** 欢迎页、解锁页和账号编辑器共用骰子入口，调用方决定生成结果的用途。 */
     Button generatorButton(Runnable generate) {
         Button generator = button("密码生成器", false, generate);
-        generator.setTextSize(16);
+        generator.setTextSize(bodySize());
         generator.setBackground(ripple(0, 16, 0));
         generator.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.vault_dice, 0, 0, 0);
         generator.setCompoundDrawablePadding(dp(8));
@@ -309,6 +316,9 @@ final class LibraryUi {
 
     /** 复用系统按钮及其关闭、校验回调。按可用宽度排版，长文案和大字号改为纵排。 */
     void sheetActions(android.app.AlertDialog dialog, int width) {
+        // 标准消息正文有系统布局内置的字号，仅调整这个控件，避免覆盖自定义表单的层级。
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextSize(bodySize());
         Button primary = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
         Button cancel = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         Button extra = dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
@@ -318,7 +328,7 @@ final class LibraryUi {
             if (button == null || button.getVisibility() != View.VISIBLE) continue;
             actions.add(button);
             button.setAllCaps(false);
-            button.setTextSize(16);
+            button.setTextSize(bodySize());
             widest = Math.max(widest, (int)Math.ceil(button.getPaint().measureText(button.getText().toString())) + dp(26));
         }
         if (actions.isEmpty() || !(actions.get(0).getParent() instanceof LinearLayout bar)) return;

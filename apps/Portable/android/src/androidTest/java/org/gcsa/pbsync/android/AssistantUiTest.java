@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -95,12 +94,6 @@ final class AssistantUiTest {
         } finally { frame[0].recycle(); }
     }
 
-    /** 按系统实际的 sp 换算核对窄屏与常规字号，兼容非线性字体缩放。 */
-    private static void checkTextSize(TextView view, int sp) {
-        float expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, view.getResources().getDisplayMetrics());
-        check(Math.abs(view.getTextSize() - expected) < 1, "助手字号错误：" + view.getText() + "，应为 " + sp + "sp");
-    }
-
     /** 短屏和放大字号下四个快捷入口仍需完整可点；比测试设备更矮的横屏允许滚动。 */
     private void checkPresets() {
         runner.untilUi("快捷操作完整可点", () -> {
@@ -177,6 +170,16 @@ final class AssistantUiTest {
     private void checkFolder(boolean ime) throws Exception {
         click("收藏夹栏");
         expect("3 项");
+        // 文件夹标题比一级标题小一档，搜索框和列表正文使用相同的基础字号。
+        runner.untilUi("目录标题与列表字号", () -> {
+            TextView row = (TextView)visible(TextView.class, "HTTP 请求");
+            if (row == null) return false;
+            boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
+            checkTextSize((TextView)visible(TextView.class, "收藏夹栏"), narrow ? 16 : 18);
+            checkTextSize(field("搜索标题、网址"), narrow ? 14 : 15);
+            checkTextSize(row, narrow ? 14 : 15);
+            return true;
+        });
         render("folder");
         if (ime) checkKeyboard("搜索标题、网址", false);
         type("搜索标题、网址", "DNS");
@@ -364,6 +367,23 @@ final class AssistantUiTest {
                 }
                 return selected == 1;
             });
+            runner.untilUi("同步页标题与说明字号", () -> {
+                TextView source = (TextView)visible(TextView.class, "本地保险库");
+                if (source == null) return false;
+                boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
+                checkTextSize((TextView)visible(TextView.class, "同步"), narrow ? 17 : 20);
+                checkTextSize(source, narrow ? 12 : 13);
+                // 在标准测试宽度下，备份和恢复说明不应有单字落到下一行。更大字号允许折行。
+                var config = screen.getResources().getConfiguration();
+                if (config.screenWidthDp >= 320 && config.fontScale <= 1.3f) {
+                    for (String hint : new String[]{"保存保险库的加密副本", "恢复并打开新保险库"}) {
+                        TextView detail = (TextView)visible(TextView.class, hint);
+                        if (detail == null || detail.getLineCount() == 0) return false;
+                        check(detail.getLineCount() == 1, "同步说明意外折行");
+                    }
+                }
+                return true;
+            });
             render("sync");
             String location = "应用保险库目录 / " + path.getFileName();
             runner.untilUi("默认折叠库位置", () -> visible(TextView.class, location) == null);
@@ -385,6 +405,17 @@ final class AssistantUiTest {
             expect("隔离账号");
             // 保留当前筛选直到锁定，重新解锁后应恢复到未筛选的列表。
             click("新增账号");
+            // 从表单所在的窗口查找标题，避免误取主页面的同名新增入口。
+            runner.untilUi("账号表单和主操作字号", () -> {
+                EditText input = field("用户名");
+                if (input == null) return false;
+                View panel = input.getRootView();
+                int body = screen.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 15;
+                checkTextSize((TextView)find(panel, TextView.class, "新增账号"), 17);
+                checkTextSize(input, body);
+                checkTextSize((Button)find(panel, Button.class, "保存"), body);
+                return true;
+            });
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("备注", true);
             // 弹窗关闭不改草稿，确认只填入当前预览；账号仍需显式保存。
             type("密码", "fixture-only");

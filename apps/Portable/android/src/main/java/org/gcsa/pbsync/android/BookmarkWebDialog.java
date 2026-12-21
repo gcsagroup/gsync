@@ -23,12 +23,14 @@ final class BookmarkWebDialog {
     private static final String[] FORMATS = {"check", "md", "pdf", "html"};
     private static final String[] ACTIONS = {"检测有效性", "保存为 Markdown", "保存为 PDF", "保存为 HTML"};
     private final MainActivity owner;
+    private final LibraryUi ui;
     private AlertDialog dialog;
     private Runnable cancel = () -> {};
     private File handoff;
 
-    BookmarkWebDialog(MainActivity owner, android.os.Bundle state) {
+    BookmarkWebDialog(MainActivity owner, LibraryUi ui, android.os.Bundle state) {
         this.owner = owner;
+        this.ui = ui;
         if (state != null) {
             String name = state.getString("bookmarkExport");
             if (name != null && name.matches("bookmark-save-[a-zA-Z0-9-]+\\.tmp")) {
@@ -106,10 +108,8 @@ final class BookmarkWebDialog {
         @Override public boolean isChildSelectable(int g, int c) { return false; }
         private TextView label(View old, int inset) {
             if (old instanceof TextView) return (TextView) old;
-            TextView text = new TextView(owner);
-            float d = owner.getResources().getDisplayMetrics().density;
-            text.setPadding(Math.round(inset*d), Math.round(10*d), Math.round(16*d), Math.round(10*d));
-            text.setTextSize(15);
+            TextView text = ui.text("", ui.bodySize(), LibraryUi.INK, false);
+            text.setPadding(ui.dp(inset), ui.dp(10), ui.dp(16), ui.dp(10));
             return text;
         }
         @Override public View getGroupView(int g, boolean open, View old, ViewGroup parent) {

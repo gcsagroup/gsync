@@ -31,14 +31,14 @@ final class AssistantSettings {
         this.ui = ui;
         address = suggestions("API 地址");
         content = new FrameLayout(owner);
-        model = ui.text("", 16, INK, false);
+        model = new TextView(owner);
         ui.styleField(model);
         model.setGravity(android.view.Gravity.CENTER_VERTICAL);
         model.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.vault_next, 0);
         model.setCompoundDrawablePadding(ui.dp(8));
         model.setFocusable(true);
         key = owner.input("API 密钥", "", true);
-        status = ui.text("", 13, MUTED, false);
+        status = ui.text("", ui.captionSize(), MUTED, false);
         status.setVisibility(View.GONE);
         status.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -49,7 +49,6 @@ final class AssistantSettings {
         field.setHint(hint);
         field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        field.setTextSize(16);
         ui.styleField(field);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);

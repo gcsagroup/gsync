@@ -57,7 +57,7 @@ final class VaultLandingView extends ScrollView {
         mark.setImageResource(R.drawable.gsync);
         mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(mark, ui.dp(104), ui.dp(104));
-        title = ui.text(context.getString(R.string.app_name), 31, INK, true);
+        title = ui.text(context.getString(R.string.app_name), ui.pageTitleSize(), INK, true);
         title.setAccessibilityHeading(true);
         header.addView(title, -2, -2);
         page.addView(header, new LinearLayout.LayoutParams(-1, -2, welcome ? 0 : 2));
@@ -75,7 +75,7 @@ final class VaultLandingView extends ScrollView {
         spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
         spinner.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         progress.addView(spinner, ui.dp(20), ui.dp(20));
-        operation = ui.text("", 15, INK, true);
+        operation = ui.text("", ui.bodySize(), INK, true);
         operation.setPadding(ui.dp(10), 0, 0, 0);
         operation.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.addView(operation);
@@ -107,7 +107,7 @@ final class VaultLandingView extends ScrollView {
         int size = ui.dp(compact ? 48 : height < ui.dp(730) ? 86 : 104);
         mark.getLayoutParams().width = size;
         mark.getLayoutParams().height = size;
-        title.setTextSize(compact ? 23 : 31);
+        title.setTextSize(compact || ui.narrow() ? ui.pageTitleSize() : 24);
         title.setPadding(compact ? ui.dp(10) : 0, compact ? 0 : ui.dp(10), 0, 0);
         super.onMeasure(widthSpec, heightSpec);
     }
@@ -138,7 +138,7 @@ final class VaultLandingView extends ScrollView {
     }
 
     private void primary(Button button) {
-        button.setTextSize(17);
+        button.setTextSize(ui.bodySize());
         button.setMinimumHeight(ui.dp(56));
         button.setMinHeight(ui.dp(56));
         button.setBackground(ui.ripple(ACCENT, 16, 0));
@@ -167,17 +167,17 @@ final class VaultLandingView extends ScrollView {
             ui.dp(48), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(14), 0, ui.dp(8), 0);
-        TextView name = ui.text(label.name(), 21, INK, true);
+        TextView name = ui.text(label.name(), ui.headingSize(), INK, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        TextView source = ui.text(label.source(), 14, MUTED, false);
+        TextView source = ui.text(label.source(), ui.captionSize(), MUTED, false);
         source.setSingleLine();
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         source.setPadding(0, ui.dp(3), 0, 0);
         labels.addView(name);
         labels.addView(source);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(ui.text("切换", 15, ACCENT, true), -2, -2);
+        row.addView(ui.text("切换", ui.bodySize(), ACCENT, true), -2, -2);
         row.addView(ui.icon(Icon.DOWN, 20, ACCENT), ui.dp(24), ui.dp(48));
         body.addView(row);
     }
@@ -189,7 +189,6 @@ final class VaultLandingView extends ScrollView {
         box.setBackground(ui.shape(CANVAS, 16, BORDER));
         box.setPadding(ui.dp(12), ui.dp(4), ui.dp(5), ui.dp(4));
         box.addView(ui.icon(Icon.LOCK, 20, MUTED), ui.dp(26), ui.dp(48));
-        field.setTextSize(16);
         field.setBackground(null);
         field.setPadding(ui.dp(8), 0, 0, 0);
         field.setOnFocusChangeListener((v, focused) ->

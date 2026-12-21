@@ -65,7 +65,7 @@ final class LibraryPage extends LinearLayout {
         list.setAdapter(adapter);
         surface.addView(list, new FrameLayout.LayoutParams(-1, -1));
 
-        empty = ui.text("", 15, MUTED, false);
+        empty = ui.text("", ui.bodySize(), MUTED, false);
         empty.setGravity(Gravity.CENTER);
         empty.setVisibility(GONE);
         empty.setPadding(dp(20), 0, dp(20), dp(40));
@@ -97,7 +97,7 @@ final class LibraryPage extends LinearLayout {
         bar.setBackground(ui.shape(CANVAS, 17, BORDER));
         bar.addView(ui.icon(Icon.SEARCH, 22, MUTED), dp(28), dp(48));
         EditText input = searchInput;
-        input.setTextSize(16);
+        input.setTextSize(ui.bodySize());
         input.setSingleLine(true);
         input.setTextColor(INK);
         input.setHintTextColor(MUTED);
@@ -165,8 +165,8 @@ final class LibraryPage extends LinearLayout {
     private final class ItemRow {
         final LinearLayout root = ui.column();
         final LinearLayout main = ui.row();
-        final TextView title = ui.text("", 16, INK, true);
-        final TextView detail = ui.text("", 14, MUTED, false);
+        final TextView title = ui.text("", ui.bodySize(), INK, true);
+        final TextView detail = ui.text("", ui.captionSize(), MUTED, false);
         final TextView icon = ui.icon(Icon.FOLDER, 22, ACCENT);
         final Typeface icons = icon.getTypeface();
         private Entry item;
@@ -213,7 +213,7 @@ final class LibraryPage extends LinearLayout {
             // 账号标识只取本地标题首字符，浏览密码库时不向站点发送请求。
             if (login && !label.isEmpty() && Character.isLetterOrDigit(label.codePointAt(0))) {
                 icon.setTypeface(Typeface.DEFAULT_BOLD);
-                icon.setTextSize(18);
+                icon.setTextSize(ui.headingSize());
                 icon.setText(new String(Character.toChars(Character.toUpperCase(label.codePointAt(0)))));
             } else {
                 Icon glyph = folder ? Icon.FOLDER : login ? Icon.ACCOUNT : bookmarks ? Icon.WEBSITE : Icon.FILE;
