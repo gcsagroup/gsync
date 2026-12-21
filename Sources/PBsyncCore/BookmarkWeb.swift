@@ -201,7 +201,8 @@ public enum BookmarkWeb {
         return WebExportResult("已保存 · " + name, issues: issues, usageChecked: usageChecked)
     }
 
-    private static func decode(_ data: Data, charset: String?) throws -> String {
+    // 网页导出与助手正文读取共用字符集判定。
+    static func decode(_ data: Data, charset: String?) throws -> String {
         if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]), let text = String(data: data, encoding: .utf16) { return text }
         if let charset {
             let code = CFStringConvertIANACharSetNameToEncoding(charset as CFString)

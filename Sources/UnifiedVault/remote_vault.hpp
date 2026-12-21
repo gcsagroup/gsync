@@ -9,6 +9,8 @@ std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> t
 class SqlVault;
 // 恢复仅在目标目录没有保险库时发布清单。所有正文和历史均以目标主密码重新加密。
 std::shared_ptr<RevisionStore> restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source);
+// 分类预览只对指定代次有效，远端条件写冲突时不允许重放到新的目录树。
+void commitBookmarkPlan(RevisionStore& store, int64_t generation, std::span<const Json> rows);
 // 对同一身份的两个已解锁库交换增量。调用方独占远端会话，返回值表示是否有本地可见条目改变。
 bool synchronizeVault(SqlVault& local, RevisionStore& remote);
 }

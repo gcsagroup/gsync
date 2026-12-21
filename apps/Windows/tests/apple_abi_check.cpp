@@ -49,6 +49,38 @@ Json call(PBVault* vault,const char* op,const Json& args) {
     }
     auto value=Json::parse(result.data,result.data+result.size); pb_release(result); return value;
 }
+// 在本地与直连库验证同一套助手权限、过期预览保护和批量移动契约。
+void checkClassification(PBVault* vault) {
+    auto add=[&](std::string name) {
+        return call(vault,"save",{{"books",true},{"kind","bookmark"},{"title",name},
+            {"url","https://example.test/"+name},{"notes","private-note"}}).at("item").at("id").get<std::string>();
+    };
+    auto catalog=[&] { return call(vault,"assistantCatalog",Json::object()); };
+    auto first=add("first");
+    auto before=catalog();
+    auto second=add("second");
+    auto current=catalog();
+    for(const auto& row:current.at("rows")) {
+        ensure(!row.contains("notes") && !row.contains("fields") && !row.contains("attachments") &&
+            (row.at("kind")=="folder" || row.at("kind")=="bookmark"),"助手读取了非收藏字段");
+    }
+    Json move={{"id",first},{"newFolder","分类"}};
+    auto reject=[&](Json generation,Json moves) {
+        try { call(vault,"classify",{{"generation",generation},{"moves",moves}}); }
+        catch(const Fault&) { return; }
+        throw Fault("未拒绝无效分类");
+    };
+    reject(before.at("generation"),Json::array({move}));
+    reject(current.at("generation"),Json::array({move,move}));
+    reject(current.at("generation"),Json::array({{{"id",first},{"newFolder","../bad"}}}));
+    ensure(catalog().at("generation")==current.at("generation"),"无效分类产生了部分写入");
+    auto moves=Json::array({move,{{"id",second},{"newFolder","分类"}}});
+    call(vault,"classify",{{"generation",current.at("generation")},{"moves",moves}});
+    auto detail=[&](std::string id) {return call(vault,"detail",{{"books",true},{"id",id}}).at("item");};
+    auto item=detail(first);
+    ensure(item.at("notes")=="private-note" && item.at("parentID")==detail(second).at("parentID")
+        && detail(item.at("parentID").get<std::string>()).at("title")=="分类","分类未复用目录或修改了备注");
+}
 Session open(const Path& file,int create,const char* key) {
     PBBuffer error{}; auto vault=pb_local(pathUTF8(file).c_str(),key,create,&error);
     if(!vault) {
@@ -111,6 +143,7 @@ int wmain(int argc,wchar_t** argv) {
         auto removed=call(v,"delete",{{"books",false},{"id",id},{"expected",follow.at("id")}});
         ensure(call(device.get(),"list",{{"trash",true}}).size()==1,"ABI 回收站错误");
         call(v,"recover",{{"books",false},{"id",id},{"expected",removed.at("id")}});
+        checkClassification(v);
         if(argc==3) {
             const auto address=utf8(argv[2]);
             // 探测不能写库。错误主密码、锁定和错误库身份都必须拒绝；成功后只用远端密钥续传。
@@ -148,11 +181,12 @@ int wmain(int argc,wchar_t** argv) {
             ensure(sync(v,3,resume.c_str())==2 && sync(v,3,resume.c_str())==1,"双向同步或重复合并失败");
             ensure(call(v,"site",{{"origin","https://receipt.example.test"}}).size()==1 &&
                    call(remote.get(),"site",{{"origin","https://upload.example.test"}}).size()==1,"同步后两端不一致");
+            checkClassification(remote.get());
         }
         bool rejected=false;
         try { (void)open(backup,false,"wrong"); } catch(const Fault&){rejected=true;}
         ensure(rejected,"ABI 接受错误主密码");
-        std::cout<<"Apple C ABI local create, site, scoped snapshot, commit, chunks, backup and restore passed\n";
+        std::cout<<"Apple C ABI local create, site, scoped snapshot, commit, chunks, backup, restore and assistant classification passed\n";
         return 0;
     } catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

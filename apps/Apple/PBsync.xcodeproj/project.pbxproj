@@ -16,6 +16,11 @@
 		3AB0C17CAF0E427099070808 /* DesktopVaultServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4BD18671894A508D0F7774 /* DesktopVaultServer.swift */; };
 		CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */; };
 		903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694C2A83FA4942F79D477514 /* MobileVaultSync.swift */; };
+		323FAFABCFB2400C9DD2C098 /* MobileAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */; };
+		859C19C54B794F49AB959A84 /* MobileAssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */; };
+		30956F4FB90B4634B764CEC7 /* MobileAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F868DE2353F4751BA1A4692 /* MobileAssistant.swift */; };
+		ABEC7A1B55E0417DA16874B1 /* AssistantService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 192B3A77CE504E10B64FEFAE /* AssistantService.swift */; };
+		ADC0B8896F224D22AC8395F4 /* AssistantBookmarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38A6C4AC37B4F689ED31798 /* AssistantBookmarks.swift */; };
 		039472522655470F9CCD3CB9 /* MobileSyncPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */; };
 		A1F7E81E151244A4A420BDB9 /* MobileVaultLanding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */; };
 		C6AFCDDA541B44F2BAA5D463 /* VaultPasswordGeneratorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */; };
@@ -134,6 +139,11 @@
 		4A4BD18671894A508D0F7774 /* DesktopVaultServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopVaultServer.swift; sourceTree = "<group>"; };
 		5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultActions.swift; sourceTree = "<group>"; };
 		694C2A83FA4942F79D477514 /* MobileVaultSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultSync.swift; sourceTree = "<group>"; };
+		64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAssistantView.swift; sourceTree = "<group>"; };
+		14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAssistantSettings.swift; sourceTree = "<group>"; };
+		7F868DE2353F4751BA1A4692 /* MobileAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAssistant.swift; sourceTree = "<group>"; };
+		192B3A77CE504E10B64FEFAE /* AssistantService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantService.swift; sourceTree = "<group>"; };
+		F38A6C4AC37B4F689ED31798 /* AssistantBookmarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantBookmarks.swift; sourceTree = "<group>"; };
 		EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSyncPage.swift; sourceTree = "<group>"; };
 		78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultLanding.swift; sourceTree = "<group>"; };
 		49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPasswordGeneratorView.swift; sourceTree = "<group>"; };
@@ -285,6 +295,11 @@
 				99F37CFA2C5A0F4678269A98 /* UnifiedVaultView.swift */,
 				5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */,
 				694C2A83FA4942F79D477514 /* MobileVaultSync.swift */,
+				64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */,
+				14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */,
+				7F868DE2353F4751BA1A4692 /* MobileAssistant.swift */,
+				192B3A77CE504E10B64FEFAE /* AssistantService.swift */,
+				F38A6C4AC37B4F689ED31798 /* AssistantBookmarks.swift */,
 				EFD7DF4BB40B448CBACCBD31 /* MobileSyncPage.swift */,
 				78DFFA9D699B4509B3D3D5FF /* MobileVaultLanding.swift */,
 				49381F994BD14EFF963DF538 /* VaultPasswordGeneratorView.swift */,
@@ -522,6 +537,11 @@
 				EFB61373767AC24C6CE0E5A0 /* UnifiedVaultView.swift in Sources */,
 				CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */,
 				903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */,
+				323FAFABCFB2400C9DD2C098 /* MobileAssistantView.swift in Sources */,
+				859C19C54B794F49AB959A84 /* MobileAssistantSettings.swift in Sources */,
+				30956F4FB90B4634B764CEC7 /* MobileAssistant.swift in Sources */,
+				ABEC7A1B55E0417DA16874B1 /* AssistantService.swift in Sources */,
+				ADC0B8896F224D22AC8395F4 /* AssistantBookmarks.swift in Sources */,
 				039472522655470F9CCD3CB9 /* MobileSyncPage.swift in Sources */,
 				A1F7E81E151244A4A420BDB9 /* MobileVaultLanding.swift in Sources */,
 				C6AFCDDA541B44F2BAA5D463 /* VaultPasswordGeneratorView.swift in Sources */,

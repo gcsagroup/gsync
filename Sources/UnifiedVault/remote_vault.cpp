@@ -195,6 +195,11 @@ public:
         std::lock_guard lock(mutex_);
         save(books, generation, rows, false);
     }
+    // 与同步共用严格代次校验，包括 If-Match 失败后的每一次重读。
+    void commitPlan(int64_t generation, std::span<const Json> rows) {
+        std::lock_guard lock(mutex_);
+        save(true, generation, rows, false, true);
+    }
     bool confirmed(const UnconfirmedCommit& pending) const override {
         std::lock_guard lock(mutex_);
         return findReceipt(pending);
@@ -475,6 +480,10 @@ std::shared_ptr<RevisionStore> openRemoteVault(std::shared_ptr<VaultTransport> t
 }
 std::shared_ptr<RevisionStore> restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source) {
     return std::make_shared<Remote>(std::move(target),password,true,false,&source);
+}
+void commitBookmarkPlan(RevisionStore& store, int64_t generation, std::span<const Json> rows) {
+    if(auto peer=dynamic_cast<Remote*>(&store)) peer->commitPlan(generation,rows);
+    else store.commit(true,generation,rows);
 }
 bool synchronizeVault(SqlVault& local,RevisionStore& remote) {
     auto peer=dynamic_cast<Remote*>(&remote);

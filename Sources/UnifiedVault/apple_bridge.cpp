@@ -57,11 +57,73 @@ Bytes requestDigest(std::string_view op,const Json& request) {
     return digest;
 }
 void publish(PBVault& session,bool books,int64_t base,const Json& revisions,std::string_view op,const Json& request) {
-    try { session.store->commit(books,base,revisions.get_ref<const Json::array_t&>()); }
+    try {
+        const auto& rows=revisions.get_ref<const Json::array_t&>();
+        if(op=="classify") commitBookmarkPlan(*session.store,base,rows);
+        else session.store->commit(books,base,rows);
+    }
     catch(const UnconfirmedCommit& error) {
         session.pending=PendingWrite{error,books,requestDigest(op,request),revisions}; throw;
     }
 }
+Json makeRevision(const std::string& device,const Json& prior,const Json& item,bool deleted) {
+    auto clock=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    int64_t time=clock; uint64_t counter=0;
+    if(!prior.is_null() && time<=prior.at("time").at("milliseconds").get<int64_t>()) {
+        time=prior.at("time").at("milliseconds"); counter=prior.at("time").at("counter").get<uint64_t>();
+        if(counter==UINT64_MAX) throw Fault("修订时钟超限。");
+        ++counter;
+    }
+    return {{"id",appleUUID()},{"deviceID",device},{"item",item},{"deleted",deleted},
+        {"parents",prior.is_null()?Json::array():Json::array({prior.at("id")})},{"time",{{"milliseconds",time},{"counter",counter}}}};
+}
+
+// 仅接受本机预览中勾选的收藏标识。重读原始修订，只替换父目录，不把模型文本当作条目正文。
+Json classify(PBVault& session,const Json& request) {
+    auto& store=*session.store;
+    const auto base=request.at("generation").get<int64_t>();
+    const auto& moves=request.at("moves");
+    if(!moves.is_array() || moves.empty() || moves.size()>12 || store.generation()!=base)
+        throw Fault("收藏已变化，请重新整理。");
+    Json rows=Json::array();
+    std::set<std::string> seen;
+    std::map<std::string,std::string> created;
+    auto order=store.maxOrder(true);
+    for(const auto& move:moves) {
+        auto id=move.at("id").get<std::string>();
+        auto prior=store.revision(true,id);
+        auto item=prior.at("item");
+        if(!seen.insert(id).second || prior.at("deleted")!=false || item.at("kind")!="bookmark")
+            throw Fault("收藏不可移动。");
+        auto parent=move.value("folder",std::string{});
+        auto name=move.value("newFolder",std::string{});
+        if(!name.empty()) {
+            if(!parent.empty() || name.size()>256 || name=="." || name==".." ||
+               name.find_first_not_of(" \t\n\r")==name.npos || name.find_first_of("/\\:")!=name.npos ||
+               std::any_of(name.begin(),name.end(),[](unsigned char c){return c<32;}))
+                throw Fault("分类目录名称无效。");
+            if(!created.contains(name)) {
+                if(order==INT64_MAX) throw Fault("条目顺序超限。");
+                auto folder=appleUUID();
+                Json directory={{"id",folder},{"parentID",bookmarkToolbar},{"kind","folder"},{"title",name},
+                    {"order",++order},{"notes",""},{"fields",Json::object()},{"urls",Json::array()},
+                    {"tags",Json::array()},{"attachments",Json::array()},{"sourceData",Json::object()}};
+                rows.push_back(makeRevision(session.device,nullptr,directory,false));
+                created.emplace(name,folder);
+            }
+            parent=created.at(name);
+        } else {
+            auto target=store.revision(true,parent);
+            if(target.at("deleted")!=false || target.at("item").at("kind")!="folder")
+                throw Fault("目标目录已变化。");
+        }
+        item["parentID"]=parent;
+        rows.push_back(makeRevision(session.device,prior,item,false));
+    }
+    publish(session,true,base,rows,"classify",request);
+    return true;
+}
+
 Json revise(PBVault& session,const Json& request,std::string_view op) {
     auto& store=*session.store;
     bool books=request.at("books");
@@ -103,15 +165,7 @@ Json revise(PBVault& session,const Json& request,std::string_view op) {
             decode64(request.at("data").get<std::string>()),it==parts.end()?Json{}:*it);
         if(it==parts.end()) parts.push_back(std::move(part)); else *it=std::move(part);
     } else if(op=="delete" && item.at("kind")=="folder" && !store.directory(id,{},1).empty()) throw Fault("请先移出或删除目录中的条目。");
-    auto clock=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    int64_t time=clock; uint64_t counter=0;
-    if(!prior.is_null() && time<=prior.at("time").at("milliseconds").get<int64_t>()) {
-        time=prior.at("time").at("milliseconds"); counter=prior.at("time").at("counter").get<uint64_t>();
-        if(counter==UINT64_MAX) throw Fault("修订时钟超限。");
-        ++counter;
-    }
-    Json revision={{"id",appleUUID()},{"deviceID",session.device},{"item",item},{"deleted",op=="delete"},
-        {"parents",prior.is_null()?Json::array():Json::array({prior.at("id")})},{"time",{{"milliseconds",time},{"counter",counter}}}};
+    auto revision=makeRevision(session.device,prior,item,op=="delete");
     publish(session,books,gen,Json::array({revision}),op,request); return revision;
 }
 Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
@@ -137,7 +191,18 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
         if(generation!=store.generation()) throw Fault("读取期间保险库已变化，请重试。");
         return {{"name",store.name()},{"kind",books?"bookmarks":"vault"},{"generation",generation},{"retired",false},{"revisions",rows}};
     }
-    const bool writing=op=="commit" || op=="save" || op=="delete" || op=="recover" || op=="attach";
+    // 助手仅读取未删除收藏的摘要，不加载密码空间和条目私有字段。
+    if(op=="assistantCatalog") {
+        auto base=store.generation();
+        Json rows=Json::array();
+        for(const auto& row:store.summaries(true,false)) {
+            if(row.kind=="folder" || (row.kind=="bookmark" && !row.url.empty()))
+                rows.push_back({{"id",row.id},{"title",row.title},{"parent",row.parent},{"url",row.url},{"kind",row.kind}});
+        }
+        if(base!=store.generation()) throw Fault("读取期间收藏已变化。");
+        return {{"generation",base},{"rows",rows}};
+    }
+    const bool writing=op=="classify" || op=="commit" || op=="save" || op=="delete" || op=="recover" || op=="attach";
     if(writing && handle.pending) {
         const auto& previous=*handle.pending;
         const bool same=previous.request==requestDigest(op,req);
@@ -149,8 +214,9 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
         auto rows=previous.revisions;
         if(!saved) publish(handle,previous.books,previous.receipt.base,rows,op,req);
         handle.pending.reset();
-        return op=="commit"?Json(true):rows.at(0);
+        return (op=="commit" || op=="classify")?Json(true):rows.at(0);
     }
+    if(op=="classify") return classify(handle,req);
     if(op=="commit") {
         auto rows=req.at("revisions");
         for(auto& revision:rows) {

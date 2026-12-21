@@ -45,7 +45,9 @@ struct UnifiedVaultView: View {
     @State private var attachmentID=""
     @State private var pendingPicker=false
     @State private var showPairing=false
-    @State private var showingSync=false
+    private enum Page { case library, sync, assistant }
+    @State private var page = Page.library
+    @State private var composing = false
     @State private var chosen: VaultLocation?
     var body: some View {
         Group {
@@ -94,7 +96,7 @@ struct UnifiedVaultView: View {
         // 使用系统语义字号，表单和列表随用户的动态字体设置缩放。
         .font(.callout)
         .onChange(of:model.epoch) { _,_ in
-            showingSync=false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
+            page = .library; composing = false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
         }
     }
     private func recoveryPanel(_ key: String) -> some View {
@@ -112,7 +114,9 @@ struct UnifiedVaultView: View {
         NavigationStack {
             VStack {
                 #if os(iOS)
-                if showingSync, let location = model.recent {
+                if page == .assistant {
+                    MobileAssistantView(assistant: model.assistant, composing: $composing)
+                } else if page == .sync, let location = model.recent {
                     syncPage(location)
                 } else { library }
                 #else
@@ -122,12 +126,17 @@ struct UnifiedVaultView: View {
             }
             .disabled(model.busy)
             #if os(iOS)
-            .safeAreaInset(edge: .bottom, spacing: 0) { navigation }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if page != .assistant || !composing { navigation } }
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .navigationTitle(showingSync ? "同步" : model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
+            .navigationTitle(page == .assistant ? "AI 助手" : page == .sync ? "同步" : model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
             .toolbar {
                 if model.busy { ProgressView() }
+                #if os(iOS)
+                if page == .assistant {
+                    AssistantSettingsButton(assistant: model.assistant)
+                }
+                #endif
                 Button("锁定") { model.lock() }
             }
         }
@@ -148,9 +157,10 @@ struct UnifiedVaultView: View {
     /// 自绘底栏避免系统选中胶囊和悬停背景。按钮保留选中语义与完整点击区。
     private var navigation: some View {
         HStack(spacing: 0) {
-            tab("收藏夹", "star", !showingSync && model.books) { browse(true) }
-            tab("密码库", "key", !showingSync && !model.books) { browse(false) }
-            tab("同步", "cloud", showingSync) { showingSync = true; model.message = "" }
+            tab("收藏夹", "star", page == .library && model.books) { browse(true) }
+            tab("密码库", "key", page == .library && !model.books) { browse(false) }
+            tab("同步", "cloud", page == .sync) { page = .sync; model.message = "" }
+            tab("AI 助手", "ellipsis.bubble", page == .assistant) { page = .assistant; model.message = "" }
         }
         .disabled(model.busy)
         .background(Color(uiColor: .systemBackground))
@@ -169,7 +179,7 @@ struct UnifiedVaultView: View {
     }
 
     private func browse(_ books: Bool) {
-        showingSync = false
+        page = .library
         guard books != model.books else { return }
         model.run { model.books = books; model.trail = []; model.trash = false; try await model.load() }
     }
@@ -465,7 +475,7 @@ struct UnifiedVaultView: View {
             if action == .restore {
                 let restored = try VaultLocation.file(url, child: name)
                 try await model.open(restored, password: pass, create: false)
-                showingSync = false
+                page = .library
             }
             #endif
             model.message="已校验并保存 "+name

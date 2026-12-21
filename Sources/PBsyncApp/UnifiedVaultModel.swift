@@ -24,6 +24,7 @@ struct UnifiedRow: Codable, Identifiable {
     let bridge=AppModel(unifiedOnly:true)
     #else
     let sync = MobileVaultSync()
+    let assistant = MobileAssistant()
     private var pendingRefresh = false
 
     /// 下载只刷新列表，不重置空闲锁定的计时器，也不改写编辑器打开时的版本。
@@ -52,6 +53,7 @@ struct UnifiedRow: Codable, Identifiable {
         #endif
         #if os(iOS)
         sync.stop()
+        assistant.stop()
         pendingRefresh = false
         #endif
         let previous=session
@@ -102,6 +104,7 @@ struct UnifiedRow: Codable, Identifiable {
             let bookmarkID=Coding.stableID("unified-bookmarks-"+identity.uuidString.lowercased())
             #endif
             #if os(iOS)
+            let assistantID = try await UnifiedFeatureStore(session: opened, bookmarks: true).identity()
             var syncIdentity: String?
             if !location.remote {
                 let value = try await opened.perform("syncIdentity", request: Data("{}".utf8))
@@ -121,6 +124,7 @@ struct UnifiedRow: Codable, Identifiable {
             let old = session
             display(first); session=opened
             #if os(iOS)
+            assistant.start(self, location: location, identity: assistantID)
             if let syncIdentity { sync.start(self, location: location, identity: syncIdentity) }
             else { sync.stop() }
             #endif
@@ -144,7 +148,7 @@ struct UnifiedRow: Codable, Identifiable {
         let data=try await session.perform(op,request:request)
         guard token==epoch else { throw PBError.locked }
         #if os(iOS)
-        if ["save","attach","delete","recover","commit"].contains(op) { sync.edited() }
+        if ["save","attach","delete","recover","commit","classify"].contains(op) { sync.edited() }
         #endif
         return data
     }
