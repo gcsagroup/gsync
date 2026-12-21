@@ -17,9 +17,9 @@ struct MobileVaultActions: View {
     var body: some View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 12))
         layout {
-            action("打开保险库", detail: "选择已有的本地保险库", image: "VaultOpen", perform: open)
-            action("新建保险库", detail: "在本机创建加密文件", image: "VaultCreate", perform: create)
-            action("连接服务器", detail: "访问服务器上的保险库", image: "VaultCloud", perform: connect)
+            action("打开保险库", detail: "选择本地保险库", image: "VaultOpen", perform: open)
+            action("新建保险库", detail: "创建本地加密文件", image: "VaultCreate", perform: create)
+            action("连接服务器", detail: "访问远端保险库", image: "VaultCloud", perform: connect)
         }
         .frame(maxWidth: wide ? MobileVaultLayout.maximumWidth : 460)
     }

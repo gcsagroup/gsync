@@ -57,10 +57,18 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         query = owner.input("搜索或输入模型 ID", "", false);
         query.setBackground(null);
         query.setPadding(0, 0, 0, 0);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH |
+            android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        query.setOnEditorActionListener((v, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            // 键盘上的搜索只收键盘，避免把部分关键词提交成模型 ID。
+            hideKeyboard();
+            return true;
+        });
         bar.addView(query, new LayoutParams(0, -2, 1));
         clear = ui.iconButton(Icon.CLOSE, "清除模型搜索", () -> query.setText(""));
         clear.setVisibility(GONE);
-        bar.addView(clear, ui.dp(44), ui.dp(48));
+        bar.addView(clear, ui.dp(48), ui.dp(48));
         progress = new ProgressBar(owner);
         progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
         progress.setContentDescription("正在获取模型");
@@ -70,7 +78,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         bar.addView(progress, size);
         retry = ui.iconButton(Icon.RELOAD, "重新获取模型", this::load);
         retry.setVisibility(GONE);
-        bar.addView(retry, ui.dp(44), ui.dp(48));
+        bar.addView(retry, ui.dp(48), ui.dp(48));
         addView(bar);
         status = ui.text("", 14, MUTED, false);
         status.setPadding(ui.dp(4), ui.dp(10), 0, 0);
@@ -79,14 +87,15 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         addView(status);
         list = new ListView(owner);
         list.setContentDescription("可选模型");
-        list.setDivider(null);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(BORDER));
+        list.setDividerHeight(Math.max(1, ui.dp(0.5f)));
         list.setAdapter(rows);
+        ui.dismissOnDrag(list, query);
         // 由窗口分配剩余高度，软键盘出现时缩短列表，不挤出搜索框和底部按钮。
         addView(list, new LayoutParams(-1, ui.dp(320), 1));
         list.setOnItemClickListener((parent, view, position, id) -> {
             selected = rows.getItem(position).id();
-            query.clearFocus();
-            owner.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+            hideKeyboard();
             rows.notifyDataSetChanged();
             feedback("");
         });
@@ -106,9 +115,16 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         if (source.canListModels()) load();
     }
 
+    private void hideKeyboard() {
+        owner.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+        query.clearFocus();
+    }
+
     /** 搜索词不覆盖已经点选的模型。手填完整 ID 时按原文提交，绝不把格式化名称发给服务。 */
     String choice() {
         if (!selected.isEmpty()) return selected;
+        // 首次加载中还不能确定输入的是新 ID 还是已有模型的搜索片段。
+        if (progress.getVisibility() == VISIBLE) return "";
         String typed = query.getText().toString().trim();
         for (Option option : rows.matches) if (option.id().equals(typed)) return typed;
         if (rows.matches.size() == 1 && rows.matches.get(0).label().equalsIgnoreCase(typed))
@@ -127,7 +143,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         rows.matches.clear();
         for (Option option : all) if (option.searchable().contains(term)) rows.matches.add(option);
         rows.notifyDataSetChanged();
-        list.setSelection(0);
+        if (list.getFirstVisiblePosition() != 0 || (list.getChildCount() > 0 && list.getChildAt(0).getTop() < 0)) list.setSelection(0);
         // 搜索无匹配时保持窗口高度，避免用户连续输入时面板上下跳动。
         list.setVisibility(all.isEmpty() && progress.getVisibility() != VISIBLE ? GONE : VISIBLE);
         if (!all.isEmpty() && rows.matches.isEmpty()) feedback("可直接使用输入的模型 ID");
@@ -147,10 +163,14 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
                 owner.runOnUiThread(() -> {
                     if (closed) return;
                     progress.setVisibility(GONE);
+                    // 手动刷新替换服务器结果，保留当前模型在首行和输入框内的筛选词。
+                    all.clear();
+                    if (!source.model().isEmpty()) all.add(new Option(source.model()));
                     all.addAll(result);
+                    if (all.stream().noneMatch(option -> option.id().equals(selected))) selected = "";
+                    retry.setVisibility(VISIBLE);
                     filter();
                     if (all.isEmpty() && query.length() == 0) {
-                        retry.setVisibility(VISIBLE);
                         feedback("暂无可选模型，请手动输入");
                     }
                 });

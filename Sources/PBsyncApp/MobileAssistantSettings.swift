@@ -36,10 +36,12 @@ import PBsyncCore
             }
         }
         .tint(pbsyncAccent)
+        .presentationContentInteraction(.scrolls)
         .presentationDragIndicator(.visible)
     }
 
     private func save() {
+        draft.key = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
         do { try assistant.save(draft) }
         catch { errorText = error.localizedDescription }
     }
@@ -125,11 +127,15 @@ private struct AssistantModelPicker: View {
         let choice = options.choice(selected.isEmpty && query.isEmpty ? source.model : selected)
         VStack(spacing: 8) {
             HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("搜索或输入模型 ID", text: $query).focused($editing)
+                    .submitLabel(.search).onSubmit { editing = false }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: query) { _, _ in selected = "" }
                 if !query.isEmpty {
-                    Button("清空", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("清除模型搜索")
                 }
                 if loading { ProgressView().frame(width: 44) }
                 else if source.canList {
@@ -140,6 +146,9 @@ private struct AssistantModelPicker: View {
             if !loading && query.isEmpty && source.canList && (failed || models.isEmpty) {
                 Text(failed ? "获取失败，可刷新或手动输入模型 ID" : "暂无可选模型，请手动输入")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !loading && !options.typed.isEmpty && options.rows.isEmpty {
+                Text("可直接使用输入的模型 ID").font(.footnote).foregroundStyle(.secondary)
             }
             List(options.rows, id: \.self) { id in
                 Button {
@@ -158,7 +167,7 @@ private struct AssistantModelPicker: View {
                     }.frame(minHeight: 48).contentShape(Rectangle())
                 }.accessibilityAddTraits(id == choice ? .isSelected : [])
             }
-            .listStyle(.plain).id(query).scrollDismissesKeyboard(.interactively)
+            .listStyle(.plain).id(query).scrollDismissesKeyboard(.immediately)
             MobileActions(title: switchOnly ? "切换" : "确定", cancelTitle: switchOnly ? "取消" : "返回",
                           disabled: choice.isEmpty || loading && selected.isEmpty && !query.isEmpty,
                           cancel: cancel, submit: { choose(choice) })

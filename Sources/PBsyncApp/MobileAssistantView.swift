@@ -15,6 +15,8 @@ struct AssistantSettingsButton: View {
     @ObservedObject var assistant: MobileAssistant
     @Binding var composing: Bool
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var following = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,16 +51,24 @@ struct AssistantSettingsButton: View {
     private var welcome: some View {
         GeometryReader { bounds in
             ScrollView {
-                VStack(spacing: 18) {
-                    Image(systemName: "sparkles").font(.system(size: 44)).foregroundStyle(pbsyncAccent)
-                    Text("有什么可以帮你？").font(.title2.bold())
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                // 按可用宽度选择基础字级，动态字体仍由系统放大，短屏只收紧间距。
+                let narrow = bounds.size.width < 360
+                let compact = bounds.size.height < 400 || typeSize >= .xxLarge
+                let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
+                VStack(spacing: compact ? 12 : 18) {
+                    if !compact {
+                        Image(systemName: "sparkles").font(.system(size: 32)).foregroundStyle(pbsyncAccent)
+                            .frame(width: 66, height: 66).background(pbsyncAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 24))
+                    }
+                    Text("有什么可以帮你？")
+                        .font(narrow ? .callout : .title3).fontWeight(.medium)
+                    LazyVGrid(columns: columns, spacing: 10) {
                         preset("整理收藏", "folder", pbsyncAccent, "帮我整理收藏夹，按主题分类。")
                         preset("总结要点", "doc.text", .blue, "总结我收藏的文章，列出关键要点。")
                         preset("对比观点", "arrow.left.arrow.right", .purple, "对比我收藏的文章，找出相同与不同的观点。")
                         preset("阅读顺序", "list.number", .orange, "根据我的收藏推荐阅读顺序，并说明理由。")
-                    }.padding(.top)
-                }.padding(20).frame(minHeight: bounds.size.height)
+                    }.font(narrow ? .footnote : .subheadline)
+                }.padding(.horizontal, 18).padding(.vertical, compact ? 8 : 20).frame(minHeight: bounds.size.height)
             }.scrollDismissesKeyboard(.interactively)
         }
     }
@@ -69,30 +79,52 @@ struct AssistantSettingsButton: View {
             assistant.send(question)
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: icon).foregroundStyle(color)
-                Text(title).font(.body.weight(.medium))
+                Image(systemName: icon).font(.body).foregroundStyle(color)
+                Text(title).fontWeight(.medium)
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
             .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
         }.buttonStyle(.plain)
     }
 
     private var conversation: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(assistant.lines) { line in bubble(line) }
-                    if let scope = assistant.scope { AssistantReadingScope(assistant: assistant, scope: scope) }
-                    if !assistant.progress.isEmpty {
-                        HStack { ProgressView(); Text(assistant.progress).foregroundStyle(.secondary) }
+        GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(assistant.lines) { line in bubble(line) }
+                        if let scope = assistant.scope { AssistantReadingScope(assistant: assistant, scope: scope) }
+                        if !assistant.progress.isEmpty {
+                            HStack { ProgressView(); Text(assistant.progress).foregroundStyle(.secondary) }
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                    }.padding(.horizontal, 18)
+                    // 用整个消息区的底边判断位置，长对话中的末行可能尚未由 LazyVStack 创建。
+                    .background {
+                        GeometryReader { content in
+                            Color.clear.onChange(of: content.frame(in: .named("conversation")).maxY - viewport.size.height,
+                                                 initial: true) { _, distance in following = distance <= 24 }
+                        }
                     }
-                    Color.clear.frame(height: 1).id("end")
-                }.padding(.horizontal, 18)
+                }
+                .coordinateSpace(name: "conversation")
+                .scrollDismissesKeyboard(.interactively)
+                .onAppear { scroll.scrollTo("end", anchor: .bottom) }
+                .onChange(of: assistant.lines.count) { _, _ in
+                    if following || assistant.lines.last?.user == true { scroll.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: assistant.progress) { _, _ in
+                    if following { scroll.scrollTo("end", anchor: .bottom) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !following {
+                        Button { scroll.scrollTo("end", anchor: .bottom) } label: {
+                            Image(systemName: "arrow.down").frame(width: 44, height: 44)
+                                .background(.regularMaterial, in: Circle())
+                        }.accessibilityLabel("回到最新消息").padding(12)
+                    }
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .onAppear { scroll.scrollTo("end", anchor: .bottom) }
-            .onChange(of: assistant.lines.count) { _, _ in scroll.scrollTo("end", anchor: .bottom) }
-            .onChange(of: assistant.progress) { _, _ in scroll.scrollTo("end", anchor: .bottom) }
         }
     }
 
@@ -125,13 +157,14 @@ struct AssistantSettingsButton: View {
         let empty = assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(spacing: 4) {
             TextField("输入消息…", text: $assistant.draft, axis: .vertical)
-                .lineLimit(1...5).focused($focused).padding(.horizontal, 10).padding(.top, 8)
+                .font(.subheadline).lineLimit(1...5).focused($focused)
+                .padding(.horizontal, 10).padding(.top, 8)
             HStack {
                 Button { assistant.sheet = id.isEmpty ? .settings : .models } label: {
                     HStack(spacing: 6) {
                         Text(id.isEmpty ? "选择模型" : AssistantConfig.label(id)).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption)
-                    }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    }.font(.footnote.weight(.medium)).frame(minHeight: 44)
                 }.disabled(busy).padding(.leading, 10)
                 Spacer()
                 Button {

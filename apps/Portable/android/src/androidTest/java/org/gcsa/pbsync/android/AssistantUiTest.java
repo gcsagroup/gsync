@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -29,6 +30,7 @@ final class AssistantUiTest {
     private void click(String title) {
         runner.untilUi(title, () -> {
             View action = visible(Button.class, title);
+            if (action == null) action = visible(LinearLayout.class, title);
             if (action == null) action = visible(TextView.class, title);
             // 原生菜单的点击由 ListView 分发，文字行本身没有 OnClickListener。
             while (action != null && !action.isClickable()) {
@@ -93,6 +95,40 @@ final class AssistantUiTest {
         } finally { frame[0].recycle(); }
     }
 
+    /** 按系统实际的 sp 换算核对窄屏与常规字号，兼容非线性字体缩放。 */
+    private static void checkTextSize(TextView view, int sp) {
+        float expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, view.getResources().getDisplayMetrics());
+        check(Math.abs(view.getTextSize() - expected) < 1, "助手字号错误：" + view.getText() + "，应为 " + sp + "sp");
+    }
+
+    /** 短屏和放大字号下四个快捷入口仍需完整可点；比测试设备更矮的横屏允许滚动。 */
+    private void checkPresets() {
+        runner.untilUi("快捷操作完整可点", () -> {
+            View root = screen.findViewById(android.R.id.content);
+            float density = app.getResources().getDisplayMetrics().density;
+            boolean narrow = screen.getResources().getConfiguration().screenWidthDp < 360;
+            TextView title = (TextView)visible(TextView.class, "AI 助手");
+            TextView heading = (TextView)visible(TextView.class, "有什么可以帮你？");
+            TextView model = (TextView)visible(TextView.class, "选择模型");
+            EditText draft = field("输入消息…");
+            if (title == null || heading == null || model == null || draft == null) return false;
+            checkTextSize(title, narrow ? 17 : 20);
+            checkTextSize(heading, narrow ? 16 : 19);
+            checkTextSize(draft, narrow ? 14 : 15);
+            checkTextSize(model, narrow ? 12 : 13);
+            boolean allowScroll = root.getHeight() < 540 * density || screen.getResources().getConfiguration().fontScale > 1.3f;
+            for (String label : new String[]{"整理收藏", "总结要点", "对比观点", "阅读顺序"}) {
+                Button tile = (Button)visible(Button.class, label);
+                if (tile == null || !tile.isClickable() || tile.getHeight() < 48 * density) return false;
+                checkTextSize(tile, narrow ? 13 : 14);
+                if (allowScroll) continue;
+                android.graphics.Rect area = new android.graphics.Rect();
+                if (!tile.getGlobalVisibleRect(area) || area.height() < tile.getHeight()) return false;
+            }
+            return true;
+        });
+    }
+
     /** 只有显式指定带软键盘的模拟器才验证 IME，其他测试设备可能只接了物理键盘。 */
     private void checkKeyboard(String hint, boolean editor) {
         runner.untilUi("输入框获取焦点", () -> {
@@ -113,18 +149,28 @@ final class AssistantUiTest {
                 return save != null && save.getGlobalVisibleRect(bounds) && bounds.height() == save.getHeight();
             });
         } else {
-            runner.untilUi("输入时自动隐藏标签栏", () -> visible(TextView.class, "同步") == null);
+            runner.untilUi("输入时自动隐藏标签栏", () -> visible(LinearLayout.class, "同步") == null);
             runner.untilUi("输入时自动隐藏悬浮按钮", () -> visible(Button.class, "新增收藏") == null);
         }
-        runner.untilUi("输入框完整可见", () -> {
-            EditText input = field(hint);
-            android.graphics.Rect bounds = new android.graphics.Rect();
-            if (!input.getGlobalVisibleRect(bounds) || bounds.height() < input.getHeight()) return false;
-            input.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
-            return true;
-        });
+        // 窄屏输入法的高度因系统镜像而异，失败时只报告像素范围，不记录字段内容。
+        int[] dimensions = new int[3];
+        try {
+            runner.untilUi("输入框完整可见", () -> {
+                EditText input = field(hint);
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                dimensions[0] = input.getHeight();
+                dimensions[1] = input.getGlobalVisibleRect(bounds) ? bounds.height() : 0;
+                View scroll = find(input.getRootView(), ScrollView.class, null);
+                dimensions[2] = scroll == null ? -1 : scroll.getHeight();
+                if (dimensions[1] < dimensions[0] || dimensions[1] == 0) return false;
+                input.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
+                return true;
+            });
+        } catch (AssertionError failure) {
+            throw new AssertionError("输入框、可见区、滚动区高度 " + Arrays.toString(dimensions), failure);
+        }
         runner.untilUi("收起软键盘", () -> !field(hint).getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
-        if (!editor) expect("同步");
+        if (!editor) runner.untilUi("恢复底栏", () -> visible(LinearLayout.class, "同步") != null);
     }
 
     /** 在真实目录里测试筛选、长按和空回收站，防止返回后跳回根目录。 */
@@ -189,13 +235,48 @@ final class AssistantUiTest {
         click("关闭");
     }
 
+    /** 实际弹出输入法，验证候选区与操作栏仍有点击高度，搜索键只收起输入法。 */
+    private void checkPickerKeyboard(String action) {
+        String hint = "搜索或输入模型 ID";
+        runner.untilUi("模型搜索获取焦点", () -> {
+            EditText query = field(hint);
+            return query != null && query.hasWindowFocus() && query.requestFocus();
+        });
+        // 新窗口获得焦点早于输入法绑定。等待系统真正显示，不能把一次 show 请求当成已弹出。
+        runner.untilUi("模型搜索键盘显示", () -> {
+            EditText query = field(hint);
+            if (query.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) return true;
+            query.getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
+            return false;
+        });
+        runner.waitForIdleSync();
+        runner.untilUi("键盘上方保留模型与确认", () -> {
+            EditText query = field(hint);
+            if (!query.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) return false;
+            ListView list = (ListView)visible(ListView.class, "可选模型");
+            if (list == null || list.getCount() != 81) return false;
+            View button = find(list.getRootView(), Button.class, action);
+            android.graphics.Rect area = new android.graphics.Rect();
+            int minimum = Math.round(48 * app.getResources().getDisplayMetrics().density);
+            if (button == null || !button.getGlobalVisibleRect(area) || area.height() < minimum
+                    || !list.getGlobalVisibleRect(area) || area.height() < minimum) return false;
+            query.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            return true;
+        });
+        runner.untilUi("模型搜索收起键盘且保留选择页", () -> field(hint) != null
+            && !field(hint).getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
+        runner.waitForIdleSync();
+    }
+
     /** 两个入口必须在同一窗口内滚动，滚动后搜索与提交位置不变。 */
     private void checkModelList(String action) {
         int[] bounds = new int[2];
         runner.untilUi("长列表可滚动", () -> {
             ListView list = (ListView)visible(ListView.class, "可选模型");
             EditText input = field("搜索或输入模型 ID");
-            if (list == null || list.getCount() != 81 || !list.canScrollVertically(1)) return false;
+            // 数据回调与 ListView 重排在不同帧。第一帧仍可能只有旧行或尚未消化筛选定位。
+            if (list == null || list.getCount() != 81 || list.isLayoutRequested() || list.getChildCount() == 0
+                    || list.getHeight() <= 0 || !list.canScrollVertically(1)) return false;
             View button = find(list.getRootView(), Button.class, action);
             check(button != null && list.getRootView() == input.getRootView(), "列表浮出了表单");
             int[] point = new int[2];
@@ -269,13 +350,16 @@ final class AssistantUiTest {
             expect("保存恢复密钥");
             // 导航在选中、悬停和按下时均无底板或水波纹，保留图标和标题的选中语义。
             runner.untilUi("底栏无背景", () -> {
-                View title = visible(TextView.class, "AI 助手");
-                if (title == null || !(title.getParent() instanceof ViewGroup tab)
-                    || !(tab.getParent() instanceof ViewGroup bar)) return false;
+                View tab = visible(LinearLayout.class, "AI 助手");
+                if (tab == null || !(tab.getParent() instanceof ViewGroup bar) || tab.getHeight() == 0) return false;
+                boolean iconsOnly = screen.getResources().getConfiguration().screenWidthDp < 360;
                 int selected = 0;
                 for (int i = 0; i < bar.getChildCount(); i++) {
                     ViewGroup entry = (ViewGroup)bar.getChildAt(i);
                     if (entry.isSelected()) selected++;
+                    check(entry.isClickable() && entry.getContentDescription() != null, "底栏缺少点击或读屏名称");
+                    check(entry.getHeight() >= 48 * screen.getResources().getDisplayMetrics().density, "底栏热区太小");
+                    check(entry.getChildCount() == (iconsOnly ? 1 : 2), "底栏未按窗口宽度切换文字");
                     check(entry.getBackground() == null && entry.getChildAt(0).getBackground() == null, "底栏存在背景");
                 }
                 return selected == 1;
@@ -330,6 +414,7 @@ final class AssistantUiTest {
             click("AI 助手");
             expect("有什么可以帮你？");
             render("welcome");
+            checkPresets();
             if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("输入消息…", false);
             click("模型设置");
             click("选择或输入模型");
@@ -346,7 +431,13 @@ final class AssistantUiTest {
             click("返回");
             type("API 密钥", "fixture-key");
             click("选择或输入模型");
+            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkPickerKeyboard("确定");
             checkModelList("确定");
+            click("重新获取模型");
+            runner.untilUi("刷新不重复模型且保留唯一选项", () -> {
+                ListView list = (ListView)visible(ListView.class, "可选模型");
+                return list != null && list.getCount() == 81 && visible(TextView.class, "重新获取模型") != null;
+            });
             type("搜索或输入模型 ID", "astra");
             runner.untilUi("模型按子串过滤", () -> {
                 ListView list = (ListView)visible(ListView.class, "可选模型");
@@ -368,11 +459,27 @@ final class AssistantUiTest {
                 return list != null && list.getChildCount() > 0
                     && "GPT-6.3 Astra，gpt-6.3-astra，已选中".equals(list.getChildAt(0).getContentDescription());
             });
+            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkPickerKeyboard("切换");
             checkModelList("切换");
             click("取消");
-            type("输入消息…", "你好");
+            // 长消息仅送到本次本机假服务。回看历史后应可直接回到末尾，按钮不能长期遮挡内容。
+            type("输入消息…", "你好\n".repeat(60).trim());
             click("发送");
             expect("你好，很高兴帮你整理收藏。");
+            runner.waitForIdleSync();
+            runner.untilUi("上滑回看长对话", () -> {
+                ScrollView messages = (ScrollView)find(screen.findViewById(android.R.id.content), ScrollView.class, null);
+                if (messages == null || !messages.canScrollVertically(-1)) return false;
+                messages.scrollTo(0, 0);
+                return true;
+            });
+            click("回到最新消息");
+            runner.untilUi("末条消息可见且返回按钮隐藏", () -> {
+                View reply = visible(TextView.class, "你好，很高兴帮你整理收藏。");
+                android.graphics.Rect area = new android.graphics.Rect();
+                return reply != null && reply.getGlobalVisibleRect(area) && area.height() == reply.getHeight()
+                    && visible(TextView.class, "回到最新消息") == null;
+            });
             type("输入消息…", "保留草稿");
             click("同步");
             click("AI 助手");

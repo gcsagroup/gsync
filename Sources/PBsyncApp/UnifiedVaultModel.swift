@@ -4,14 +4,20 @@ import SwiftUI
 import LocalAuthentication
 import PBsyncCore
 
-struct UnifiedRow: Codable, Identifiable {
+struct UnifiedRow: Codable, Identifiable, Sendable {
     let id, title, kind, parent, username, url: String
     let order: Int64
 }
 @MainActor final class UnifiedVaultModel: ObservableObject {
     @Published var recent: VaultLocation?
     @Published var session: UnifiedVaultSession?
-    @Published var rows: [UnifiedRow] = []
+    @Published var rows: [UnifiedRow] = [] {
+        didSet {
+            #if os(iOS)
+            listVersion = UUID()
+            #endif
+        }
+    }
     @Published var books = true
     @Published var more = false
     @Published private(set) var landingActivity:String?
@@ -26,6 +32,39 @@ struct UnifiedRow: Codable, Identifiable {
     let sync = MobileVaultSync()
     let assistant = MobileAssistant()
     private var pendingRefresh = false
+    @Published var search = ""
+    private(set) var listVersion = UUID()
+    private struct BrowseState {
+        var trail: [UnifiedRow] = []
+        var trash = false
+        var query = ""
+    }
+    private var otherSpace = BrowseState()
+
+    // 两个标签分别记住当前目录、回收站和筛选词。读完才切换，防止旧行在新目录被操作。
+    func browseSpace(_ bookmarks: Bool) {
+        guard books != bookmarks else { return }
+        navigate(books: bookmarks, to: otherSpace)
+    }
+
+    func browseDirectory(_ path: [UnifiedRow], trash: Bool = false) {
+        navigate(books: books, to: BrowseState(trail: path, trash: trash))
+    }
+
+    private func navigate(books target: Bool, to next: BrowseState) {
+        let previous = BrowseState(trail: trail, trash: trash, query: search)
+        let wasBooks = books, token = epoch
+        run { [self] in
+            guard token == epoch else { return }
+            try await load(books: target, trash: next.trash, parent: next.trail.last?.id ?? "")
+            guard token == epoch else { return }
+            if wasBooks != target { otherSpace = previous }
+            books = target
+            trail = next.trail
+            trash = next.trash
+            search = next.query
+        }
+    }
 
     /// 下载只刷新列表，不重置空闲锁定的计时器，也不改写编辑器打开时的版本。
     func refreshImported() {
@@ -54,6 +93,8 @@ struct UnifiedRow: Codable, Identifiable {
         #if os(iOS)
         sync.stop()
         assistant.stop()
+        otherSpace = BrowseState()
+        search = ""
         pendingRefresh = false
         #endif
         let previous=session
@@ -124,6 +165,8 @@ struct UnifiedRow: Codable, Identifiable {
             let old = session
             display(first); session=opened
             #if os(iOS)
+            search = ""
+            otherSpace = BrowseState()
             assistant.start(self, location: location, identity: assistantID)
             if let syncIdentity { sync.start(self, location: location, identity: syncIdentity) }
             else { sync.stop() }
@@ -182,7 +225,11 @@ struct UnifiedRow: Codable, Identifiable {
         rows=page.continuing ? rows+visible:visible
     }
     func load(append:Bool=false) async throws {
-        var fields:[String:Any]=["books":books,"trash":trash,"parent":trail.last?.id ?? ""]
+        try await load(books: books, trash: trash, parent: trail.last?.id ?? "", append: append)
+    }
+
+    private func load(books: Bool, trash: Bool, parent: String, append: Bool = false) async throws {
+        var fields:[String:Any]=["books":books,"trash":trash,"parent":parent]
         if books && !trash {
             if append, let last=rows.last {
                 fields["generation"]=directoryGeneration; fields["order"]=last.order; fields["after"]=last.id

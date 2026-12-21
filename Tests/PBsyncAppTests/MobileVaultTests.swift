@@ -4,6 +4,47 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 跨目录搜索使用摘要字段，包含首批分页之外的内容。清空查询后由当前目录重新展示。
+    func testMobileLibraryMatchesAcrossPages() async throws {
+        var rows = (0..<70).map { offset in
+            UnifiedRow(id: String(offset), title: "条目 \(offset)", kind: "bookmark", parent: "A",
+                       username: "", url: "https://example.test/item/\(offset)", order: Int64(offset))
+        }
+        rows.append(UnifiedRow(id: "other", title: "邮箱", kind: "login", parent: "",
+                               username: "Alice", url: "", order: 71))
+        let index = try await MobileLibraryIndex.load(JSONEncoder().encode(rows))
+        for (query, expected) in [("  ITEM/69 ", "69"), ("条目 67", "67"), ("alice", "other")] {
+            let matches = try await index.matches(query)
+            XCTAssertEqual(matches.map(\.id), [expected])
+        }
+        let blank = try await index.matches(" ")
+        XCTAssertTrue(blank.isEmpty)
+        do {
+            _ = try await MobileLibraryIndex.load(Data("{}".utf8))
+            XCTFail("无效摘要不应产生空的搜索结果")
+        } catch is DecodingError {}
+    }
+
+    /// 系统目录只展示进入操作，不能让用户进入保存必定失败的编辑器。
+    func testSystemFolderUsesProtocolIdentity() throws {
+        let toolbar = try XCTUnwrap(UUID(uuidString: "62b3a4bb-4826-4856-8fb2-cff155b7d801"))
+        XCTAssertTrue(BookmarkFileMerge.isSystemRoot(toolbar))
+        XCTAssertFalse(BookmarkFileMerge.isSystemRoot(UUID()))
+    }
+
+    /// 从匹配项进入子目录后，返回键沿实际父链移动。坏链不能重复添加相同的上级。
+    func testMobileFolderTrail() {
+        func folder(_ id: String, _ parent: String) -> UnifiedRow {
+            UnifiedRow(id: id, title: id, kind: "folder", parent: parent, username: "", url: "", order: 0)
+        }
+        let root = folder("root", ""), inner = folder("inner", "root"), child = folder("child", "inner")
+        let cycle = folder("cycle", "cycle"), orphan = folder("orphan", "missing")
+        let index = MobileLibraryIndex(rows: [child, inner, root, cycle, orphan])
+        XCTAssertEqual(index.trail(to: child).map(\.id), ["root", "inner", "child"])
+        XCTAssertEqual(index.trail(to: cycle).map(\.id), ["cycle"])
+        XCTAssertEqual(index.trail(to: orphan).map(\.id), ["orphan"])
+    }
+
     /// 新建只使用本次选择的目录书签，取消后重新选择同名目录也不能复用旧授权。
     func testCreationUsesSelectedFolderOnly() throws {
         let folder = VaultLocation(display: "/Documents", permission: Data([1]))

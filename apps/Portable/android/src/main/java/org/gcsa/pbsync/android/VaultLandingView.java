@@ -95,7 +95,8 @@ final class VaultLandingView extends ScrollView {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec);
         int height = MeasureSpec.getSize(heightSpec);
-        boolean compact = height < ui.dp(600);
+        int welcomeHeight = getResources().getConfiguration().fontScale >= 1.25f ? 740 : 660;
+        boolean compact = height < ui.dp(welcome ? welcomeHeight : 600);
         int maxWidth = welcome && width >= ui.dp(600) ? 800 : 460;
         int margin = Math.max(ui.dp(width < ui.dp(360) ? 16 : 24), (width - ui.dp(maxWidth)) / 2);
         int top = welcome ? 0 : ui.dp(compact ? 20 : 34);

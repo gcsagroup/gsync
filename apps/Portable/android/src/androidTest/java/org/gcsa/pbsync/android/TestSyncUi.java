@@ -22,7 +22,8 @@ final class TestSyncUi {
 
     private void click(String label) {
         runner.untilUi(label, 90000, () -> {
-            View view = visible(TextView.class, label);
+            View view = visible(android.widget.LinearLayout.class, label);
+            if (view == null) view = visible(TextView.class, label);
             while (view != null && !view.isClickable()) view = view.getParent() instanceof View parent ? parent : null;
             return view != null && view.isEnabled() && view.performClick();
         });

@@ -33,8 +33,9 @@ final class WelcomeUiTest {
                 check(item.getHeight() >= ui.dp(48) && item.getWidth() > 0, "欢迎入口触控范围不足");
                 check((wide ? item.getLeft() : item.getTop()) >= end, "欢迎入口重叠或方向错误");
                 check(item.getLayout().getEllipsisCount(item.getLineCount() - 1) == 0, "入口说明被截断");
-                if (screen.getResources().getConfiguration().fontScale == 1f)
-                    check(item.getLineCount() == 2, "默认字号下标题和说明应各占一行");
+                float scale = screen.getResources().getConfiguration().fontScale;
+                if (scale == 1f || (wide && scale <= 1.3f))
+                    check(item.getLineCount() == 2, "常规字号及横屏 130% 字号下标题和说明应各占一行");
                 end = wide ? item.getRight() : item.getBottom();
             }
             if (viewport[0] >= 320) {

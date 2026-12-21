@@ -18,13 +18,15 @@ final class SyncPage {
     SyncPage(LibraryUi ui, VaultLocations.Label vault, String location) {
         this.ui = ui;
         content = ui.column();
-        content.setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(24));
+        int inset = ui.dp(ui.compact() ? 14 : 18);
+        content.setPadding(inset, ui.dp(4), inset, ui.dp(24));
         LinearLayout summary = ui.column();
         GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
             new int[]{0xff073e36, ACCENT});
         background.setCornerRadius(ui.dp(22));
         summary.setBackground(background);
-        summary.setPadding(ui.dp(18), ui.dp(20), ui.dp(14), ui.dp(20));
+        int vertical = ui.dp(ui.compact() ? 12 : 20);
+        summary.setPadding(ui.dp(16), vertical, ui.dp(12), vertical);
         LinearLayout current = ui.row();
         current.setBaselineAligned(false);
         current.setFocusable(true);
@@ -64,7 +66,7 @@ final class SyncPage {
     void section(String title) {
         TextView heading = ui.text(title, 14, MUTED, true);
         heading.setAccessibilityHeading(true);
-        heading.setPadding(ui.dp(5), ui.dp(24), 0, ui.dp(9));
+        heading.setPadding(ui.dp(5), ui.dp(ui.compact() ? 16 : 24), 0, ui.dp(8));
         content.addView(heading);
         group = ui.column();
         group.setPadding(ui.dp(12), ui.dp(4), ui.dp(10), ui.dp(4));
@@ -119,8 +121,9 @@ final class SyncPage {
         LinearLayout row = ui.row();
         row.setBaselineAligned(false);
         row.setBackground(ui.ripple(SURFACE, 14, 0));
-        row.setMinimumHeight(ui.dp(80));
-        row.setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(12));
+        row.setMinimumHeight(ui.dp(ui.compact() ? 68 : 76));
+        int vertical = ui.dp(ui.compact() ? 8 : 12);
+        row.setPadding(ui.dp(4), vertical, ui.dp(4), vertical);
         row.addView(ui.badge(icon, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);

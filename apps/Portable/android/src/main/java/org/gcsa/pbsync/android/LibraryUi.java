@@ -49,6 +49,30 @@ final class LibraryUi {
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
 
+    /** 只用窗口宽度选择窄屏版式，键盘弹出或调大系统字体时不切换字号档位。 */
+    boolean narrow() {
+        return context.getResources().getConfiguration().screenWidthDp < 360;
+    }
+
+    /** 短屏和放大字体优先保留操作区。只缩减装饰与边距，字体仍跟随系统。 */
+    boolean compact() {
+        var config = context.getResources().getConfiguration();
+        return config.screenHeightDp <= 680 || config.screenWidthDp < 350 || config.fontScale >= 1.25f;
+    }
+
+    /** 手动拖动列表时收起键盘，不在程序定位、过滤结果或惯性滚动时抢走焦点。 */
+    void dismissOnDrag(android.widget.AbsListView list, EditText input) {
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView view, int state) {
+                if (state != SCROLL_STATE_TOUCH_SCROLL || !input.hasFocus()) return;
+                context.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+                input.clearFocus();
+            }
+            @Override public void onScroll(android.widget.AbsListView view, int first, int count, int total) {}
+        });
+    }
+
     /** 在交给系统前标记敏感内容，避免支持该标记的系统在剪贴板预览中显示明文。 */
     static ClipData sensitiveClip(String label, CharSequence value) {
         ClipData clip = ClipData.newPlainText(label, value.toString());
@@ -260,17 +284,21 @@ final class LibraryUi {
     LinearLayout nav(int icon, String label, boolean selected, Runnable click) {
         LinearLayout view = column();
         view.setGravity(Gravity.CENTER);
-        view.setPadding(0, dp(8), 0, dp(7));
+        boolean iconsOnly = narrow();
+        view.setMinimumHeight(dp(52));
+        if (!iconsOnly) view.setPadding(0, dp(compact() ? 5 : 8), 0, dp(compact() ? 4 : 7));
         android.widget.ImageView plate = new android.widget.ImageView(context);
         plate.setImageResource(icon);
         plate.setColorFilter(selected ? ACCENT : MUTED);
         plate.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-        // 底栏只用图标和文字标记选中，按下及悬停也保持透明。
-        view.addView(plate, new LinearLayout.LayoutParams(dp(57), dp(31)));
-        TextView title = text(label, 12, selected ? ACCENT : MUTED, selected);
-        title.setPadding(0, dp(3), 0, 0);
-        title.setGravity(Gravity.CENTER);
-        view.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        // 小屏仅保留图标，整格仍可点，选中、按下和悬停均不绘制背景。
+        view.addView(plate, new LinearLayout.LayoutParams(-1, dp(31)));
+        if (!iconsOnly) {
+            TextView title = text(label, 12, selected ? ACCENT : MUTED, selected);
+            title.setPadding(0, dp(3), 0, 0);
+            title.setGravity(Gravity.CENTER);
+            view.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        }
         view.setSelected(selected);
         view.setContentDescription(label);
         view.setFocusable(true);
@@ -297,7 +325,7 @@ final class LibraryUi {
         boolean stack = actions.size() > 1 && widest * actions.size() + dp(40 + 10 * (actions.size()-1)) > width;
         bar.removeAllViews();
         bar.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(20), dp(12), dp(20), dp(16));
+        bar.setPadding(dp(20), dp(compact() ? 6 : 12), dp(20), dp(compact() ? 10 : 16));
         for (Button button : actions) {
             boolean main = button == primary;
             button.setBackgroundTintList(null);

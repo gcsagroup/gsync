@@ -21,9 +21,9 @@ final class VaultWelcomeActions extends LinearLayout {
         super(context);
         this.ui = ui;
         setBaselineAligned(false);
-        addAction("打开保险库", "选择已有的本地保险库", R.drawable.vault_open, open);
-        addAction("新建保险库", "在本机创建加密文件", R.drawable.vault_create, create);
-        addAction("连接服务器", "访问服务器上的保险库", R.drawable.vault_cloud, connect);
+        addAction("打开保险库", "选择本地保险库", R.drawable.vault_open, open);
+        addAction("新建保险库", "创建本地加密文件", R.drawable.vault_create, create);
+        addAction("连接服务器", "访问远端保险库", R.drawable.vault_cloud, connect);
     }
 
     private void addAction(String title, String hint, int artwork, Runnable action) {
@@ -49,8 +49,11 @@ final class VaultWelcomeActions extends LinearLayout {
         int width = MeasureSpec.getSize(widthSpec);
         if (width != layoutWidth) {
             layoutWidth = width;
-            // 三列至少为每张卡片留下 174dp，容纳两侧内边距和十个汉字的说明。
-            boolean wide = width >= ui.dp(552 * Math.max(1f, getResources().getConfiguration().fontScale));
+            // 矮横屏优先保留三列，放大字号时缩短图文间距，允许说明自然折行。
+            // 极大字号无法容纳标题时恢复纵排，仍可通过外层滚动访问全部入口。
+            float scale = Math.max(1f, getResources().getConfiguration().fontScale);
+            boolean wide = width >= ui.dp(Math.max(552, 28 + 3 * (28 + 102 * scale)));
+            boolean denseColumns = wide && width < ui.dp(552 * scale);
             boolean narrow = width < ui.dp(340);
             boolean tiny = width < ui.dp(270);
             setOrientation(wide ? HORIZONTAL : VERTICAL);
@@ -58,15 +61,16 @@ final class VaultWelcomeActions extends LinearLayout {
                 Button button = (Button)getChildAt(i);
                 var icons = button.getCompoundDrawablesRelative();
                 var icon = icons[0] != null ? icons[0] : icons[1];
-                int size = ui.dp(tiny ? 32 : narrow ? 38 : 46);
+                int size = ui.dp(tiny ? 32 : narrow || denseColumns ? 38 : 46);
                 icon.setBounds(0, 0, size, size);
                 var arrow = wide || tiny ? null : getContext().getDrawable(R.drawable.vault_next);
                 if (arrow != null) arrow.setBounds(0, 0, ui.dp(20), ui.dp(20));
                 button.setCompoundDrawablesRelative(wide ? null : icon, wide ? icon : null, arrow, null);
-                button.setCompoundDrawablePadding(ui.dp(narrow ? 10 : 16));
+                button.setCompoundDrawablePadding(ui.dp(denseColumns ? 6 : narrow ? 10 : 16));
                 button.setGravity(wide ? Gravity.CENTER : Gravity.START | Gravity.CENTER_VERTICAL);
                 int side = ui.dp(tiny ? 10 : wide || narrow ? 14 : 20);
-                button.setPadding(side, ui.dp(14), side, ui.dp(14));
+                int vertical = ui.dp(denseColumns ? 8 : 14);
+                button.setPadding(side, vertical, side, vertical);
                 int height = ui.dp(wide ? 156 : narrow ? 84 : 96);
                 button.setMinHeight(height);
                 button.setMinimumHeight(height);

@@ -34,6 +34,8 @@ final class AssistantSettings {
         model = ui.text("", 16, INK, false);
         ui.styleField(model);
         model.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        model.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.vault_next, 0);
+        model.setCompoundDrawablePadding(ui.dp(8));
         model.setFocusable(true);
         key = owner.input("API 密钥", "", true);
         status = ui.text("", 13, MUTED, false);
@@ -46,10 +48,11 @@ final class AssistantSettings {
         AutoCompleteTextView field = new AutoCompleteTextView(owner);
         field.setHint(hint);
         field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         field.setTextSize(16);
         ui.styleField(field);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field.setDropDownHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         return field;
     }
@@ -85,7 +88,8 @@ final class AssistantSettings {
         }));
         key.addTextChangedListener(watch(() -> feedback("")));
         address.setOnClickListener(v -> address.showDropDown());
-        address.setOnFocusChangeListener((v, focus) -> { if (focus) address.showDropDown(); });
+        // 返回表单或键盘跳转时不自动弹出地址建议，避免覆盖密钥与模型。
+        address.setOnFocusChangeListener((v, focus) -> { if (!focus) address.dismissDropDown(); });
         owner.addFieldLabel(fields, model, "模型");
         fields.addView(model, new LinearLayout.LayoutParams(-1, -2));
         fields.addView(status);

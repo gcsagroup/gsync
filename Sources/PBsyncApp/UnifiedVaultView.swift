@@ -19,7 +19,7 @@ enum VaultSave {
 private enum FileAction { case open, authorizeFolder, create, backup, restore, attach, exportAttachment }
 private struct VaultEditor: Identifiable {
     var id = UUID()
-    var item = "", version = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
+    var item = "", version = "", parent = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
     var attachments: [[String:Any]] = []
 }
 struct UnifiedVaultView: View {
@@ -74,7 +74,7 @@ struct UnifiedVaultView: View {
         .background(UnifiedApproval(bridge:model.bridge))
         #endif
         .sheet(isPresented:$askRecoveryPassword) {
-            VaultForm(title: "保存恢复密钥", primary: "查看恢复密钥", disabled: master.isEmpty,
+            VaultForm(title: "保存恢复密钥", primary: "查看恢复密钥", compact: true, disabled: master.isEmpty,
                       cancel: { master=""; askRecoveryPassword=false }, submit: {
                 let key=master; master=""; askRecoveryPassword=false
                 model.run { recoveryToSave=try await model.requestRecoveryKey(password:key) }
@@ -118,7 +118,13 @@ struct UnifiedVaultView: View {
                     MobileAssistantView(assistant: model.assistant, composing: $composing)
                 } else if page == .sync, let location = model.recent {
                     syncPage(location)
-                } else { library }
+                } else {
+                    MobileLibraryPage(model: model, composing: $composing, create: { kind in
+                        model.message = ""
+                        editor = VaultEditor(parent: model.trail.last?.id ?? "", kind: kind)
+                    }, edit: { row in model.run { try await edit(row) } },
+                       recover: { row in model.run { try await recover(row) } })
+                }
                 #else
                 library
                 #endif
@@ -126,7 +132,8 @@ struct UnifiedVaultView: View {
             }
             .disabled(model.busy)
             #if os(iOS)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if page != .assistant || !composing { navigation } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !composing { navigation } }
+            .toolbar(page == .library ? .hidden : .visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .navigationTitle(page == .assistant ? "AI 助手" : page == .sync ? "同步" : model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
@@ -136,8 +143,10 @@ struct UnifiedVaultView: View {
                 if page == .assistant {
                     AssistantSettingsButton(assistant: model.assistant)
                 }
-                #endif
+                Button("锁定", systemImage: "lock.fill") { model.lock() }
+                #else
                 Button("锁定") { model.lock() }
+                #endif
             }
         }
     }
@@ -154,34 +163,44 @@ struct UnifiedVaultView: View {
         }
     }
     #if os(iOS)
-    /// 自绘底栏避免系统选中胶囊和悬停背景。按钮保留选中语义与完整点击区。
+    /// 按当前可用宽度切换底栏，横竖屏和分屏共用相同规则。纯图标仍保留读屏标签和整格热区。
     private var navigation: some View {
-        HStack(spacing: 0) {
-            tab("收藏夹", "star", page == .library && model.books) { browse(true) }
-            tab("密码库", "key", page == .library && !model.books) { browse(false) }
-            tab("同步", "cloud", page == .sync) { page = .sync; model.message = "" }
-            tab("AI 助手", "ellipsis.bubble", page == .assistant) { page = .assistant; model.message = "" }
+        ViewThatFits(in: .horizontal) {
+            navigationBar(iconsOnly: false).frame(minWidth: 360)
+            navigationBar(iconsOnly: true)
         }
         .disabled(model.busy)
         .background(Color(uiColor: .systemBackground))
         .overlay(alignment: .top) { Divider() }
     }
 
-    private func tab(_ title: String, _ icon: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
+    private func navigationBar(iconsOnly: Bool) -> some View {
+        HStack(spacing: 0) {
+            tab("收藏夹", "star", page == .library && model.books, iconsOnly) { browse(true) }
+            tab("密码库", "key", page == .library && !model.books, iconsOnly) { browse(false) }
+            tab("同步", "cloud", page == .sync, iconsOnly) { page = .sync; model.message = "" }
+            tab("AI 助手", "ellipsis.bubble", page == .assistant, iconsOnly) { page = .assistant; model.message = "" }
+        }
+    }
+
+    private func tab(_ title: String, _ icon: String, _ selected: Bool, _ iconsOnly: Bool,
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: selected ? icon + ".fill" : icon).font(.title3)
-                Text(title).font(.caption)
+                if !iconsOnly { Text(title).font(.caption) }
             }
             .foregroundStyle(selected ? pbsyncAccent : Color.secondary)
-            .frame(maxWidth: .infinity, minHeight: 62).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .frame(maxWidth: .infinity, minHeight: iconsOnly ? 52 : 62).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func browse(_ books: Bool) {
         page = .library
-        guard books != model.books else { return }
-        model.run { model.books = books; model.trail = []; model.trash = false; try await model.load() }
+        model.browseSpace(books)
     }
 
     private func syncPage(_ location: VaultLocation) -> some View {
@@ -243,7 +262,13 @@ struct UnifiedVaultView: View {
                          disabled: address.isEmpty || master.isEmpty || (creating && master != confirm),
                          cancel: { showRemote=false }, submit: connectServer) {
             TextField("WebDAV 地址",text:$address)
+                #if os(iOS)
+                .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                #endif
             TextField("WebDAV 用户名",text:$user)
+                #if os(iOS)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                #endif
             SecureField("WebDAV 访问密码",text:$access)
             if !restoringRemote { Toggle("记住访问凭据",isOn:$remember) }
             SecureField(creating ? "保险库主密码":"主密码或恢复密钥",text:$master)
@@ -272,7 +297,7 @@ struct UnifiedVaultView: View {
     private var output: some View {
         let target = VaultSave.location(folder: creationFolder, filename: filename)
         let title = action == .create ? "新建保险库" : action == .backup ? "完整备份" : "恢复到新文件"
-        return VaultForm(title: title, primary: action == .create ? "创建" : "保存",
+        return VaultForm(title: title, primary: action == .create ? "创建" : "保存", compact: true,
                          disabled: target == nil || master.isEmpty || master != confirm || model.busy,
                          cancel: { showOutput=false }, submit: {
             guard let target, !model.busy else { return }
@@ -293,28 +318,24 @@ struct UnifiedVaultView: View {
         }
     }
 
+    #if os(macOS)
     private var library: some View {
         VStack {
-            #if os(macOS)
             Picker("内容",selection:Binding(get:{model.books},set:{ books in
                 model.run { model.books=books; model.trail=[]; try await model.load() }
             })) { Text("收藏夹").tag(true); Text("密码库").tag(false) }.pickerStyle(.segmented)
-            #endif
             HStack {
                 if let folder=model.trail.last {
                     Button("返回 · "+folder.title) { model.run { model.trail.removeLast(); try await model.load() } }
                 }
                 Spacer()
                 Menu("保险库操作") {
-                    Button(model.books ? "新增收藏":"新增账号") { editor=VaultEditor(kind:model.books ? "bookmark":"login") }
-                    if model.books { Button("新建文件夹") { editor=VaultEditor(kind:"folder") } }
-                    #if os(macOS)
+                    Button(model.books ? "新增收藏":"新增账号") { editor=VaultEditor(parent:model.trail.last?.id ?? "",kind:model.books ? "bookmark":"login") }
+                    if model.books { Button("新建文件夹") { editor=VaultEditor(parent:model.trail.last?.id ?? "",kind:"folder") } }
                     Button("浏览器配对") { showPairing=true }
-                    #endif
                     Button(model.trash ? "返回条目":"回收站") {
                         model.run { model.trash.toggle(); model.trail=[]; try await model.load() }
                     }
-                    #if os(macOS)
                     if let location=model.recent, let name=BiometricUnlock.name, let file=try? model.deviceBinding(location) {
                         if BiometricUnlock.configured(file) {
                             Button("关闭 "+name+" 解锁") { model.run { try BiometricUnlock.remove(file) } }
@@ -330,7 +351,6 @@ struct UnifiedVaultView: View {
                             address=""; user=""; access=""; master=""; confirm=""; restoringRemote=true; showRemote=true
                         }
                     }
-                    #endif
                 }
             }
             List {
@@ -351,6 +371,7 @@ struct UnifiedVaultView: View {
             }
         }.padding()
     }
+    #endif
     private func recover(_ row:UnifiedRow) async throws {
         let record=try await model.call("detail",["books":model.books,"id":row.id])
         guard let value=try JSONSerialization.jsonObject(with:record) as? [String:Any], value["deleted"] as? Bool==true,
@@ -367,7 +388,11 @@ struct UnifiedVaultView: View {
         guard let rev=try JSONSerialization.jsonObject(with:data) as? [String:Any], let version=rev["id"] as? String,
               let item=rev["item"] as? [String:Any] else { throw PBError.damaged }
         let fields=item["fields"] as? [String:String] ?? [:]
-        editor=VaultEditor(item:row.id,version:version,kind:row.kind,title:row.title,url:row.url,username:row.username,
+        // 搜索到打开编辑器之间可能发生同步，字段和版本号必须来自同一修订。
+        let urls = item["urls"] as? [String] ?? []
+        editor=VaultEditor(item:row.id,version:version,parent:item["parentID"] as? String ?? row.parent,
+                           kind:row.kind,title:item["title"] as? String ?? row.title,url:urls.first ?? "",
+                           username:fields["username"] ?? "",
                            password:fields["password"] ?? "",notes:item["notes"] as? String ?? "",attachments:item["attachments"] as? [[String:Any]] ?? [])
     }
     @State private var fileDraft: VaultEditor?
@@ -375,7 +400,7 @@ struct UnifiedVaultView: View {
         VaultEntryForm(initial:draft,onSave:{ value in
             model.run {
                 _=try await model.call("save",["id":value.item,"expected":value.version,"books":model.books,"kind":value.kind,
-                    "parent":model.trail.last?.id ?? "","title":value.title,"url":value.url,"username":value.username,
+                    "parent":value.parent,"title":value.title,"url":value.url,"username":value.username,
                     "password":value.password,"notes":value.notes])
                 editor=nil
                 try await model.load()
@@ -389,7 +414,7 @@ struct UnifiedVaultView: View {
             fileDraft=VaultEditor(item:draft.item,version:draft.version)
             attachmentID=id; action=exporting ? .exportAttachment:.attach
             pendingPicker=true; editor=nil
-        }).disabled(model.busy).overlay(alignment:.bottom) {
+        }).disabled(model.busy).safeAreaInset(edge:.bottom, spacing:0) {
             if !model.message.isEmpty { Text(model.message).font(.callout).padding(6) }
         }
     }
@@ -495,14 +520,41 @@ private struct VaultEntryForm: View {
     @State private var passwordVisible=false
     #if os(iOS)
     @State private var generating=false
+    private enum Input { case title, url, username, password, notes }
+    @FocusState private var input: Input?
+
+    /// 保留字段名称，避免填完后难以区分标题、网址和账号。键盘“下一项”沿实际可见字段前进。
+    private func entryField(_ label: String, text: Binding<String>, field: Input, next: Input) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(label, text: text).focused($input, equals: field)
+                .keyboardType(field == .url ? .URL : .default)
+                .autocorrectionDisabled(field != .title)
+                .textInputAutocapitalization(field == .title ? .sentences : .never)
+                .submitLabel(.next).onSubmit { input = next }
+                .frame(minHeight: 36)
+        }
+    }
     #endif
     var body: some View {
-        VaultForm(title: value.item.isEmpty ? "新增条目" : "编辑条目", primary: "保存",
-                  disabled: value.title.isEmpty, cancel: { dismiss() }, submit: { onSave(value) }) {
+        let name = value.kind == "folder" ? "文件夹" : value.kind == "login" ? "账号" : "收藏"
+        VaultForm(title: (value.item.isEmpty ? "新增" : "编辑") + name, primary: "保存",
+                  disabled: value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cancel: { dismiss() }, submit: { onSave(value) }) {
+            #if os(iOS)
+            entryField("标题", text: $value.title, field: .title, next: value.kind == "folder" ? .notes : .url)
+            if value.kind != "folder" {
+                entryField("网址", text: $value.url, field: .url, next: value.kind == "login" ? .username : .notes)
+            }
+            #else
             TextField("标题",text:$value.title)
             if value.kind != "folder" { TextField("网址",text:$value.url) }
+            #endif
             if value.kind=="login" {
+                #if os(iOS)
+                entryField("用户名", text: $value.username, field: .username, next: .password)
+                #else
                 TextField("用户名",text:$value.username)
+                #endif
                 LabeledContent("密码") {
                     HStack(spacing:8) {
                         Group {
@@ -513,6 +565,7 @@ private struct VaultEntryForm: View {
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
+                        .focused($input, equals: .password).submitLabel(.next).onSubmit { input = .notes }
                         #endif
                         Button { passwordVisible.toggle() } label: {
                             Label(passwordVisible ? "隐藏密码":"显示密码",systemImage:passwordVisible ? "eye.slash":"eye")
@@ -522,7 +575,7 @@ private struct VaultEntryForm: View {
                     }
                 }
                 #if os(iOS)
-                Button { generating = true } label: {
+                Button { input = nil; passwordVisible = false; generating = true } label: {
                     Label("密码生成器", systemImage: "die.face.5").frame(minHeight: 44)
                 }
                 .sheet(isPresented: $generating) {
@@ -531,6 +584,9 @@ private struct VaultEntryForm: View {
                 #endif
             }
             TextField("备注",text:$value.notes,axis:.vertical)
+                #if os(iOS)
+                .focused($input, equals: .notes).lineLimit(2...6)
+                #endif
             if !value.item.isEmpty {
                 if value.kind == "login" {
                     Menu {
@@ -560,6 +616,7 @@ private struct VaultEntryForm: View {
 /// 表单内容共享，iOS 将操作固定在键盘上方，桌面沿用普通表单按钮。
 private struct VaultForm<Content: View>: View {
     let title, primary: String
+    var compact = false
     let disabled: Bool
     let cancel, submit: () -> Void
     @ViewBuilder let content: () -> Content
@@ -574,7 +631,7 @@ private struct VaultForm<Content: View>: View {
                     MobileActions(title: primary, disabled: disabled, cancel: cancel, submit: submit)
                 }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(compact ? [.medium, .large] : [.large])
         .presentationDragIndicator(.visible)
         #else
         Form {

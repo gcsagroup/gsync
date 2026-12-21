@@ -41,7 +41,7 @@ public final class VaultInteropTest extends Instrumentation {
     // 首屏不创建底部资料库导航；避免不可见控件仍被读屏或键盘访问。
     private static void verifyLockedHome(View root,boolean recent) {
         for(String tab:new String[]{"收藏夹","密码库","同步","AI 助手"})
-            check(find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
+            check(find(root,android.widget.LinearLayout.class,tab)==null && find(root,TextView.class,tab)==null,"锁定时仍出现导航："+tab);
         check(find(root,TextView.class,"Gsync")!=null,"首屏缺少产品名");
         check(find(root,TextView.class,"数据库路径")==null,"锁屏不应显示数据库路径");
         check((find(root,TextView.class,"切换")!=null)==recent,"切换入口与当前状态不符");
@@ -373,7 +373,7 @@ public final class VaultInteropTest extends Instrumentation {
                 return clickButton("解锁");
             });
             untilUi("切换密码库", 90000, () -> {
-                View nav = visible(TextView.class,"密码库");
+                View nav = visible(android.widget.LinearLayout.class,"密码库");
                 while (nav != null && !nav.isClickable()) nav = nav.getParent() instanceof View p ? p : null;
                 return nav != null && nav.performClick() && visible(Button.class,"新增账号") != null;
             });
@@ -452,7 +452,7 @@ public final class VaultInteropTest extends Instrumentation {
             });
             untilUi("恢复后可访问保险库",()->visible(Button.class,"锁定")!=null);
             untilUi("进入同步设置",()->{
-                View nav=visible(TextView.class,"同步");
+                View nav=visible(android.widget.LinearLayout.class,"同步");
                 while(nav!=null && !nav.isClickable()) nav=nav.getParent() instanceof View p ? p:null;
                 return nav!=null && nav.performClick();
             });

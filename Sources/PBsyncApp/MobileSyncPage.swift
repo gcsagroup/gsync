@@ -51,13 +51,13 @@ struct MobileSyncPage: View {
                         Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
                             .frame(width: 44, height: 44).background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(label.name).font(.headline)
+                            Text(verbatim: label.name).font(.headline).lineLimit(expanded ? nil : 1).truncationMode(.middle)
                             Text(label.source).font(.subheadline)
                         }
                         Spacer()
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                     }
-                    if expanded { Text(location.display).font(.footnote).privacySensitive() }
+                    if expanded { Text(verbatim: location.display).font(.footnote).privacySensitive() }
                 }.foregroundStyle(.white).padding(.vertical, 8)
             }.listRowBackground(Color(red: 0, green: 0.36, blue: 0.30))
             if !location.remote { connection }
@@ -84,7 +84,8 @@ struct MobileSyncPage: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启双向同步" : "同步需要处理").font(.headline)
-                    Text(channel.address).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: channel.address).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let date = channel.completed {
                         Text("上次同步  " + date.formatted(date: .abbreviated, time: .standard)).font(.footnote)
                     }
@@ -110,7 +111,7 @@ struct MobileSyncPage: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.frame(minHeight: 54)
+            }.frame(minHeight: 54).contentShape(Rectangle())
         }
     }
 }
@@ -147,7 +148,8 @@ private struct MobileSyncSetup: View {
                 if !channel.errorText.isEmpty { Text(channel.errorText).foregroundStyle(.red) }
             }
             .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "将当前保险库同步到空目录？")
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空目录")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 MobileActions(title: channel.busy ? "连接中…" : existing == nil ? "连接" : "确认",
@@ -167,6 +169,8 @@ private struct MobileSyncSetup: View {
         }
         .interactiveDismissDisabled(channel.busy)
         .presentationDetents([.medium, .large])
+        .presentationContentInteraction(.scrolls)
+        .presentationDragIndicator(.visible)
         .onDisappear { credential = ""; target = MobileSyncTarget() }
     }
 }

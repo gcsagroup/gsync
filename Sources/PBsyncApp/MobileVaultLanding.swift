@@ -35,8 +35,10 @@ import PBsyncCore
         GeometryReader { area in
             let window = MobileVaultLayout(width: area.size.width)
             ScrollView {
-                VStack(spacing: area.size.height < 600 ? 18 : 34) {
-                    brand(height: area.size.height)
+                // 横屏、键盘与放大字体优先留给解锁按钮。输入时移除仅用于装饰的品牌区。
+                let compact = area.size.height < 680 || typeSize >= .xxLarge
+                VStack(spacing: compact ? 14 : 30) {
+                    if focus == nil { brand(compact: compact, height: area.size.height) }
                     switch MobileVaultDestination(target: target, verified: verified) {
                     case .welcome:
                         welcome(window)
@@ -47,7 +49,7 @@ import PBsyncCore
                     }
                 }
                 .padding(.horizontal, window.inset)
-                .padding(.vertical, area.size.height < 600 ? 16 : 30)
+                .padding(.vertical, compact ? 12 : 24)
                 .frame(maxWidth: .infinity, minHeight: area.size.height)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -121,8 +123,7 @@ import PBsyncCore
         }
     }
 
-    private func brand(height: CGFloat) -> some View {
-        let short = height < 600
+    private func brand(compact short: Bool, height: CGFloat) -> some View {
         let size: CGFloat = short ? 48 : (height < 730 ? 86 : 104)
         let layout = short ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
         return layout {
@@ -168,7 +169,7 @@ import PBsyncCore
             secondary("连接服务器", icon: "cloud", action: connect)
             generatorButton
         }
-        .padding(20)
+        .padding(typeSize >= .xxLarge ? 14 : 18)
         .frame(maxWidth: 500)
         .disabled(model.busy)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26))

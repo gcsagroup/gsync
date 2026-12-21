@@ -26,6 +26,7 @@ final class LibraryPage extends LinearLayout {
     private final boolean trash;
     private final Consumer<Entry> open, menu;
     private final ListView list;
+    private final EditText searchInput;
     private final Rows adapter = new Rows();
     private final TextView empty;
     private final Button add;
@@ -44,6 +45,7 @@ final class LibraryPage extends LinearLayout {
         setOrientation(VERTICAL);
         LayoutParams searchSize = new LayoutParams(-1, -2);
         searchSize.setMargins(dp(18), dp(4), dp(18), dp(4));
+        searchInput = new EditText(owner);
         addView(searchBar(query, search), searchSize);
 
         FrameLayout surface = new FrameLayout(owner);
@@ -51,6 +53,7 @@ final class LibraryPage extends LinearLayout {
         list = new ListView(owner);
         list.setDivider(null);
         list.setItemsCanFocus(true);
+        ui.dismissOnDrag(list, searchInput);
         list.setClipToPadding(false);
         list.setVerticalScrollBarEnabled(false);
         // 分页按钮跟着末行滚动，长列表不会常驻一条占用空间的工具栏。
@@ -93,7 +96,7 @@ final class LibraryPage extends LinearLayout {
         bar.setPadding(dp(12), 0, dp(3), 0);
         bar.setBackground(ui.shape(CANVAS, 17, BORDER));
         bar.addView(ui.icon(Icon.SEARCH, 22, MUTED), dp(28), dp(48));
-        EditText input = new EditText(getContext());
+        EditText input = searchInput;
         input.setTextSize(16);
         input.setSingleLine(true);
         input.setTextColor(INK);
@@ -181,20 +184,22 @@ final class LibraryPage extends LinearLayout {
             main.setOnLongClickListener(v -> { menu.accept(item); return true; });
             main.addView(icon, dp(42), dp(42));
             LinearLayout labels = ui.column();
-            for (TextView label : new TextView[]{title, detail}) {
-                label.setSingleLine();
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                labels.addView(label);
-            }
+            // 同站点的链接以及相似的账号名经常只在结尾不同。
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            detail.setSingleLine();
+            detail.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            labels.addView(title);
+            labels.addView(detail);
             detail.setPadding(0, dp(3), 0, 0);
             LayoutParams text = new LayoutParams(0, -2, 1);
-            text.setMarginStart(dp(14));
+            text.setMarginStart(dp(ui.compact() ? 10 : 14));
             main.addView(labels, text);
             row.addView(main, new LayoutParams(0, -2, 1));
             row.addView(options, dp(48), dp(54));
             root.addView(row);
             LayoutParams divider = new LayoutParams(-1, ui.dp(0.65f));
-            divider.setMarginStart(dp(76));
+            divider.setMarginStart(dp(ui.compact() ? 72 : 76));
             divider.setMarginEnd(dp(18));
             root.addView(line, divider);
             root.setTag(this);
@@ -220,7 +225,8 @@ final class LibraryPage extends LinearLayout {
             icon.setTextColor(folder || login ? ACCENT : 0xff466481);
             title.setText(item.title());
             String sub = folder ? "" : login && !item.username().isEmpty() ? item.username() : item.url();
-            detail.setText(sub);
+            // 仅省略展示用的 HTTPS 前缀，非加密协议始终可见，点击、复制和读屏使用原值。
+            detail.setText(sub.equals(item.url()) && sub.startsWith("https://") ? sub.substring(8) : sub);
             detail.setVisibility(sub.isEmpty() ? GONE : VISIBLE);
             String description = folder ? "文件夹，" + item.title() : item.title();
             main.setContentDescription(sub.isEmpty() ? description : description + "，" + sub);

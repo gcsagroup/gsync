@@ -10,6 +10,11 @@ public enum BookmarkFileMerge {
         "menu": UUID(uuidString: "62b3a4bb-4826-4856-8fb2-cff155b7d804")!
     ]
 
+    /// 主应用用协议标识识别只读的系统根目录。用户命名相同的文件夹仍允许编辑。
+    public static func isSystemRoot(_ id: UUID) -> Bool {
+        roots.values.contains(id)
+    }
+
     private static func role(_ item: Item, imported: Bool) -> String? {
         guard item.kind == .folder else { return nil }
         if let role = roots.first(where: { $0.value == item.id })?.key { return role }

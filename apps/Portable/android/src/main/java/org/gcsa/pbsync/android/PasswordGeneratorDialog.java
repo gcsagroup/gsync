@@ -81,15 +81,17 @@ final class PasswordGeneratorDialog {
         addGroup(options, "@#%", "符号");
         form.addView(options);
 
-        AlertDialog dialog = new AlertDialog.Builder(owner).setTitle("密码生成器")
-            .setView(owner.scroll(form)).create();
-        LinearLayout actions = ui.row();
-        actions.setPadding(0, ui.dp(22), 0, ui.dp(8));
-        actions.addView(ui.button("关闭", false, dialog::dismiss), new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, -2, 2);
-        size.leftMargin = ui.dp(12);
+        // 长候选和大字号只滚动设置区。复制不会关闭，填入只更新原草稿。
         String caption = target == null ? "复制密码" : "填入密码";
-        primary = ui.button(caption, true, () -> {
+        AlertDialog dialog = new AlertDialog.Builder(owner).setTitle("密码生成器")
+            .setView(owner.scroll(form)).setNegativeButton("关闭", null)
+            .setPositiveButton(caption, null).create();
+        owner.protect(dialog, () -> {
+            primary.removeCallbacks(restoreCaption);
+            preview.setText("");
+        });
+        primary = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        primary.setOnClickListener(v -> {
             if (target == null) {
                 copyPassword();
                 return;
@@ -99,13 +101,7 @@ final class PasswordGeneratorDialog {
             dialog.dismiss();
         });
         restoreCaption = () -> primary.setText(caption);
-        actions.addView(primary, size);
-        form.addView(actions);
         regenerate();
-        owner.protect(dialog, () -> {
-            primary.removeCallbacks(restoreCaption);
-            preview.setText("");
-        });
     }
 
     /** 最后一组不能取消；无效点击保留候选值，避免用户刚复制的密码意外变化。 */

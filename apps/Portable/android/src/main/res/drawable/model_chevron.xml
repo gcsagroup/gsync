@@ -1,0 +1,6 @@
+<!-- 模型选择的下拉标识独立于字体基线，点击和读屏均由模型按钮处理。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:strokeColor="#006B59" android:strokeWidth="1.7" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M4 6l4 4 4-4" />
+</vector>

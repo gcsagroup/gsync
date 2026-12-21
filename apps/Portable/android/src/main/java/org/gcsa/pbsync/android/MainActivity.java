@@ -270,7 +270,8 @@ public final class MainActivity extends Activity {
         LinearLayout header = ui.column();
         boolean browsing = currentPage == Page.LIBRARY;
         boolean nested = browsing && (folder != null || trash);
-        header.setPadding(dp(nested ? 4 : 20), dp(nested ? 4 : 10), dp(8), dp(nested ? 4 : 10));
+        int inset = dp(nested || ui.compact() ? 4 : 10);
+        header.setPadding(dp(nested ? 4 : 20), inset, dp(8), inset);
         LinearLayout bar = ui.row();
         bar.setBaselineAligned(false);
         Entry current = browsing ? folderSummary() : null;
@@ -288,7 +289,9 @@ public final class MainActivity extends Activity {
         }
         LinearLayout headingGroup = ui.column();
         LinearLayout titleLine = ui.row();
-        TextView title = ui.text(heading, nested ? 21 : 25, INK, true);
+        int titleSize = nested ? 21 : 25;
+        if (currentPage == Page.ASSISTANT) titleSize = ui.narrow() ? 17 : 20;
+        TextView title = ui.text(heading, titleSize, INK, true);
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setAccessibilityHeading(true);
@@ -333,7 +336,7 @@ public final class MainActivity extends Activity {
             if (VaultLocations.remote(locations.recent())) label += "  ·  WebDAV";
         }
         status.setMaxLines(notice.isEmpty() ? 1 : 3);
-        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setEllipsize(notice.isEmpty() ? android.text.TextUtils.TruncateAt.MIDDLE : android.text.TextUtils.TruncateAt.END);
         status.setText(label);
         status.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -820,6 +823,7 @@ public final class MainActivity extends Activity {
         if (busy) return;
         LinearLayout fields = fields();
         EditText address = input("HTTPS WebDAV 目录", initial, false);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText user = input("WebDAV 用户名", "", false);
         EditText secret = input("WebDAV 密码", "", true);
         EditText master = input("保险库主密码", "", true);
@@ -951,6 +955,8 @@ public final class MainActivity extends Activity {
             notes.setSingleLine(false);
             notes.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             notes.setMaxLines(4);
+            notes.setGravity(Gravity.TOP | Gravity.START);
+            notes.setMinLines(2);
             addField(fields, notes, "备注");
             List<Entry> folders = new ArrayList<>();
             android.widget.Spinner destination = directoryOptions == null ? null : new android.widget.Spinner(this);
@@ -1122,7 +1128,7 @@ public final class MainActivity extends Activity {
 
     LinearLayout fields() {
         LinearLayout layout = ui.column();
-        layout.setPadding(dp(20), dp(3), dp(20), dp(12));
+        layout.setPadding(dp(20), dp(3), dp(20), dp(ui.compact() ? 6 : 12));
         return layout;
     }
 
@@ -1141,7 +1147,7 @@ public final class MainActivity extends Activity {
 
     void addFieldLabel(LinearLayout layout, View field, String label) {
         TextView title = ui.text(label, 13, MUTED, true);
-        title.setPadding(dp(2), dp(10), 0, dp(6));
+        title.setPadding(dp(2), dp(ui.compact() ? 6 : 10), 0, dp(5));
         field.setId(View.generateViewId());
         title.setLabelFor(field.getId());
         layout.addView(title);
@@ -1160,6 +1166,8 @@ public final class MainActivity extends Activity {
             text.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             text.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         }
+        // 横屏禁止输入法全屏接管，仍可看到表单上下文和主操作。
+        text.setImeOptions(text.getImeOptions() | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         text.setText(value);
         ui.styleField(text);
         return text;

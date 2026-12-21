@@ -24,6 +24,7 @@ final class SyncDialogs {
     private void begin(String url, String username) {
         LinearLayout form = app.fields();
         EditText address = app.input("https://example.com/dav/", url, false);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         EditText user = app.input("请输入用户名", username, false);
         EditText secret = app.input("请输入密码", "", true);
         app.addField(form, address, "服务器地址");

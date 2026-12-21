@@ -58,16 +58,6 @@ import SwiftUI
                     preview
                     length
                     groupPicker
-                    Button {
-                        guard !candidate.isEmpty, phase == .active else { return }
-                        if let fill { fill(candidate); dismiss() } else { copy() }
-                    } label: {
-                        Label(fill == nil ? (copied ? "已复制" : "复制密码") : "填入密码",
-                              systemImage: fill == nil ? (copied ? "checkmark" : "doc.on.doc") : "key.fill")
-                            .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(candidate.isEmpty)
                 }
                 .frame(maxWidth: 480)
                 .padding(20)
@@ -75,7 +65,14 @@ import SwiftUI
             }
             .navigationTitle("密码生成器")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            // 长密码换行或增大字体时只滚动预览和设置，填入与复制始终在拇指可达的底栏。
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MobileActions(title: fill == nil ? (copied ? "已复制" : "复制密码") : "填入密码",
+                              cancelTitle: "关闭", disabled: candidate.isEmpty, cancel: { dismiss() }) {
+                    guard !candidate.isEmpty, phase == .active else { return }
+                    if let fill { fill(candidate); dismiss() } else { copy() }
+                }
+            }
         }
         .presentationDetents([.height(480), .large])
         .presentationDragIndicator(.visible)
