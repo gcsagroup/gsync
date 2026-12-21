@@ -201,7 +201,7 @@ final class LibraryUi {
             shape(fill, corner, line), shape(SURFACE, corner, 0));
     }
 
-    /** 全宽页面与底部操作面板共享上圆角，底边直接衔接系统导航或应用标签栏。 */
+    /** 底部弹窗使用上圆角，底边直接衔接系统导航。 */
     GradientDrawable sheetBackground() {
         GradientDrawable background = shape(SURFACE, 0, 0);
         float radius = dp(26);
@@ -228,7 +228,7 @@ final class LibraryUi {
         LinearLayout row = row();
         row.setBaselineAligned(false);
         row.setMinimumHeight(dp(60));
-        row.setBackground(ripple(SURFACE, 14, 0));
+        row.setBackground(ripple(0, 14, 0));
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.setOnClickListener(v -> button.performClick());
         row.addView(icon(icon, 23, ACCENT), dp(34), dp(48));

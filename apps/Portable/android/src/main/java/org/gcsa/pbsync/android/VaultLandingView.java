@@ -14,16 +14,15 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Space;
 import android.widget.TextView;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 欢迎页居中展示入口，解锁页保留底部凭据面板。位置授权、口令和解锁任务归 Activity 管理。 */
+/** 欢迎页与解锁页均为连续的单页布局。位置授权、口令和解锁任务归 Activity 管理。 */
 final class VaultLandingView extends ScrollView {
     private final LibraryUi ui;
     private final boolean welcome;
-    private final LinearLayout header, sheet, footer, progress;
+    private final LinearLayout header, controls, footer, progress;
     private final ImageView mark;
     private final TextView title, operation;
     private LibraryUi.PasswordEye eye;
@@ -44,11 +43,13 @@ final class VaultLandingView extends ScrollView {
         this.welcome = welcome;
         setFillViewport(true);
         setVerticalScrollBarEnabled(false);
+        // 解锁页的浅色背景连续过渡到白色，库名与凭据之间不再叠加面板。
         setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            welcome ? new int[]{CANVAS, 0xffe0f2ec, SURFACE} : new int[]{CANVAS, 0xffdcefe9, 0xffd2eae3}));
+            welcome ? new int[]{CANVAS, 0xffe0f2ec, SURFACE} : new int[]{CANVAS, 0xffeaf6f2, SURFACE, SURFACE}));
 
         LinearLayout page = ui.column();
-        if (welcome) page.setGravity(Gravity.CENTER_VERTICAL);
+        // 整组内容居中，余量留在页面两端，避免高屏拉开应用名、库名和解锁按钮。
+        page.setGravity(Gravity.CENTER_VERTICAL);
         addView(page);
         header = ui.column();
         header.setGravity(Gravity.CENTER);
@@ -60,13 +61,12 @@ final class VaultLandingView extends ScrollView {
         title = ui.text(context.getString(R.string.app_name), ui.pageTitleSize(), INK, true);
         title.setAccessibilityHeading(true);
         header.addView(title, -2, -2);
-        page.addView(header, new LinearLayout.LayoutParams(-1, -2, welcome ? 0 : 2));
+        page.addView(header, -1, -2);
 
-        sheet = ui.column();
-        if (!welcome) sheet.setBackground(ui.sheetBackground());
-        page.addView(sheet, new LinearLayout.LayoutParams(-1, -2, welcome ? 0 : 1));
+        controls = ui.column();
+        page.addView(controls, -1, -2);
         FrameLayout content = new FrameLayout(context);
-        sheet.addView(content);
+        controls.addView(content);
         body = ui.column();
         content.addView(body, new FrameLayout.LayoutParams(-1, -2));
         progress = ui.row();
@@ -82,13 +82,9 @@ final class VaultLandingView extends ScrollView {
         progress.setVisibility(GONE);
         content.addView(progress, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
 
-        // 余量留在次要操作上方。键盘占用空间时先收起间距，极窄横屏仍可滚动。
         footer = ui.column();
-        if (!welcome) {
-            sheet.addView(new Space(context), new LinearLayout.LayoutParams(-1, ui.dp(20), 1));
-            footer.addView(ui.divider());
-        }
-        sheet.addView(footer);
+        if (!welcome) footer.addView(ui.divider());
+        controls.addView(footer);
     }
 
     /** 只调整品牌区和边距，键盘开合不重建凭据控件，避免中断输入法或丢失选区。 */
@@ -99,8 +95,8 @@ final class VaultLandingView extends ScrollView {
         boolean compact = height < ui.dp(welcome ? welcomeHeight : 600);
         int maxWidth = welcome && width >= ui.dp(600) ? 800 : 460;
         int margin = Math.max(ui.dp(width < ui.dp(360) ? 16 : 24), (width - ui.dp(maxWidth)) / 2);
-        int top = welcome ? 0 : ui.dp(compact ? 20 : 34);
-        sheet.setPadding(margin, top, margin, ui.dp(compact ? 10 : welcome ? 56 : 20));
+        controls.setPadding(margin, 0, margin, ui.dp(compact ? 10 : welcome ? 56 : 20));
+        if (!welcome) footer.setPadding(0, ui.dp(compact ? 20 : 32), 0, 0);
         header.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         int inset = ui.dp(compact ? 16 : height < ui.dp(730) ? 24 : 36);
         header.setPadding(0, inset, 0, inset);
@@ -120,7 +116,7 @@ final class VaultLandingView extends ScrollView {
             unlockButton.setText(unlocking ? "" : "解锁");
             unlockButton.setContentDescription(unlocking ? task.label : null);
             unlockSpinner.setVisibility(unlocking ? VISIBLE : GONE);
-            setControlsEnabled(sheet, !unlocking);
+            setControlsEnabled(controls, !unlocking);
         }
         boolean overlay = task != null && !unlocking;
         body.setVisibility(overlay ? INVISIBLE : VISIBLE);
@@ -160,7 +156,7 @@ final class VaultLandingView extends ScrollView {
         row.setBaselineAligned(false);
         row.setMinimumHeight(ui.dp(60));
         row.setFocusable(true);
-        row.setBackground(ui.ripple(SURFACE, 14, 0));
+        row.setBackground(ui.ripple(0, 14, 0));
         row.setOnClickListener(v -> browse.run());
         row.setContentDescription(label.name() + "，" + label.source() + "，切换保险库");
         row.addView(ui.badge(label.remote() ? Icon.CLOUD : Icon.FOLDER, 24, ACCENT, TINT),
@@ -186,19 +182,19 @@ final class VaultLandingView extends ScrollView {
         LinearLayout box = ui.row();
         box.setBaselineAligned(false);
         box.setMinimumHeight(ui.dp(58));
-        box.setBackground(ui.shape(CANVAS, 16, BORDER));
+        box.setBackground(ui.shape(SURFACE, 16, BORDER));
         box.setPadding(ui.dp(12), ui.dp(4), ui.dp(5), ui.dp(4));
         box.addView(ui.icon(Icon.LOCK, 20, MUTED), ui.dp(26), ui.dp(48));
         field.setBackground(null);
         field.setPadding(ui.dp(8), 0, 0, 0);
         field.setOnFocusChangeListener((v, focused) ->
-            box.setBackground(ui.shape(focused ? SURFACE : CANVAS, 16, focused ? ACCENT : BORDER)));
+            box.setBackground(ui.shape(SURFACE, 16, focused ? ACCENT : BORDER)));
         box.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
         eye = ui.new PasswordEye(field, "解锁凭据");
         eye.setBackground(ui.ripple(0, 14, 0));
         box.addView(eye, ui.dp(48), ui.dp(48));
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
-        size.setMargins(0, ui.dp(24), 0, ui.dp(16));
+        size.setMargins(0, ui.dp(16), 0, ui.dp(16));
         body.addView(box, size);
         unlockButton = unlock;
         unlock.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);

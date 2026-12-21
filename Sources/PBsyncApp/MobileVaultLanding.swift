@@ -25,9 +25,16 @@ import PBsyncCore
     private var target: VaultLocation? { chosen ?? model.recent }
     private var accent: Color { scheme == .dark ? Color(red: 0.53, green: 0.87, blue: 0.78) : Color(red: 0, green: 0.42, blue: 0.35) }
     private var background: LinearGradient {
-        let colors: [Color] = scheme == .dark
-            ? [.black, Color(red: 0.04, green: 0.15, blue: 0.13), .black]
-            : [Color(red: 0.96, green: 0.97, blue: 0.97), Color(red: 0.88, green: 0.95, blue: 0.93), .white]
+        // 解锁时背景从品牌区连续延伸到操作区，只有输入框单独衬底。
+        let colors: [Color]
+        if scheme == .dark {
+            colors = [.black, Color(red: 0.04, green: 0.15, blue: 0.13), .black]
+        } else {
+            let top = Color(red: 0.96, green: 0.97, blue: 0.97)
+            colors = target == nil
+                ? [top, Color(red: 0.88, green: 0.95, blue: 0.93), .white]
+                : [top, Color(red: 0.92, green: 0.96, blue: 0.95), .white, .white]
+        }
         return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 
@@ -45,7 +52,7 @@ import PBsyncCore
                     case .checking:
                         ProgressView().accessibilityLabel("检查保险库位置")
                     case .unlock(let location):
-                        unlockPanel(location)
+                        unlockForm(location)
                     }
                 }
                 .padding(.horizontal, window.inset)
@@ -142,7 +149,7 @@ import PBsyncCore
         .disabled(model.busy)
     }
 
-    private func unlockPanel(_ location: VaultLocation) -> some View {
+    private func unlockForm(_ location: VaultLocation) -> some View {
         VStack(spacing: 16) {
             locationRow(location)
             credentialField(location)
@@ -169,11 +176,8 @@ import PBsyncCore
             secondary("连接服务器", icon: "cloud", action: connect)
             generatorButton
         }
-        .padding(typeSize >= .xxLarge ? 14 : 18)
-        .frame(maxWidth: 500)
+        .frame(maxWidth: 460)
         .disabled(model.busy)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(.secondary.opacity(0.14)))
     }
 
     private func locationRow(_ location: VaultLocation) -> some View {
@@ -228,6 +232,7 @@ import PBsyncCore
             }.accessibilityLabel(revealed ? "隐藏解锁凭据" : "显示解锁凭据")
         }
         .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 54)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(focus == nil ? Color.secondary.opacity(0.4) : accent))
     }
 

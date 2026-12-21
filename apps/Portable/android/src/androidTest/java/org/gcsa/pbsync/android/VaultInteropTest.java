@@ -126,6 +126,14 @@ public final class VaultInteropTest extends Instrumentation {
             card.layout(0, 0, width, height);
             check(viewport[1] < 600 ? mark.getRight() <= title.getLeft() : mark.getBottom() <= title.getTop(),
                 "品牌区未适配可用高度");
+            // 品牌和库名保持在同一组，高屏不能把多余空间插入两者之间。
+            android.graphics.Rect brandArea = new android.graphics.Rect(), libraryArea = new android.graphics.Rect();
+            title.getDrawingRect(brandArea);
+            location.getDrawingRect(libraryArea);
+            card.offsetDescendantRectToMyCoords(title, brandArea);
+            card.offsetDescendantRectToMyCoords(location, libraryArea);
+            int gap = libraryArea.top - brandArea.bottom;
+            check(gap >= 0 && gap <= ui.dp(44), "应用名与库名重叠或间距过大");
             View box = (View)field.getParent();
             check(box.getBottom() <= ((View)submit.getParent()).getTop() && box.getWidth() == submit.getWidth()
                 && submit.getHeight() >= ui.dp(52), "解锁按钮未独占整行或点击区域过小");
