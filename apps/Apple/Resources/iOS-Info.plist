@@ -26,7 +26,28 @@
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
+		<!-- 局域网 WebDAV 只允许项目配置中列出的三个 IPv4 私网网段。 -->
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>10.0.0.0/8</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>172.16.0.0/12</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>192.168.0.0/16</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>连接局域网内的 Gsync 服务器，打开或同步保险库。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>使用面容 ID 解锁这台设备上的保险库。</string>
 	<key>NSUserActivityTypes</key>

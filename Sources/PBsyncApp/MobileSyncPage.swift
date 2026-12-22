@@ -3,6 +3,20 @@
 import SwiftUI
 import PBsyncCore
 
+/// 直连与同步共用空白提示。只有用户明确填写 HTTP 地址时才展示账号明文传输提醒。
+struct MobileServerAddressField: View {
+    @Binding var address: String
+
+    var body: some View {
+        TextField("服务器地址", text: $address, prompt: Text("请输入服务器地址"))
+            .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+        if address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+            Text("HTTP 会明文传输用户名和密码，请仅在可信局域网使用。")
+                .font(.footnote).foregroundStyle(.orange)
+        }
+    }
+}
+
 /// 表单的主次操作共用足够大的触控区，大字号与窄屏自动纵排。
 struct MobileActions: View {
     let title: String
@@ -102,23 +116,51 @@ struct MobileSyncPage: View {
             if channel.address.isEmpty {
                 row("开启同步", "手机和服务器上的改动会自动同步", "cloud") { connecting = true }
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启自动同步" : "同步未完成").font(.subheadline.weight(.semibold))
-                    Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let date = channel.completed {
-                        Text("上次同步  " + date.formatted(date: .abbreviated, time: .standard)).font(.footnote)
-                    }
-                    HStack {
-                        Button { channel.now() } label: { Text("立即同步").frame(maxWidth: .infinity, minHeight: 36) }
-                            .buttonStyle(.borderedProminent)
-                        Button { unlinking = true } label: { Text("断开同步").frame(maxWidth: .infinity, minHeight: 36) }
-                            .buttonStyle(.bordered)
-                    }.disabled(channel.busy)
-                }
+                syncCard
             }
             if !channel.errorText.isEmpty { Text(channel.errorText).foregroundStyle(.red) }
         }
+    }
+
+    /// 前台状态只反映会话进度，刷新按钮可提前触发一次检查，不影响自动调度。
+    private var syncCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Group {
+                    if channel.busy { ProgressView().tint(pbsyncAccent) }
+                    else { Image(systemName: "cloud").foregroundStyle(.tint) }
+                }
+                .frame(width: 40, height: 40)
+                .background(pbsyncAccent.opacity(0.10), in: Circle())
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(channel.busy ? "正在同步…" : channel.errorText.isEmpty ? "已开启自动同步" : "同步未完成")
+                        .font(.subheadline.weight(.semibold))
+                    if let date = channel.completed {
+                        let style: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated
+                        Text("上次同步  " + date.formatted(date: style, time: .standard))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button { channel.now() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("立即同步")
+            }.frame(minHeight: 64)
+            Divider().padding(.trailing, 8)
+            HStack(spacing: 8) {
+                Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).privacySensitive()
+                Spacer(minLength: 0)
+                Button("断开同步") { unlinking = true }
+                    .font(.footnote.weight(.medium)).fixedSize().frame(minHeight: 44).padding(.horizontal, 8)
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 3)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(pbsyncAccent.opacity(0.18), lineWidth: 1))
+        .buttonStyle(.borderless)
+        .disabled(channel.busy)
+        .listRowSeparator(.hidden)
     }
 
     private func row(_ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -151,15 +193,15 @@ private struct MobileSyncSetup: View {
                 if let existing {
                     Section("同步文件夹") {
                         Text(target.address)
-                        Text(existing ? "请确认这是同一个保险库。解锁后会合并手机和服务器上的改动。" :
-                             "服务器上的副本使用相同的主密码。以后解锁本机保险库时会自动同步。").foregroundStyle(.secondary)
+                        Text(existing ? "请确认是同一保险库，解锁后将合并改动。" :
+                             "使用同一主密码，解锁后自动同步。").foregroundStyle(.secondary)
                     }
                     Section {
                         SecureField(existing ? "请输入主密码或恢复密钥" : "请输入本地保险库主密码", text: $credential)
-                    } header: { Text(existing ? "解锁服务器上的保险库" : "确认当前主密码") } footer: { Text("本机会保存登录信息，用于自动同步。") }
+                    } header: { Text(existing ? "解锁服务器上的保险库" : "确认当前主密码") }
                 } else {
                     Section("服务器地址") {
-                        TextField("https://example.com/dav/", text: $target.address).keyboardType(.URL)
+                        MobileServerAddressField(address: $target.address)
                     }
                     Section {
                         TextField("用户名", text: $target.user)
@@ -175,9 +217,10 @@ private struct MobileSyncSetup: View {
             .navigationTitle(existing == nil ? "开启同步" : existing == true ? "连接已有保险库" : "同步到空文件夹")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                MobileActions(title: channel.busy ? "连接中…" : existing == nil ? "连接" : "确认",
+                MobileActions(title: existing == nil ? "连接" : "确认",
                               cancelTitle: existing == nil ? "取消" : "返回",
-                              disabled: existing == nil ? target.address.isEmpty : credential.isEmpty, cancel: {
+                              disabled: existing == nil ? target.address.isEmpty : credential.isEmpty,
+                              progress: channel.busy ? "正在连接…" : nil, cancel: {
                     if existing == nil { dismiss() } else { credential = ""; target.access = ""; existing = nil }
                 }, submit: {
                     if let existing {

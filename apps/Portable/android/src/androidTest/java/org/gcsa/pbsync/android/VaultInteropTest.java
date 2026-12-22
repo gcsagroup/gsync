@@ -158,7 +158,7 @@ public final class VaultInteropTest extends Instrumentation {
                 check(area.top <= height / 4, "解锁页顶部留白过大");
             }
             if (field.length() == 0) {
-                if (options.containsKey("render")) renderLanding(screen, card, "landing");
+                if (options.containsKey("render")) renderFixture(screen, card, "landing");
                 field.setText("layout-fixture");
                 field.setSelection(2, 4);
             }
@@ -216,7 +216,7 @@ public final class VaultInteropTest extends Instrumentation {
     }
 
     /** 仅渲染手动创建的合成页面，不读取用户窗口，也不捕获口令或实际文件名。 */
-    static void renderLanding(Activity screen, VaultLandingView card, String name) throws Exception {
+    static void renderFixture(Activity screen, View card, String name) throws java.io.IOException {
         var image = android.graphics.Bitmap.createBitmap(card.getWidth() / 2, card.getHeight() / 2,
             android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas = new android.graphics.Canvas(image);
@@ -259,7 +259,11 @@ public final class VaultInteropTest extends Instrumentation {
             var remember = (android.widget.Switch)visible(android.widget.Switch.class, "记住用户名和密码");
             if (remember == null || remember.getWidth() == 0) return false;
             View form = remember.getRootView();
-            checkFieldHint(form, "服务器地址", "https://example.com/dav/");
+            // 首次填写时显示操作提示，与已填写地址的文字颜色区分，不预填示例 URL。
+            checkFieldHint(form, "服务器地址", "请输入服务器地址");
+            EditText address = form.findViewById(find(form, TextView.class, "服务器地址").getLabelFor());
+            check(address.length() == 0 && address.getCurrentHintTextColor() != address.getCurrentTextColor(),
+                "服务器地址不应预填，提示和正文颜色应有区别");
             checkFieldHint(form, "用户名", "请输入用户名");
             checkFieldHint(form, "密码", "请输入密码");
             ViewGroup fields = (ViewGroup)remember.getParent();
@@ -737,6 +741,12 @@ public final class VaultInteropTest extends Instrumentation {
         Bundle report = new Bundle();
         try {
             Context app = getTargetContext();
+            if (options.containsKey("davProbe")) {
+                ServerLoginUiTest.checkEndpoint(options.getString("davProbe"));
+                report.putString("verification", "dav-endpoint-passed");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
             if (options.containsKey("detail")) {
                 checkPasswordEditor(app);
                 report.putString("verification","detail-passed");
@@ -764,7 +774,7 @@ public final class VaultInteropTest extends Instrumentation {
             Path root = app.getCacheDir().toPath();
             Path run = Files.createTempDirectory(root, "interop-");
             if (options.containsKey("syncUi")) {
-                new TestSyncUi(this).verify(app, run, options.getString("syncUi"));
+                new TestSyncUi(this).verify(app, run, options.getString("syncUi"), options.containsKey("render"));
                 report.putString("verification", "sync-ui-passed");
                 finish(Activity.RESULT_OK, report);
                 return;

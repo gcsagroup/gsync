@@ -32,6 +32,20 @@ class BuildReceiptTests(unittest.TestCase):
         text=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8')
         self.assertEqual(text.count('CFBundleVersion: $(CURRENT_PROJECT_VERSION)'),4)
         self.assertEqual(text.count('CFBundleShortVersionString: $(MARKETING_VERSION)'),4)
+    def test_ios_webdav_network_scope(self):
+        """工程重新生成时仍仅对私网 IPv4 放开 HTTP，保留系统的局域网权限说明。"""
+        spec = (ROOT / 'apps/Apple/project.yml').read_text(encoding='utf-8')
+        info = plistlib.loads((ROOT / 'apps/Apple/Resources/iOS-Info.plist').read_bytes())
+        policy = info['NSAppTransportSecurity']
+        self.assertFalse(policy.get('NSAllowsArbitraryLoads'))
+        ranges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+        self.assertEqual(policy['NSExceptionDomains'], {
+            cidr: {'NSExceptionAllowsInsecureHTTPLoads': True} for cidr in ranges
+        })
+        for cidr in ranges:
+            self.assertIn(f'"{cidr}":\n              NSExceptionAllowsInsecureHTTPLoads: true', spec)
+        self.assertIn('NSLocalNetworkUsageDescription: ' + info['NSLocalNetworkUsageDescription'], spec)
+
     def test_apple_display_names(self):
         """工程重新生成后，启动器和系统凭据提供器应保留相同的品牌写法。"""
         spec=(ROOT/'apps/Apple/project.yml').read_text(encoding='utf-8').splitlines()

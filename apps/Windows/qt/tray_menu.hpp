@@ -14,7 +14,7 @@ class TrayMenu : public QMenu {
     // 使用系统 Fluent / MDL2 字形，菜单图标独立于服务托盘的动画帧。
     enum class Glyph : char16_t {
         Open = 0xE8A7, Lock = 0xE72E, Settings = 0xE713, Start = 0xE768, Stop = 0xE71A,
-        Copy = 0xE8C8, Folder = 0xE8B7, Exit = 0xE7E8
+        Folder = 0xE8B7, Exit = 0xE7E8
     };
     enum class Tone { Neutral, Active, Pending };
 

@@ -1,9 +1,13 @@
 package org.gcsa.pbsync.android;
 
+import android.content.res.ColorStateList;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.LinearLayout;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
@@ -74,34 +78,74 @@ final class SyncPage {
             action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "手机和服务器上的改动会自动同步",
                 sync.busy() ? null : dialogs::begin);
         } else {
-            String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启自动同步" : "同步未完成";
-            TextView title = ui.text(state, ui.bodySize(), INK, true);
-            title.setPadding(ui.dp(6), ui.dp(12), 0, ui.dp(4));
-            title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            group.addView(title);
-            if (!sync.address().isEmpty()) note(sync.address(), MUTED);
-            if (sync.completed() != 0) note("上次同步  " + android.text.format.DateFormat.format(
-                "MM-dd HH:mm:ss", sync.completed()), MUTED);
-            LinearLayout actions = ui.row();
-            actions.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(12));
-            Button now = ui.button("立即同步", true, sync::synchronize);
-            Button unlink = ui.button("断开同步", false, dialogs::unlink);
-            now.setEnabled(!sync.busy());
-            unlink.setEnabled(!sync.busy());
-            now.setAlpha(sync.busy() ? 0.55f : 1);
-            actions.addView(now, new LinearLayout.LayoutParams(0, -2, 1));
-            LinearLayout.LayoutParams trailing = new LinearLayout.LayoutParams(0, -2, 1);
-            trailing.setMarginStart(ui.dp(12));
-            actions.addView(unlink, trailing);
-            group.addView(actions);
+            connected(sync, dialogs);
         }
-        if (!sync.error().isEmpty()) note(sync.error(), 0xffa63b31);
+        if (!sync.error().isEmpty()) {
+            TextView error = ui.text(sync.error(), ui.captionSize(), 0xffa63b31, false);
+            error.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
+            group.addView(error);
+        }
     }
 
-    private void note(String message, int color) {
-        TextView text = ui.text(message, ui.captionSize(), color, false);
-        text.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6));
-        group.addView(text);
+    // 自动同步始终由会话调度。手动刷新只提前检查一次，断开仍需确认。
+    private void connected(WebDavSync sync, SyncDialogs dialogs) {
+        group.setBackground(ui.shape(SURFACE, 14, BORDER));
+        group.setPadding(ui.dp(14), ui.dp(4), ui.dp(6), ui.dp(2));
+        LinearLayout header = ui.row();
+        header.setMinimumHeight(ui.dp(64));
+        header.setBaselineAligned(false);
+        View symbol = sync.busy() ? progress() : ui.icon(Icon.CLOUD, 22, ACCENT);
+        symbol.setBackground(ui.shape(TINT, 20, 0));
+        header.addView(symbol, ui.dp(40), ui.dp(40));
+        LinearLayout labels = ui.column();
+        labels.setPadding(ui.dp(12), ui.dp(8), ui.dp(4), ui.dp(8));
+        String state = sync.busy() ? "正在同步…" : sync.error().isEmpty() ? "已开启自动同步" : "同步未完成";
+        TextView title = ui.text(state, ui.bodySize(), INK, true);
+        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        labels.addView(title);
+        if (sync.completed() != 0) {
+            String pattern = android.text.format.DateUtils.isToday(sync.completed()) ? "HH:mm:ss" : "MM-dd HH:mm:ss";
+            TextView last = ui.text("上次同步  " + android.text.format.DateFormat.format(pattern, sync.completed()),
+                ui.captionSize(), MUTED, false);
+            last.setPadding(0, ui.dp(3), 0, 0);
+            labels.addView(last);
+        }
+        header.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        Button refresh = ui.button("立即同步", false, sync::synchronize);
+        ui.iconAction(refresh, Icon.RELOAD, "立即同步");
+        refresh.setEnabled(!sync.busy());
+        refresh.setAlpha(sync.busy() ? 0.4f : 1);
+        header.addView(refresh, ui.dp(48), ui.dp(48));
+        group.addView(header);
+
+        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
+        line.setMarginEnd(ui.dp(8));
+        group.addView(ui.divider(), line);
+        LinearLayout details = ui.row();
+        details.setBaselineAligned(false);
+        // 地址可换行，保留完整目录名，避免断开前无法区分同一服务器上的多个库。
+        TextView address = ui.text(sync.address(), ui.captionSize(), MUTED, false);
+        address.setPadding(0, ui.dp(8), ui.dp(6), ui.dp(8));
+        details.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
+        Button unlink = ui.button("断开同步", false, dialogs::unlink);
+        unlink.setBackground(ui.ripple(0, 10, 0));
+        unlink.setTextSize(ui.captionSize());
+        unlink.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        unlink.setEnabled(!sync.busy());
+        unlink.setAlpha(sync.busy() ? 0.45f : 1);
+        details.addView(unlink);
+        group.addView(details);
+    }
+
+    // 只在忙碌状态创建原生进度圈。系统随视图可见性管理动画，不给同步通道额外注册定时器。
+    private View progress() {
+        FrameLayout slot = new FrameLayout(content.getContext());
+        ProgressBar spinner = new ProgressBar(content.getContext());
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        slot.addView(spinner, new FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER));
+        return slot;
     }
 
     /** 整行均可点击，读屏一次报告动作和后果。 */
@@ -117,7 +161,8 @@ final class SyncPage {
         row.setMinimumHeight(ui.dp(64));
         int vertical = ui.dp(8);
         row.setPadding(0, vertical, 0, vertical);
-        row.addView(ui.icon(icon, 22, ACCENT), ui.dp(36), ui.dp(48));
+        // 连接期间保持图标槽宽度，隐藏无法操作的导航箭头。
+        row.addView(run == null ? progress() : ui.icon(icon, 22, ACCENT), ui.dp(36), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);
         labels.addView(ui.text(label, ui.bodySize(), INK, true));
@@ -125,7 +170,7 @@ final class SyncPage {
         sub.setPadding(0, ui.dp(4), 0, 0);
         labels.addView(sub);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(ui.icon(Icon.RIGHT, 20, MUTED), ui.dp(24), ui.dp(36));
+        if (run != null) row.addView(ui.icon(Icon.RIGHT, 20, MUTED), ui.dp(24), ui.dp(36));
         row.setContentDescription(label + "，" + detail);
         row.setFocusable(true);
         if (run != null) row.setOnClickListener(v -> run.run());

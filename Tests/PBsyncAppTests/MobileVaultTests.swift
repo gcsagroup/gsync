@@ -124,6 +124,7 @@ final class MobileVaultTests: XCTestCase {
             XCTAssertFalse(message.contains("/private"))
         }
         for guidance in ["无法解锁，请核对主密码或恢复密钥。", "与服务器的连接已中断。",
+                         "请输入完整的服务器地址，包含 https:// 或 http://。", "HTTP 仅支持局域网 IP 地址，其他地址请使用 HTTPS。",
                          "请输入以 https:// 开头的服务器地址。", "无法确认目录为空，请检查服务器地址和访问权限。"] {
             XCTAssertEqual(VaultLandingFeedback.message(for: PBError.invalid(guidance)), guidance)
         }

@@ -1,0 +1,9 @@
+<network-security-config>
+    <!-- Android 无法在此按私网网段配置动态地址，明文请求由各传输入口检查，正式包禁用调试回环。 -->
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">::1</domain>
+    </domain-config>
+</network-security-config>

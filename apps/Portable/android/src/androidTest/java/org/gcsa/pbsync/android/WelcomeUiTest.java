@@ -49,7 +49,7 @@ final class WelcomeUiTest {
                 card.offsetDescendantRectToMyCoords(generator, area);
                 check(area.bottom <= height && area.height() >= ui.dp(48), "密码生成器超出首屏");
             }
-            if (render) renderLanding(screen, card, "start-" + viewport[0]);
+            if (render) renderFixture(screen, card, "start-" + viewport[0]);
         }
     }
 

@@ -177,7 +177,7 @@ final class AssistantSettings {
     }
 
     private void configure(Config initial) {
-        // 正式清单禁止明文连接，只有允许回环访问的构建才建议本机 Ollama。
+        // 只有允许回环访问的调试构建才建议本机 Ollama，局域网 WebDAV 例外不适用于模型。
         boolean local = android.security.NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted("127.0.0.1");
         String[] urls = local ? provider.addresses : new String[]{provider.addresses[0]};
         address.setAdapter(new ArrayAdapter<>(owner, android.R.layout.simple_dropdown_item_1line, urls));

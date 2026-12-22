@@ -1151,6 +1151,27 @@ public final class MainActivity extends Activity {
         layout.addView(title);
     }
 
+    /** 直连和同步共用地址框。占位文字不作为默认地址，明确选择 HTTP 时才提示明文风险。 */
+    EditText addServerAddress(LinearLayout fields, String initial) {
+        EditText address = input("请输入服务器地址", initial, false);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setHintTextColor(0xff65736f);
+        addField(fields, address, "服务器地址");
+        TextView warning = ui.text("HTTP 会明文传输用户名和密码，请仅在可信局域网使用。", ui.captionSize(), 0xff905300, false);
+        warning.setPadding(dp(2), dp(6), dp(2), 0);
+        warning.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        fields.addView(warning);
+        Runnable update = () -> warning.setVisibility(address.getText().toString().trim()
+            .regionMatches(true, 0, "http://", 0, 7) ? View.VISIBLE : View.GONE);
+        address.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) { update.run(); }
+        });
+        update.run();
+        return address;
+    }
+
     EditText input(String hint, String value, boolean secret) {
         EditText text = new EditText(this);
         text.setHint(hint);

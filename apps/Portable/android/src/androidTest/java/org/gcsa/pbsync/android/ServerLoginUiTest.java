@@ -12,8 +12,19 @@ import java.nio.charset.StandardCharsets;
 
 import static org.gcsa.pbsync.android.VaultInteropTest.*;
 
-/** 仅在专用模拟器的回环地址返回合成状态码，验证同一登录表单的进度、错误归属和重试。 */
+/** 用回环服务验证同一表单的进度和重试。仅显式指定测试地址时检查无凭据的服务器响应。 */
 final class ServerLoginUiTest {
+    /** 以应用的网络配置检查测试端点，不携带登录信息、不跟随跳转、不读取或保存文件。 */
+    static void checkEndpoint(String address) throws Exception {
+        String base = new org.gcsa.pbsync.DavStorage(address, "", new char[0]).address();
+        var client = new okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
+        var request = new okhttp3.Request.Builder().url(base + "manifest.pbv").head().build();
+        try (var reply = client.newCall(request).execute()) {
+            check(reply.code() == 401, "测试服务未按预期请求身份验证");
+            if (request.isHttps()) check(reply.handshake() != null, "未建立 HTTPS 会话");
+        }
+    }
+
     private static EditText field(View form, String label) {
         return form.findViewById(find(form, TextView.class, label).getLabelFor());
     }
@@ -28,7 +39,14 @@ final class ServerLoginUiTest {
                 submit[0] = (Button)visible(Button.class, "连接");
                 if (submit[0] == null) return false;
                 View form = submit[0].getRootView();
-                field(form, "服务器地址").setText(url);
+                // 明文提醒应跟随协议变化，改回 HTTPS 后不能残留。
+                EditText address = field(form, "服务器地址");
+                String warning = "HTTP 会明文传输用户名和密码，请仅在可信局域网使用。";
+                address.setText("http://192.168.1.10/dav/");
+                check(visible(TextView.class, warning) != null, "未提示 HTTP 传输风险");
+                address.setText("https://example.test/dav/");
+                check(visible(TextView.class, warning) == null, "HTTPS 地址仍有明文提示");
+                address.setText(url);
                 field(form, "用户名").setText("fixture");
                 field(form, "密码").setText("fixture-only");
                 field(form, "解锁保险库").setText("fixture-master");

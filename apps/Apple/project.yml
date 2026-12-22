@@ -105,8 +105,17 @@ targets:
         UISupportsDocumentBrowser: true
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSupportsIndirectInputEvents: true
+        NSLocalNetworkUsageDescription: 连接局域网内的 Gsync 服务器，打开或同步保险库。
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # iOS 17 起按私网网段授权，WebDAV 仍在发送凭据之前核对目的 IP。
+          NSExceptionDomains:
+            "10.0.0.0/8":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "172.16.0.0/12":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "192.168.0.0/16":
+              NSExceptionAllowsInsecureHTTPLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gcsa.pbsync.ios

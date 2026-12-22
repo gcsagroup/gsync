@@ -4,7 +4,7 @@
 #include <shellapi.h>
 
 namespace pb::davhost {
-enum Command { showWindow = 401, startService, stopService, copyVault, exitApp = 406, copyDefaultAddress };
+enum Command { showWindow = 401, startService, stopService, copyVault, exitApp = 406 };
 inline constexpr wchar_t copyAddressLabel[] = L"复制连接地址";
 constexpr UINT trayMessage = WM_APP + 40, serverFinished = WM_APP + 41;
 

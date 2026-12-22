@@ -349,9 +349,9 @@ public:
         } else if (id == browseButton && !server_) {
             auto path=pickServiceDirectory(hwnd,L"选择数据目录");
             if (!path.empty()) SetWindowTextW(control(directoryBox),path.c_str());
-        } else if ((ConnectionList::isCopy(id) || id==copyDefaultAddress) && running()) {
-            // 托盘始终复制默认地址；行按钮复制本行只读框里的完整 URL。
-            const auto value=id==copyDefaultAddress ? baseAddress_ : connections.copyValue(id);
+        } else if (ConnectionList::isCopy(id) && running()) {
+            // 仅由主窗口的行按钮复制该目录的完整连接地址。
+            const auto value=connections.copyValue(id);
             if (value.empty()) return;
             auto bytes = (value.size() + 1) * sizeof(wchar_t);
             auto memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -371,7 +371,7 @@ public:
                 throw Fault("剪贴板当前不可用。");
             }
             resetCopyFeedback();
-            if (id!=copyDefaultAddress && SetTimer(hwnd, copyFeedbackTimer, 1400, nullptr)) {
+            if (SetTimer(hwnd, copyFeedbackTimer, 1400, nullptr)) {
                 copiedAddress_ = id;
                 InvalidateRect(control(id), nullptr, FALSE);
             }

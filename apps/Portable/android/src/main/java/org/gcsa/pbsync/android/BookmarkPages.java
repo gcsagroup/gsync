@@ -49,7 +49,13 @@ final class BookmarkPages {
         PageFailure(String message) { super(message); }
     }
     private static final int LIMIT = 2 * 1024 * 1024;
-    final OkHttpClient client = new OkHttpClient.Builder().followRedirects(false)
+    // WebDAV 允许局域网 HTTP 后，网页和每次资源跳转仍只访问 HTTPS 或调试回环地址。
+    final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+        HttpUrl url = chain.request().url();
+        if (!url.isHttps() && !url.host().equals("127.0.0.1") && !url.host().equals("localhost"))
+            throw new PageFailure("请使用以 https:// 开头的网址");
+        return chain.proceed(chain.request());
+    }).followRedirects(false)
         .followSslRedirects(false).callTimeout(15, TimeUnit.SECONDS).build();
 
     record MissingResource(String name, String url, String reason) {

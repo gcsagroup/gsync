@@ -273,10 +273,11 @@ struct UnifiedVaultView: View {
                          cancel: { showRemote=false }, submit: connectServer) {
             // 记住登录信息仅针对服务器账号，保险库主密码单独输入。
             Section {
+                #if os(iOS)
+                MobileServerAddressField(address: $address)
+                #else
                 TextField("服务器地址", text: $address)
-                    #if os(iOS)
-                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    #endif
+                #endif
                 TextField("用户名", text: $user)
                     #if os(iOS)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -302,7 +303,8 @@ struct UnifiedVaultView: View {
     }
 
     private func connectServer() {
-        let location=VaultLocation(display:address,permission:nil), key=master, login=access
+        let location = VaultLocation(display: address.trimmingCharacters(in: .whitespacesAndNewlines), permission: nil)
+        let key = master, login = access
         if restoringRemote {
             showRemote=false
             model.run {

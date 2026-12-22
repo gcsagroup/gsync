@@ -12,11 +12,11 @@ struct MobileSyncTarget: Codable {
         var value = self
         value.user = user.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URLComponents(string: text), let host = url.host?.lowercased(), !host.isEmpty,
+        // 此处只整理表单，直连、首次同步和已保存的地址都由 AppleDAV 在创建请求前检查私网范围。
+        guard let url = URLComponents(string: text), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.fragment == nil, url.query == nil,
-              url.scheme?.lowercased() == "https" ||
-              (url.scheme?.lowercased() == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host))
-        else { throw PBError.invalid("请输入以 https:// 开头的服务器地址。") }
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
+        else { throw PBError.invalid("请输入完整的服务器地址，包含 https:// 或 http://。") }
         value.address = text.hasSuffix("/") ? text : text + "/"
         return value
     }

@@ -1,7 +1,6 @@
 package org.gcsa.pbsync.android;
 
 import android.app.AlertDialog;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -34,8 +33,7 @@ final class ServerLoginDialog {
         this.app = app;
         this.ui = ui;
         LinearLayout fields = app.fields();
-        address = app.input("https://example.com/dav/", initial, false);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address = app.addServerAddress(fields, initial);
         user = app.input("请输入用户名", "", false);
         password = app.input("请输入密码", "", true);
         master = app.input("主密码或恢复密钥", "", true);
@@ -46,7 +44,6 @@ final class ServerLoginDialog {
             try { master.setText(supplied, 0, supplied.length); }
             finally { Arrays.fill(supplied, '\0'); }
         }
-        app.addField(fields, address, "服务器地址");
         app.addField(fields, user, "用户名");
         app.addField(fields, password, "密码");
         // 开关只作用于服务器账号。保险库主密码在分隔线下面单独输入，永不随账号保存。

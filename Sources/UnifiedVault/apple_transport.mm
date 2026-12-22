@@ -3,6 +3,9 @@
 #include "vault_wire.hpp"
 #include "include/UnifiedVault.h"
 #import <Foundation/Foundation.h>
+#include <TargetConditionals.h>
+#include <arpa/inet.h>
+#include <cstring>
 @interface PBTransfer : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic,strong) NSMutableData* bytes;
 @property(nonatomic,strong) NSHTTPURLResponse* response;
@@ -57,6 +60,21 @@
 @end
 
 namespace pb {
+// 明文只允许本机回环和 iOS 的私网 IPv4 字面量。不能依赖 DNS 解析结果或重定向决定凭据去向。
+static bool allowsHttp(NSString* host) {
+    if ([@[@"127.0.0.1", @"localhost", @"[::1]", @"::1"] containsObject:host.lowercaseString]) return true;
+#if TARGET_OS_IOS
+    in_addr ip{};
+    const char* literal = host.UTF8String;
+    if (!literal || std::strlen(literal) != host.length || inet_pton(AF_INET, literal, &ip) != 1) return false;
+    const auto value = ntohl(ip.s_addr);
+    const auto first = value >> 24, second = (value >> 16) & 0xff;
+    return first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168);
+#else
+    return false;
+#endif
+}
+
 class AppleDAV final : public VaultTransport {
     NSURL* base_;
     NSString* authorization_;
@@ -66,10 +84,22 @@ class AppleDAV final : public VaultTransport {
 public:
     AppleDAV(const char* address,const char* user,const char* password) {
         NSURLComponents* url=[NSURLComponents componentsWithString:@(address)];
-        bool local=[@[@"127.0.0.1",@"localhost",@"[::1]",@"::1"] containsObject:url.host.lowercaseString];
-        if(!url.host.length || url.user || url.password || url.query || url.fragment ||
-           !([url.scheme.lowercaseString isEqualToString:@"https"] || (local && [url.scheme.lowercaseString isEqualToString:@"http"])))
+        const bool http = [url.scheme.lowercaseString isEqualToString:@"http"];
+        if (!url.URL || !url.host.length || url.user || url.password || url.query || url.fragment ||
+            !(http || [url.scheme.lowercaseString isEqualToString:@"https"])) {
+#if TARGET_OS_IOS
+            throw Fault("请输入完整的服务器地址，包含 https:// 或 http://。");
+#else
             throw Fault("请输入以 https:// 开头的服务器地址。");
+#endif
+        }
+        if (http && !allowsHttp(url.host)) {
+#if TARGET_OS_IOS
+            throw Fault("HTTP 仅支持局域网 IP 地址，其他地址请使用 HTTPS。");
+#else
+            throw Fault("请输入以 https:// 开头的服务器地址。");
+#endif
+        }
         base_=url.URL;
         NSData* auth=[[@(user) stringByAppendingFormat:@":%@",@(password)] dataUsingEncoding:NSUTF8StringEncoding];
         authorization_=[@"Basic " stringByAppendingString:[auth base64EncodedStringWithOptions:0]];

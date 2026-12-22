@@ -1842,11 +1842,13 @@ int main(int argc, char **argv) {
         const auto labelPosition = status->mapToScene({});
         const auto dotCenter = dot->mapToScene(dot->boundingRect().center());
         const auto toggleSize = toggle->size();
-        // 从托盘启动应使用当前回环表单并撤销登录重试，不能复制未监听的相对路径。
-        require(!qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(), "inactive tray can copy URL");
+        // 复制仅保留在主窗口的目录行。托盘无论服务状态如何，都不应注册地址复制命令。
+        for (auto *action : serviceMenu.actions())
+            require(!action->text().contains("复制"), "service tray retained a copy action");
+        // 从托盘启动使用当前回环表单，并撤销登录重试。
         resumeTimer.start(30000);
         qtCheck::clickTray(tray, serviceMenu, "启动服务", directory, "server-tray-idle");
-        require(!resumeTimer.isActive() && qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(),
+        require(!resumeTimer.isActive() && qtCheck::trayAction(serviceMenu, "停止服务")->isEnabled(),
                 "tray start did not update available actions");
         require(server.running(), qPrintable(server.error()));
         // 运行状态紧跟启停按钮，标题栏不再单独显示状态。
@@ -1945,8 +1947,10 @@ int main(int argc, char **argv) {
         click(window, "formHome");
         qtCheck::exerciseLocalSync(window, vault, server, localFolder, directory);
         qtCheck::clickTray(tray, serviceMenu, "停止服务", directory, "server-tray-running");
-        require(!qtCheck::trayAction(serviceMenu, "复制默认连接地址")->isEnabled(), "stopping tray retained URL");
+        if (server.stopping())
+            require(!qtCheck::trayAction(serviceMenu, "停止服务")->isEnabled(), "tray allowed a second stop");
         waitFor([&] { return !server.running(); }, "server did not stop");
+        require(qtCheck::trayAction(serviceMenu, "启动服务")->isEnabled(), "tray did not restore start");
         QTest::qWait(380);
         require(tray.icon().pixmap(32).toImage() == idleTray, "tray kept animating after stop");
         require(showedStopping && !stoppingIcon.isEmpty() && stoppingIcon != stoppedIcon, "stopping indicator missing");

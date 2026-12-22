@@ -185,13 +185,10 @@ def tray_command(pid, hwnd, action, running):
     popup = wait('通知区域右键菜单', lambda: window(pid, '#32768'))
     menu = wait('右键菜单句柄', lambda: send(popup, 0x01e1, 0, 0))  # MN_GETHMENU
     ids = [user.GetMenuItemID(menu, i) for i in range(user.GetMenuItemCount(menu))]
-    for cmd in (401, 402, 403, 407, 406):
-        assert cmd in ids
-    # 托盘与窗口中的复制命令都面向 WebDAV 客户端连接。
-    label = c.create_unicode_buffer(32)
-    assert user.GetMenuStringW(w.HMENU(menu), 407, label, len(label), 0) and label.value == '复制默认目录地址'
+    # 分隔线没有命令。复制地址仅保留在主窗口的各目录行。
+    assert [cmd for cmd in ids if cmd not in (0, -1, 0xffffffff)] == [401, 402, 403, 406]
     assert bool(user.GetMenuState(menu, 402, 0) & 3) == running
-    assert all(bool(user.GetMenuState(menu, cmd, 0) & 3) != running for cmd in (403, 407))
+    assert bool(user.GetMenuState(menu, 403, 0) & 3) != running
     def highlighted():
         return next((cmd for cmd in ids if cmd > 0 and user.GetMenuState(menu, cmd, 0) & 0x80), None)
     for _ in ids:

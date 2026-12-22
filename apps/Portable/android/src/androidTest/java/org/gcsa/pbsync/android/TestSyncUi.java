@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,7 +54,15 @@ final class TestSyncUi {
                 EditText input = root.findViewById(label.getLabelFor());
                 input.setText(pairs[i + 1]);
             }
-            return button.performClick();
+            boolean initializing = find(root, TextView.class, "确认当前主密码") != null;
+            if (initializing) {
+                check(find(root, TextView.class, "使用同一主密码，解锁后自动同步。") != null
+                    && find(root, TextView.class, "本机会保存登录信息，用于自动同步。") == null, "同步确认说明重复");
+            }
+            if (!button.performClick()) return false;
+            // 在同一主线程回调中检查连接动画，避免依赖测试服务器的响应速度。
+            if (initializing) checkProgress("正在连接…");
+            return true;
         });
     }
 
@@ -75,7 +84,35 @@ final class TestSyncUi {
         });
     }
 
-    void verify(Context app, Path run, String url) throws Exception {
+    /** 进度动画和状态文案同属一个页面，不能在已就绪后残留。 */
+    private void checkProgress(String state) {
+        View title = visible(TextView.class, state);
+        check(title != null, "同步忙碌状态未展示");
+        ProgressBar spinner = (ProgressBar)find(title.getRootView(), ProgressBar.class, null);
+        check(spinner != null && spinner.isShown() && spinner.isIndeterminate(), "同步进度圈未展示");
+    }
+
+    private void refresh(Activity activity, boolean render) {
+        runner.untilUi("自动同步状态卡", () -> {
+            Button refresh = (Button)visible(Button.class, "立即同步");
+            if (refresh == null || !refresh.isEnabled() || refresh.getWidth() == 0) return false;
+            check(refresh.getContentDescription().equals("立即同步") && !refresh.getText().toString().equals("立即同步"),
+                "刷新应为带读屏说明的图标按钮");
+            check(visible(ProgressBar.class, null) == null, "同步完成后进度未消失");
+            // 仅在本次合成库已同步、密码弹窗已关闭后渲染测试页面。
+            if (render) {
+                try { renderFixture(activity, activity.findViewById(android.R.id.content), "sync"); }
+                catch (java.io.IOException error) { throw new AssertionError(error); }
+            }
+            check(refresh.performClick(), "手动刷新不可用");
+            checkProgress("正在同步…");
+            check(!visible(Button.class, "立即同步").isEnabled() && !visible(Button.class, "断开同步").isEnabled(),
+                "同步期间仍可重复操作");
+            return true;
+        });
+    }
+
+    void verify(Context app, Path run, String url, boolean render) throws Exception {
         check(url.startsWith("http://127.0.0.1:"), "仅允许测试服务");
         VaultLocations locations = new VaultLocations(app);
         String previous = locations.recent();
@@ -96,7 +133,7 @@ final class TestSyncUi {
             enter("确认", "确认当前主密码", MASTER);
             ready();
             check(binding.exists(), "未保存本机授权");
-            click("立即同步");
+            refresh(activity, render);
             ready();
             click("锁定");
             runner.untilUi("锁定后回到解锁页", () -> visible(Button.class, "解锁") != null);

@@ -2,6 +2,7 @@
 plugins { id 'com.android.application' }
 
 def licenseAssets = layout.buildDirectory.dir('generated/pbsync-license')
+def localTls = providers.gradleProperty('gsyncLocalTls').orNull == 'true'
 def copyLicense = tasks.register('copyProjectLicense', Sync) {
     from('../../../LICENSE')
     from('../../../Sources/VaultFormat/schema.sql')
@@ -10,6 +11,16 @@ def copyLicense = tasks.register('copyProjectLicense', Sync) {
 
 android {
     namespace 'org.gcsa.pbsync.android'
+    // 仅显式选择的本地调试构建可附加 IP 专用的测试公钥配置。正式包不读取本机测试资源。
+    buildTypes {
+        debug {
+            manifestPlaceholders = [networkConfig: localTls ? 'local_tls_network' : 'debug_network']
+        }
+        release { manifestPlaceholders = [networkConfig: 'release_network'] }
+    }
+    if (localTls) {
+        sourceSets.debug.res.srcDir('../../../build/portable/https-test/res')
+    }
     // 重构分支固定经过验证的编译工具，设备运行范围由 defaultConfig 单独声明。
     compileSdk = 37
     compileSdkMinor = 2
