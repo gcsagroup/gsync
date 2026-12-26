@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.nio.file.Files;
@@ -112,6 +113,26 @@ final class TestSyncUi {
         });
     }
 
+    /** 用独立控件模拟分屏和恢复宽度，不修改整机字号，也不改变真实同步卡的布局。 */
+    private static void checkDetailsLayout(Activity activity) {
+        LibraryUi ui = new LibraryUi(activity);
+        TextView address = ui.text("https://example.test/dav/fixture/", 20, LibraryUi.MUTED, false);
+        Button unlink = ui.button("断开同步", false, () -> {});
+        unlink.setTextSize(20);
+        var details = new SyncPage.ConnectionDetails(address, unlink);
+        int height = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        int narrow = ui.dp(220);
+        details.measure(View.MeasureSpec.makeMeasureSpec(narrow, View.MeasureSpec.EXACTLY), height);
+        details.layout(0, 0, narrow, details.getMeasuredHeight());
+        check(details.getOrientation() == LinearLayout.VERTICAL && address.getWidth() == narrow
+            && unlink.getTop() >= address.getBottom() && unlink.getHeight() >= ui.dp(48),
+            "大字号下地址与断开按钮未分行或触控区过小");
+        int wide = ui.dp(1200);
+        details.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), height);
+        check(details.getOrientation() == LinearLayout.HORIZONTAL && address.getMeasuredWidth() + unlink.getMeasuredWidth() == wide,
+            "恢复宽度后仍分行或按钮被挤出");
+    }
+
     void verify(Context app, Path run, String url, boolean render) throws Exception {
         check(url.startsWith("http://127.0.0.1:"), "仅允许测试服务");
         VaultLocations locations = new VaultLocations(app);
@@ -126,15 +147,40 @@ final class TestSyncUi {
         try {
             unlock();
             click("开启同步");
-            enter("连接", "服务器地址", url, "用户名", "fixture", "密码", "fixture-only");
-            // 返回后重查目录，旧的主密码和已探测授权不能复用。
+            // 先提交无法通过本地校验的地址，确认修正时保留原表单且不会向公网发送凭据。
+            enter("连接", "服务器地址", "http://example.test/dav/", "用户名", "fixture", "密码", "fixture-only");
+            runner.untilUi("同步地址原位纠错", () -> {
+                View warning = visible(TextView.class, "HTTP 仅支持局域网 IP 地址，其他地址请使用 HTTPS。");
+                if (warning == null) return false;
+                View form = warning.getRootView();
+                EditText secret = form.findViewById(find(form, TextView.class, "密码").getLabelFor());
+                check(secret.isEnabled() && secret.getTransformationMethod() != null && secret.length() > 0,
+                    "地址校验后丢失口令或未隐藏");
+                check(find(form, Button.class, "连接").isEnabled(), "同步表单不能重试");
+                return true;
+            });
+            enter("连接", "服务器地址", url);
             click("返回");
+            runner.untilUi("返回重新输入登录密码", () -> {
+                View button = visible(Button.class, "连接");
+                if (button == null || !button.hasWindowFocus()) return false;
+                View form = button.getRootView();
+                EditText password = form.findViewById(find(form, TextView.class, "密码").getLabelFor());
+                check(password.length() == 0, "返回仍保留服务器密码");
+                return true;
+            });
             enter("连接", "服务器地址", url, "用户名", "fixture", "密码", "fixture-only");
             enter("确认", "确认当前主密码", MASTER);
             ready();
             check(binding.exists(), "未保存本机授权");
+            runner.runOnMainSync(() -> checkDetailsLayout(activity));
+            // 定时或手动刷新只允许替换服务器区，不能折叠用户正在查看的位置。
+            click("本地保险库");
+            String location = "应用内 / " + file.getFileName();
+            runner.untilUi("查看当前库位置", () -> visible(TextView.class, location) != null);
             refresh(activity, render);
             ready();
+            runner.untilUi("刷新保留展开位置", () -> visible(TextView.class, location) != null);
             click("锁定");
             runner.untilUi("锁定后回到解锁页", () -> visible(Button.class, "解锁") != null);
             DavStorage dav = new DavStorage(url, "fixture", "fixture-only".toCharArray());

@@ -5,6 +5,7 @@ import android.os.Looper;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import org.gcsa.pbsync.DavStorage;
 import org.gcsa.pbsync.RemoteVault;
 import org.gcsa.pbsync.VaultException;
@@ -57,6 +58,11 @@ final class WebDavSync implements AutoCloseable {
 
     // 会话关闭后允许在途请求结束，但不再回调旧界面，也不再启动下一轮。
     private void start(Job job, Runnable success) {
+        start(job, success, null);
+    }
+
+    // 首次探测的错误归仍在显示的表单。自动同步失败才显示在状态卡中并按原间隔重试。
+    private void start(Job job, Runnable success, Consumer<String> formError) {
         main.removeCallbacks(tick);
         busy = true;
         error = "";
@@ -64,23 +70,25 @@ final class WebDavSync implements AutoCloseable {
         io.execute(() -> {
             try {
                 boolean imported = job.run();
-                main.post(() -> finish(imported, "", success));
+                main.post(() -> finish(imported, "", success, null));
             } catch (Exception failure) {
                 String message = failure instanceof VaultException ? MainActivity.message(failure)
+                    : formError != null ? ServerLoginFeedback.message(failure)
                     : failure instanceof javax.crypto.AEADBadTagException ? "无法验证同步信息，请检查主密码或恢复密钥，或重新连接。"
                     : "同步未完成，请检查网络、服务器和访问权限。";
-                main.post(() -> finish(false, message, null));
+                main.post(() -> finish(false, message, null, formError));
             }
         });
     }
 
-    private void finish(boolean imported, String message, Runnable success) {
+    private void finish(boolean imported, String message, Runnable success, Consumer<String> formError) {
         if (revoked) return;
         busy = false;
-        error = message;
+        error = formError == null ? message : "";
         linked = binding.exists();
         if (success != null) success.run();
         else if (pending != null) cancel(pending);
+        if (formError != null) formError.accept(message);
         if (linked) {
             if (message.isEmpty()) completed = System.currentTimeMillis();
             schedule(again ? 800 : message.isEmpty() ? 20000 : 30000);
@@ -105,8 +113,9 @@ final class WebDavSync implements AutoCloseable {
         @Override public void close() { Arrays.fill(login, (char)0); }
     }
 
-    void inspect(String url, String user, char[] login, java.util.function.Consumer<Candidate> confirm) {
-        if (busy || linked || revoked) { Arrays.fill(login, (char)0); return; }
+    /** 只读探测。接收任务后由通道清理凭据副本，失败在原表单重试，不把账号写入本机。 */
+    boolean inspect(String url, String user, char[] login, Consumer<Candidate> confirm, Consumer<String> failed) {
+        if (busy || linked || revoked) return false;
         try {
             Candidate candidate = new Candidate(url, user, login);
             pending = candidate;
@@ -115,20 +124,20 @@ final class WebDavSync implements AutoCloseable {
                     candidate.existing = SyncTarget.inspect(candidate.dav, source.identity());
                     return false;
                 } catch (Exception error) { candidate.close(); throw error; }
-            }, () -> confirm.accept(candidate));
+            }, () -> confirm.accept(candidate), failed);
         } catch (Exception failure) {
             Arrays.fill(login, (char)0);
-            error = MainActivity.message(failure);
-            update.accept(false);
+            failed.accept(MainActivity.message(failure));
         }
+        return true;
     }
 
-    // 确认后凭据的释放责任已交给后台任务；取消时立即销毁临时授权。
-    void cancel(Candidate candidate) {
-        if (pending == candidate) {
-            pending = null;
-            candidate.close();
-        }
+    /** 只有撤回当前待确认的授权才可返回表单。确认后的凭据归后台任务，锁定后不再回调界面。 */
+    boolean cancel(Candidate candidate) {
+        if (pending != candidate) return false;
+        pending = null;
+        candidate.close();
+        return !revoked;
     }
 
     /** 空目录再次探测并复验本地主密码。已存在的同源库必须先独立解锁，不能以本地文件覆盖。 */
@@ -218,7 +227,7 @@ final class WebDavSync implements AutoCloseable {
         revoked = true;
         source.onChange(null);
         main.removeCallbacks(tick);
-        if (pending != null) pending.close();
+        if (pending != null) cancel(pending);
         io.shutdown();
     }
 }

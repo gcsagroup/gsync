@@ -3,6 +3,48 @@
 import SwiftUI
 import PBsyncCore
 
+/// 服务器凭据和主密码单独管理显隐。提交、退到后台或离开表单时一律重新遮盖。
+struct MobileSecretField: View {
+    private let hint: String
+    private let subject: String
+    @Binding private var text: String
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.scenePhase) private var phase
+    @State private var revealed = false
+    private enum Field { case visible, masked }
+    @FocusState private var focus: Field?
+
+    init(_ hint: String, text: Binding<String>, subject: String? = nil) {
+        self.hint = hint
+        self.subject = subject ?? hint
+        _text = text
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if revealed { TextField(hint, text: $text).focused($focus, equals: .visible) }
+                else { SecureField(hint, text: $text).focused($focus, equals: .masked) }
+            }
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .privacySensitive()
+            Button {
+                let resume = focus != nil
+                revealed.toggle()
+                if resume { focus = revealed ? .visible : .masked }
+            } label: {
+                Image(systemName: revealed ? "eye.slash" : "eye")
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel((revealed ? "隐藏" : "显示") + subject)
+        }
+        .onChange(of: enabled) { _, active in if !active { revealed = false } }
+        .onChange(of: phase) { _, state in if state != .active { revealed = false } }
+        .onDisappear { revealed = false }
+    }
+}
+
 /// 直连与同步共用空白提示。只有用户明确填写 HTTP 地址时才展示账号明文传输提醒。
 struct MobileServerAddressField: View {
     @Binding var address: String
@@ -148,12 +190,17 @@ struct MobileSyncPage: View {
                 }.accessibilityLabel("立即同步")
             }.frame(minHeight: 64)
             Divider().padding(.trailing, 8)
-            HStack(spacing: 8) {
-                Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).privacySensitive()
-                Spacer(minLength: 0)
-                Button("断开同步") { unlinking = true }
-                    .font(.footnote.weight(.medium)).fixedSize().frame(minHeight: 44).padding(.horizontal, 8)
+            // 目录尾部用于区分同一服务器上的库。长地址和大字号改为分行，不截断路径。
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    addressLabel.fixedSize()
+                    Spacer(minLength: 0)
+                    unlinkButton.fixedSize()
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    addressLabel.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    unlinkButton
+                }
             }
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 3)
@@ -161,6 +208,18 @@ struct MobileSyncPage: View {
         .buttonStyle(.borderless)
         .disabled(channel.busy)
         .listRowSeparator(.hidden)
+    }
+
+    private var addressLabel: some View {
+        Text(verbatim: channel.address).font(.footnote).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true).privacySensitive()
+    }
+
+    private var unlinkButton: some View {
+        Button { unlinking = true } label: {
+            Text("断开同步").font(.footnote.weight(.medium))
+                .frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle())
+        }
     }
 
     private func row(_ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -186,6 +245,7 @@ private struct MobileSyncSetup: View {
     @State private var target = MobileSyncTarget()
     @State private var existing: Bool?
     @State private var credential = ""
+    @State private var feedback = ""
 
     var body: some View {
         NavigationStack {
@@ -197,7 +257,7 @@ private struct MobileSyncSetup: View {
                              "使用同一主密码，解锁后自动同步。").foregroundStyle(.secondary)
                     }
                     Section {
-                        SecureField(existing ? "请输入主密码或恢复密钥" : "请输入本地保险库主密码", text: $credential)
+                        MobileSecretField(existing ? "主密码或恢复密钥" : "当前主密码", text: $credential)
                     } header: { Text(existing ? "解锁服务器上的保险库" : "确认当前主密码") }
                 } else {
                     Section("服务器地址") {
@@ -205,10 +265,10 @@ private struct MobileSyncSetup: View {
                     }
                     Section {
                         TextField("用户名", text: $target.user)
-                        SecureField("密码", text: $target.access)
+                        MobileSecretField("密码", text: $target.access, subject: "服务器密码")
                     }
                 }
-                if !channel.errorText.isEmpty { Text(channel.errorText).foregroundStyle(.red) }
+                if !feedback.isEmpty { Text(feedback).foregroundStyle(.red) }
             }
             .font(.subheadline)
             .contentMargins(.top, 8, for: .scrollContent)
@@ -219,15 +279,17 @@ private struct MobileSyncSetup: View {
             .safeAreaInset(edge: .bottom) {
                 MobileActions(title: existing == nil ? "连接" : "确认",
                               cancelTitle: existing == nil ? "取消" : "返回",
-                              disabled: existing == nil ? target.address.isEmpty : credential.isEmpty,
+                              disabled: existing == nil ? target.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : credential.isEmpty,
                               progress: channel.busy ? "正在连接…" : nil, cancel: {
+                    feedback = ""
                     if existing == nil { dismiss() } else { credential = ""; target.access = ""; existing = nil }
                 }, submit: {
+                    feedback = ""
                     if let existing {
-                        channel.connect(target, existing: existing, credential: credential) { dismiss() }
+                        channel.connect(target, existing: existing, credential: credential, failed: { feedback = $0 }) { dismiss() }
                         credential = ""
                     } else {
-                        channel.inspect(target) { checked, found in target = checked; existing = found }
+                        channel.inspect(target, failed: { feedback = $0 }) { checked, found in target = checked; existing = found }
                     }
                 })
             }

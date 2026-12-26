@@ -268,12 +268,15 @@ public final class VaultInteropTest extends Instrumentation {
             checkFieldHint(form, "密码", "请输入密码");
             ViewGroup fields = (ViewGroup)remember.getParent();
             View password = form.findViewById(find(fields, TextView.class, "密码").getLabelFor());
-            check(fields.indexOfChild(password) + 1 == fields.indexOfChild(remember)
+            View passwordRow = (View)password.getParent();
+            check(fields.indexOfChild(passwordRow) + 1 == fields.indexOfChild(remember)
                 && fields.indexOfChild(remember) < fields.indexOfChild(find(fields, TextView.class, "解锁保险库")),
                 "记住登录信息不能放在保险库主密码下方");
             int touchHeight = Math.round(48 * remember.getResources().getDisplayMetrics().density);
-            check(remember.getWidth() == password.getWidth() && remember.getHeight() >= touchHeight,
+            check(remember.getWidth() == passwordRow.getWidth() && remember.getHeight() >= touchHeight,
                 "记住登录信息应占据整行，保留足够的点击高度");
+            check(find(form, Button.class, "显示服务器密码").getWidth() >= touchHeight
+                && find(form, Button.class, "显示主密码或恢复密钥").getWidth() >= touchHeight, "显隐按钮触控区过小");
             // 记住凭据必须由用户主动选择，回环失败测试前恢复默认关闭。
             check(!remember.isChecked(), "记住登录信息应默认关闭");
             remember.performClick();
@@ -506,6 +509,7 @@ public final class VaultInteropTest extends Instrumentation {
                     clickButton("新增账号");
                     return false;
                 });
+                boolean discard = attempt == 0;
                 untilUi("密码行显隐", () -> {
                     View save = visible(Button.class, "保存");
                     View root = save.getRootView();
@@ -519,8 +523,34 @@ public final class VaultInteropTest extends Instrumentation {
                     check(password.getSelectionStart() == 2 && password.getSelectionEnd() == 4, "密码选区丢失");
                     eye.performClick();
                     check(password.getTransformationMethod() != null && "fixture-only".contentEquals(password.getText()), "隐藏更改了密码");
-                    return clickButton("关闭");
+                    // 撤销到原值不拦截关闭。仍有修改时先检查标题校验，再验证系统返回不会销毁草稿。
+                    if (!discard) {
+                        password.getText().clear();
+                        return clickButton("关闭");
+                    }
+                    save.performClick();
+                    EditText title = root.findViewById(find(root, TextView.class, "标题").getLabelFor());
+                    check(title.hasFocus() && title.getError() != null, "空标题未定位到字段");
+                    title.setText("测试账号");
+                    title.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+                    check(root.findViewById(find(root, TextView.class, "网址").getLabelFor()).hasFocus(),
+                        "键盘下一项未按顺序定位");
+                    root.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK));
+                    root.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK));
+                    return true;
                 });
+                if (discard) {
+                    untilUi("系统返回保留草稿", () -> clickButton("继续编辑"));
+                    untilUi("继续编辑后保留密码", () -> {
+                        View close = visible(Button.class, "关闭");
+                        if (close == null || !close.hasWindowFocus()) return false;
+                        View root = close.getRootView();
+                        EditText password = root.findViewById(find(root, TextView.class, "密码").getLabelFor());
+                        check("fixture-only".contentEquals(password.getText()), "继续编辑丢失草稿");
+                        return close.performClick();
+                    });
+                    untilUi("确认放弃", () -> clickButton("放弃更改"));
+                }
                 untilUi("关闭编辑器", () -> visible(Button.class,"保存") == null);
             }
         } finally {

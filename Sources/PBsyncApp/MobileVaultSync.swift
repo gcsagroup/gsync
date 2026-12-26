@@ -80,7 +80,7 @@ struct MobileSyncTarget: Codable {
     }
 
     /// 探测、确认和定时交换串行执行。编辑发生在传输中时仅追加一轮，避免遗漏最后一次修改。
-    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+    private func run(failed: ((String) -> Void)? = nil, _ action: @escaping @MainActor () async throws -> Void) {
         guard owner != nil, !busy else { return }
         timer?.cancel()
         busy = true; errorText = ""
@@ -88,7 +88,9 @@ struct MobileSyncTarget: Codable {
             do { try await action() }
             catch {
                 guard !Task.isCancelled else { return }
-                errorText = MobileVaultFeedback.message(for: error, fallback: "同步未完成，请检查网络和服务器设置。")
+                // 初次连接失败仅反馈给当前表单。取消或返回后，错误不应污染自动同步状态。
+                let message = MobileVaultFeedback.message(for: error, fallback: "同步未完成，请检查网络和服务器设置。")
+                if let failed { failed(message) } else { errorText = message }
             }
             guard !Task.isCancelled else { return }
             busy = false
@@ -99,8 +101,10 @@ struct MobileSyncTarget: Codable {
         }
     }
 
-    func inspect(_ input: MobileSyncTarget, done: @escaping (MobileSyncTarget, Bool) -> Void) {
-        run { [self] in
+    /// 只读检查后再转入主密码确认。无论哪一步失败，都由当前表单处理提示。
+    func inspect(_ input: MobileSyncTarget, failed: @escaping (String) -> Void,
+                 done: @escaping (MobileSyncTarget, Bool) -> Void) {
+        run(failed: failed) { [self] in
             let target = try input.normalized()
             let db = try await local()
             let result = try await db.synchronize(.inspect, address: target.address, user: target.user, access: target.access)
@@ -109,8 +113,10 @@ struct MobileSyncTarget: Codable {
         }
     }
 
-    func connect(_ target: MobileSyncTarget, existing: Bool, credential: String, done: @escaping () -> Void) {
-        run { [self] in
+    /// 交换成功并保存授权后才关闭表单，失败不把主密码写入授权。
+    func connect(_ target: MobileSyncTarget, existing: Bool, credential: String,
+                 failed: @escaping (String) -> Void, done: @escaping () -> Void) {
+        run(failed: failed) { [self] in
             let db = try await local()
             let result = try await db.synchronize(existing ? .connect : .initialize, address: target.address,
                                                   user: target.user, access: target.access, credential: credential)

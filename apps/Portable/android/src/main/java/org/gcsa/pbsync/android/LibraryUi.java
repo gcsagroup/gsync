@@ -11,6 +11,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.PersistableBundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -169,7 +170,7 @@ final class LibraryUi {
         }
     }
 
-    /** 账号与 API 密钥编辑共用同行按钮，显隐只影响传入的字段。 */
+    /** 各类口令共用同行按钮，显隐只影响传入的字段。 */
     LinearLayout passwordRow(EditText field, String label) {
         LinearLayout row = row();
         row.setBaselineAligned(false);
@@ -180,6 +181,32 @@ final class LibraryUi {
         trailing.setMarginStart(dp(6));
         row.addView(eye, trailing);
         return row;
+    }
+
+    /** 按实际可见字段接力，跳过显隐按钮和开关。多行备注保留换行，不把回车当作保存。 */
+    static void keyboardOrder(Button submit, EditText... fields) {
+        for (int i = 0; i < fields.length; i++) {
+            EditText field = fields[i];
+            EditText next = i + 1 < fields.length ? fields[i + 1] : null;
+            if (next == null && submit == null) continue;
+            int action = next == null ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT;
+            field.setImeOptions((field.getImeOptions() & ~EditorInfo.IME_MASK_ACTION) | action);
+            field.setOnEditorActionListener((v, requested, event) -> {
+                if (requested != action) return false;
+                if (next != null) next.requestFocus();
+                else if (submit.isEnabled() && submit.isShown()) submit.performClick();
+                return true;
+            });
+        }
+    }
+
+    /** 提交时同时锁住输入和同行按钮，先隐藏已展开的口令，失败后也保持遮盖。 */
+    static void enableForm(View view, boolean enabled) {
+        if (!enabled && view instanceof PasswordEye eye) eye.mask();
+        view.setEnabled(enabled);
+        if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) enableForm(group.getChildAt(i), enabled);
+        }
     }
 
     TextView badge(Icon icon, int size, int color, int fill) {
@@ -296,6 +323,7 @@ final class LibraryUi {
         }
         view.setSelected(selected);
         view.setContentDescription(label);
+        if (iconsOnly) view.setTooltipText(label);
         view.setFocusable(true);
         view.setDefaultFocusHighlightEnabled(false);
         view.setOnClickListener(v -> click.run());

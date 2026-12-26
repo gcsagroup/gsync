@@ -17,10 +17,17 @@ enum VaultSave {
 }
 
 private enum FileAction { case open, authorizeFolder, create, backup, restore, attach, exportAttachment }
-private struct VaultEditor: Identifiable {
+/// 只在当前解锁会话中比较草稿。文件操作通过单独的选择器完成，界面显隐状态不计入修改。
+struct VaultEditor: Identifiable {
     var id = UUID()
     var item = "", version = "", parent = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
     var attachments: [[String:Any]] = []
+
+    /// 回到原值后直接关闭，口令字段按原始 UTF-8 比较，不因 Unicode 等价而遗漏修改。
+    func hasChanges(from initial: VaultEditor) -> Bool {
+        title != initial.title || url != initial.url || username != initial.username ||
+        !password.utf8.elementsEqual(initial.password.utf8) || notes != initial.notes || parent != initial.parent
+    }
 }
 struct UnifiedVaultView: View {
     @ObservedObject var model: UnifiedVaultModel
@@ -282,7 +289,11 @@ struct UnifiedVaultView: View {
                     #if os(iOS)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     #endif
+                #if os(iOS)
+                MobileSecretField("密码", text: $access, subject: "服务器密码")
+                #else
                 SecureField("密码", text: $access)
+                #endif
                 if !restoringRemote { Toggle("记住用户名和密码", isOn: $remember) }
             }
             Section(creating ? "设置保险库主密码" : "解锁保险库") {
@@ -290,8 +301,18 @@ struct UnifiedVaultView: View {
                     Toggle("在空文件夹中新建保险库", isOn: $createRemote)
                         .onChange(of: createRemote) { _, _ in master = ""; confirm = "" }
                 }
+                #if os(iOS)
+                MobileSecretField(creating ? "主密码" : "主密码或恢复密钥", text: $master).id(creating)
+                if creating {
+                    MobileSecretField("确认主密码", text: $confirm)
+                    if !confirm.isEmpty && master != confirm {
+                        Text("两次输入的主密码不一致").font(.footnote).foregroundStyle(.red)
+                    }
+                }
+                #else
                 SecureField(creating ? "主密码" : "主密码或恢复密钥", text: $master)
                 if creating { SecureField("确认主密码", text: $confirm) }
+                #endif
             }
             if !loginError.isEmpty {
                 Text(verbatim: loginError).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -355,8 +376,16 @@ struct UnifiedVaultView: View {
             }
         }) {
             TextField("文件名",text:$filename)
+            #if os(iOS)
+            MobileSecretField(action == .backup ? "备份文件的主密码" : "新保险库的主密码", text: $master)
+            MobileSecretField("确认主密码", text: $confirm)
+            if !confirm.isEmpty && master != confirm {
+                Text("两次输入的主密码不一致").font(.footnote).foregroundStyle(.red)
+            }
+            #else
             SecureField(action == .backup ? "备份文件的主密码" : "新保险库的主密码", text: $master)
             SecureField("确认主密码",text:$confirm)
+            #endif
         }
     }
 
@@ -553,8 +582,16 @@ struct UnifiedVaultView: View {
 private struct VaultEntryForm: View {
     @Environment(\.dismiss) var dismiss
     @State var value: VaultEditor
+    #if os(iOS)
+    private let original: VaultEditor
+    @State private var discarding = false
+    @State private var needsSave = false
+    #endif
     var onSave:(VaultEditor)->Void, onDelete:()->Void, onFile:(Bool,String)->Void
     init(initial:VaultEditor,onSave:@escaping(VaultEditor)->Void,onDelete:@escaping()->Void,onFile:@escaping(Bool,String)->Void) {
+        #if os(iOS)
+        original = initial
+        #endif
         _value=State(initialValue:initial); self.onSave=onSave; self.onDelete=onDelete; self.onFile=onFile
     }
     @State private var deleting=false
@@ -578,10 +615,22 @@ private struct VaultEntryForm: View {
         }
     }
     #endif
+    private func closeEditor() {
+        #if os(iOS)
+        if value.hasChanges(from: original) {
+            input = nil
+            passwordVisible = false
+            discarding = true
+            return
+        }
+        #endif
+        dismiss()
+    }
+
     var body: some View {
         let name = value.kind == "folder" ? "文件夹" : value.kind == "login" ? "账号" : "收藏"
         VaultForm(title: (value.item.isEmpty ? "新增" : "编辑") + name, primary: "保存",
-                  disabled: value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cancel: { dismiss() }, submit: { onSave(value) }) {
+                  disabled: value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cancel: closeEditor, submit: { onSave(value) }) {
             #if os(iOS)
             entryField("标题", text: $value.title, field: .title, next: value.kind == "folder" ? .notes : .url)
             if value.kind != "folder" {
@@ -642,16 +691,42 @@ private struct VaultEntryForm: View {
                 }
             }
         }
+        #if os(iOS)
+        .interactiveDismissDisabled(value.hasChanges(from: original))
+        .confirmationDialog("放弃未保存的更改？", isPresented: $discarding, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        }
+        .alert("请先保存更改，再操作附件", isPresented: $needsSave) {
+            Button("继续编辑", role: .cancel) {}
+        }
+        #endif
         .confirmationDialog("移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
+    }
+
+    // 系统选择器会释放编辑器和口令。保留有改动的表单，让用户主动保存后再处理附件。
+    private func openAttachment(exporting: Bool, id: String) {
+        #if os(iOS)
+        if value.hasChanges(from: original) {
+            input = nil
+            passwordVisible = false
+            needsSave = true
+            return
+        }
+        #endif
+        onFile(exporting, id)
     }
 
     @ViewBuilder private var attachmentActions: some View {
         ForEach(value.attachments.indices,id:\.self) { index in
             if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
-                Menu(name) { Button("导出附件") { onFile(true,id) }; Button("替换附件") { onFile(false,id) } }
+                Menu(name) {
+                    Button("导出附件") { openAttachment(exporting: true, id: id) }
+                    Button("替换附件") { openAttachment(exporting: false, id: id) }
+                }
             }
         }
-        Button("添加附件") { onFile(false,"") }
+        Button("添加附件") { openAttachment(exporting: false, id: "") }
     }
 }
 

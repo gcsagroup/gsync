@@ -13,15 +13,16 @@ import android.widget.TextView;
 
 import java.util.Arrays;
 
-/** 直连服务器的受保护表单。只负责本次输入、原位进度和失败重试，会话由 Activity 管理。 */
+/** 直连和同步共用受保护的服务器表单。同步探测只收集服务器凭据，后续确认才要求主密码。 */
 final class ServerLoginDialog {
-    /** 返回 true 表示任务已入队，接收方必须在工作线程释放两个口令副本。 */
+    /** 返回 true 时由接收方释放口令副本。同步探测不提供主密码，也不写入直连账号。 */
     interface Submit {
         boolean start(String url, String user, char[] password, char[] master, boolean remember);
     }
 
     private final MainActivity app;
     private final LibraryUi ui;
+    private final LinearLayout fields;
     private final EditText address, user, password, master;
     private final Switch remember;
     private final TextView feedback;
@@ -30,70 +31,82 @@ final class ServerLoginDialog {
     private ProgressButton progress;
 
     ServerLoginDialog(MainActivity app, LibraryUi ui, String initial, char[] supplied) {
-        this.app = app;
-        this.ui = ui;
-        LinearLayout fields = app.fields();
-        address = app.addServerAddress(fields, initial);
-        user = app.input("请输入用户名", "", false);
-        password = app.input("请输入密码", "", true);
-        master = app.input("主密码或恢复密钥", "", true);
-        // 只在活动弹窗中保留遮盖的输入供重试，禁止系统保存表单后在重建时恢复口令。
-        password.setSaveEnabled(false);
-        master.setSaveEnabled(false);
+        this(app, ui, initial, "", true);
         if (supplied != null) {
             try { master.setText(supplied, 0, supplied.length); }
             finally { Arrays.fill(supplied, '\0'); }
         }
+    }
+
+    /** 同步返回上一步只恢复地址与用户名，重新探测时须重新输入登录密码。 */
+    static ServerLoginDialog forSync(MainActivity app, LibraryUi ui, String initial, String username) {
+        return new ServerLoginDialog(app, ui, initial, username, false);
+    }
+
+    private ServerLoginDialog(MainActivity app, LibraryUi ui, String initial, String username, boolean direct) {
+        this.app = app;
+        this.ui = ui;
+        fields = app.fields();
+        address = app.addServerAddress(fields, initial);
+        user = app.input("请输入用户名", username, false);
+        password = app.input("请输入密码", "", true);
         app.addField(fields, user, "用户名");
-        app.addField(fields, password, "密码");
-        // 开关只作用于服务器账号。保险库主密码在分隔线下面单独输入，永不随账号保存。
-        remember = new Switch(app);
-        remember.setText("记住用户名和密码");
-        remember.setTextSize(ui.bodySize());
-        remember.setTextColor(LibraryUi.INK);
-        remember.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        remember.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6));
-        remember.setSwitchPadding(ui.dp(12));
-        remember.setMinimumHeight(ui.dp(52));
-        remember.setBackground(ui.ripple(0, 12, 0));
-        fields.addView(remember, -1, -2);
-        fields.addView(ui.divider(), -1, ui.dp(1));
-        app.addField(fields, master, "解锁保险库");
+        app.addPasswordField(fields, password, "密码", "服务器密码");
+        remember = direct ? rememberSwitch() : null;
+        master = direct ? app.input("主密码或恢复密钥", "", true) : null;
+        if (direct) {
+            fields.addView(remember, -1, -2);
+            fields.addView(ui.divider(), -1, ui.dp(1));
+            app.addPasswordField(fields, master, "解锁保险库", "主密码或恢复密钥");
+        }
         feedback = ui.text("", ui.captionSize(), 0xffa32b1e, false);
         feedback.setPadding(ui.dp(2), ui.dp(10), ui.dp(2), 0);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setVisibility(View.GONE);
         fields.addView(feedback);
         scroll = app.scroll(fields);
-        dialog = new AlertDialog.Builder(app).setTitle("登录服务器").setView(scroll)
+        dialog = new AlertDialog.Builder(app).setTitle(direct ? "登录服务器" : "开启同步").setView(scroll)
             .setNegativeButton("取消", null).setPositiveButton("连接", null).create();
+    }
+
+    // 开关只作用于直连的服务器账号，保险库主密码永不随账号保存。
+    private Switch rememberSwitch() {
+        Switch toggle = new Switch(app);
+        toggle.setText("记住用户名和密码");
+        toggle.setTextSize(ui.bodySize());
+        toggle.setTextColor(LibraryUi.INK);
+        toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        toggle.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6));
+        toggle.setSwitchPadding(ui.dp(12));
+        toggle.setMinimumHeight(ui.dp(52));
+        toggle.setBackground(ui.ripple(0, 12, 0));
+        return toggle;
     }
 
     /** 接管系统默认的提交即关闭行为，保留底部按钮原有的等宽或纵排布局。 */
     void show(Submit submit) {
         app.protect(dialog, () -> {
             password.getText().clear();
-            master.getText().clear();
+            if (master != null) master.getText().clear();
         });
         Button button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        LinearLayout bar = (LinearLayout)button.getParent();
-        int index = bar.indexOfChild(button);
-        var size = button.getLayoutParams();
-        bar.removeViewAt(index);
-        progress = new ProgressButton(button, ui);
-        bar.addView(progress, index, size);
+        progress = ProgressButton.wrap(button, ui);
+        if (master == null) LibraryUi.keyboardOrder(button, address, user, password);
+        else LibraryUi.keyboardOrder(button, address, user, password, master);
         button.setOnClickListener(v -> {
             if (!button.isEnabled()) return;
             String url = address.getText().toString().trim();
             if (url.isEmpty()) { address.setError("请输入服务器地址"); address.requestFocus(); return; }
-            if (master.length() == 0) { master.setError("请输入主密码或恢复密钥"); master.requestFocus(); return; }
+            if (master != null && master.length() == 0) {
+                master.setError("请输入主密码或恢复密钥"); master.requestFocus(); return;
+            }
             app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(button.getWindowToken(), 0);
             feedback.setVisibility(View.GONE);
             setConnecting(true);
-            char[] login = copy(password), key = copy(master);
-            if (!submit.start(url, user.getText().toString(), login, key, remember.isChecked())) {
+            char[] login = copy(password), key = master == null ? null : copy(master);
+            if (!submit.start(url, user.getText().toString(), login, key, remember != null && remember.isChecked())) {
                 Arrays.fill(login, '\0');
-                Arrays.fill(key, '\0');
+                if (key != null) Arrays.fill(key, '\0');
                 failed("正在处理其他操作，请稍后重试。");
             }
         });
@@ -107,8 +120,8 @@ final class ServerLoginDialog {
     }
 
     private void setConnecting(boolean busy) {
-        for (View view : new View[]{address, user, password, remember, master, dialog.getButton(AlertDialog.BUTTON_NEGATIVE)})
-            view.setEnabled(!busy);
+        LibraryUi.enableForm(fields, !busy);
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!busy);
         dialog.setCancelable(!busy);
         progress.showProgress(busy ? "正在连接服务器" : null);
     }

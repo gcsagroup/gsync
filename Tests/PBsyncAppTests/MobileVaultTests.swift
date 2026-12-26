@@ -1,9 +1,27 @@
-// 在不启动手机界面的情况下验证 iOS 首页布局、锁屏隐私和独立密码生成器的约束。
+// 在不启动手机界面的情况下验证 iOS 首页布局、编辑草稿、锁屏隐私和独立密码生成器的约束。
 import XCTest
 import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 新建、修改和还原内容的退出行为一致。对密码保留不同 Unicode 编码形式的差异。
+    func testEditorDiscardOnlyForChangedFields() {
+        let empty = VaultEditor(parent: "folder")
+        var added = empty
+        XCTAssertFalse(added.hasChanges(from: empty))
+        added.parent = ""
+        XCTAssertTrue(added.hasChanges(from: empty))
+        let initial = VaultEditor(title: "示例", password: "é")
+        var draft = initial
+        XCTAssertFalse(draft.hasChanges(from: initial))
+        draft.notes = "尚未保存"
+        XCTAssertTrue(draft.hasChanges(from: initial))
+        draft.notes = ""
+        XCTAssertFalse(draft.hasChanges(from: initial))
+        draft.password = "e\u{301}"
+        XCTAssertTrue(draft.hasChanges(from: initial))
+    }
+
     /// 跨目录搜索使用摘要字段，包含首批分页之外的内容。清空查询后由当前目录重新展示。
     func testMobileLibraryMatchesAcrossPages() async throws {
         var rows = (0..<70).map { offset in

@@ -17,6 +17,7 @@ final class SyncPage {
     final LinearLayout content;
     private final LibraryUi ui;
     private LinearLayout group;
+    private Runnable updateConnection;
 
     SyncPage(LibraryUi ui, VaultLocations.Label vault, String location) {
         this.ui = ui;
@@ -74,23 +75,39 @@ final class SyncPage {
     /** 未绑定、已连接、正在交换与离线重试使用同一块状态区，不干扰本地库使用。 */
     void connection(WebDavSync sync, SyncDialogs dialogs) {
         section("服务器同步");
+        LinearLayout server = group;
+        updateConnection = () -> {
+            server.removeAllViews();
+            renderConnection(server, sync, dialogs);
+        };
+        refreshConnection();
+    }
+
+    /** 只替换服务器区，定时检查和手动刷新都保留库路径展开状态与页面滚动位置。 */
+    void refreshConnection() {
+        updateConnection.run();
+    }
+
+    private void renderConnection(LinearLayout server, WebDavSync sync, SyncDialogs dialogs) {
         if (!sync.linked()) {
-            action(Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "手机和服务器上的改动会自动同步",
+            action(server, Icon.CLOUD, sync.busy() ? "正在连接…" : "开启同步", "手机和服务器上的改动会自动同步",
                 sync.busy() ? null : dialogs::begin);
         } else {
-            connected(sync, dialogs);
+            LinearLayout card = ui.column();
+            connected(card, sync, dialogs);
+            server.addView(card);
         }
         if (!sync.error().isEmpty()) {
             TextView error = ui.text(sync.error(), ui.captionSize(), 0xffa63b31, false);
             error.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
-            group.addView(error);
+            server.addView(error);
         }
     }
 
     // 自动同步始终由会话调度。手动刷新只提前检查一次，断开仍需确认。
-    private void connected(WebDavSync sync, SyncDialogs dialogs) {
-        group.setBackground(ui.shape(SURFACE, 14, BORDER));
-        group.setPadding(ui.dp(14), ui.dp(4), ui.dp(6), ui.dp(2));
+    private void connected(LinearLayout card, WebDavSync sync, SyncDialogs dialogs) {
+        card.setBackground(ui.shape(SURFACE, 14, BORDER));
+        card.setPadding(ui.dp(14), ui.dp(4), ui.dp(6), ui.dp(2));
         LinearLayout header = ui.row();
         header.setMinimumHeight(ui.dp(64));
         header.setBaselineAligned(false);
@@ -116,25 +133,51 @@ final class SyncPage {
         refresh.setEnabled(!sync.busy());
         refresh.setAlpha(sync.busy() ? 0.4f : 1);
         header.addView(refresh, ui.dp(48), ui.dp(48));
-        group.addView(header);
+        card.addView(header);
 
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
         line.setMarginEnd(ui.dp(8));
-        group.addView(ui.divider(), line);
-        LinearLayout details = ui.row();
-        details.setBaselineAligned(false);
-        // 地址可换行，保留完整目录名，避免断开前无法区分同一服务器上的多个库。
+        card.addView(ui.divider(), line);
         TextView address = ui.text(sync.address(), ui.captionSize(), MUTED, false);
         address.setPadding(0, ui.dp(8), ui.dp(6), ui.dp(8));
-        details.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
         Button unlink = ui.button("断开同步", false, dialogs::unlink);
         unlink.setBackground(ui.ripple(0, 10, 0));
         unlink.setTextSize(ui.captionSize());
         unlink.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         unlink.setEnabled(!sync.busy());
         unlink.setAlpha(sync.busy() ? 0.45f : 1);
-        details.addView(unlink);
-        group.addView(details);
+        card.addView(new ConnectionDetails(address, unlink));
+    }
+
+    /** 按当前字号和实际卡片宽度排版。放不下时地址独占一行并可换行，断开按钮靠右。 */
+    static final class ConnectionDetails extends LinearLayout {
+        private final int inlineWidth;
+
+        ConnectionDetails(TextView address, Button unlink) {
+            super(address.getContext());
+            setBaselineAligned(false);
+            setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            inlineWidth = labelWidth(address) + labelWidth(unlink);
+            addView(address, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+            addView(unlink, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        }
+
+        private static int labelWidth(TextView label) {
+            int width = (int)Math.ceil(label.getPaint().measureText(label.getText().toString()));
+            return Math.max(label.getMinimumWidth(), width + label.getCompoundPaddingLeft() + label.getCompoundPaddingRight());
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            boolean stack = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED
+                && inlineWidth > MeasureSpec.getSize(widthSpec);
+            if (stack != (getOrientation() == VERTICAL)) {
+                setOrientation(stack ? VERTICAL : HORIZONTAL);
+                LayoutParams address = (LayoutParams)getChildAt(0).getLayoutParams();
+                address.width = stack ? LayoutParams.MATCH_PARENT : 0;
+                address.weight = stack ? 0 : 1;
+            }
+            super.onMeasure(widthSpec, heightSpec);
+        }
     }
 
     // 只在忙碌状态创建原生进度圈。系统随视图可见性管理动画，不给同步通道额外注册定时器。
@@ -150,6 +193,10 @@ final class SyncPage {
 
     /** 整行均可点击，读屏一次报告动作和后果。 */
     void action(Icon icon, String label, String detail, Runnable run) {
+        action(group, icon, label, detail, run);
+    }
+
+    private void action(LinearLayout group, Icon icon, String label, String detail, Runnable run) {
         if (group.getChildCount() > 0) {
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
             size.setMarginStart(ui.dp(48));

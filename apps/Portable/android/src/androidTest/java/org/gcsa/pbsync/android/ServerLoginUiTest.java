@@ -49,6 +49,9 @@ final class ServerLoginUiTest {
                 address.setText(url);
                 field(form, "用户名").setText("fixture");
                 field(form, "密码").setText("fixture-only");
+                find(form, Button.class, "显示服务器密码").performClick();
+                check(field(form, "密码").getTransformationMethod() == null
+                    && field(form, "解锁保险库").getTransformationMethod() != null, "两类口令显隐应相互独立");
                 field(form, "解锁保险库").setText("fixture-master");
                 return true;
             });
@@ -69,6 +72,8 @@ final class ServerLoginUiTest {
                 && "正在连接服务器".contentEquals(submit.getContentDescription()), "连接时未保留原按钮进度");
             check(!submit.isEnabled() && !field(form, "密码").isEnabled() && field(form, "服务器地址").isShown(),
                 "连接时关闭了表单或允许重复提交");
+            check(field(form, "密码").getTransformationMethod() != null
+                && !find(form, Button.class, "显示服务器密码").isEnabled(), "提交时未重新遮盖口令");
             return true;
         });
         // 只检查清单请求的路径，跳过授权头，不回显任何请求内容。

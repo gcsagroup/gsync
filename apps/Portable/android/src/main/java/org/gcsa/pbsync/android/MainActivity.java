@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private VaultLocations locations;
     private VaultFileActions fileActions;
     private WebDavSync syncChannel;
+    private SyncPage syncPage;
     private final RecoveryKeyExport recoveryExport = new RecoveryKeyExport();
     private SpaceSession session;
     private LibraryUi ui;
@@ -180,6 +181,7 @@ public final class MainActivity extends Activity {
 
     private void show(boolean animate) {
         library = null;
+        syncPage = null;
         count = null;
         LinearLayout screen = ui.column();
         screen.setBackgroundColor(CANVAS);
@@ -404,13 +406,9 @@ public final class MainActivity extends Activity {
                     else connect(target, password);
                 } else openLocal(target, password, false);
             };
-            master.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-            master.setOnEditorActionListener((field, action, event) -> {
-                if (action != EditorInfo.IME_ACTION_DONE) return false;
-                unlock.run();
-                return true;
-            });
-            landing.credentials(master,ui.button("解锁",true,unlock));
+            Button submit = ui.button("解锁", true, unlock);
+            keyboardOrder(submit, master);
+            landing.credentials(master, submit);
             if (!VaultLocations.remote(target) && biometric.available() && biometric.configured(target)) {
                 addAction(panel, "使用生物识别解锁", false, () -> promptBiometric(false, target));
             }
@@ -427,7 +425,7 @@ public final class MainActivity extends Activity {
 
     /** 同步回调不替换编辑弹窗和助手草稿。只有下载使索引变化时才刷新当前列表。 */
     private void syncChanged(boolean imported) {
-        if (currentPage == Page.SYNC) show();
+        if (syncPage != null) syncPage.refreshConnection();
         else if (imported && currentPage == Page.LIBRARY) loadRows(false);
     }
 
@@ -443,6 +441,7 @@ public final class MainActivity extends Activity {
             });
         } else if (syncChannel != null) {
             sync.connection(syncChannel, new SyncDialogs(this, ui, syncChannel));
+            syncPage = sync;
         }
         sync.section("备份与恢复");
         sync.action(Icon.BACKUP, "完整备份", "保存保险库的加密副本", () -> fileActions.backup(session, true));
@@ -658,20 +657,29 @@ public final class MainActivity extends Activity {
         EditText name = input("文件名", "", false);
         EditText master = input("保险库主密码", "", true);
         addField(fields, name, "文件名");
-        addField(fields, master, "主密码");
+        addPasswordField(fields, master, "主密码", "主密码");
         EditText confirm = input("确认主密码", "", true);
-        addField(fields, confirm, "确认主密码");
+        addPasswordField(fields, confirm, "确认主密码", "确认主密码");
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("新建保险库")
             .setView(scroll(fields)).setNegativeButton("取消", null).setPositiveButton("创建", null).create();
-        protect(dialog);
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        protect(dialog, () -> {
+            master.getText().clear();
+            confirm.getText().clear();
+        });
+        Button create = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        keyboardOrder(create, name, master, confirm);
+        create.setOnClickListener(view -> {
             if (busy) return;
-            if (master.length() == 0 || !android.text.TextUtils.equals(master.getText(), confirm.getText())) {
-                master.setError("请输入主密码并确认两次输入一致"); return;
+            if (master.length() == 0) { master.setError("请输入主密码"); master.requestFocus(); return; }
+            if (!android.text.TextUtils.equals(master.getText(), confirm.getText())) {
+                confirm.setError("两次输入的主密码不一致");
+                confirm.requestFocus();
+                confirm.selectAll();
+                return;
             }
             String target;
             try { target = destination.location(name.getText().toString()); }
-            catch (Exception error) { name.setError(message(error)); return; }
+            catch (Exception error) { name.setError(message(error)); name.requestFocus(); return; }
             char[] password = take(master); confirm.getText().clear();
             dialog.dismiss();
             openLocal(target, password, true);
@@ -931,108 +939,11 @@ public final class MainActivity extends Activity {
     }
     private record EditorData(SpaceSession.Draft draft,List<Entry> folders) {}
     private void showEditor(SpaceSession.Draft draft, String kind, List<Entry> directoryOptions, String parentAtOpen) {
-        Entry row = draft == null ? null : draft.entry();
         try {
-            LinearLayout fields = fields();
-            EditText title = input("标题", row == null ? "" : row.title(), false);
-            EditText url = input("网址", row == null ? "" : row.url(), false);
-            EditText username = input("用户名", row == null ? "" : row.username(), false);
-            EditText password = input("密码", row == null ? "" : row.password(), true);
-            EditText notes = input("备注", row == null ? "" : row.notes(), false);
-            url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            addField(fields, title, "标题");
-            if (!kind.equals("folder")) addField(fields, url, "网址");
-            if (kind.equals("login")) {
-                addField(fields, username, "用户名");
-                addFieldLabel(fields, password, "密码");
-                fields.addView(ui.passwordRow(password, "密码"));
-                LinearLayout.LayoutParams generator = new LinearLayout.LayoutParams(-2, dp(48));
-                generator.gravity = Gravity.END;
-                fields.addView(ui.generatorButton(() -> new PasswordGeneratorDialog(this, ui).show(password)), generator);
-            }
-            notes.setSingleLine(false);
-            notes.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-            notes.setMaxLines(4);
-            notes.setGravity(Gravity.TOP | Gravity.START);
-            notes.setMinLines(2);
-            addField(fields, notes, "备注");
-            List<Entry> folders = new ArrayList<>();
-            android.widget.Spinner destination = directoryOptions == null ? null : new android.widget.Spinner(this);
-            if (destination != null) {
-                List<String> names = new ArrayList<>();
-                names.add("最外层");
-                int current = 0;
-                String selectedParent = row == null ? parentAtOpen : row.parent();
-                for (Entry entry : directoryOptions) {
-                    if (!entry.kind().equals("folder") || (row != null && row.id().equals(entry.id()))) continue;
-                    folders.add(entry);
-                    names.add(entry.title());
-                    if (entry.id().equals(selectedParent)) current = names.size() - 1;
-                }
-                destination.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-                destination.setSelection(current);
-                addFieldLabel(fields, destination, "所在文件夹");
-                fields.addView(destination);
-            }
-            String heading = row != null ? row.title() : switch (kind) {
-                case "folder" -> "新建文件夹";
-                case "login" -> "新增账号";
-                default -> "新增收藏";
-            };
-            AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(heading)
-                .setView(scroll(fields)).setNegativeButton("关闭", null);
-            if (row != null && !row.editable()) {
-                disableEditor(fields);
-                protect(builder.create());
-                return;
-            }
-            builder.setPositiveButton("保存", null);
-            AlertDialog dialog = builder.create();
-            protect(dialog);
-            // 保存失败时字段仍在安全窗口内；回执丢失后按钮只核对原提交，不会再建一条密码。
-            Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            SpaceSession current = session;
-            class Submission implements View.OnClickListener {
-                RemoteVault.Pending pending;
-                @Override public void onClick(View view) {
-                    if (busy) return;
-                    String parent = parentAtOpen;
-                    if (destination != null) {
-                        int index = destination.getSelectedItemPosition();
-                        parent = index > 0 ? folders.get(index - 1).id() : null;
-                    }
-                    String targetParent = parent;
-                    String name = title.getText().toString(), link = url.getText().toString();
-                    String account = username.getText().toString(), value = password.getText().toString(), memo = notes.getText().toString();
-                    dialog.setCancelable(false);
-                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-                    work(() -> {
-                        if (pending != null) {
-                            if (!current.confirmed(pending)) throw new VaultException("还无法确认服务器是否已保存这次改动，请稍后再检查。");
-                        } else current.save(row == null ? null : row.id(), kind, name, link, account,
-                            value, memo, targetParent, draft == null ? null : draft.version());
-                        return null;
-                    }, ignored -> {
-                        password.getText().clear();
-                        dialog.dismiss();
-                        notice = "";
-                        show();
-                    }, true, error -> {
-                        if (error instanceof RemoteVault.Pending unconfirmed) {
-                            pending = unconfirmed;
-                            submit.setText("检查是否已保存");
-                            disableEditor(fields);
-                        }
-                        dialog.setTitle(message(error));
-                        Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-                        cancel.setEnabled(true);
-                        cancel.setOnClickListener(v -> protect(new AlertDialog.Builder(MainActivity.this)
-                            .setMessage("关闭后，未保存的内容会丢失。").setNegativeButton("继续编辑", null)
-                            .setPositiveButton("关闭", (d, w) -> dialog.dismiss()).create()));
-                    });
-                }
-            }
-            submit.setOnClickListener(new Submission());
+            new EntryEditorDialog(this, ui, session, draft, kind, directoryOptions, parentAtOpen).show(() -> {
+                notice = "";
+                show();
+            });
         } catch (Exception error) { setStatus(message(error)); }
     }
 
@@ -1130,12 +1041,10 @@ public final class MainActivity extends Activity {
         return layout;
     }
 
-    // 待核对提交和只读条目需禁用整行，包含密码输入框旁的显隐按钮。
-    private static void disableEditor(View view) {
-        view.setEnabled(false);
-        if (view instanceof android.view.ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) disableEditor(group.getChildAt(i));
-        }
+    /** 标签始终关联实际输入框，显隐按钮独立命名，避免同一表单内几个口令混淆。 */
+    void addPasswordField(LinearLayout layout, EditText field, String label, String subject) {
+        addFieldLabel(layout, field, label);
+        layout.addView(ui.passwordRow(field, subject));
     }
 
     void addField(LinearLayout layout, EditText field, String label) {
@@ -1181,8 +1090,9 @@ public final class MainActivity extends Activity {
         // 切换密码输入类型后恢复系统 UI 字体，避免提示文字跟随默认等宽字体。
         text.setTypeface(android.graphics.Typeface.DEFAULT);
         if (secret) {
+            text.setSaveEnabled(false);
             text.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            text.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            text.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         }
         // 横屏禁止输入法全屏接管，仍可看到表单上下文和主操作。
         text.setImeOptions(text.getImeOptions() | EditorInfo.IME_FLAG_NO_EXTRACT_UI);

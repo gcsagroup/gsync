@@ -219,15 +219,15 @@ final class AssistantUiTest {
         expect("0 项");
         click("更多操作");
         click("新建文件夹");
-        type("标题", "子目录");
+        type("请输入标题", "子目录");
         runner.untilUi("新建文件夹隐藏目录", () -> visible(TextView.class, "所在文件夹") == null);
         click("保存");
         // 标题也会出现在仍未关闭的输入框中，等待目录计数确认事务和列表刷新都已完成。
         expect("1 项");
         expect("子目录");
         click("新增收藏");
-        type("标题", "子目录收藏");
-        type("网址", "https://example.test/nested");
+        type("请输入标题", "子目录收藏");
+        type("请输入网址", "https://example.test/nested");
         runner.untilUi("新增收藏隐藏目录", () -> visible(TextView.class, "所在文件夹") == null);
         click("保存");
         expect("2 项");
@@ -416,7 +416,7 @@ final class AssistantUiTest {
             click("新增账号");
             // 从表单所在的窗口查找标题，避免误取主页面的同名新增入口。
             runner.untilUi("账号表单和主操作字号", () -> {
-                EditText input = field("用户名");
+                EditText input = field("请输入用户名");
                 if (input == null) return false;
                 View panel = input.getRootView();
                 int body = screen.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 15;
@@ -425,9 +425,9 @@ final class AssistantUiTest {
                 checkTextSize((Button)find(panel, Button.class, "保存"), body);
                 return true;
             });
-            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("备注", true);
+            if (ime && android.os.Build.VERSION.SDK_INT >= 30) checkKeyboard("添加备注", true);
             // 弹窗关闭不改草稿，确认只填入当前预览；账号仍需显式保存。
-            type("密码", "fixture-only");
+            type("请输入密码", "fixture-only");
             click("密码生成器");
             runner.untilUi("检查账号生成器", () -> {
                 TextView preview = (TextView)visible(TextView.class, "生成的密码");
@@ -438,7 +438,7 @@ final class AssistantUiTest {
                 return find(preview.getRootView(), Button.class, "关闭").performClick();
             });
             runner.untilUi("取消保留原密码", () -> visible(TextView.class, "生成的密码") == null
-                && "fixture-only".contentEquals(field("密码").getText()));
+                && "fixture-only".contentEquals(field("请输入密码").getText()));
             click("密码生成器");
             runner.untilUi("填入当前候选密码", () -> {
                 TextView preview = (TextView)visible(TextView.class, "生成的密码");
@@ -446,11 +446,13 @@ final class AssistantUiTest {
                 ((SeekBar)visible(SeekBar.class, "密码长度")).setProgress(8);
                 String value = preview.getText().toString();
                 check(value.length() == 8 && visible(Button.class, "填入密码").performClick(), "未使用统一长度范围");
-                check(value.contentEquals(field("密码").getText()), "填入内容与预览不一致");
+                check(value.contentEquals(field("请输入密码").getText()), "填入内容与预览不一致");
                 return true;
             });
             runner.untilUi("返回账号草稿", () -> visible(Button.class, "填入密码") == null);
             click("关闭");
+            // 生成的密码也是未保存修改，放弃后才能离开编辑器。
+            click("放弃更改");
             click("AI 助手");
             expect("有什么可以帮你？");
             render("welcome");

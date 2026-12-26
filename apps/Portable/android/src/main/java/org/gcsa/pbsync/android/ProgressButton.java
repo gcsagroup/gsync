@@ -6,11 +6,22 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
-/** 解锁和服务器登录共用的原位进度。保留原生按钮、触控范围和读屏焦点，不额外占一行。 */
+/** 解锁、服务器连接和编辑保存共用的原位进度。保留原生按钮、触控范围和读屏焦点。 */
 final class ProgressButton extends FrameLayout {
     private final Button button;
     private final CharSequence title;
     private final ProgressBar spinner;
+
+    /** 在系统表单完成按钮排版后原位包裹主操作，保留窄屏纵排和等宽布局。 */
+    static ProgressButton wrap(Button button, LibraryUi ui) {
+        var bar = (android.view.ViewGroup)button.getParent();
+        int index = bar.indexOfChild(button);
+        var size = button.getLayoutParams();
+        bar.removeViewAt(index);
+        ProgressButton progress = new ProgressButton(button, ui);
+        bar.addView(progress, index, size);
+        return progress;
+    }
 
     ProgressButton(Button button, LibraryUi ui) {
         super(button.getContext());
