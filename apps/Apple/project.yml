@@ -67,6 +67,9 @@ targets:
     platform: iOS
     sources:
       - ../../Sources/PBsyncApp
+      # 操作图标与 Android 共用同一份轮廓，UIAppFonts 只在 iOS 主应用中注册。
+      - path: ../../assets/mobile/PBsyncActions.ttf
+        buildPhase: resources
       # iOS 与 macOS 主应用共用品牌图和入口图形。
       - path: ../../assets/branding/gsync.png
         buildPhase: resources
@@ -89,6 +92,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: PB Sync
         NSFaceIDUsageDescription: 使用面容 ID 解锁这台设备上的保险库。
+        UIAppFonts: [PBsyncActions.ttf]
         PBsyncSharedContainer: true
         NSUserActivityTypes: [ASCredentialExchangeActivityType]
         UILaunchScreen: {}

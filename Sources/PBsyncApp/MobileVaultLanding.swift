@@ -178,8 +178,8 @@ import PBsyncCore
             Button { begin(open) } label: {
                 layout {
                     if !stacked {
-                        Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
-                            .font(.body).foregroundStyle(accent).frame(width: 24)
+                        (location.remote ? MobileActionIcon.cloud : .folder).image
+                            .foregroundStyle(accent).frame(width: 24)
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 3) {
@@ -189,7 +189,7 @@ import PBsyncCore
                     .lineLimit(stacked ? 2 : 1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
                         Text("切换")
-                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                        MobileActionIcon.down.image.accessibilityHidden(true)
                     }.font(.footnote).fixedSize()
                 }
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
@@ -201,7 +201,7 @@ import PBsyncCore
                 Menu {
                     Button("允许访问保险库所在文件夹") { begin { authorize(location) } }
                 } label: {
-                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                    MobileActionIcon.more.image.frame(width: 44, height: 44)
                 }.accessibilityLabel("位置选项")
             }
         }
@@ -210,7 +210,7 @@ import PBsyncCore
 
     private func credentialField(_ location: VaultLocation) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "lock.fill").foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            MobileActionIcon.lock.image.foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
             Group {
                 if revealed { TextField("主密码或恢复密钥", text: $credential) }
                 else { SecureField("主密码或恢复密钥", text: $credential) }
@@ -223,7 +223,7 @@ import PBsyncCore
                 revealed.toggle()
                 focus = revealed ? .visible : .masked
             } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                (revealed ? MobileActionIcon.eyeOff : .eye).image.frame(width: 44, height: 44)
             }.accessibilityLabel(revealed ? "隐藏主密码或恢复密钥" : "显示主密码或恢复密钥")
         }
         .padding(.leading, 14).padding(.trailing, 4).frame(minHeight: 56)
@@ -243,7 +243,7 @@ import PBsyncCore
 
     private var generatorButton: some View {
         Button(action: showGenerator) {
-            Label("密码生成器", systemImage: "die.face.5").font(.subheadline.weight(.medium)).frame(minHeight: 48)
+            MobileActionIcon.dice.label("密码生成器").font(.subheadline.weight(.medium)).frame(minHeight: 48)
         }
     }
 }

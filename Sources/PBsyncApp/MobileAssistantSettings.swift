@@ -71,7 +71,7 @@ import PBsyncCore
                         }
                         #endif
                         Button(draft.provider.address) { draft.setAddress(draft.provider.address) }
-                    } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
+                    } label: { MobileActionIcon.down.image.frame(width: 44, height: 44) }
                     .accessibilityLabel("使用默认地址")
                 }.assistantField()
                 Text("服务密钥").font(.footnote)
@@ -79,7 +79,7 @@ import PBsyncCore
                     if visible { TextField("服务密钥", text: $draft.key) }
                     else { SecureField("服务密钥", text: $draft.key) }
                     Button { visible.toggle() } label: {
-                        Image(systemName: visible ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                        (visible ? MobileActionIcon.eyeOff : .eye).image.frame(width: 44, height: 44)
                     }.accessibilityLabel(visible ? "隐藏服务密钥" : "显示服务密钥")
                 }.assistantField()
                 Text("模型").font(.footnote)
@@ -92,7 +92,7 @@ import PBsyncCore
                         Text(draft.model.isEmpty ? "选择或输入模型" : AssistantConfig.label(draft.model))
                             .multilineTextAlignment(.leading)
                         Spacer()
-                        Image(systemName: "chevron.right")
+                        MobileActionIcon.forward.image
                     }.assistantField()
                 }
             }.padding(.horizontal, 20).padding(.bottom)
@@ -129,19 +129,19 @@ private struct AssistantModelPicker: View {
         let choice = options.choice(selected.isEmpty && query.isEmpty ? source.model : selected)
         VStack(spacing: 8) {
             HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                MobileActionIcon.search.image.foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("搜索或输入模型名称", text: $query).focused($editing)
                     .submitLabel(.search).onSubmit { editing = false }
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .onChange(of: query) { _, _ in selected = "" }
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                        MobileActionIcon.close.image.frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("清除模型搜索")
                 }
                 if loading { ProgressView().frame(width: 44) }
                 else if source.canList {
-                    Button { refresh += 1 } label: { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44) }
+                    Button { refresh += 1 } label: { MobileActionIcon.reload.image.frame(width: 44, height: 44) }
                         .accessibilityLabel("刷新模型")
                 }
             }.assistantField().padding(.horizontal, 20)

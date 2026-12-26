@@ -2,7 +2,7 @@
 import Foundation
 import PBsyncCore
 
-/// 只用最后一个扩展名选择预览器，解码失败时保留原有的导出入口。
+/// 只用最后一个扩展名选择预览器，解码失败时保留下载入口。
 enum MobileAttachmentKind {
     case image, pdf, text
 
@@ -35,78 +35,67 @@ import SwiftUI
 import PDFKit
 import ImageIO
 
-/// 标识与版本来自同一个编辑快照，预览不改变草稿，也不进入系统文件选择流程。
-struct MobilePreviewRequest: Identifiable {
-    let id, name, item, version: String
-    let kind: MobileAttachmentKind
-    let books: Bool
-    let epoch: UUID
-}
-
+/// 使用附件页所在的导航栈，返回时不重建网格。预览失败仍可下载原文件。
 @MainActor struct MobileAttachmentPreview: View {
     @ObservedObject var model: UnifiedVaultModel
-    let request: MobilePreviewRequest
-    @Environment(\.dismiss) private var dismiss
+    let selection: MobileAttachmentSelection
     @State private var content: Content?
-    @State private var errorText = ""
+    @State private var failed = false
 
     private enum Content {
         case text(String), image(CGImage), pdf(PDFDocument)
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if model.epoch != request.epoch {
-                    Color.clear
-                } else if !errorText.isEmpty {
-                    ContentUnavailableView(errorText, systemImage: "doc.badge.ellipsis")
-                } else if let content {
-                    switch content {
-                    case .text(let text):
-                        if text.isEmpty { Text("空文本文件").foregroundStyle(.secondary) }
-                        else { ReadOnlyText(value: text) }
-                    case .pdf(let document):
-                        PDFPages(document: document)
-                    case .image(let image):
-                        PreviewPhoto(image: image, name: request.name)
-                    }
-                } else {
-                    ProgressView("正在读取附件…")
+        VStack(spacing: 0) {
+            if model.epoch != selection.target.epoch {
+                Color.clear
+            } else if failed {
+                ContentUnavailableView("无法预览此文件", systemImage: "doc.badge.ellipsis",
+                                       description: Text("请检查格式或下载后查看。"))
+            } else if let content {
+                switch content {
+                case .text(let text):
+                    if text.isEmpty { Text("空文本文件").foregroundStyle(.secondary) }
+                    else { ReadOnlyText(value: text) }
+                case .pdf(let document):
+                    PDFPages(document: document)
+                case .image(let image):
+                    PreviewPhoto(image: image, name: selection.file.name)
                 }
+            } else {
+                ProgressView("正在读取附件…")
             }
-            .navigationTitle(request.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
-            .privacySensitive()
         }
-        .task { await load() }
-        .onChange(of: model.epoch) { _, _ in content = nil; dismiss() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(MobileAttachmentHeader(title: selection.file.name))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                MobileAttachmentDownload(model: model, selection: selection, inToolbar: true)
+            }
+        }
+        .task(id: selection) { await load() }
         .onDisappear { content = nil }
     }
 
     private func load() async {
-        guard model.epoch == request.epoch else { return }
+        guard model.epoch == selection.target.epoch, let kind = selection.file.kind else { return }
+        failed = false
         model.touch()
         do {
-            let response = try await model.call("attachment", [
-                "books": request.books, "id": request.item, "expected": request.version, "attachment": request.id
-            ])
-            let result = try await Self.decode(response, kind: request.kind)
-            // 原生调用和解码都可能晚于关闭或锁定，旧结果不能进入新会话。
-            guard !Task.isCancelled, model.epoch == request.epoch else { return }
+            let bytes = try await selection.bytes(using: model)
+            let result = try await Self.decode(bytes, kind: kind)
+            guard !Task.isCancelled, model.epoch == selection.target.epoch else { return }
             content = result
         } catch {
-            guard !Task.isCancelled, model.epoch == request.epoch else { return }
-            errorText = "无法预览，请重新打开附件或导出后查看。"
+            guard !Task.isCancelled, model.epoch == selection.target.epoch else { return }
+            failed = true
         }
     }
 
-    /// 在后台解开桥接数据和图片，图片按显示尺寸降采样，PDF 由系统按页显示。
-    private nonisolated static func decode(_ response: Data, kind: MobileAttachmentKind) async throws -> Content {
+    /// 解码不占用主线程。PDF 交由系统按页显示，图片限制最长边以控制内存。
+    private nonisolated static func decode(_ bytes: Data, kind: MobileAttachmentKind) async throws -> Content {
         try Task.checkCancellation()
-        let encoded = try JSONDecoder().decode(String.self, from: response)
-        guard let bytes = Data(base64Encoded: encoded), bytes.count <= 10 * 1024 * 1024 else { throw PBError.damaged }
         switch kind {
         case .text:
             return .text(try MobileAttachmentKind.decodeText(bytes))
@@ -114,17 +103,25 @@ struct MobilePreviewRequest: Identifiable {
             guard let pdf = PDFDocument(data: bytes), !pdf.isLocked, pdf.pageCount > 0 else { throw PBError.damaged }
             return .pdf(pdf)
         case .image:
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 2560,
-                kCGImageSourceShouldCacheImmediately: true
-            ]
-            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            else { throw PBError.damaged }
-            return .image(image)
+            return .image(try await MobileAttachmentImage.decode(bytes, edge: 2560))
         }
+    }
+}
+
+/// 缩略图与预览共用按需降采样，直接从内存数据读取首帧并校正方向。
+enum MobileAttachmentImage {
+    static func decode(_ bytes: Data, edge: Int) async throws -> CGImage {
+        try Task.checkCancellation()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: edge,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { throw PBError.damaged }
+        return image
     }
 }
 

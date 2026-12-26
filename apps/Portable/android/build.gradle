@@ -28,6 +28,8 @@ android {
     ndkVersion '30.0.16248370'
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '4.4.2' } }
     sourceSets.main.assets.srcDir('../../../distribution/licenses')
+    // 与 iOS 共用操作图标字体，直接打包同一份资源，构建时无需字体工具。
+    sourceSets.main.assets.srcDir('../../../assets/mobile')
     sourceSets.main.assets.srcDir(licenseAssets.get().asFile)
     defaultConfig {
         // 使用系统 Instrumentation 直接运行跨端文件及真实 WebDAV 验收。

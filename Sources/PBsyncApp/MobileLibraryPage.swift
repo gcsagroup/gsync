@@ -48,6 +48,7 @@ import SwiftUI
     @Binding var composing: Bool
     let create: (String) -> Void
     let edit: (UnifiedRow) -> Void
+    let attachments: (UnifiedRow) -> Void
     let recover: (UnifiedRow) -> Void
     @FocusState private var focused: Bool
     @State private var index: MobileLibraryIndex?
@@ -82,7 +83,7 @@ import SwiftUI
                 entries
                 if !model.trash && !focused {
                     Button { create(model.books ? "bookmark" : "login") } label: {
-                        Image(systemName: "plus").font(.title2.weight(.medium)).foregroundStyle(.white)
+                        MobileActionIcon.add.image.foregroundStyle(.white)
                             .frame(width: 56, height: 56)
                             .background(pbsyncAccent, in: RoundedRectangle(cornerRadius: 16))
                             .shadow(color: .black.opacity(0.14), radius: 5, y: 3)
@@ -141,7 +142,7 @@ import SwiftUI
                     focused = false
                     model.browseDirectory(model.trash ? model.trail : Array(model.trail.dropLast()))
                 } label: {
-                    Image(systemName: "chevron.left").foregroundStyle(pbsyncAccent)
+                    MobileActionIcon.back.image.foregroundStyle(pbsyncAccent)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel(model.trash ? "返回列表" : "返回上一级")
             }
@@ -161,15 +162,15 @@ import SwiftUI
             }.frame(maxWidth: .infinity, alignment: .leading)
             if model.busy || waiting { ProgressView().padding(.horizontal, 6) }
             Button(action: model.lock) {
-                Image(systemName: "lock.fill").frame(width: 44, height: 48).contentShape(Rectangle())
+                MobileActionIcon.lock.image.frame(width: 44, height: 48).contentShape(Rectangle())
             }.accessibilityLabel("锁定").foregroundStyle(pbsyncAccent)
             if !model.trash {
                 Menu {
-                    Button(addTitle, systemImage: "plus") { create(model.books ? "bookmark" : "login") }
-                    if model.books { Button("新建文件夹", systemImage: "folder.badge.plus") { create("folder") } }
-                    Button("回收站", systemImage: "trash") { model.browseDirectory(model.trail, trash: true) }
+                    Button { create(model.books ? "bookmark" : "login") } label: { MobileActionIcon.add.label(addTitle) }
+                    if model.books { Button { create("folder") } label: { MobileActionIcon.folderAdd.label("新建文件夹") } }
+                    Button { model.browseDirectory(model.trail, trash: true) } label: { MobileActionIcon.trash.label("回收站") }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 48).contentShape(Rectangle())
+                    MobileActionIcon.more.image.frame(width: 44, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel("更多操作").foregroundStyle(pbsyncAccent)
             }
         }
@@ -178,13 +179,13 @@ import SwiftUI
 
     private var searchBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            MobileActionIcon.search.image.foregroundStyle(.secondary)
             TextField(model.trash ? "搜索回收站" : model.books ? "搜索标题、网址" : "搜索标题、用户名或网址", text: $model.search)
                 .focused($focused).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .submitLabel(.search).onSubmit { focused = false }
             if !model.search.isEmpty {
                 Button { model.search = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
+                    MobileActionIcon.close.image.foregroundStyle(.secondary).frame(width: 44, height: 44)
                 }.accessibilityLabel("清除搜索")
             }
         }
@@ -235,8 +236,8 @@ import SwiftUI
         return HStack(spacing: 0) {
             Button { open(row) } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: folder ? "folder.fill" : model.books ? "globe" : "key.fill")
-                        .font(.title3).foregroundStyle(pbsyncAccent).frame(width: 40, height: 40)
+                    (folder ? MobileActionIcon.folder : model.books ? .site : .account).image
+                        .foregroundStyle(pbsyncAccent).frame(width: 40, height: 40)
                         .background(pbsyncAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(row.title).font(.subheadline.weight(.medium)).lineLimit(2)
@@ -249,26 +250,27 @@ import SwiftUI
             }
             if model.trash {
                 Button { recovery = row } label: {
-                    Image(systemName: "arrow.uturn.backward").foregroundStyle(pbsyncAccent)
+                    MobileActionIcon.restore.image.foregroundStyle(pbsyncAccent)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel("恢复")
             } else if systemFolder {
                 Button { open(row) } label: {
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    MobileActionIcon.forward.image.foregroundStyle(.secondary)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel("打开文件夹")
             } else {
                 Menu {
-                    if folder { Button("打开文件夹", systemImage: "folder") { open(row) } }
+                    if folder { Button { open(row) } label: { MobileActionIcon.folder.label("打开文件夹") } }
                     if !row.username.isEmpty {
-                        Button("复制用户名", systemImage: "person.crop.circle") { AppModel.copyLocal(row.username) }
+                        Button { AppModel.copyLocal(row.username) } label: { MobileActionIcon.copy.label("复制用户名") }
                     }
                     if !row.url.isEmpty {
-                        Button("复制网址", systemImage: "link") { AppModel.copyLocal(row.url) }
+                        Button { AppModel.copyLocal(row.url) } label: { MobileActionIcon.copy.label("复制网址") }
                     }
-                    Button("查看与编辑", systemImage: "pencil") { focused = false; edit(row) }
+                    Button { focused = false; attachments(row) } label: { MobileActionIcon.attach.label("附件") }
+                    Button { focused = false; edit(row) } label: { MobileActionIcon.edit.label("查看与编辑") }
                 } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(pbsyncAccent)
+                    MobileActionIcon.more.image.foregroundStyle(pbsyncAccent)
                         .frame(width: 44, height: 48).contentShape(Rectangle())
                 }.accessibilityLabel(row.title + "，更多操作")
             }

@@ -110,7 +110,7 @@ final class AttachmentGrid extends GridView {
         LinearLayout tile = ui.column();
         tile.setGravity(Gravity.CENTER);
         tile.setBackground(ui.ripple(0xffeff8f5, 16, 0xffc8e4dc));
-        TextView plus = ui.icon(Icon.NEW, 28, ACCENT);
+        TextView plus = ui.icon(Icon.NEW, ACCENT);
         plus.setBackground(ui.shape(TINT, 24, 0));
         tile.addView(plus, ui.dp(48), ui.dp(48));
         TextView label = ui.text("添加附件", ui.bodySize(), ACCENT, true);
@@ -145,21 +145,14 @@ final class AttachmentGrid extends GridView {
         LinearLayout.LayoutParams divider = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
         divider.setMargins(ui.dp(12), 0, ui.dp(12), 0);
         tile.addView(ui.divider(), divider);
-        LinearLayout actions = ui.row();
-        actions.setGravity(Gravity.CENTER);
         if (PreviewDocument.supports(file.name())) {
-            OnClickListener preview = v -> choose.accept(Action.PREVIEW, file);
+            // 图片、文件名和大小共用一个预览热区，下载与删除独立响应，避免一次点击触发两个动作。
             details.setBackground(ui.ripple(0, 16, 0));
-            details.setOnClickListener(preview);
-            TextView button = ui.text("预览", ui.bodySize(), ACCENT, true);
-            button.setContentDescription("预览 · " + file.name());
-            button.setGravity(Gravity.CENTER);
-            button.setBackground(ui.ripple(0, 14, 0));
-            button.setFocusable(true);
-            button.setOnClickListener(preview);
-            actions.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+            details.setContentDescription("预览附件 · " + file.name() + "，" + size);
+            details.setFocusable(true);
+            details.setOnClickListener(v -> choose.accept(Action.PREVIEW, file));
         }
-        // 按可用操作数均分整行，不能预览的文件也保留等宽的下载和删除触控区。
+        LinearLayout actions = ui.row();
         actions.addView(ui.iconButton(Icon.DOWNLOAD, "下载附件 · " + file.name(),
             () -> choose.accept(Action.DOWNLOAD, file)), new LinearLayout.LayoutParams(0, -1, 1));
         TextView remove = ui.iconButton(Icon.TRASH, "删除附件 · " + file.name(),

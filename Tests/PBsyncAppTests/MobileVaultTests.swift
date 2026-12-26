@@ -1,9 +1,86 @@
-// 在不启动手机界面的情况下验证 iOS 首页布局、编辑草稿、锁屏隐私和独立密码生成器的约束。
+// 在不启动手机界面的情况下验证 iOS 首页布局、附件、编辑草稿、锁屏隐私和独立密码生成器的约束。
 import XCTest
 import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 同名附件分别保留，读取和删除定位到原修订下的 ID，新增时不传替换目标。
+    func testAttachmentActionsUseRevisionAndFileID() throws {
+        let target = MobileAttachmentTarget(item: "item", books: true, epoch: UUID())
+        let response = Data(#"""
+        {"id":"v2","deleted":false,"item":{"id":"item","attachments":[
+          {"id":"first","name":"记录.TXT"},
+          {"id":"second","name":"记录.TXT","remoteSize":3}
+        ]}}
+        """#.utf8)
+        let snapshot = try MobileAttachmentSnapshot(response: response, target: target)
+        XCTAssertEqual(snapshot.files.map(\.id), ["first", "second"])
+        XCTAssertNil(snapshot.files.first?.remoteSize)
+        let second = snapshot.selection(try XCTUnwrap(snapshot.files.last))
+        XCTAssertEqual(second.target, target)
+        XCTAssertEqual(second.file.kind, .text)
+        XCTAssertEqual(second.file.badge, "TXT")
+        XCTAssertEqual(second.request["attachment"] as? String, "second")
+        XCTAssertEqual(second.request["id"] as? String, target.item)
+        XCTAssertEqual(second.request["books"] as? Bool, true)
+        XCTAssertEqual(second.request["expected"] as? String, "v2")
+        let add = try snapshot.addRequest(name: second.file.name, data: Data([0, 1, 2]))
+        XCTAssertNil(add["attachment"])
+        XCTAssertEqual(add["expected"] as? String, "v2")
+        XCTAssertEqual(add["data"] as? String, "AAEC")
+        XCTAssertThrowsError(try snapshot.addRequest(name: "超限", data: Data(count: MobileAttachmentData.limit + 1)))
+    }
+
+    /// 跨条目、已删除或损坏的清单不能驱动旧页面执行写操作。
+    func testAttachmentRejectsStaleOrAmbiguousSnapshot() throws {
+        let target = MobileAttachmentTarget(item: "item", books: false, epoch: UUID())
+        func read(id: String = "item", deleted: Bool = false, files: [[String: Any]] = []) throws {
+            let item: [String: Any] = ["id": id, "attachments": files]
+            let data = try JSONSerialization.data(withJSONObject: ["id": "v1", "deleted": deleted, "item": item] as [String: Any])
+            _ = try MobileAttachmentSnapshot(response: data, target: target)
+        }
+        try read()
+        XCTAssertThrowsError(try read(id: "other")) { XCTAssertEqual($0 as? PBError, .conflict) }
+        XCTAssertThrowsError(try read(deleted: true)) { XCTAssertEqual($0 as? PBError, .conflict) }
+        let file = ["id": "same", "name": "附件.txt"]
+        XCTAssertThrowsError(try read(files: [file, file])) { XCTAssertEqual($0 as? PBError, .damaged) }
+        XCTAssertThrowsError(try read(files: [["id": "one", "name": "附件.txt", "remoteSize": -1]]))
+    }
+
+    /// 未知文件只提供安全的保存名。二进制要按桥接返回的 Base64 原样解码，拒绝损坏的回执。
+    func testAttachmentDownloadNamesAndBytes() async throws {
+        let file = MobileAttachmentFile(id: "a", name: "../目录\\压缩:包.ZIP", remoteSize: nil)
+        XCTAssertNil(file.kind)
+        XCTAssertEqual(file.badge, "ZIP")
+        XCTAssertEqual(file.downloadName, "压缩_包.ZIP")
+        XCTAssertEqual(MobileAttachmentFile(id: "b", name: "..", remoteSize: nil).downloadName, "附件")
+        XCTAssertEqual(MobileAttachmentFile(id: "c", name: "记录.a?b", remoteSize: nil).badge, "FILE")
+        let raw = Data([0, 1, 2, 255])
+        let decoded = try await MobileAttachmentData.decode(JSONEncoder().encode(raw))
+        XCTAssertEqual(decoded, raw)
+        do {
+            _ = try await MobileAttachmentData.decode(Data(#""%%%""#.utf8))
+            XCTFail("损坏的 Base64 不能当成空文件下载")
+        } catch is DecodingError {}
+    }
+
+    /// 文件大小恰好达到上限时仍可导入，读到额外一个字节后必须终止，不能静默截断。
+    func testAttachmentImportLimit() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bytes = Data(repeating: 7, count: MobileAttachmentData.limit)
+        try bytes.write(to: file, options: .withoutOverwriting)
+        let loaded = try await MobileAttachmentData.read(file)
+        XCTAssertEqual(loaded, bytes)
+        try (bytes + Data([8])).write(to: file)
+        do {
+            _ = try await MobileAttachmentData.read(file)
+            XCTFail("不应接受超过 10 MiB 的文件")
+        } catch let error as PBError {
+            XCTAssertEqual(error, .invalid("每个附件不能超过 10 MB。"))
+        }
+    }
+
     /// 扩展名只选择预览器，文本解码要保留换行、移除编码标记并拒绝二进制数据。
     func testAttachmentPreviewFormatsAndText() throws {
         XCTAssertEqual(MobileAttachmentKind(name: "照片.JpEg"), .image)

@@ -33,7 +33,7 @@ struct MobileSecretField: View {
                 revealed.toggle()
                 if resume { focus = revealed ? .visible : .masked }
             } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
+                (revealed ? MobileActionIcon.eyeOff : .eye).image
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -113,14 +113,14 @@ struct MobileSyncPage: View {
             Button { expanded.toggle() } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Image(systemName: location.remote ? "cloud.fill" : "folder.fill")
-                            .font(.title3).foregroundStyle(.tint).frame(width: 32)
+                        (location.remote ? MobileActionIcon.cloud : .folder).image
+                            .foregroundStyle(.tint).frame(width: 32)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(verbatim: label.name).font(.callout.weight(.semibold)).lineLimit(expanded ? nil : 1).truncationMode(.middle)
                             Text(label.source).font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        MobileActionIcon.down.image.rotationEffect(.degrees(expanded ? 180 : 0))
                             .foregroundStyle(.tint).frame(width: 28)
                     }
                     if expanded {
@@ -137,12 +137,12 @@ struct MobileSyncPage: View {
             .listRowSeparator(.hidden)
             if !location.remote { connection }
             Section("备份与恢复") {
-                row("完整备份", "保存保险库的加密副本", "icloud.and.arrow.up", backup)
-                row("恢复到新文件", "恢复并打开新保险库", "clock.arrow.circlepath", restore)
-                row("保存恢复密钥", "忘记主密码时用它解锁", "key", recovery)
+                row("完整备份", "保存保险库的加密副本", .backup, backup)
+                row("恢复到新文件", "恢复并打开新保险库", .restore, restore)
+                row("保存恢复密钥", "忘记主密码时用它解锁", .key, recovery)
             }
             if let biometric {
-                Section("解锁与安全") { row(biometric, "", "lock", toggleBiometric) }
+                Section("解锁与安全") { row(biometric, "", .biometric, toggleBiometric) }
             }
         }
         .listStyle(.plain)
@@ -156,7 +156,7 @@ struct MobileSyncPage: View {
     private var connection: some View {
         Section("服务器同步") {
             if channel.address.isEmpty {
-                row("开启同步", "手机和服务器上的改动会自动同步", "cloud") { connecting = true }
+                row("开启同步", "手机和服务器上的改动会自动同步", .cloud) { connecting = true }
             } else {
                 syncCard
             }
@@ -170,7 +170,7 @@ struct MobileSyncPage: View {
             HStack(spacing: 12) {
                 Group {
                     if channel.busy { ProgressView().tint(pbsyncAccent) }
-                    else { Image(systemName: "cloud").foregroundStyle(.tint) }
+                    else { MobileActionIcon.cloud.image.foregroundStyle(.tint) }
                 }
                 .frame(width: 40, height: 40)
                 .background(pbsyncAccent.opacity(0.10), in: Circle())
@@ -186,7 +186,7 @@ struct MobileSyncPage: View {
                 }
                 Spacer(minLength: 0)
                 Button { channel.now() } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(Rectangle())
+                    MobileActionIcon.reload.image.frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("立即同步")
             }.frame(minHeight: 64)
             Divider().padding(.trailing, 8)
@@ -222,16 +222,16 @@ struct MobileSyncPage: View {
         }
     }
 
-    private func row(_ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, _ detail: String, _ icon: MobileActionIcon, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(.body).frame(width: 36)
+                icon.image.frame(width: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                MobileActionIcon.forward.image.foregroundStyle(.secondary)
             }.frame(minHeight: 48).contentShape(Rectangle())
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))

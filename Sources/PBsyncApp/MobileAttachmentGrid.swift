@@ -1,0 +1,156 @@
+// iOS 的附件网格按可用宽度排布，独立管理当前修订的缩略图，文件操作交由页面处理。
+#if os(iOS)
+import SwiftUI
+
+@MainActor struct MobileAttachmentGrid: View {
+    let model: UnifiedVaultModel
+    let snapshot: MobileAttachmentSnapshot
+    let add: () -> Void
+    let open: (MobileAttachmentSelection) -> Void
+    let remove: (MobileAttachmentSelection) -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var minimumWidth: CGFloat = 144
+    @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 44
+    @State private var visible = Set<String>()
+    @State private var attempted = Set<String>()
+    @State private var thumbnails: [String: CGImage] = [:]
+
+    var body: some View {
+        let next = snapshot.files.first { visible.contains($0.id) && !attempted.contains($0.id) }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: 12)], spacing: 12) {
+            ForEach(snapshot.files) { file in
+                card(snapshot.selection(file))
+                    .onAppear { if file.kind == .image { visible.insert(file.id) } }
+                    .onDisappear { visible.remove(file.id) }
+            }
+            Button(action: add) {
+                VStack(spacing: 10) {
+                    MobileActionIcon.add.image.frame(width: 48, height: 48)
+                        .background(pbsyncAccent.opacity(0.09), in: Circle())
+                    Text("添加附件").font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(pbsyncAccent)
+                .frame(maxWidth: .infinity).frame(minHeight: 140 + textHeight)
+                .background(pbsyncAccent.opacity(0.04), in: tile)
+                .overlay(tile.strokeBorder(pbsyncAccent.opacity(0.18)))
+                .contentShape(tile)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .task(id: next?.id) {
+            if let next { await thumbnail(next) }
+        }
+    }
+
+    private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+
+    // 图片、名称与大小共用一个热区。未知类型没有预览动作，下载与删除始终是两个独立按钮。
+    private func card(_ selection: MobileAttachmentSelection) -> some View {
+        let file = selection.file
+        return VStack(spacing: 0) {
+            if file.kind != nil {
+                Button { open(selection) } label: { details(file) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("打开附件预览")
+            } else {
+                details(file)
+            }
+            Divider().padding(.horizontal, 12)
+            HStack(spacing: 0) {
+                MobileAttachmentDownload(model: model, selection: selection)
+                Button(role: .destructive) { remove(selection) } label: {
+                    MobileActionIcon.trash.image.foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除附件，" + file.name)
+            }
+        }
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: tile)
+        .overlay(tile.strokeBorder(pbsyncAccent.opacity(0.16)))
+    }
+
+    private func details(_ file: MobileAttachmentFile) -> some View {
+        VStack(spacing: 6) {
+            Group {
+                if let thumbnail = thumbnails[file.id] {
+                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                } else {
+                    DocumentMark(badge: file.badge)
+                }
+            }
+            .frame(width: 68, height: 68)
+            .accessibilityHidden(true)
+            VStack(spacing: 2) {
+                Text(verbatim: file.name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(Int64(file.remoteSize ?? 0), format: .byteCount(style: .file, spellsOutZero: false))
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(minHeight: textHeight)
+        }
+        .padding(.horizontal, 10).padding(.top, 11).padding(.bottom, 7)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 远端库一次只取一张可见图片。失败时保留类型图标，取消时允许返回后重试。
+    private func thumbnail(_ file: MobileAttachmentFile) async {
+        do {
+            let bytes = try await snapshot.selection(file).bytes(using: model)
+            let image = try await MobileAttachmentImage.decode(bytes, edge: 216)
+            guard !Task.isCancelled, model.epoch == snapshot.target.epoch else { return }
+            thumbnails[file.id] = image
+        } catch {
+            guard !Task.isCancelled, model.epoch == snapshot.target.epoch else { return }
+        }
+        attempted.insert(file.id)
+    }
+}
+
+/// 与 Android 的 AttachmentFileIcon 保持相同的折角、行距、类型标签和颜色。
+private struct DocumentMark: View {
+    let badge: String
+
+    private var tint: Color {
+        switch badge {
+        case "PDF": return Color(red: 0.81, green: 0.25, blue: 0.22)
+        case "TXT": return Color(red: 0.20, green: 0.41, blue: 0.71)
+        case "ZIP", "RAR", "7Z": return Color(red: 0.60, green: 0.38, blue: 0.11)
+        default: return Color(red: 0.29, green: 0.38, blue: 0.37)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Path { paper in
+                paper.move(to: CGPoint(x: 18, y: 3))
+                paper.addLine(to: CGPoint(x: 40, y: 3))
+                paper.addLine(to: CGPoint(x: 55, y: 18))
+                paper.addLine(to: CGPoint(x: 55, y: 55))
+                paper.addQuadCurve(to: CGPoint(x: 49, y: 61), control: CGPoint(x: 55, y: 61))
+                paper.addLine(to: CGPoint(x: 18, y: 61))
+                paper.addQuadCurve(to: CGPoint(x: 12, y: 55), control: CGPoint(x: 12, y: 61))
+                paper.addLine(to: CGPoint(x: 12, y: 9))
+                paper.addQuadCurve(to: CGPoint(x: 18, y: 3), control: CGPoint(x: 12, y: 3))
+                paper.closeSubpath()
+            }.fill(tint.opacity(0.14))
+            Path { fold in
+                fold.move(to: CGPoint(x: 40, y: 3))
+                fold.addLine(to: CGPoint(x: 40, y: 14))
+                fold.addQuadCurve(to: CGPoint(x: 44, y: 18), control: CGPoint(x: 40, y: 18))
+                fold.addLine(to: CGPoint(x: 55, y: 18))
+                fold.closeSubpath()
+            }.fill(tint.opacity(0.47))
+            Capsule().fill(tint.opacity(0.47)).frame(width: 25, height: 3).offset(x: 20, y: 22)
+            Capsule().fill(tint.opacity(0.47)).frame(width: 17, height: 3).offset(x: 20, y: 29)
+            Text(verbatim: badge).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 3).frame(width: 43, height: 19)
+                .background(tint, in: RoundedRectangle(cornerRadius: 4)).offset(x: 6, y: 36)
+        }
+        .frame(width: 64, height: 64)
+    }
+}
+#endif

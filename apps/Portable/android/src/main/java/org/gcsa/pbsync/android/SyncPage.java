@@ -32,7 +32,7 @@ final class SyncPage {
         current.setBaselineAligned(false);
         current.setFocusable(true);
         current.setMinimumHeight(ui.dp(54));
-        current.addView(ui.icon(vault.remote() ? Icon.CLOUD : Icon.FOLDER, 23, ACCENT), ui.dp(32), ui.dp(48));
+        current.addView(ui.icon(vault.remote() ? Icon.CLOUD : Icon.FOLDER, ACCENT), ui.dp(32), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         TextView name = ui.text(vault.name(), ui.headingSize(), INK, true);
@@ -45,7 +45,7 @@ final class SyncPage {
         source.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         labels.addView(source);
         current.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = ui.icon(Icon.DOWN, 22, ACCENT);
+        TextView arrow = ui.icon(Icon.DOWN, ACCENT);
         current.addView(arrow, ui.dp(28), ui.dp(48));
         TextView path = ui.text(location, ui.captionSize(), MUTED, false);
         path.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(6));
@@ -111,7 +111,7 @@ final class SyncPage {
         LinearLayout header = ui.row();
         header.setMinimumHeight(ui.dp(64));
         header.setBaselineAligned(false);
-        View symbol = sync.busy() ? progress() : ui.icon(Icon.CLOUD, 22, ACCENT);
+        View symbol = sync.busy() ? progress() : ui.icon(Icon.CLOUD, ACCENT);
         symbol.setBackground(ui.shape(TINT, 20, 0));
         header.addView(symbol, ui.dp(40), ui.dp(40));
         LinearLayout labels = ui.column();
@@ -209,7 +209,7 @@ final class SyncPage {
         int vertical = ui.dp(8);
         row.setPadding(0, vertical, 0, vertical);
         // 连接期间保持图标槽宽度，隐藏无法操作的导航箭头。
-        row.addView(run == null ? progress() : ui.icon(icon, 22, ACCENT), ui.dp(36), ui.dp(48));
+        row.addView(run == null ? progress() : ui.icon(icon, ACCENT), ui.dp(36), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, ui.dp(6), 0);
         labels.addView(ui.text(label, ui.bodySize(), INK, true));
@@ -217,7 +217,7 @@ final class SyncPage {
         sub.setPadding(0, ui.dp(4), 0, 0);
         labels.addView(sub);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        if (run != null) row.addView(ui.icon(Icon.RIGHT, 20, MUTED), ui.dp(24), ui.dp(36));
+        if (run != null) row.addView(ui.icon(Icon.RIGHT, MUTED), ui.dp(24), ui.dp(36));
         row.setContentDescription(label + "，" + detail);
         row.setFocusable(true);
         if (run != null) row.setOnClickListener(v -> run.run());

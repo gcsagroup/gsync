@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.PersistableBundle;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -27,6 +28,7 @@ final class LibraryUi {
     static final int TINT = 0xffe0f1ec;
     static final int BORDER = 0xffdbe6e2;
 
+    /** 码位对应 scripts/make-mobile-icons.py，发送与上移共用上箭头。 */
     enum Icon {
         SETTINGS(0xe8b8), SEND(0xe5d8), STOP(0xe047), SEARCH(0xe8b6), CLOSE(0xe5cd),
         FOLDER(0xe2c7), WEBSITE(0xe894), ACCOUNT(0xe853), MORE(0xe5d4),
@@ -45,7 +47,7 @@ final class LibraryUi {
 
     LibraryUi(Context context) {
         this.context = context;
-        icons = Typeface.createFromAsset(context.getAssets(), "fonts/MaterialIcons-Regular.ttf");
+        icons = Typeface.createFromAsset(context.getAssets(), "PBsyncActions.ttf");
     }
 
     int dp(float value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
@@ -115,25 +117,33 @@ final class LibraryUi {
         return view;
     }
 
-    TextView icon(Icon icon, int size, int color) {
-        TextView view = text(new String(Character.toChars(icon.code)), size, color, false);
+    /** 图标按 22dp 绘制，避免系统文字缩放或按钮字体加粗改变线宽。账号首字母仍随文字缩放。 */
+    void applyIcon(TextView view, Icon icon) {
         view.setTypeface(icons);
+        view.setIncludeFontPadding(false);
+        view.setLetterSpacing(0);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
         view.setGravity(Gravity.CENTER);
+        view.setText(new String(Character.toChars(icon.code)));
+    }
+
+    TextView icon(Icon icon, int color) {
+        TextView view = new TextView(context);
+        applyIcon(view, icon);
+        view.setTextColor(color);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return view;
     }
 
     // 图标按钮保留原生按钮语义；读屏和悬停共用动作名称。
     void iconAction(Button button, Icon icon, String label) {
-        button.setTypeface(icons);
-        button.setTextSize(21);
         labelIcon(button,icon,label);
         button.setPadding(0,0,0,0);
         button.setBackground(ripple(SURFACE,10,0));
     }
 
     private void labelIcon(Button button,Icon icon,String label) {
-        button.setText(new String(Character.toChars(icon.code)));
+        applyIcon(button, icon);
         button.setContentDescription(label);
         button.setTooltipText(label);
     }
@@ -209,8 +219,8 @@ final class LibraryUi {
         }
     }
 
-    TextView badge(Icon icon, int size, int color, int fill) {
-        TextView view = icon(icon, size, color);
+    TextView badge(Icon icon, int color, int fill) {
+        TextView view = icon(icon, color);
         view.setBackground(shape(fill, 13, 0));
         return view;
     }
@@ -294,7 +304,7 @@ final class LibraryUi {
     }
 
     TextView iconButton(Icon icon, String title, Runnable click) {
-        TextView view = icon(icon, 22, ACCENT);
+        TextView view = icon(icon, ACCENT);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         view.setContentDescription(title);
         view.setFocusable(true);

@@ -109,8 +109,13 @@ import SwiftUI
                 .privacySensitive().opacity(phase == .active ? 1 : 0)
                 .accessibilityLabel("生成的密码")
             Button(action: regenerate) {
+                #if os(iOS)
+                MobileActionIcon.reload.image.frame(width: 44, height: 44)
+                    .background(refreshColor, in: Circle())
+                #else
                 Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
                     .background(refreshColor, in: Circle())
+                #endif
             }
             #if os(macOS)
             .buttonStyle(.plain)

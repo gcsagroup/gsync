@@ -27,7 +27,7 @@ final class RecoveryKeyExport {
         LinearLayout form = app.fields();
         form.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(16));
         LinearLayout heading = ui.row();
-        heading.addView(ui.badge(Icon.KEY, 22, ACCENT, TINT), ui.dp(40), ui.dp(40));
+        heading.addView(ui.badge(Icon.KEY, ACCENT, TINT), ui.dp(40), ui.dp(40));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(12), 0, 0, 0);
         TextView title = ui.text("保存恢复密钥", ui.headingSize(), INK, true);

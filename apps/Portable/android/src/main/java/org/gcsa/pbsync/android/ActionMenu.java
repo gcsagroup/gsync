@@ -32,7 +32,7 @@ final class ActionMenu {
                 row.setMinimumHeight(ui.dp(54));
                 row.setPadding(ui.dp(14), ui.dp(3), ui.dp(20), ui.dp(3));
                 int warning = 0xffb62c28;
-                row.addView(ui.icon(item.icon(), 22, item.destructive() ? warning : ACCENT), ui.dp(44), ui.dp(48));
+                row.addView(ui.icon(item.icon(), item.destructive() ? warning : ACCENT), ui.dp(44), ui.dp(48));
                 row.addView(ui.text(item.label(), ui.bodySize(), item.destructive() ? warning : INK, false));
                 return row;
             }

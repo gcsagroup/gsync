@@ -74,7 +74,6 @@ final class LibraryPage extends LinearLayout {
         add = ui.button("", true, create);
         ui.iconAction(add, Icon.NEW, bookmarks ? "新增收藏" : "新增账号");
         add.setTextColor(SURFACE);
-        add.setTextSize(28);
         add.setElevation(dp(4));
         add.setBackground(ui.ripple(ACCENT, 16, 0));
         FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END | Gravity.BOTTOM);
@@ -95,7 +94,7 @@ final class LibraryPage extends LinearLayout {
         bar.setBaselineAligned(false);
         bar.setPadding(dp(12), 0, dp(3), 0);
         bar.setBackground(ui.shape(CANVAS, 12, BORDER));
-        bar.addView(ui.icon(Icon.SEARCH, 22, MUTED), dp(28), dp(48));
+        bar.addView(ui.icon(Icon.SEARCH, MUTED), dp(28), dp(48));
         EditText input = searchInput;
         input.setTextSize(ui.bodySize());
         input.setSingleLine(true);
@@ -167,8 +166,7 @@ final class LibraryPage extends LinearLayout {
         final LinearLayout main = ui.row();
         final TextView title = ui.text("", ui.bodySize(), INK, true);
         final TextView detail = ui.text("", ui.captionSize(), MUTED, false);
-        final TextView icon = ui.icon(Icon.FOLDER, 22, ACCENT);
-        final Typeface icons = icon.getTypeface();
+        final TextView icon = ui.icon(Icon.FOLDER, ACCENT);
         private Entry item;
         final TextView options = ui.iconButton(Icon.MORE, "", () -> menu.accept(item));
         final View line = ui.divider();
@@ -217,9 +215,7 @@ final class LibraryPage extends LinearLayout {
                 icon.setText(new String(Character.toChars(Character.toUpperCase(label.codePointAt(0)))));
             } else {
                 Icon glyph = folder ? Icon.FOLDER : login ? Icon.ACCOUNT : bookmarks ? Icon.WEBSITE : Icon.FILE;
-                icon.setTypeface(icons);
-                icon.setTextSize(22);
-                icon.setText(new String(Character.toChars(glyph.code)));
+                ui.applyIcon(icon, glyph);
             }
             icon.setBackground(ui.shape(folder || login ? TINT : 0xffedf1f8, login ? 20 : 10, 0));
             icon.setTextColor(folder || login ? ACCENT : 0xff466481);

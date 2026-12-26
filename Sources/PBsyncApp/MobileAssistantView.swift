@@ -6,7 +6,7 @@ struct AssistantSettingsButton: View {
     @ObservedObject var assistant: MobileAssistant
 
     var body: some View {
-        Button("模型设置", systemImage: "gearshape") { assistant.sheet = .settings }
+        Button { assistant.sheet = .settings } label: { MobileActionIcon.settings.label("模型设置") }
             .disabled(!assistant.progress.isEmpty)
     }
 }
@@ -63,23 +63,23 @@ struct AssistantSettingsButton: View {
                     Text("有什么可以帮你？")
                         .font(narrow ? .callout : .title3).fontWeight(.medium)
                     LazyVGrid(columns: columns, spacing: 10) {
-                        preset("整理收藏", "folder", pbsyncAccent, "帮我整理收藏夹，按主题分类。")
-                        preset("总结要点", "doc.text", .blue, "总结我收藏的文章，列出关键要点。")
-                        preset("对比观点", "arrow.left.arrow.right", .purple, "对比我收藏的文章，找出相同与不同的观点。")
-                        preset("阅读顺序", "list.number", .orange, "根据我的收藏推荐阅读顺序，并说明理由。")
+                        preset("整理收藏", .sort, pbsyncAccent, "帮我整理收藏夹，按主题分类。")
+                        preset("总结要点", .file, .blue, "总结我收藏的文章，列出关键要点。")
+                        preset("对比观点", .compare, .purple, "对比我收藏的文章，找出相同与不同的观点。")
+                        preset("阅读顺序", .reading, .orange, "根据我的收藏推荐阅读顺序，并说明理由。")
                     }.font(narrow ? .footnote : .subheadline)
                 }.padding(.horizontal, 16).padding(.vertical, compact ? 8 : 20).frame(minHeight: bounds.size.height)
             }.scrollDismissesKeyboard(.interactively)
         }
     }
 
-    private func preset(_ title: String, _ icon: String, _ color: Color, _ question: String) -> some View {
+    private func preset(_ title: String, _ icon: MobileActionIcon, _ color: Color, _ question: String) -> some View {
         Button {
             focused = false
             assistant.send(question)
         } label: {
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: icon).font(.body).foregroundStyle(color)
+                icon.image.foregroundStyle(color)
                 Text(title).fontWeight(.medium)
             }
             .padding(14).frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
@@ -119,7 +119,7 @@ struct AssistantSettingsButton: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !following {
                         Button { scroll.scrollTo("end", anchor: .bottom) } label: {
-                            Image(systemName: "arrow.down").frame(width: 44, height: 44)
+                            MobileActionIcon.moveDown.image.frame(width: 44, height: 44)
                                 .background(.regularMaterial, in: Circle())
                         }.accessibilityLabel("回到最新消息").padding(12)
                     }
@@ -163,7 +163,7 @@ struct AssistantSettingsButton: View {
                 Button { assistant.sheet = id.isEmpty ? .settings : .models } label: {
                     HStack(spacing: 6) {
                         Text(id.isEmpty ? "选择模型" : AssistantConfig.label(id)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption)
+                        MobileActionIcon.down.image
                     }.font(.footnote.weight(.medium)).frame(minHeight: 44)
                 }.disabled(busy).padding(.leading, 10)
                 Spacer()
@@ -171,7 +171,7 @@ struct AssistantSettingsButton: View {
                     focused = false
                     if busy { assistant.cancel() } else { assistant.send(assistant.draft) }
                 } label: {
-                    Image(systemName: busy ? "stop.fill" : "arrow.up")
+                    (busy ? MobileActionIcon.stop : .up).image
                         .foregroundStyle(.white).frame(width: 46, height: 46)
                         .background(pbsyncAccent.opacity(!busy && empty ? 0.35 : 1), in: Circle())
                 }.accessibilityLabel(busy ? "停止" : "发送").disabled(assistant.applying || (!busy && empty))

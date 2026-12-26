@@ -42,7 +42,7 @@ struct MobileVaultActions: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: stacked ? .center : .leading)
                 if !stacked {
-                    Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                    MobileActionIcon.forward.image.foregroundStyle(.secondary).accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, wide ? 12 : 4)
@@ -87,10 +87,10 @@ struct MobileUnlockActions: View {
 
     @ViewBuilder private func items(stacked: Bool) -> some View {
         Button(action: create) {
-            Label("新建保险库", systemImage: "plus.circle").fixedSize(horizontal: !stacked, vertical: true)
+            MobileActionIcon.createVault.label("新建保险库").fixedSize(horizontal: !stacked, vertical: true)
         }
         Button(action: connect) {
-            Label("连接服务器", systemImage: "cloud").fixedSize(horizontal: !stacked, vertical: true)
+            MobileActionIcon.cloud.label("连接服务器").fixedSize(horizontal: !stacked, vertical: true)
         }
     }
 

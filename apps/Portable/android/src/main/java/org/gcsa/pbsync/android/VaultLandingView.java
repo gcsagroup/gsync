@@ -158,7 +158,7 @@ final class VaultLandingView extends ScrollView {
         row.setBackground(ui.ripple(0, 12, 0));
         row.setOnClickListener(v -> browse.run());
         row.setContentDescription(label.name() + "，" + label.source() + "，切换保险库");
-        row.addView(ui.icon(label.remote() ? Icon.CLOUD : Icon.FOLDER, 21, ACCENT), ui.dp(24), ui.dp(48));
+        row.addView(ui.icon(label.remote() ? Icon.CLOUD : Icon.FOLDER, ACCENT), ui.dp(24), ui.dp(48));
         LinearLayout labels = ui.column();
         labels.setPadding(ui.dp(10), 0, ui.dp(6), 0);
         TextView name = ui.text(label.name(), ui.bodySize(), INK, true);
@@ -172,7 +172,7 @@ final class VaultLandingView extends ScrollView {
         labels.addView(source);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(ui.text("切换", ui.captionSize(), ACCENT, true), -2, -2);
-        row.addView(ui.icon(Icon.DOWN, 20, ACCENT), ui.dp(24), ui.dp(48));
+        row.addView(ui.icon(Icon.DOWN, ACCENT), ui.dp(24), ui.dp(48));
         fields.addView(row);
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, ui.dp(1));
         line.setMarginStart(ui.dp(48));
@@ -185,7 +185,7 @@ final class VaultLandingView extends ScrollView {
         box.setBaselineAligned(false);
         box.setMinimumHeight(ui.dp(56));
         box.setPadding(ui.dp(14), ui.dp(2), ui.dp(4), ui.dp(2));
-        box.addView(ui.icon(Icon.LOCK, 19, MUTED), ui.dp(24), ui.dp(48));
+        box.addView(ui.icon(Icon.LOCK, MUTED), ui.dp(24), ui.dp(48));
         field.setBackground(null);
         field.setPadding(ui.dp(10), 0, 0, 0);
         field.setOnFocusChangeListener((v, focused) ->

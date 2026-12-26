@@ -1,0 +1,125 @@
+// 手机附件只保存导航目标和指定修订的元数据，不把详情中的账号、口令或备注带入页面状态。
+import Foundation
+import PBsyncCore
+
+/// 库内条目标识离开本次解锁会话后失效，收藏夹与密码库共用同一套附件页面。
+struct MobileAttachmentTarget: Hashable, Sendable {
+    let item: String
+    let books: Bool
+    let epoch: UUID
+}
+
+/// 同名文件由 ID 区分。空文件在统一格式中可能省略 remoteSize。
+struct MobileAttachmentFile: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let remoteSize: Int?
+
+    var kind: MobileAttachmentKind? { MobileAttachmentKind(name: name) }
+
+    /// 仅用短的字母数字后缀标注图标，不尝试读取或执行未知类型。
+    var badge: String {
+        let suffix = (name as NSString).pathExtension
+        guard (1...5).contains(suffix.utf8.count),
+              suffix.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return "FILE" }
+        return suffix.uppercased()
+    }
+
+    /// 系统保存框只接收建议文件名，不能把跨端导入的目录或控制字符作为目标路径。
+    var downloadName: String {
+        let leaf = name.components(separatedBy: CharacterSet(charactersIn: "/\\")).last ?? ""
+        let clean = leaf.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: ":")))
+            .joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty || clean == "." || clean == ".." ? "附件" : clean
+    }
+}
+
+/// 详情查询与增删回执使用同一种修订结构，页面只能使用原目标的新清单。
+struct MobileAttachmentSnapshot {
+    let target: MobileAttachmentTarget
+    let version: String
+    let files: [MobileAttachmentFile]
+
+    private struct Revision: Decodable {
+        struct Item: Decodable {
+            let id: String
+            let attachments: [MobileAttachmentFile]
+        }
+        let id: String
+        let deleted: Bool
+        let item: Item
+    }
+
+    init(response: Data, target: MobileAttachmentTarget) throws {
+        let revision = try JSONDecoder().decode(Revision.self, from: response)
+        guard !revision.deleted, revision.item.id == target.item else { throw PBError.conflict }
+        let parts = revision.item.attachments
+        guard !revision.id.isEmpty, Set(parts.map(\.id)).count == parts.count,
+              parts.allSatisfy({ !$0.id.isEmpty && (0...MobileAttachmentData.limit).contains($0.remoteSize ?? 0) })
+        else { throw PBError.damaged }
+        self.target = target
+        version = revision.id
+        files = parts
+    }
+
+    /// 新增请求不传已有附件 ID，即使文件名相同也由原生层分配新 ID。
+    func addRequest(name: String, data: Data) throws -> [String: Any] {
+        guard data.count <= MobileAttachmentData.limit else { throw PBError.invalid("每个附件不能超过 10 MB。") }
+        return ["id": target.item, "books": target.books, "expected": version,
+                "name": name, "data": data.base64EncodedString()]
+    }
+
+    func selection(_ file: MobileAttachmentFile) -> MobileAttachmentSelection {
+        MobileAttachmentSelection(target: target, version: version, file: file)
+    }
+}
+
+/// 预览、下载和删除均核对同一条目修订。同步替换后不得用旧文件名读取新内容。
+struct MobileAttachmentSelection: Hashable, Sendable {
+    let target: MobileAttachmentTarget
+    let version: String
+    let file: MobileAttachmentFile
+
+    var request: [String: Any] {
+        ["id": target.item, "books": target.books, "expected": version, "attachment": file.id]
+    }
+
+    #if os(iOS)
+    /// 读取和解码都可能晚于页面返回或锁定，旧会话的明文不能交给新页面。
+    @MainActor func bytes(using model: UnifiedVaultModel) async throws -> Data {
+        try Task.checkCancellation()
+        guard target.epoch == model.epoch else { throw PBError.locked }
+        let response = try await model.call("attachment", request)
+        let data = try await MobileAttachmentData.decode(response)
+        try Task.checkCancellation()
+        guard target.epoch == model.epoch else { throw PBError.locked }
+        return data
+    }
+    #endif
+}
+
+/// 文件提供方与原生桥接共用单件 10 MiB 上限。读取只使用系统选择的 URL，不创建明文临时文件。
+enum MobileAttachmentData {
+    static let limit = 10 * 1024 * 1024
+
+    static func decode(_ response: Data) async throws -> Data {
+        let data = try JSONDecoder().decode(Data.self, from: response)
+        guard data.count <= limit else { throw PBError.damaged }
+        return data
+    }
+
+    /// 文档提供方可能短读，必须读到 EOF。多读一个字节以区分刚好达到上限和超限。
+    static func read(_ url: URL) async throws -> Data {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var bytes = Data()
+        while let chunk = try handle.read(upToCount: min(262144, limit - bytes.count + 1)), !chunk.isEmpty {
+            try Task.checkCancellation()
+            bytes.append(chunk)
+            guard bytes.count <= limit else { throw PBError.invalid("每个附件不能超过 10 MB。") }
+        }
+        return bytes
+    }
+}

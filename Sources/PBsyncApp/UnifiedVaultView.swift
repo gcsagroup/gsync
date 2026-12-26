@@ -16,12 +16,28 @@ enum VaultSave {
     }
 }
 
-private enum FileAction { case open, authorizeFolder, create, backup, restore, attach, exportAttachment }
+private enum FileAction {
+    case open, authorizeFolder, create, backup, restore
+    #if os(macOS)
+    case attach, exportAttachment
+    #endif
+}
+
+// 手机上的编辑器只负责进入附件页，桌面的文件选择器仍可针对单个附件执行原有操作。
+private enum EditorAttachmentAction {
+    #if os(iOS)
+    case manage
+    #else
+    case add, export(String), replace(String)
+    #endif
+}
 /// 只在当前解锁会话中比较草稿。文件操作通过单独的选择器完成，界面显隐状态不计入修改。
 struct VaultEditor: Identifiable {
     var id = UUID()
     var item = "", version = "", parent = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
+    #if os(macOS)
     var attachments: [[String:Any]] = []
+    #endif
 
     /// 回到原值后直接关闭，口令字段按原始 UTF-8 比较，不因 Unicode 等价而遗漏修改。
     func hasChanges(from initial: VaultEditor) -> Bool {
@@ -50,8 +66,14 @@ struct UnifiedVaultView: View {
     @State private var picking=false
     @State private var action=FileAction.open
     @State private var editor: VaultEditor?
+    #if os(iOS)
+    @State private var attachmentTarget: MobileAttachmentTarget?
+    @State private var pendingAttachments: MobileAttachmentTarget?
+    #else
     @State private var attachmentID=""
+    @State private var fileDraft: VaultEditor?
     @State private var pendingPicker=false
+    #endif
     @State private var showPairing=false
     private enum Page { case library, sync, assistant }
     @State private var page = Page.library
@@ -93,10 +115,16 @@ struct UnifiedVaultView: View {
         }
         .sheet(isPresented:$showRemote) { connection }
         .sheet(isPresented: $showOutput, onDismiss: dismissOutput) { output }
-        .sheet(item:$editor,onDismiss:presentPendingPicker) { draft in editorForm(draft) }
+        .sheet(item:$editor,onDismiss:finishEditing) { draft in editorForm(draft) }
         .fileImporter(isPresented:$picking,allowedContentTypes: pickerTypes) { result in
             do { try selected(result.get()) }
-            catch { master=""; confirm=""; fileDraft=nil; if (error as NSError).code != NSUserCancelledError { model.report(error) } }
+            catch {
+                master=""; confirm=""
+                #if os(macOS)
+                fileDraft=nil
+                #endif
+                if (error as NSError).code != NSUserCancelledError { model.report(error) }
+            }
         }
         .confirmationDialog("替换现有备份？",isPresented:$confirmReplace) {
             Button("替换",role:.destructive) { if let (url,name,key)=pendingBackup { exportBackup(url,name,key,true) }; pendingBackup=nil }
@@ -109,7 +137,13 @@ struct UnifiedVaultView: View {
         .font(.callout)
         #endif
         .onChange(of:model.epoch) { _,_ in
-            page = .library; composing = false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingPicker=false; fileDraft=nil; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
+            #if os(iOS)
+            attachmentTarget = nil
+            pendingAttachments = nil
+            #else
+            pendingPicker=false; fileDraft=nil
+            #endif
+            page = .library; composing = false; recoveryToSave=nil; askRecoveryPassword=false; showPairing=false; pendingBackup=nil; confirmReplace=false; editor=nil; master=""; confirm=""; access=""; showRemote=false; showOutput=false; creationFolder=nil; picking=false; chosen=nil
         }
     }
     private func recoveryPanel(_ key: String) -> some View {
@@ -136,6 +170,9 @@ struct UnifiedVaultView: View {
                         model.message = ""
                         editor = VaultEditor(parent: model.trail.last?.id ?? "", kind: kind)
                     }, edit: { row in model.run { try await edit(row) } },
+                       attachments: { row in
+                           attachmentTarget = MobileAttachmentTarget(item: row.id, books: model.books, epoch: model.epoch)
+                       },
                        recover: { row in model.run { try await recover(row) } })
                 }
                 #else
@@ -148,6 +185,9 @@ struct UnifiedVaultView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { if !composing { navigation } }
             .toolbar(page == .library ? .hidden : .visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $attachmentTarget) { target in
+                MobileAttachmentPage(model: model, target: target)
+            }
             #endif
             .navigationTitle(page == .assistant ? "AI 助手" : page == .sync ? "同步" : model.trash ? "回收站":(model.books ? "收藏夹":"密码库"))
             .toolbar {
@@ -156,7 +196,7 @@ struct UnifiedVaultView: View {
                 if page == .assistant {
                     AssistantSettingsButton(assistant: model.assistant)
                 }
-                Button("锁定", systemImage: "lock.fill") { model.lock() }
+                Button { model.lock() } label: { MobileActionIcon.lock.label("锁定") }
                 #else
                 Button("锁定") { model.lock() }
                 #endif
@@ -164,14 +204,21 @@ struct UnifiedVaultView: View {
         }
     }
 
-    /// 等系统完成前一张表单的关闭动画再展示文件选择器，避免 iOS 丢弃第二次呈现。
-    private func presentPendingPicker() {
+    /// 等编辑表单释放口令后再导航。关闭动画期间若已锁定，不能把旧条目带到新会话。
+    private func finishEditing() {
+        #if os(iOS)
+        if let target = pendingAttachments, target.epoch == model.epoch { attachmentTarget = target }
+        pendingAttachments = nil
+        #else
         if pendingPicker { pendingPicker=false; picking=true }
+        #endif
     }
     private var pickerTypes: [UTType] {
         switch action {
         case .open: return [UTType(filenameExtension:"gsync", conformingTo:.data) ?? .data]
+        #if os(macOS)
         case .attach: return [.data]
+        #endif
         default: return [.folder]
         }
     }
@@ -189,18 +236,18 @@ struct UnifiedVaultView: View {
 
     private func navigationBar(iconsOnly: Bool) -> some View {
         HStack(spacing: 0) {
-            tab("收藏夹", "star", page == .library && model.books, iconsOnly) { browse(true) }
-            tab("密码库", "key", page == .library && !model.books, iconsOnly) { browse(false) }
-            tab("同步", "cloud", page == .sync, iconsOnly) { page = .sync; model.message = "" }
-            tab("AI 助手", "ellipsis.bubble", page == .assistant, iconsOnly) { page = .assistant; model.message = "" }
+            tab("收藏夹", (.starTab, .starSelected), page == .library && model.books, iconsOnly) { browse(true) }
+            tab("密码库", (.keyTab, .keySelected), page == .library && !model.books, iconsOnly) { browse(false) }
+            tab("同步", (.syncTab, .syncSelected), page == .sync, iconsOnly) { page = .sync; model.message = "" }
+            tab("AI 助手", (.chatTab, .chatSelected), page == .assistant, iconsOnly) { page = .assistant; model.message = "" }
         }
     }
 
-    private func tab(_ title: String, _ icon: String, _ selected: Bool, _ iconsOnly: Bool,
-                     action: @escaping () -> Void) -> some View {
+    private func tab(_ title: String, _ icons: (normal: MobileActionIcon, active: MobileActionIcon),
+                     _ selected: Bool, _ iconsOnly: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
-                Image(systemName: selected ? icon + ".fill" : icon).font(.title3)
+                (selected ? icons.active : icons.normal).image
                 if !iconsOnly { Text(title).font(.caption) }
             }
             .foregroundStyle(selected ? pbsyncAccent : Color.secondary)
@@ -461,12 +508,15 @@ struct UnifiedVaultView: View {
         let fields=item["fields"] as? [String:String] ?? [:]
         // 搜索到打开编辑器之间可能发生同步，字段和版本号必须来自同一修订。
         let urls = item["urls"] as? [String] ?? []
-        editor=VaultEditor(item:row.id,version:version,parent:item["parentID"] as? String ?? row.parent,
-                           kind:row.kind,title:item["title"] as? String ?? row.title,url:urls.first ?? "",
-                           username:fields["username"] ?? "",
-                           password:fields["password"] ?? "",notes:item["notes"] as? String ?? "",attachments:item["attachments"] as? [[String:Any]] ?? [])
+        var draft = VaultEditor(item: row.id, version: version, parent: item["parentID"] as? String ?? row.parent,
+                                kind: row.kind, title: item["title"] as? String ?? row.title, url: urls.first ?? "",
+                                username: fields["username"] ?? "", password: fields["password"] ?? "",
+                                notes: item["notes"] as? String ?? "")
+        #if os(macOS)
+        draft.attachments = item["attachments"] as? [[String: Any]] ?? []
+        #endif
+        editor = draft
     }
-    @State private var fileDraft: VaultEditor?
     private func editorForm(_ draft:VaultEditor) -> some View {
         VaultEntryForm(initial:draft,onSave:{ value in
             model.run {
@@ -480,15 +530,21 @@ struct UnifiedVaultView: View {
             model.run {
                 _=try await model.call("delete",["books":model.books,"id":draft.item,"expected":draft.version]); editor=nil; try await model.load()
             }
-        },onFile:{ exporting,id in
+        },onFile:{ operation in
+            #if os(iOS)
+            pendingAttachments = MobileAttachmentTarget(item: draft.item, books: model.books, epoch: model.epoch)
+            editor = nil
+            #else
             // 只跨选择器保留条目标识和修订，立即释放编辑器中的密码及备注。
             fileDraft=VaultEditor(item:draft.item,version:draft.version)
-            attachmentID=id; action=exporting ? .exportAttachment:.attach
+            switch operation {
+            case .add: attachmentID=""; action = .attach
+            case .export(let id): attachmentID=id; action = .exportAttachment
+            case .replace(let id): attachmentID=id; action = .attach
+            }
             pendingPicker=true; editor=nil
+            #endif
         })
-        #if os(iOS)
-        .environmentObject(model)
-        #endif
         .disabled(model.busy).safeAreaInset(edge:.bottom, spacing:0) {
             if !model.message.isEmpty { Text(model.message).font(.callout).padding(6) }
         }
@@ -518,6 +574,7 @@ struct UnifiedVaultView: View {
             chosen = location
             return
         }
+        #if os(macOS)
         if action == .attach || action == .exportAttachment {
             guard let ref=fileDraft, model.session != nil else { throw PBError.locked }
             fileDraft=nil
@@ -548,6 +605,7 @@ struct UnifiedVaultView: View {
             }
             return
         }
+        #endif
     }
 
     private func saveCopy(_ folder: VaultLocation, _ name: String, _ key: String) throws {
@@ -587,15 +645,12 @@ private struct VaultEntryForm: View {
     @Environment(\.dismiss) var dismiss
     @State var value: VaultEditor
     #if os(iOS)
-    @EnvironmentObject private var model: UnifiedVaultModel
-    @State private var preview: MobilePreviewRequest?
-    @State private var removal: (id: String, name: String)?
     private let original: VaultEditor
     @State private var discarding = false
     @State private var needsSave = false
     #endif
-    var onSave:(VaultEditor)->Void, onDelete:()->Void, onFile:(Bool,String)->Void
-    init(initial:VaultEditor,onSave:@escaping(VaultEditor)->Void,onDelete:@escaping()->Void,onFile:@escaping(Bool,String)->Void) {
+    var onSave:(VaultEditor)->Void, onDelete:()->Void, onFile:(EditorAttachmentAction)->Void
+    init(initial:VaultEditor,onSave:@escaping(VaultEditor)->Void,onDelete:@escaping()->Void,onFile:@escaping(EditorAttachmentAction)->Void) {
         #if os(iOS)
         original = initial
         #endif
@@ -666,15 +721,20 @@ private struct VaultEntryForm: View {
                         .focused($input, equals: .password).submitLabel(.next).onSubmit { input = .notes }
                         #endif
                         Button { passwordVisible.toggle() } label: {
+                            #if os(iOS)
+                            (passwordVisible ? MobileActionIcon.eyeOff : .eye).label(passwordVisible ? "隐藏密码" : "显示密码")
+                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                            #else
                             Label(passwordVisible ? "隐藏密码":"显示密码",systemImage:passwordVisible ? "eye.slash":"eye")
                                 .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+                            #endif
                         }
                         .buttonStyle(.borderless).help(passwordVisible ? "隐藏密码":"显示密码")
                     }
                 }
                 #if os(iOS)
                 Button { input = nil; passwordVisible = false; generating = true } label: {
-                    Label("密码生成器", systemImage: "die.face.5").frame(minHeight: 44)
+                    MobileActionIcon.dice.label("密码生成器").frame(minHeight: 44)
                 }
                 .sheet(isPresented: $generating) {
                     VaultPasswordGeneratorView(fill: { value.password = $0; passwordVisible = false })
@@ -686,6 +746,10 @@ private struct VaultEntryForm: View {
                 .focused($input, equals: .notes).lineLimit(2...6)
                 #endif
             if !value.item.isEmpty {
+                #if os(iOS)
+                Button { manageAttachments() } label: { MobileActionIcon.attach.label("附件") }
+                Button("移到回收站", role: .destructive) { deleting = true }
+                #else
                 if value.kind == "login" {
                     Menu {
                         attachmentActions
@@ -696,13 +760,11 @@ private struct VaultEntryForm: View {
                     attachmentActions
                     Button("移到回收站",role:.destructive) { deleting=true }
                 }
+                #endif
             }
         }
         #if os(iOS)
         .interactiveDismissDisabled(value.hasChanges(from: original))
-        .sheet(item: $preview) { request in
-            MobileAttachmentPreview(model: model, request: request)
-        }
         .confirmationDialog("放弃未保存的更改？", isPresented: $discarding, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) { dismiss() }
             Button("继续编辑", role: .cancel) {}
@@ -710,74 +772,31 @@ private struct VaultEntryForm: View {
         .alert("请先保存更改，再操作附件", isPresented: $needsSave) {
             Button("继续编辑", role: .cancel) {}
         }
-        .alert("删除附件？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-               presenting: removal) { file in
-            Button("删除", role: .destructive) { removeAttachment(file.id) }
-            Button("取消", role: .cancel) {}
-        } message: { file in
-            Text("将从当前条目中删除“\(file.name)”。历史版本仍保留此附件。")
-        }
         #endif
         .confirmationDialog("移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
     }
 
     #if os(iOS)
-    // 选择文件和确认删除都会离开编辑器，未保存的字段不能随窗口关闭而丢失。
-    private func prepareAttachmentChange() -> Bool {
+    // 独立页面会关闭编辑器，仅在字段没有未保存改动时允许跳转。
+    private func manageAttachments() {
         input = nil
         passwordVisible = false
-        needsSave = value.hasChanges(from: original)
-        return !needsSave
+        if value.hasChanges(from: original) { needsSave = true; return }
+        onFile(.manage)
     }
-
-    private func removeAttachment(_ id: String) {
-        let request: [String: Any] = ["books": model.books, "id": value.item,
-                                      "expected": value.version, "attachment": id]
-        model.run {
-            _ = try await model.call("removeAttachment", request)
-            // 当前编辑器仍持有旧修订，成功后关闭并刷新。失败时保留原表单和附件。
-            dismiss()
-            try await model.load()
-            model.message = "附件已删除"
-        }
-    }
-    #endif
-
-    private func openAttachment(exporting: Bool, id: String) {
-        #if os(iOS)
-        guard prepareAttachmentChange() else { return }
-        #endif
-        onFile(exporting, id)
-    }
-
+    #else
     @ViewBuilder private var attachmentActions: some View {
-        ForEach(value.attachments.indices,id:\.self) { index in
-            if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
+        ForEach(value.attachments.indices, id: \.self) { index in
+            if let name = value.attachments[index]["name"] as? String, let id = value.attachments[index]["id"] as? String {
                 Menu(name) {
-                    #if os(iOS)
-                    if let kind = MobileAttachmentKind(name: name) {
-                        // 只读预览留在当前编辑器内，返回时保留尚未提交的草稿。
-                        Button("预览附件") {
-                            input = nil
-                            passwordVisible = false
-                            preview = MobilePreviewRequest(id: id, name: name, item: value.item, version: value.version,
-                                                           kind: kind, books: model.books, epoch: model.epoch)
-                        }
-                    }
-                    #endif
-                    Button("导出附件") { openAttachment(exporting: true, id: id) }
-                    Button("替换附件") { openAttachment(exporting: false, id: id) }
-                    #if os(iOS)
-                    Button("删除附件", role: .destructive) {
-                        guard prepareAttachmentChange() else { return }
-                        removal = (id, name)
-                    }
-                    #endif
+                    Button("导出附件") { onFile(.export(id)) }
+                    Button("替换附件") { onFile(.replace(id)) }
                 }
             }
         }
-        Button("添加附件") { openAttachment(exporting: false, id: "") }
+        Button("添加附件") { onFile(.add) }
     }
+    #endif
 }
 
 /// 表单内容共享，iOS 将操作固定在键盘上方，桌面沿用普通表单按钮。

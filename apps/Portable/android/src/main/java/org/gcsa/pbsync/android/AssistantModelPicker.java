@@ -53,7 +53,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         setFocusableInTouchMode(true);
         LinearLayout bar = ui.row();
         bar.setBackground(ui.shape(CANVAS, 14, BORDER));
-        bar.addView(ui.icon(Icon.SEARCH, 21, MUTED), ui.dp(42), ui.dp(50));
+        bar.addView(ui.icon(Icon.SEARCH, MUTED), ui.dp(42), ui.dp(50));
         query = owner.input("搜索或输入模型名称", "", false);
         query.setBackground(null);
         query.setPadding(0, 0, 0, 0);

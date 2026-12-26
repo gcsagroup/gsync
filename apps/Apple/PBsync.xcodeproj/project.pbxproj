@@ -17,6 +17,11 @@
 		CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */; };
 		903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 694C2A83FA4942F79D477514 /* MobileVaultSync.swift */; };
 		B724555E9E8C4906A917E90A /* MobileLibraryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65848A055AD34F06A44DF7F7 /* MobileLibraryPage.swift */; };
+		8D632AB7AE6B41FBA19AC272 /* PBsyncActions.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8D632AB7AE6B41FBA19AC271 /* PBsyncActions.ttf */; };
+		325159EF439845CA8A377F62 /* MobileActionIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 325159EF439845CA8A377F61 /* MobileActionIcon.swift */; };
+		D6B15C22E972499B85C5FBA2 /* MobileAttachmentData.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6B15C22E972499B85C5FBA1 /* MobileAttachmentData.swift */; };
+		7B65F277E94D4ED19E5DD172 /* MobileAttachmentGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B65F277E94D4ED19E5DD171 /* MobileAttachmentGrid.swift */; };
+		A0D0C67544BC4487A19A47B2 /* MobileAttachmentPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0D0C67544BC4487A19A47B1 /* MobileAttachmentPage.swift */; };
 		32CF7EE48CBF422185828679 /* MobileAttachmentPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B15C1B63EAD4A2999818DAE /* MobileAttachmentPreview.swift */; };
 		323FAFABCFB2400C9DD2C098 /* MobileAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */; };
 		859C19C54B794F49AB959A84 /* MobileAssistantSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */; };
@@ -142,6 +147,11 @@
 		5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultActions.swift; sourceTree = "<group>"; };
 		694C2A83FA4942F79D477514 /* MobileVaultSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVaultSync.swift; sourceTree = "<group>"; };
 		65848A055AD34F06A44DF7F7 /* MobileLibraryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileLibraryPage.swift; sourceTree = "<group>"; };
+		8D632AB7AE6B41FBA19AC271 /* PBsyncActions.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = PBsyncActions.ttf; path = ../../assets/mobile/PBsyncActions.ttf; sourceTree = "<group>"; };
+		325159EF439845CA8A377F61 /* MobileActionIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileActionIcon.swift; sourceTree = "<group>"; };
+		D6B15C22E972499B85C5FBA1 /* MobileAttachmentData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAttachmentData.swift; sourceTree = "<group>"; };
+		7B65F277E94D4ED19E5DD171 /* MobileAttachmentGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAttachmentGrid.swift; sourceTree = "<group>"; };
+		A0D0C67544BC4487A19A47B1 /* MobileAttachmentPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAttachmentPage.swift; sourceTree = "<group>"; };
 		0B15C1B63EAD4A2999818DAE /* MobileAttachmentPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAttachmentPreview.swift; sourceTree = "<group>"; };
 		64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAssistantView.swift; sourceTree = "<group>"; };
 		14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAssistantSettings.swift; sourceTree = "<group>"; };
@@ -300,6 +310,10 @@
 				5EF52F4BCBA74732A4DBEC2E /* MobileVaultActions.swift */,
 				694C2A83FA4942F79D477514 /* MobileVaultSync.swift */,
 				65848A055AD34F06A44DF7F7 /* MobileLibraryPage.swift */,
+				325159EF439845CA8A377F61 /* MobileActionIcon.swift */,
+				D6B15C22E972499B85C5FBA1 /* MobileAttachmentData.swift */,
+				7B65F277E94D4ED19E5DD171 /* MobileAttachmentGrid.swift */,
+				A0D0C67544BC4487A19A47B1 /* MobileAttachmentPage.swift */,
 				0B15C1B63EAD4A2999818DAE /* MobileAttachmentPreview.swift */,
 				64753D0A86E84FB7B86F0351 /* MobileAssistantView.swift */,
 				14333C0CE11848E49700DC53 /* MobileAssistantSettings.swift */,
@@ -329,6 +343,7 @@
 			isa = PBXGroup;
 			children = (
 				254022CCE86549BE921A7DE5 /* VaultLanding.xcassets */,
+				8D632AB7AE6B41FBA19AC271 /* PBsyncActions.ttf */,
 				4833E25BC2B74F3B9A5CE907 /* gsync.png */,
 				6C9EC2820B57A1C8A13DC934 /* ConnectorNotices */,
 				8A3F6BBC2361A3183245FAE3 /* CredentialProvider */,
@@ -512,6 +527,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				33FD06920FBC4EF19325E022 /* VaultLanding.xcassets in Resources */,
+				8D632AB7AE6B41FBA19AC272 /* PBsyncActions.ttf in Resources */,
 				4C235CFE20B748208028EF99 /* gsync.png in Resources */,
 				9516144728DD608C1AA9B566 /* Gumbo-Apache-2.0.txt in Resources */,
 				D7B0642CA7DC115FCB4EAE61 /* LICENSE in Resources */,
@@ -544,6 +560,10 @@
 				CE927B06EF904700B50B9BB4 /* MobileVaultActions.swift in Sources */,
 				903032A379464DFA8FEF78AB /* MobileVaultSync.swift in Sources */,
 				B724555E9E8C4906A917E90A /* MobileLibraryPage.swift in Sources */,
+				325159EF439845CA8A377F62 /* MobileActionIcon.swift in Sources */,
+				D6B15C22E972499B85C5FBA2 /* MobileAttachmentData.swift in Sources */,
+				7B65F277E94D4ED19E5DD172 /* MobileAttachmentGrid.swift in Sources */,
+				A0D0C67544BC4487A19A47B2 /* MobileAttachmentPage.swift in Sources */,
 				32CF7EE48CBF422185828679 /* MobileAttachmentPreview.swift in Sources */,
 				323FAFABCFB2400C9DD2C098 /* MobileAssistantView.swift in Sources */,
 				859C19C54B794F49AB959A84 /* MobileAssistantSettings.swift in Sources */,

@@ -24,6 +24,21 @@ import static org.gcsa.pbsync.android.VaultInteropTest.*;
 final class AttachmentPageTest {
     private AttachmentPageTest() {}
 
+    // 顶栏与卡片采用相同的物理尺寸和字形，且每个功能码位都必须在随包字体中可用。
+    private static void checkActionIcons(Context context) {
+        LibraryUi ui = new LibraryUi(context);
+        TextView reference = ui.icon(LibraryUi.Icon.DOWNLOAD, LibraryUi.ACCENT);
+        for (LibraryUi.Icon icon : LibraryUi.Icon.values()) {
+            String glyph = new String(Character.toChars(icon.code));
+            check(reference.getPaint().hasGlyph(glyph), "缺少操作图标 " + icon.name());
+        }
+        for (String label : new String[]{"返回列表", "下载附件 · 资料.zip", "删除附件 · 资料.zip"}) {
+            TextView view = (TextView) visible(TextView.class, label);
+            check(view != null && view.getTypeface().equals(reference.getTypeface())
+                && Math.abs(view.getTextSize() - ui.dp(22)) < 1, "操作图标不一致 " + label);
+        }
+    }
+
     private static boolean click(String label) {
         View view = visible(View.class, label);
         while (view != null && !view.isClickable()) view = view.getParent() instanceof View parent ? parent : null;
@@ -107,12 +122,16 @@ final class AttachmentPageTest {
                         || art.getBitmap().getWidth() != 216) return false;
                 check(grid.getCount() == 5 && visible(LinearLayout.class, "添加附件") != null, "缺少添加附件卡片");
                 checkHeading(page, "附件");
+                checkActionIcons(activity);
                 check(find(grid, AttachmentFileIcon.class, null) != null, "文档应使用文件图标");
-                check(visible(View.class, "替换") == null && visible(View.class, "预览 · 资料.zip") == null,
-                    "不应显示替换或不支持的预览");
+                check(visible(TextView.class, "替换") == null && visible(TextView.class, "预览") == null,
+                    "卡片不应重复提供预览或替换按钮");
+                // 只有可预览文件的图文区域响应点击，下载和删除不依赖预览能力。
+                View zip = visible(TextView.class, "资料.zip");
+                check(zip != null && !((View) zip.getParent()).isClickable(), "未知文件不应响应预览点击");
                 check(visible(View.class, "下载附件 · 资料.zip") != null, "未知格式仍须支持下载");
                 if (render) renderPage(activity, "attachments");
-                return click("预览 · 行程备注.txt");
+                return click("行程备注.txt");
             });
             runner.untilUi("验证全文预览", () -> {
                 View content = visible(TextView.class, "合成内容");
@@ -126,7 +145,7 @@ final class AttachmentPageTest {
             });
             runner.untilUi("点击文件名预览图片", () -> click("应用图标.png"));
             runner.untilUi("返回附件页", () -> visible(PreviewImage.class, null) != null && click("返回附件"));
-            runner.untilUi("打开损坏的 PDF", () -> click("预览 · 行程.pdf"));
+            runner.untilUi("打开损坏的 PDF", () -> click("行程.pdf"));
             runner.untilUi("预览失败保留下载", () -> visible(TextView.class, "无法预览此文件，请检查格式或下载后查看。") != null
                 && visible(View.class, "下载附件") != null && click("返回附件"));
             runner.untilUi("确认删除", () -> click("删除附件 · 资料.zip"));

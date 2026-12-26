@@ -146,7 +146,7 @@ final class AssistantChatView {
         FrameLayout.LayoutParams glyph = new FrameLayout.LayoutParams(ui.dp(26), ui.dp(30));
         glyph.setMarginStart(ui.dp(15));
         glyph.topMargin = ui.dp(compact ? 6 : 11);
-        tile.addView(ui.icon(icon, 21, color), glyph);
+        tile.addView(ui.icon(icon, color), glyph);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, -2, 1);
         // 行内仅保留两列之间的间隔，外沿与下方输入框对齐。
         size.setMargins(0, ui.dp(5), 0, ui.dp(5));
@@ -176,7 +176,7 @@ final class AssistantChatView {
     void waiting(boolean value) {
         waiting = value;
         updateSend();
-        send.setText(new String(Character.toChars((value ? Icon.STOP : Icon.SEND).code)));
+        ui.applyIcon(send, value ? Icon.STOP : Icon.SEND);
         send.setContentDescription(value ? "停止" : "发送");
     }
 
