@@ -12,76 +12,36 @@ import android.widget.*;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.AttachmentBlocks;
 import org.gcsa.pbsync.VaultException;
-import org.json.JSONObject;
+import org.gcsa.pbsync.SpaceSession.Attachment;
+import org.gcsa.pbsync.SpaceSession.AttachmentList;
 import java.io.*;
 import java.util.*;
 
 final class VaultFileActions {
     private static final int PICK=38;
-    private enum Mode { ADD, REPLACE, EXPORT, BACKUP, RESTORE }
+    private enum Mode { ADD, EXPORT, BACKUP, RESTORE }
+    // 选择文件会离开应用，跨锁定只保留校验身份和版本所需的标识，不保留文件名、缩略图或正文。
     private record Pending(Mode mode,String vault,boolean books,String item,String attachment,String version) {}
-    // 跨系统选择器只保留定位所需的标识，附件列表及名称由当前窗口持有。
-    private record AttachmentList(String vault, boolean books, String item, String version, List<AttachmentMenu.File> files) {
-        Pending operation(Mode mode, String attachment) {
-            return new Pending(mode, vault, books, item, attachment, version);
-        }
-    }
     private final MainActivity app;
     private final VaultLocations locations;
-    private final LibraryUi ui;
     private Pending pending;
     private Uri selected;
-    VaultFileActions(MainActivity app, VaultLocations locations, LibraryUi ui) {
+
+    VaultFileActions(MainActivity app, VaultLocations locations) {
         this.app = app;
         this.locations = locations;
-        this.ui = ui;
     }
 
-    /** 菜单显示名和附件 ID 取自同一条修订，避免同名附件导出时选错内容。 */
-    void attachments(SpaceSession session, String item, boolean books) {
-        app.work(() -> {
-            var row = session.storage().revision(books, item);
-            var parts = row.getJSONObject("item").getJSONArray("attachments");
-            List<AttachmentMenu.File> files = new ArrayList<>();
-            for (int i = 0; i < parts.length(); i++) {
-                JSONObject part = parts.getJSONObject(i);
-                files.add(new AttachmentMenu.File(part.getString("id"), part.getString("name"), part.optLong("remoteSize")));
-            }
-            return new AttachmentList(session.storage().identity(), books, item, row.getString("id"), files);
-        }, list -> AttachmentMenu.show(app, ui, list.files,
-            () -> selectSource(list.operation(Mode.ADD, "")),
-            (action, file) -> {
-                switch (action) {
-                    case PREVIEW -> preview(session, books, item, list.version, file);
-                    case EXPORT -> pick(list.operation(Mode.EXPORT, file.id()), exportIntent(file.name()));
-                    case REPLACE -> selectSource(list.operation(Mode.REPLACE, file.id()));
-                    case DELETE -> removeAttachment(session, list, file);
-                }
-            }), false);
+    /** 添加始终分配新 ID，同名文件也不会覆盖已有附件。 */
+    void addAttachment(AttachmentList list) {
+        pick(new Pending(Mode.ADD, list.vault(), list.books(), list.item(), "", list.version()),
+            new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));
     }
 
-    private void selectSource(Pending action) {
-        pick(action, new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));
-    }
-
-    // 删除只走当前解锁会话，提交成功后重新读取清单，让下次操作使用新的条目版本。
-    private void removeAttachment(SpaceSession session, AttachmentList list, AttachmentMenu.File file) {
-        app.work(() -> {
-            if (session.bookmarks() != list.books) throw new VaultException("请重新选择附件。");
-            session.removeAttachment(list.item, file.id(), list.version);
-            return null;
-        }, ignored -> {
-            app.setStatus("附件已删除");
-            attachments(session, list.item, list.books);
-        }, true);
-    }
-
-    // 使用本次解锁的串行队列读取并校验内容，预览不进入跨选择器的 Pending 状态。
-    private void preview(SpaceSession session, boolean books, String item, String version, AttachmentMenu.File file) {
-        app.work(() -> session.attachment(books, item, file.id(), version), data -> {
-            app.setStatus("");
-            new AttachmentPreview(app, ui, file.name()).show(data);
-        }, true);
+    /** 交给系统保存框的名称与下载目标来自同一条修订。 */
+    void downloadAttachment(AttachmentList list, Attachment file) {
+        pick(new Pending(Mode.EXPORT, list.vault(), list.books(), list.item(), file.id(), list.version()),
+            exportIntent(file.name()));
     }
 
     /** 跨端附件名可能带路径，保存框只接收末段。实际写入位置始终由用户选择的 URI 决定。 */
@@ -159,7 +119,7 @@ final class VaultFileActions {
                         try(InputStream in=app.getContentResolver().openInputStream(uri)) {
                             if(in==null) throw new VaultException("无法读取选择的附件。");
                             byte[] bytes=SpaceSession.readLimited(in,AttachmentBlocks.MAX);
-                            try { session.attach(op.item,op.mode==Mode.ADD?null:op.attachment,name,bytes); }
+                            try { session.attach(op.item,null,name,bytes); }
                             finally { Arrays.fill(bytes,(byte)0); }
                         }
                     }

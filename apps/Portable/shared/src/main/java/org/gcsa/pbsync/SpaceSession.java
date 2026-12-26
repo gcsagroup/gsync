@@ -102,6 +102,25 @@ public final class SpaceSession implements AutoCloseable {
         return result;
     }
 
+    /** 附件卡片只持有展示信息，读取正文必须重新核对所属条目、版本和附件 ID。 */
+    public record Attachment(String id, String name, long size) {}
+    /** 独立附件页的快照，不携带账号口令、备注或附件正文。 */
+    public record AttachmentList(String vault, boolean books, String item, String version, List<Attachment> files) {}
+
+    /** 文件名、大小与操作目标从同一修订读取，后续操作使用该版本防止误读同步后的文件。 */
+    public synchronized AttachmentList attachmentList(boolean bookmarks, String itemID) throws Exception {
+        JSONObject row = checked().revision(bookmarks, id(itemID));
+        if (row.getBoolean("deleted")) throw changed();
+        JSONArray parts = row.getJSONObject("item").getJSONArray("attachments");
+        List<Attachment> files = new ArrayList<>();
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.getJSONObject(i);
+            files.add(new Attachment(part.getString("id"), part.getString("name"), part.optLong("remoteSize")));
+        }
+        return new AttachmentList(backend.identity(), bookmarks, itemID, row.getString("id"),
+            java.util.Collections.unmodifiableList(files));
+    }
+
     /** 编辑表单同时获得条目和版本，两者来自同一次后端读取。 */
     public record Draft(Entry entry,String version) {}
     public synchronized Draft draft(String itemID) throws Exception {

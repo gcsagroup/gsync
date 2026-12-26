@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
     private boolean active;
     private TextView status, count;
     private LibraryPage library;
+    private View libraryScreen;
+    private AttachmentPage attachmentPage;
     private record BrowseState(String folder, boolean trash, String query) {}
     private BrowseState otherSpace = new BrowseState(null, false, "");
     private final java.util.Map<String,Entry> folderTrail=new java.util.HashMap<>();
@@ -82,7 +84,7 @@ public final class MainActivity extends Activity {
         webTools = new BookmarkWebDialog(this, ui, state);
         biometric = new BiometricUnlock(this);
         locations = new VaultLocations(this);
-        fileActions = new VaultFileActions(this, locations, ui);
+        fileActions = new VaultFileActions(this, locations);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setStatusBarColor(CANVAS);
         getWindow().setNavigationBarColor(SURFACE);
@@ -180,6 +182,9 @@ public final class MainActivity extends Activity {
     void show() { show(false); }
 
     private void show(boolean animate) {
+        // 锁定、切库或重新加载主界面时，不再保留可返回的旧页面及其图片。
+        closeAttachments();
+        libraryScreen = null;
         library = null;
         syncPage = null;
         count = null;
@@ -251,6 +256,7 @@ public final class MainActivity extends Activity {
             divider.setVisibility(visibility);
             if (list != null) list.keyboard(keyboard);
         });
+        if (currentPage == Page.LIBRARY) libraryScreen = screen;
         setContentView(screen);
         if (animate) {
             page.setAlpha(0.5f);
@@ -568,7 +574,13 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (attachmentPage != null && attachmentPage.closePreview()) return;
         if (busy) return;
+        if (attachmentPage != null) {
+            closeAttachments();
+            setContentView(libraryScreen);
+            return;
+        }
         if (currentPage != Page.LIBRARY) { selectPage(Page.LIBRARY); return; }
         if (!searchQuery.isEmpty()) {
             searchQuery = "";
@@ -895,7 +907,7 @@ public final class MainActivity extends Activity {
                 menu.add(Icon.TOOLS, "网页工具", () -> webTools.tools(
                     java.util.Collections.singletonList(new SpaceSession.BookmarkURL(row.title(), row.url()))));
             }
-            menu.add(Icon.ATTACH, "附件", () -> fileActions.attachments(session, row.id(), bookmarks));
+            menu.add(Icon.ATTACH, "附件", () -> openAttachments(row.id()));
             menu.add(Icon.EDIT, row.editable() ? "查看与编辑" : "查看详情", () -> edit(row, row.kind()));
             if (bookmarks) {
                 menu.add(Icon.UP, "上移", () -> mutate(() -> session.move(row.id(), -1)));
@@ -920,6 +932,24 @@ public final class MainActivity extends Activity {
         } catch (android.content.ActivityNotFoundException | SecurityException error) {
             setStatus("无法打开浏览器");
         }
+    }
+
+    /** 附件页沿用当前受保护的 Activity，返回时恢复列表原有的滚动位置、目录与搜索条件。 */
+    void openAttachments(String item) {
+        if (libraryScreen == null || session == null || busy) return;
+        SpaceSession current = session;
+        boolean books = bookmarks;
+        dismissKeyboard();
+        work(() -> current.attachmentList(books, item), list -> {
+            setStatus("");
+            attachmentPage = new AttachmentPage(this, ui, current, fileActions, list);
+            setContentView(attachmentPage);
+        }, true);
+    }
+
+    private void closeAttachments() {
+        if (attachmentPage != null) attachmentPage.close();
+        attachmentPage = null;
     }
 
     private void edit(Entry selected, String kind) {
@@ -974,6 +1004,22 @@ public final class MainActivity extends Activity {
 
     private <T> void work(Task<T> action, java.util.function.Consumer<T> done) {
         work(action, done, true);
+    }
+
+    /** 缩略图复用保险库串行队列，不占用交互任务的 busy 标记。旧会话的图片不能交回界面。 */
+    void loadThumbnail(Task<byte[]> read, java.util.function.Consumer<android.graphics.Bitmap> done) {
+        long epoch = sessionEpoch;
+        worker.execute(() -> {
+            android.graphics.Bitmap image = null;
+            try { image = PreviewDocument.thumbnail(read.run()); }
+            catch (Exception | OutOfMemoryError unavailable) {
+                // 单张图片无法读取时保留类型图标，允许用户继续预览或下载其他附件。
+            }
+            var result = image;
+            runOnUiThread(() -> {
+                if (active && epoch == sessionEpoch && !isDestroyed()) done.accept(result);
+            });
+        });
     }
 
     // 返回是否已入队，文件选择器回调据此处理与目录加载重叠的情况。

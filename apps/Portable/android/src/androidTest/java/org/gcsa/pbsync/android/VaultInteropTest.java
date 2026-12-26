@@ -831,6 +831,7 @@ public final class VaultInteropTest extends Instrumentation {
             Context app = getTargetContext();
             if (options.containsKey("preview")) {
                 AttachmentPreviewTest.verify(app);
+                AttachmentPageTest.verify(this, app, options.containsKey("render"));
                 report.putString("verification", "preview-passed");
                 finish(Activity.RESULT_OK, report);
                 return;

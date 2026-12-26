@@ -73,6 +73,12 @@ final class EntryEditorDialog {
         notes.setMinLines(2);
         app.addField(fields, notes, "备注");
         destination = options == null ? null : folderPicker(options);
+        if (original != null && kind.equals("login")) {
+            Button attachments = ui.button("附件", false, this::openAttachments);
+            LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, -2);
+            spacing.topMargin = ui.dp(12);
+            fields.addView(attachments, spacing);
+        }
         feedback = ui.text("", ui.captionSize(), 0xffa32b1e, false);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setPadding(0, ui.dp(8), 0, 0);
@@ -159,10 +165,27 @@ final class EntryEditorDialog {
         submit.setOnClickListener(v -> save(saved));
     }
 
+    private boolean hasChanges() {
+        return pending != null || changed(original, initialParent, parent(), title.getText(), url.getText(),
+            username.getText(), password.getText(), notes.getText());
+    }
+
+    // 独立页面可能改变条目修订或打开系统选择器，不能把口令草稿留在返回栈中。
+    private void openAttachments() {
+        if (saving || !dialog.isShowing()) return;
+        if (hasChanges()) {
+            feedback.setText("请先保存更改，再打开附件。");
+            feedback.setVisibility(View.VISIBLE);
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            return;
+        }
+        dialog.dismiss();
+        app.openAttachments(original.id());
+    }
+
     private void requestClose() {
         if (saving || !dialog.isShowing()) return;
-        if (pending == null && !changed(original, initialParent, parent(), title.getText(), url.getText(),
-                username.getText(), password.getText(), notes.getText())) {
+        if (!hasChanges()) {
             dialog.dismiss();
             return;
         }

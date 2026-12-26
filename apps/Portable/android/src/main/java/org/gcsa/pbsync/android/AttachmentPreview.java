@@ -1,12 +1,12 @@
 package org.gcsa.pbsync.android;
 
-import android.app.AlertDialog;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import org.gcsa.pbsync.SpaceSession.Attachment;
 
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
@@ -14,23 +14,23 @@ import java.util.concurrent.Executors;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 一次预览对应一个受保护的窗口。解码与翻页串行执行，关闭后不再接收异步结果。 */
-final class AttachmentPreview {
+/** 全屏预览只占用附件页的正文区域。解码与翻页串行执行，返回或锁定后丢弃异步结果。 */
+final class AttachmentPreview extends LinearLayout {
     private final MainActivity app;
     private final LibraryUi ui;
-    private final String name;
+    private final Attachment file;
     private final ExecutorService renderer = Executors.newSingleThreadExecutor();
     private final FrameLayout content;
     private final LinearLayout navigation;
     private final TextView previous, next, counter;
-    private AlertDialog dialog;
     private int index;
     private PreviewDocument document; // 仅在 renderer 上访问。
 
-    AttachmentPreview(MainActivity app, LibraryUi ui, String name) {
+    AttachmentPreview(MainActivity app, LibraryUi ui, Attachment file) {
+        super(app);
         this.app = app;
         this.ui = ui;
-        this.name = name;
+        this.file = file;
         content = new FrameLayout(app);
         navigation = ui.row();
         navigation.setVisibility(View.GONE);
@@ -42,32 +42,44 @@ final class AttachmentPreview {
         navigation.addView(previous, ui.dp(56), ui.dp(48));
         navigation.addView(counter, new LinearLayout.LayoutParams(0, -2, 1));
         navigation.addView(next, ui.dp(56), ui.dp(48));
+        setOrientation(VERTICAL);
+        setBackgroundColor(SURFACE);
+        addView(content, new LayoutParams(-1, 0, 1));
+        addView(navigation);
     }
 
-    /** 只接收当前解锁会话校验过的字节。关闭、返回和应用锁定共用清理路径。 */
-    void show(byte[] data) {
-        LinearLayout panel = ui.column();
-        panel.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        panel.addView(navigation);
-        FrameLayout frame = new FrameLayout(app);
-        int height = app.getWindow().getDecorView().getHeight();
-        frame.addView(panel, -1, Math.max(ui.dp(120), Math.min(height * 7 / 10, height - ui.dp(180))));
-        dialog = new AlertDialog.Builder(app).setTitle(name).setView(frame).setNegativeButton("关闭", null).create();
-        app.protect(dialog, () -> {
-            content.removeAllViews();
-            // 关闭排在正在进行的渲染之后，避免在原生解码器使用文件描述符时释放它。
-            renderer.execute(() -> { if (document != null) document.close(); });
-            renderer.shutdown();
-        });
+    /** 下载与预览共享同一份文件元数据，避免同名文件被混用。 */
+    Attachment file() { return file; }
+
+    /** 读取在原会话队列校验，页面可立即返回。读取晚于返回时不能再创建解码任务。 */
+    void open(MainActivity.Task<byte[]> read) {
+        content.addView(new ProgressBar(app), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        if (!app.work(read, this::decode, false, error -> failed(MainActivity.message(error)))) {
+            failed("正在处理其他操作，请稍后重试。");
+        }
+    }
+
+    /** 关闭排在当前渲染之后，避免在原生解码器仍使用文件描述符时释放它。 */
+    void close() {
+        content.removeAllViews();
+        renderer.execute(() -> { if (document != null) document.close(); });
+        renderer.shutdown();
+    }
+
+    private void decode(byte[] data) {
+        if (renderer.isShutdown()) {
+            Arrays.fill(data, (byte) 0);
+            return;
+        }
         renderer.execute(() -> {
             if (renderer.isShutdown()) {
                 Arrays.fill(data, (byte) 0);
                 return;
             }
             try {
-                document = PreviewDocument.open(app, name, data);
+                document = PreviewDocument.open(app, file.name(), data);
             } catch (Exception | OutOfMemoryError error) {
-                failed();
+                failed("无法预览此文件，请检查格式或下载后查看。");
             }
         });
         load(0);
@@ -84,12 +96,12 @@ final class AttachmentPreview {
                 int count = document.count();
                 PreviewDocument.Page result = document.page(page);
                 app.runOnUiThread(() -> {
-                    if (!dialog.isShowing()) return;
+                    if (renderer.isShutdown()) return;
                     index = page;
                     content.removeAllViews();
                     if (result.bitmap() != null) {
                         content.setBackgroundColor(CANVAS);
-                        content.addView(new PreviewImage(app, result.bitmap(), name + "，双击或双指缩放"));
+                        content.addView(new PreviewImage(app, result.bitmap(), file.name() + "，双击或双指缩放"));
                     } else {
                         TextView text = ui.text(result.text().isEmpty() ? "空文本文件" : result.text(), ui.bodySize(), INK, false);
                         text.setSaveEnabled(false);
@@ -106,17 +118,17 @@ final class AttachmentPreview {
                     next.setAlpha(next.isEnabled() ? 1 : .35f);
                 });
             } catch (Exception | OutOfMemoryError error) {
-                failed();
+                failed("无法显示此页，请下载后查看。");
             }
         });
     }
 
-    private void failed() {
+    private void failed(String message) {
         app.runOnUiThread(() -> {
-            if (!dialog.isShowing()) return;
+            if (renderer.isShutdown()) return;
             navigation.setVisibility(View.GONE);
             content.removeAllViews();
-            TextView error = ui.text("无法预览此文件，请检查格式或导出后查看。", ui.bodySize(), MUTED, false);
+            TextView error = ui.text(message, ui.bodySize(), MUTED, false);
             error.setGravity(Gravity.CENTER);
             error.setPadding(ui.dp(20), 0, ui.dp(20), 0);
             content.addView(error);

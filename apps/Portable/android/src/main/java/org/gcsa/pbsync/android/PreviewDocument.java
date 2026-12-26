@@ -45,18 +45,31 @@ final class PreviewDocument implements AutoCloseable {
     /** 只用扩展名决定入口，实际格式由解码器验证。 */
     static boolean supports(String name) { return kind(name) != Kind.UNKNOWN; }
 
+    /** 仅图片在卡片可见时读取缩略图，文档和未知格式不自动读取正文。 */
+    static boolean isImage(String name) { return kind(name) == Kind.IMAGE; }
+
+    /** 缩略图只在当前窗口内使用。与大图共用降采样策略，解码失败也要清除输入。 */
+    static Bitmap thumbnail(byte[] data) throws IOException {
+        try { return decodeImage(data, 216); }
+        finally { Arrays.fill(data, (byte) 0); }
+    }
+
+    private static Bitmap decodeImage(byte[] data, int edge) throws IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data)),
+            (decoder, info, source) -> {
+                int width = info.getSize().getWidth(), height = info.getSize().getHeight();
+                double factor = Math.min(1, scale(width, height, edge));
+                decoder.setTargetSize(scaled(width, factor), scaled(height, factor));
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+    }
+
     /** 接管一次性读取的字节。失败时同样释放已创建的渲染器并清空输入。 */
     static PreviewDocument open(Context context, String name, byte[] data) throws IOException {
         PreviewDocument doc = new PreviewDocument();
         try {
             switch (kind(name)) {
-                case IMAGE -> doc.image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data)),
-                    (decoder, info, source) -> {
-                        int width = info.getSize().getWidth(), height = info.getSize().getHeight();
-                        double scale = Math.min(1, scale(width, height));
-                        decoder.setTargetSize(scaled(width, scale), scaled(height, scale));
-                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                    });
+                case IMAGE -> doc.image = decodeImage(data, MAX_EDGE);
                 case PDF -> {
                     doc.pdf = openPdf(context, data);
                     if (doc.pdf.getPageCount() < 1) throw new IOException("PDF 没有可显示的页面");
@@ -74,8 +87,8 @@ final class PreviewDocument implements AutoCloseable {
     }
 
     /** 限制单次解码像素数和长边，长图或大页面不会按原始尺寸申请整张位图。 */
-    private static double scale(int width, int height) {
-        return Math.min((double) MAX_EDGE / Math.max(width, height),
+    private static double scale(int width, int height, int edge) {
+        return Math.min((double) edge / Math.max(width, height),
             Math.sqrt(4_000_000d / ((double) width * height)));
     }
 
@@ -159,7 +172,7 @@ final class PreviewDocument implements AutoCloseable {
         if (pdf == null) return new Page(image, text.isEmpty() ? null : text.get(index));
         try (PdfRenderer.Page page = pdf.openPage(index)) {
             int width = page.getWidth(), height = page.getHeight();
-            double scale = scale(width, height);
+            double scale = scale(width, height, MAX_EDGE);
             Bitmap bitmap = Bitmap.createBitmap(scaled(width, scale), scaled(height, scale), Bitmap.Config.ARGB_8888);
             bitmap.eraseColor(Color.WHITE);
             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);

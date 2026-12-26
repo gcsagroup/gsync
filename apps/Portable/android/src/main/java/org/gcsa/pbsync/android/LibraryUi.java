@@ -35,7 +35,7 @@ final class LibraryUi {
         BACKUP(0xe2c3), KEY(0xe0da), FINGERPRINT(0xe90d), FOLDER_ADD(0xe2cc),
         TOOLS(0xe869), SORT(0xe164), COMPARE(0xe915), READING(0xe242),
         CLOUD(0xe2c2), DOWN(0xe5cf), RIGHT(0xe5cc),
-        LEFT(0xe5cb), FILE(0xe873), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
+        LEFT(0xe5cb), FILE(0xe873), DOWNLOAD(0xe2c4), LOCK(0xe897), EYE(0xe8f4), EYE_OFF(0xe8f5);
         final int code;
         Icon(int code) { this.code = code; }
     }
