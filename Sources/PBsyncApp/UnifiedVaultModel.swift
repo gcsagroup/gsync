@@ -196,7 +196,7 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
         let data=try await session.perform(op,request:request)
         guard token==epoch else { throw PBError.locked }
         #if os(iOS)
-        if ["save","attach","delete","recover","commit","classify"].contains(op) { sync.edited() }
+        if ["save","attach","removeAttachment","delete","recover","commit","classify"].contains(op) { sync.edited() }
         #endif
         return data
     }

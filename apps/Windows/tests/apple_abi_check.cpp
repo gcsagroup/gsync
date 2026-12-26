@@ -49,6 +49,33 @@ Json call(PBVault* vault,const char* op,const Json& args) {
     }
     auto value=Json::parse(result.data,result.data+result.size); pb_release(result); return value;
 }
+// 模拟 iOS 在已打开的菜单中确认删除。只修改合成备份，过期或失效选择不能发布新修订。
+void checkAttachmentRemoval(PBVault* vault, const Json& itemID) {
+    const auto detail = [&] { return call(vault, "detail", {{"id", itemID}}); };
+    const auto before = detail();
+    const auto& original = before.at("item").at("attachments").front();
+    auto withDuplicate = call(vault, "attach", {{"books", false}, {"id", itemID}, {"expected", before.at("id")},
+        {"name", original.at("name")}, {"data", base64(Bytes{1, 2, 3})}});
+    const auto added = withDuplicate.at("item").at("attachments").back().at("id");
+    const auto remove = [&](const Json& target, const Json& version) {
+        return call(vault, "removeAttachment", {{"books", false}, {"id", itemID},
+            {"expected", version}, {"attachment", target}});
+    };
+    const auto rejected = [&](const Json& target, const Json& version) {
+        try { remove(target, version); }
+        catch (const Fault&) { return detail() == withDuplicate; }
+        return false;
+    };
+    const auto& current = withDuplicate.at("id");
+    ensure(rejected(original.at("id"), before.at("id")), "旧确认删除了新版本附件");
+    ensure(rejected("", current) && rejected(itemID, current), "无效的附件 ID 产生了修订");
+    const auto remaining = remove(added, current);
+    ensure(remaining.at("item") == before.at("item") && detail() == remaining, "删除误伤同名附件或其他字段");
+    const auto empty = remove(original.at("id"), remaining.at("id"));
+    ensure(!empty.at("deleted").get<bool>() && empty.at("item").at("attachments").empty(),
+        "删除最后一个附件时误删条目");
+}
+
 // 在本地与直连库验证同一套助手权限、过期预览保护和批量移动契约。
 void checkClassification(PBVault* vault) {
     auto add=[&](std::string name) {
@@ -183,6 +210,7 @@ int wmain(int argc,wchar_t** argv) {
                    call(remote.get(),"site",{{"origin","https://upload.example.test"}}).size()==1,"同步后两端不一致");
             checkClassification(remote.get());
         }
+        checkAttachmentRemoval(restored.get(), id);
         bool rejected=false;
         try { (void)open(backup,false,"wrong"); } catch(const Fault&){rejected=true;}
         ensure(rejected,"ABI 接受错误主密码");

@@ -166,26 +166,56 @@ public final class SpaceSession implements AutoCloseable {
 
     /** 指定条目附件的独立修订，正文不进入条目版本。 */
     public synchronized void attach(String itemID,String attachment,String name,byte[] data) throws Exception {
-        JSONObject next=editState(itemID,null,false);
-        Map<String,JSONObject> history=revisions(next);
-        JSONObject prior=latest(history).get(id(itemID));
-        if(prior==null || prior.getBoolean("deleted")) throw changed();
-        JSONObject item=copy(prior.getJSONObject("item"));
-        JSONArray parts=item.getJSONArray("attachments");
-        int pos=0;
-        while(pos<parts.length() && !parts.getJSONObject(pos).getString("id").equals(attachment)) pos++;
-        if(attachment!=null && pos==parts.length() || pos==100) throw new VaultException("附件不存在或数量已达上限。");
-        parts.put(pos,AttachmentBlocks.create(backend,attachment==null?newID():attachment,name,data,parts.optJSONObject(pos)));
-        append(next,history,prior,item,false); persist(next);
+        editAttachments(itemID, null, parts -> {
+            int pos = attachment == null ? parts.length() : attachmentIndex(parts, attachment);
+            if (pos >= 100) throw new VaultException("附件不存在或数量已达上限。");
+            parts.put(pos, AttachmentBlocks.create(backend, attachment == null ? newID() : attachment,
+                name, data, parts.optJSONObject(pos)));
+        });
     }
+
+    /** 只解除已确认修订中指定 ID 的引用。旧版本和其他条目可能仍共用内容块，不物理清理。 */
+    public synchronized void removeAttachment(String itemID, String attachment, String expected) throws Exception {
+        if (expected == null || expected.isEmpty()) throw new VaultException("请重新选择附件。");
+        editAttachments(itemID, expected, parts -> parts.remove(attachmentIndex(parts, attachment)));
+    }
+
+    private interface AttachmentEdit { void apply(JSONArray parts) throws Exception; }
+
+    // 校验和修改共用同一份父修订。读取后若发生同步，由提交时的库版本检查拒绝覆盖。
+    private void editAttachments(String itemID, String expected, AttachmentEdit edit) throws Exception {
+        JSONObject next = editState(itemID, null, false);
+        Map<String, JSONObject> history = revisions(next);
+        JSONObject prior = latest(history).get(id(itemID));
+        if (prior == null || prior.getBoolean("deleted") || (expected != null && !expected.equals(prior.getString("id"))))
+            throw new VaultException("内容已更改，请重新选择附件。");
+        JSONObject item = copy(prior.getJSONObject("item"));
+        edit.apply(item.getJSONArray("attachments"));
+        append(next, history, prior, item, false);
+        persist(next);
+    }
+
+    private static int attachmentIndex(JSONArray parts, String attachment) throws org.json.JSONException, VaultException {
+        for (int i = 0; i < parts.length(); i++)
+            if (parts.getJSONObject(i).getString("id").equals(attachment)) return i;
+        throw new VaultException("附件不存在。");
+    }
+
     public synchronized JSONArray attachments(String itemID) throws Exception {
         return checked().revision(books,itemID).getJSONObject("item").getJSONArray("attachments");
     }
+    /** 读取当前视图的最新附件。需要和菜单一致的调用方应指定修订。 */
     public synchronized byte[] attachment(String itemID,String id) throws Exception {
-        JSONArray parts=attachments(itemID);
-        for(int i=0;i<parts.length();i++) if(parts.getJSONObject(i).getString("id").equals(id))
-            return AttachmentBlocks.read(backend,parts.getJSONObject(i));
-        throw new VaultException("附件不存在。");
+        return attachment(books, itemID, id, null);
+    }
+
+    /** 用同一修订校验版本并读取附件清单，避免同步替换后用旧文件名预览或导出新内容。 */
+    public synchronized byte[] attachment(boolean bookmarks, String itemID, String id, String expected) throws Exception {
+        JSONObject row = checked().revision(bookmarks, itemID);
+        if (row.getBoolean("deleted") || (expected != null && !expected.equals(row.getString("id"))))
+            throw new VaultException("内容已更改，请重新选择附件。");
+        JSONArray parts = row.getJSONObject("item").getJSONArray("attachments");
+        return AttachmentBlocks.read(backend, parts.getJSONObject(attachmentIndex(parts, id)));
     }
     public synchronized RevisionBackend storage() throws Exception { return checked(); }
     public synchronized void delete(String itemID) throws Exception {

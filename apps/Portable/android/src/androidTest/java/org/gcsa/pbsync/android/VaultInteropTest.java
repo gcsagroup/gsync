@@ -722,6 +722,47 @@ public final class VaultInteropTest extends Instrumentation {
         } finally { removeMonitor(monitor); }
     }
 
+    /** 通过真正的 Android Intent 和 MIME 映射核对保存框参数，文件类型匹配不能改写原名。 */
+    private static void checkAttachmentExport(String storedName, String title, String mime) {
+        Intent intent = VaultFileActions.exportIntent(storedName);
+        check(Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_OPENABLE),
+            "导出附件未使用系统保存框");
+        check(title.equals(intent.getStringExtra(Intent.EXTRA_TITLE)), "附件默认文件名错误");
+        check(mime.equals(intent.getType()), "附件导出类型与扩展名不匹配");
+    }
+
+    /** 在临时备份上测试同名附件、过期确认、缺失 ID 和历史引用，不改变跨端验收的源库。 */
+    private static void checkAttachmentRemoval(SpaceSession session, String item, String original, byte[] bytes) throws Exception {
+        var before = session.draft(item);
+        int initial = session.attachments(item).length();
+        session.attach(item, null, "Android.bin", new byte[]{3, 7});
+        var duplicate = session.attachments(item).getJSONObject(initial);
+        String added = duplicate.getString("id");
+        String version = session.draft(item).version();
+        SqlVault store = (SqlVault) session.storage();
+        long generation = store.generation();
+        for (String[] invalid : new String[][]{{original, before.version()}, {original, ""}, {item, version}}) {
+            try {
+                session.removeAttachment(item, invalid[0], invalid[1]);
+                throw new AssertionError("附件删除未拒绝过期或无效选择");
+            } catch (org.gcsa.pbsync.VaultException expected) {
+                check(store.generation() == generation, "失败的删除发布了修订");
+            }
+        }
+        session.removeAttachment(item, added, version);
+        check(session.attachments(item).length() == initial && session.detail(item).equals(before.entry()),
+            "删除附件改变了条目内容");
+        check(java.util.Arrays.equals(bytes, session.attachment(item, original)), "误删同名附件");
+        check(java.util.Arrays.equals(new byte[]{3, 7}, org.gcsa.pbsync.AttachmentBlocks.read(store, duplicate)),
+            "历史版本引用的附件块被删除");
+        try {
+            session.attachment(item, added);
+            throw new AssertionError("删除后仍能从当前条目读取附件");
+        } catch (org.gcsa.pbsync.VaultException expected) {
+            check(store.generation() == generation + 1, "删除应只产生一次修订");
+        }
+    }
+
     /** 验证 Windows 生成的分页索引和附件块，替换一个块后导出，再从加密备份读回。 */
     private void checkFeatures(Context context,SpaceSession session,Path run,boolean windows) throws Exception {
         session.select(true);
@@ -746,14 +787,30 @@ public final class VaultInteropTest extends Instrumentation {
             check(old.length==524301 && old[262149]==(0x64^7),"Windows 附件未能解密");
         }
         byte[] bytes=new byte[262161]; java.util.Arrays.fill(bytes,(byte)73);
-        session.attach(id,null,"Android.bin",bytes);
+        // 替换时沿用附件 ID，保存框必须使用当前修订的名称，不能复用旧扩展名。
+        session.attach(id,null,"周末 行程.v2.PDF",bytes);
         var parts=session.attachments(id);
         var part=parts.getJSONObject(parts.length()-1);
+        checkAttachmentExport(part.getString("name"), "周末 行程.v2.PDF", "application/pdf");
         String aid=part.getString("id");
+        String prior = session.draft(id).version();
         bytes[4]=7; session.attach(id,aid,"Android.bin",bytes);
+        boolean stale = false;
+        try { session.attachment(false, id, aid, prior); }
+        catch (org.gcsa.pbsync.VaultException changed) { stale = true; }
+        check(stale, "旧菜单仍可预览被替换的附件");
+        check(java.util.Arrays.equals(bytes, session.attachment(false, id, aid, session.draft(id).version())),
+            "当前附件的读取结果不一致");
         var after=session.attachments(id).getJSONObject(parts.length()-1);
+        checkAttachmentExport(after.getString("name"), "Android.bin", "application/octet-stream");
         check(part.getJSONArray("chunks").getJSONObject(1).getString("ref").equals(
             after.getJSONArray("chunks").getJSONObject(1).getString("ref")),"Android 重写了未变化的块");
+
+        checkAttachmentExport("备份.tar.gsyncfixture", "备份.tar.gsyncfixture", "application/octet-stream");
+        checkAttachmentExport("README", "README", "application/octet-stream");
+        // 兼容跨端导入的路径，不能把目录、控制字符或上级目录标记交给保存框。
+        checkAttachmentExport("../目录\\照片\n1.png", "照片_1.png", "image/png");
+        checkAttachmentExport("目录/..", "附件", "application/octet-stream");
         Path backup=run.resolve("export.gsync");
         try {
             SqlVault.backup(context,store,backup,"android-backup".toCharArray(),false);
@@ -763,6 +820,7 @@ public final class VaultInteropTest extends Instrumentation {
                 store.visitHistory((b,c,r)->counts[0]++);
                 restored.storage().visitHistory((b,c,r)->counts[1]++);
                 check(counts[0]==counts[1],"Android 备份遗漏历史");
+                checkAttachmentRemoval(restored, id, aid, bytes);
             }
         } finally { Files.deleteIfExists(backup); }
     }
@@ -771,6 +829,12 @@ public final class VaultInteropTest extends Instrumentation {
         Bundle report = new Bundle();
         try {
             Context app = getTargetContext();
+            if (options.containsKey("preview")) {
+                AttachmentPreviewTest.verify(app);
+                report.putString("verification", "preview-passed");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
             if (options.containsKey("davProbe")) {
                 ServerLoginUiTest.checkEndpoint(options.getString("davProbe"));
                 report.putString("verification", "dav-endpoint-passed");

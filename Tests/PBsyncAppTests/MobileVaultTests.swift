@@ -4,6 +4,20 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 扩展名只选择预览器，文本解码要保留换行、移除编码标记并拒绝二进制数据。
+    func testAttachmentPreviewFormatsAndText() throws {
+        XCTAssertEqual(MobileAttachmentKind(name: "照片.JpEg"), .image)
+        XCTAssertEqual(MobileAttachmentKind(name: "行程.周末.PDF"), .pdf)
+        XCTAssertEqual(MobileAttachmentKind(name: "备注.txt"), .text)
+        XCTAssertNil(MobileAttachmentKind(name: "照片.png.zip"))
+        let text = "周末行程\n\n第二行 🌿"
+        XCTAssertEqual(try MobileAttachmentKind.decodeText(Data(("\u{feff}" + text).utf8)), text)
+        XCTAssertEqual(try MobileAttachmentKind.decodeText(XCTUnwrap(text.data(using: .utf16))), text)
+        XCTAssertEqual(try MobileAttachmentKind.decodeText(Data()), "")
+        XCTAssertThrowsError(try MobileAttachmentKind.decodeText(Data([1, 0, 2])))
+        XCTAssertThrowsError(try MobileAttachmentKind.decodeText(Data([0xff])))
+    }
+
     /// 新建、修改和还原内容的退出行为一致。对密码保留不同 Unicode 编码形式的差异。
     func testEditorDiscardOnlyForChangedFields() {
         let empty = VaultEditor(parent: "folder")

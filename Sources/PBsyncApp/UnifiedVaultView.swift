@@ -485,7 +485,11 @@ struct UnifiedVaultView: View {
             fileDraft=VaultEditor(item:draft.item,version:draft.version)
             attachmentID=id; action=exporting ? .exportAttachment:.attach
             pendingPicker=true; editor=nil
-        }).disabled(model.busy).safeAreaInset(edge:.bottom, spacing:0) {
+        })
+        #if os(iOS)
+        .environmentObject(model)
+        #endif
+        .disabled(model.busy).safeAreaInset(edge:.bottom, spacing:0) {
             if !model.message.isEmpty { Text(model.message).font(.callout).padding(6) }
         }
     }
@@ -583,6 +587,9 @@ private struct VaultEntryForm: View {
     @Environment(\.dismiss) var dismiss
     @State var value: VaultEditor
     #if os(iOS)
+    @EnvironmentObject private var model: UnifiedVaultModel
+    @State private var preview: MobilePreviewRequest?
+    @State private var removal: (id: String, name: String)?
     private let original: VaultEditor
     @State private var discarding = false
     @State private var needsSave = false
@@ -693,6 +700,9 @@ private struct VaultEntryForm: View {
         }
         #if os(iOS)
         .interactiveDismissDisabled(value.hasChanges(from: original))
+        .sheet(item: $preview) { request in
+            MobileAttachmentPreview(model: model, request: request)
+        }
         .confirmationDialog("放弃未保存的更改？", isPresented: $discarding, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) { dismiss() }
             Button("继续编辑", role: .cancel) {}
@@ -700,19 +710,42 @@ private struct VaultEntryForm: View {
         .alert("请先保存更改，再操作附件", isPresented: $needsSave) {
             Button("继续编辑", role: .cancel) {}
         }
+        .alert("删除附件？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+               presenting: removal) { file in
+            Button("删除", role: .destructive) { removeAttachment(file.id) }
+            Button("取消", role: .cancel) {}
+        } message: { file in
+            Text("将从当前条目中删除“\(file.name)”。历史版本仍保留此附件。")
+        }
         #endif
         .confirmationDialog("移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
     }
 
-    // 系统选择器会释放编辑器和口令。保留有改动的表单，让用户主动保存后再处理附件。
+    #if os(iOS)
+    // 选择文件和确认删除都会离开编辑器，未保存的字段不能随窗口关闭而丢失。
+    private func prepareAttachmentChange() -> Bool {
+        input = nil
+        passwordVisible = false
+        needsSave = value.hasChanges(from: original)
+        return !needsSave
+    }
+
+    private func removeAttachment(_ id: String) {
+        let request: [String: Any] = ["books": model.books, "id": value.item,
+                                      "expected": value.version, "attachment": id]
+        model.run {
+            _ = try await model.call("removeAttachment", request)
+            // 当前编辑器仍持有旧修订，成功后关闭并刷新。失败时保留原表单和附件。
+            dismiss()
+            try await model.load()
+            model.message = "附件已删除"
+        }
+    }
+    #endif
+
     private func openAttachment(exporting: Bool, id: String) {
         #if os(iOS)
-        if value.hasChanges(from: original) {
-            input = nil
-            passwordVisible = false
-            needsSave = true
-            return
-        }
+        guard prepareAttachmentChange() else { return }
         #endif
         onFile(exporting, id)
     }
@@ -721,8 +754,25 @@ private struct VaultEntryForm: View {
         ForEach(value.attachments.indices,id:\.self) { index in
             if let name=value.attachments[index]["name"] as? String, let id=value.attachments[index]["id"] as? String {
                 Menu(name) {
+                    #if os(iOS)
+                    if let kind = MobileAttachmentKind(name: name) {
+                        // 只读预览留在当前编辑器内，返回时保留尚未提交的草稿。
+                        Button("预览附件") {
+                            input = nil
+                            passwordVisible = false
+                            preview = MobilePreviewRequest(id: id, name: name, item: value.item, version: value.version,
+                                                           kind: kind, books: model.books, epoch: model.epoch)
+                        }
+                    }
+                    #endif
                     Button("导出附件") { openAttachment(exporting: true, id: id) }
                     Button("替换附件") { openAttachment(exporting: false, id: id) }
+                    #if os(iOS)
+                    Button("删除附件", role: .destructive) {
+                        guard prepareAttachmentChange() else { return }
+                        removal = (id, name)
+                    }
+                    #endif
                 }
             }
         }

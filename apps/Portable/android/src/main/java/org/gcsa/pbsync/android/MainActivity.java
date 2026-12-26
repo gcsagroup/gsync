@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
         webTools = new BookmarkWebDialog(this, ui, state);
         biometric = new BiometricUnlock(this);
         locations = new VaultLocations(this);
-        fileActions = new VaultFileActions(this,locations);
+        fileActions = new VaultFileActions(this, locations, ui);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().setStatusBarColor(CANVAS);
         getWindow().setNavigationBarColor(SURFACE);
@@ -994,6 +994,8 @@ public final class MainActivity extends Activity {
                     busy = false;
                     if (!isDestroyed() && active && epoch == sessionEpoch) done.accept(result);
                     else if (result instanceof SpaceSession opened) opened.close();
+                    // 解锁会话结束时，尚未交给预览窗口的明文也须清空。
+                    else if (result instanceof byte[] bytes) Arrays.fill(bytes, (byte) 0);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {

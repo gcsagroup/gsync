@@ -156,14 +156,20 @@ Json revise(PBVault& session,const Json& request,std::string_view op) {
         item["title"]=title; item["notes"]=request.value("notes",std::string{});
         if(kind!="folder") item["urls"][0]=request.value("url",std::string{});
         if(kind=="login") { item["fields"]["username"]=request.at("username"); item["fields"]["password"]=request.at("password"); }
-    } else if(op=="attach") {
+    } else if(op=="attach" || op=="removeAttachment") {
         auto& parts=item.at("attachments");
         const auto target=request.value("attachment",std::string{});
         auto it=std::find_if(parts.begin(),parts.end(),[&](const auto& p){return p.at("id")==target;});
-        if(target.empty()?parts.size()>=100:it==parts.end()) throw Fault("附件不存在或数量已达上限。");
-        auto part=attachmentBlocks::create(store,target.empty()?appleUUID():target,request.at("name"),
-            decode64(request.at("data").get<std::string>()),it==parts.end()?Json{}:*it);
-        if(it==parts.end()) parts.push_back(std::move(part)); else *it=std::move(part);
+        if(op=="removeAttachment") {
+            // 只在确认过的父修订上按 ID 移除引用。历史和其他条目仍可读取共用的不可变块。
+            if(target.empty() || it==parts.end()) throw Fault("附件不存在。");
+            parts.erase(it);
+        } else {
+            if(target.empty()?parts.size()>=100:it==parts.end()) throw Fault("附件不存在或数量已达上限。");
+            auto part=attachmentBlocks::create(store,target.empty()?appleUUID():target,request.at("name"),
+                decode64(request.at("data").get<std::string>()),it==parts.end()?Json{}:*it);
+            if(it==parts.end()) parts.push_back(std::move(part)); else *it=std::move(part);
+        }
     } else if(op=="delete" && item.at("kind")=="folder" && !store.directory(id,{},1).empty()) throw Fault("请先移出或删除目录中的条目。");
     auto revision=makeRevision(session.device,prior,item,op=="delete");
     publish(session,books,gen,Json::array({revision}),op,request); return revision;
@@ -202,7 +208,9 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
         if(base!=store.generation()) throw Fault("读取期间收藏已变化。");
         return {{"generation",base},{"rows",rows}};
     }
-    const bool writing=op=="classify" || op=="commit" || op=="save" || op=="delete" || op=="recover" || op=="attach";
+    // 单条编辑统一进入未确认写入的回执核对，重试删除时不能再次提交同一条修订。
+    const bool editing=op=="save" || op=="delete" || op=="recover" || op=="attach" || op=="removeAttachment";
+    const bool writing=op=="classify" || op=="commit" || editing;
     if(writing && handle.pending) {
         const auto& previous=*handle.pending;
         const bool same=previous.request==requestDigest(op,req);
@@ -245,7 +253,7 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
     if(op=="list") return summaries(store.summaries(books,req.value("trash",false)));
     if(op=="site") return summaries(store.site(req.at("origin").get<std::string>()));
     if(op=="detail") return store.revision(books,req.at("id").get<std::string>());
-    if(op=="save" || op=="attach" || op=="delete" || op=="recover") return revise(handle,req,op);
+    if(editing) return revise(handle,req,op);
     if(op=="attachment") {
         auto record=store.revision(books,req.at("id").get<std::string>());
         if(record.at("deleted")==true || (req.contains("expected") && record.at("id")!=req.at("expected")))
