@@ -76,6 +76,37 @@ void checkAttachmentRemoval(PBVault* vault, const Json& itemID) {
         "删除最后一个附件时误删条目");
 }
 
+// 预备文件不会创建账号。只在所有名称与摘要匹配后一次发布，同名文件也必须独立可读。
+void checkNewAccountFiles(PBVault* vault) {
+    const auto before=call(vault,"snapshot",{{"books",false}});
+    const Bytes first{1,2,3},second{};
+    auto prepare=[&](int index,const Bytes& data) {
+        call(vault,"prepareLoginFile",{{"index",index},{"name","sample.txt"},{"data",base64(data)}});
+    };
+    prepare(0,first);
+    prepare(1,second);
+    auto request=Json{{"books",false},{"kind","login"},{"title","attachments"},{"username","fixture"},
+        {"password","fixture"},{"newFiles",Json::array({
+            {{"name","sample.txt"},{"digest",attachmentBlocks::hash(first)}},
+            {{"name","sample.txt"},{"digest","mismatch"}}})}};
+    bool rejected=false;
+    try { call(vault,"save",request); } catch(const Fault&) { rejected=true; }
+    ensure(rejected && call(vault,"snapshot",{{"books",false}})==before,"附件失败时发布了账号");
+    call(vault,"clearLoginFiles",Json::object());
+    prepare(0,first);
+    prepare(1,second);
+    request.at("newFiles").at(1).at("digest")=attachmentBlocks::hash(second);
+    auto revision=call(vault,"save",request);
+    auto item=revision.at("item");
+    const auto& files=item.at("attachments");
+    ensure(revision.at("parents").empty() && files.size()==2 && files.at(0).at("id")!=files.at(1).at("id"),
+           "新账号首版缺少附件");
+    for(size_t i=0;i<files.size();++i) {
+        auto data=call(vault,"attachment",{{"id",item.at("id")},{"attachment",files.at(i).at("id")}});
+        ensure(decode64(data.get<std::string>())==(i==0?first:second),"新账号附件正文不匹配");
+    }
+}
+
 // 在本地与直连库验证同一套助手权限、过期预览保护和批量移动契约。
 void checkClassification(PBVault* vault) {
     auto add=[&](std::string name) {
@@ -211,6 +242,7 @@ int wmain(int argc,wchar_t** argv) {
             checkClassification(remote.get());
         }
         checkAttachmentRemoval(restored.get(), id);
+        checkNewAccountFiles(restored.get());
         bool rejected=false;
         try { (void)open(backup,false,"wrong"); } catch(const Fault&){rejected=true;}
         ensure(rejected,"ABI 接受错误主密码");

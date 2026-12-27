@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VaultLocations locations;
     private VaultFileActions fileActions;
+    private NewAccountPicker newAccountPicker;
     private WebDavSync syncChannel;
     private SyncPage syncPage;
     private final RecoveryKeyExport recoveryExport = new RecoveryKeyExport();
@@ -631,6 +632,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == NewAccountPicker.REQUEST) {
+            if (newAccountPicker != null) {
+                newAccountPicker.result(result, data);
+                if (session != null) resumeNewAccount();
+                else setStatus("请解锁原保险库以继续新增账号。");
+            }
+            return;
+        }
         if (request == RecoveryKeyExport.REQUEST) {
             recoveryExport.selected(result, data);
             recoveryExport.resume(this, locations.recent(), session);
@@ -722,6 +731,10 @@ public final class MainActivity extends Activity {
             notice = "无法读取同步设置，仍可使用本机保险库。";
         }
         if (recoveryExport.resume(this, location, opened)) return;
+        if (newAccountPicker != null) {
+            resumeNewAccount();
+            return;
+        }
         if(fileActions.resume(opened)) return;
         show();
     }
@@ -952,7 +965,41 @@ public final class MainActivity extends Activity {
         }, true);
     }
 
-    /** 账号页与独立附件页都在当前安全窗口内导航，锁定或重建时不恢复草稿。 */
+    /** 仅在系统选择器交接期间保留加密草稿，正常锁定不保留账号页面。 */
+    void pickNewAccountFiles(NewAccountDraft draft, java.util.function.Consumer<String> failed) {
+        SpaceSession current = session;
+        boolean started = work(() -> NewAccountPicker.seal(draft, locations, current), picker -> {
+            newAccountPicker = picker;
+            try { startActivityForResult(NewAccountPicker.intent(), NewAccountPicker.REQUEST); }
+            catch (RuntimeException error) {
+                newAccountPicker = null;
+                failed.accept("无法打开文件选择器。");
+            }
+        }, false, error -> failed.accept("无法保护账号草稿，请稍后重试。"));
+        if (!started) failed.accept("正在处理其他操作，请稍后重试。");
+    }
+
+    // 分屏时原编辑器可能仍在；全屏选择器会触发锁定，需要在重新解锁后重建列表和编辑器。
+    private void resumeNewAccount() {
+        NewAccountPicker picker = newAccountPicker;
+        newAccountPicker = null;
+        SpaceSession current = session;
+        work(() -> picker.restore(locations, current, getContentResolver()), result -> {
+            if (accountEditor == null) {
+                show();
+                showEditor(null, "login", null, null);
+            }
+            if (accountEditor != null) accountEditor.restore(result);
+        }, false, error -> {
+            if (accountEditor != null) accountEditor.pickerFailed(message(error));
+            else {
+                notice = message(error);
+                show();
+            }
+        });
+    }
+
+    /** 账号页与独立附件页都在当前安全窗口内导航，锁定或重建时不恢复视图状态。 */
     void showAccount(EntryEditor editor, View page) {
         accountEditor = editor;
         showDetails(page);
@@ -967,16 +1014,15 @@ public final class MainActivity extends Activity {
     }
 
     /** 预览只隐藏来源页，保留滚动位置和未提交的输入，正文仍按打开时的修订读取。 */
-    void previewAttachment(SpaceSession.AttachmentList list, SpaceSession.Attachment file, Runnable download) {
+    void previewAttachment(SpaceSession.Attachment file, SpaceSession.AttachmentSource read, Runnable download) {
         if (detailScreen == null || attachmentPreview != null || session == null || busy) return;
         dismissKeyboard();
         View source = detailScreen.getChildAt(0);
         source.requestFocus();
         source.setVisibility(View.INVISIBLE);
-        SpaceSession current = session;
         attachmentPreview = new AttachmentPreview(this, ui, file, download);
         detailScreen.addView(attachmentPreview, -1, -1);
-        attachmentPreview.open(() -> current.attachment(list.books(), list.item(), file.id(), list.version()));
+        attachmentPreview.open(read::read);
     }
 
     private void closePreview() {

@@ -13,24 +13,27 @@ import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.SpaceSession.Attachment;
-import org.gcsa.pbsync.SpaceSession.AttachmentList;
+import org.gcsa.pbsync.SpaceSession.AttachmentSource;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
 /** 一次条目修订对应一组附件卡片。触屏上操作常显，图片按可见范围读取，末尾固定提供添加入口。 */
 final class AttachmentGrid extends GridView {
     enum Action { PREVIEW, DOWNLOAD, DELETE }
+    enum Mode { PAGE, INLINE, DRAFT }
 
     private final MainActivity app;
     private final LibraryUi ui;
-    private final SpaceSession session;
-    private final AttachmentList list;
+    private final List<Attachment> files;
+    private final Function<Attachment, AttachmentSource> source;
+    private final boolean draft;
     private final Runnable add;
     private final BiConsumer<Action, Attachment> choose;
     private final Map<String, Bitmap> thumbnails = new HashMap<>();
@@ -39,14 +42,17 @@ final class AttachmentGrid extends GridView {
     private final android.graphics.Rect viewport = new android.graphics.Rect();
     private final android.view.ViewTreeObserver.OnScrollChangedListener onScroll = this::loadVisibleImage;
 
-    AttachmentGrid(MainActivity app, LibraryUi ui, SpaceSession session, AttachmentList list, boolean inline, Runnable add,
+    /** 草稿和库内卡片仅共享展示，缩略图和预览均从调用方提供的同一来源读取。 */
+    AttachmentGrid(MainActivity app, LibraryUi ui, List<Attachment> files, Function<Attachment, AttachmentSource> source,
+                   Mode mode, Runnable add,
                    BiConsumer<Action, Attachment> choose) {
         super(app);
         this.app = app;
         this.ui = ui;
-        this.session = session;
-        this.list = list;
-        this.inline = inline;
+        this.files = files;
+        this.source = source;
+        draft = mode == Mode.DRAFT;
+        inline = mode != Mode.PAGE;
         this.add = add;
         this.choose = choose;
         setPadding(ui.dp(16), ui.dp(inline ? 4 : 16), ui.dp(16), ui.dp(20));
@@ -90,16 +96,16 @@ final class AttachmentGrid extends GridView {
     private void loadVisibleImage() {
         if (loading || !isShown() || !isAttachedToWindow()) return;
         if (inline && !getLocalVisibleRect(viewport)) return;
-        int last = Math.min(getLastVisiblePosition(), list.files().size() - 1);
+        int last = Math.min(getLastVisiblePosition(), files.size() - 1);
         for (int i = getFirstVisiblePosition(); i <= last; i++) {
             if (inline) {
                 View tile = getChildAt(i - getFirstVisiblePosition());
                 if (tile == null || tile.getBottom() <= viewport.top || tile.getTop() >= viewport.bottom) continue;
             }
-            Attachment file = list.files().get(i);
+            Attachment file = files.get(i);
             if (!PreviewDocument.isImage(file.name()) || thumbnails.containsKey(file.id())) continue;
             loading = true;
-            app.loadThumbnail(() -> session.attachment(list.books(), list.item(), file.id(), list.version()), image -> {
+            app.loadThumbnail(source.apply(file)::read, image -> {
                 loading = false;
                 if (!isAttachedToWindow()) return;
                 thumbnails.put(file.id(), image);
@@ -120,9 +126,9 @@ final class AttachmentGrid extends GridView {
     }
 
     private final class Tiles extends BaseAdapter {
-        @Override public int getCount() { return list.files().size() + 1; }
+        @Override public int getCount() { return files.size() + 1; }
         @Override public Attachment getItem(int index) {
-            return index == list.files().size() ? null : list.files().get(index);
+            return index == files.size() ? null : files.get(index);
         }
         @Override public long getItemId(int index) { return index; }
 
@@ -183,11 +189,13 @@ final class AttachmentGrid extends GridView {
         LinearLayout actions = ui.row();
         actions.setGravity(Gravity.CENTER);
         actions.setPadding(0, 0, 0, ui.dp(4));
-        actions.addView(cardAction(Icon.DOWNLOAD, "下载附件 · " + file.name(), ACCENT, 0xffeaf6f2,
-            () -> choose.accept(Action.DOWNLOAD, file)), ui.dp(56), ui.dp(48));
+        if (!draft) {
+            actions.addView(cardAction(Icon.DOWNLOAD, "下载附件 · " + file.name(), ACCENT, 0xffeaf6f2,
+                () -> choose.accept(Action.DOWNLOAD, file)), ui.dp(56), ui.dp(48));
+        }
         LinearLayout.LayoutParams remove = new LinearLayout.LayoutParams(ui.dp(56), ui.dp(48));
-        remove.setMarginStart(ui.dp(12));
-        actions.addView(cardAction(Icon.TRASH, "删除附件 · " + file.name(), 0xffb62c28, 0xfffdf0ef,
+        if (!draft) remove.setMarginStart(ui.dp(12));
+        actions.addView(cardAction(Icon.TRASH, (draft ? "移除附件 · " : "删除附件 · ") + file.name(), 0xffb62c28, 0xfffdf0ef,
             () -> choose.accept(Action.DELETE, file)), remove);
         tile.addView(actions, -1, -2);
         return tile;

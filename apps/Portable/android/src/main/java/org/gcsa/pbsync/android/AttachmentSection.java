@@ -36,9 +36,7 @@ final class AttachmentSection extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(CANVAS);
         if (inline()) {
-            heading = ui.text("", ui.bodySize(), INK, true);
-            heading.setPadding(ui.dp(18), ui.dp(16), ui.dp(16), ui.dp(8));
-            heading.setAccessibilityHeading(true);
+            heading = inlineHeading(ui);
             addView(heading);
         } else {
             heading = null;
@@ -55,6 +53,18 @@ final class AttachmentSection extends LinearLayout {
 
     private boolean inline() { return hasChanges != null; }
 
+    /** 新增与编辑账号的备注下方使用相同的附件分区。 */
+    static TextView inlineHeading(LibraryUi ui) {
+        TextView title = ui.text("", ui.bodySize(), INK, true);
+        title.setPadding(ui.dp(18), ui.dp(16), ui.dp(16), ui.dp(8));
+        title.setAccessibilityHeading(true);
+        return title;
+    }
+
+    private SpaceSession.AttachmentSource source(AttachmentList current, Attachment file) {
+        return () -> session.attachment(current.books(), current.item(), file.id(), current.version());
+    }
+
     /** 表单只跟进本页删除成功后的新版本，外部同步不能悄悄更新保存基线。 */
     String version() { return list.version(); }
 
@@ -63,7 +73,8 @@ final class AttachmentSection extends LinearLayout {
         if (grid != null) removeView(grid);
         list = current;
         if (inline()) heading.setText(list.files().isEmpty() ? "附件" : "附件  ·  " + list.files().size());
-        grid = new AttachmentGrid(app, ui, session, list, inline(), () -> {
+        var mode = inline() ? AttachmentGrid.Mode.INLINE : AttachmentGrid.Mode.PAGE;
+        grid = new AttachmentGrid(app, ui, list.files(), file -> source(current, file), mode, () -> {
             if (!updating && isEnabled() && canPick()) actions.addAttachment(list);
         }, this::choose);
         if (inline()) {
@@ -88,7 +99,7 @@ final class AttachmentSection extends LinearLayout {
     private void choose(AttachmentGrid.Action action, Attachment file) {
         if (updating || !isEnabled()) return;
         switch (action) {
-            case PREVIEW -> app.previewAttachment(list, file, () -> download(file));
+            case PREVIEW -> app.previewAttachment(file, source(list, file), () -> download(file));
             case DOWNLOAD -> download(file);
             case DELETE -> confirmRemoval(file);
         }

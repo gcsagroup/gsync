@@ -156,6 +156,23 @@ public final class SpaceSession implements AutoCloseable {
     /** 表单在打开时捕获修订身份。凭据已被其他会话编辑时明确拒绝过期草稿。 */
     public synchronized void save(String itemID, String kind, String title, String url, String username,
                                   String password, String notes, String parent,String expected) throws Exception {
+        save(itemID, kind, title, url, username, password, notes, parent, expected, java.util.Collections.emptyList());
+    }
+
+    /** 新账号的附件逐件读取。调用方交出独占的正文缓冲区，写块结束后由会话清空。 */
+    @FunctionalInterface public interface AttachmentSource {
+        byte[] read() throws Exception;
+    }
+
+    /** 待添加文件仅在用户提交时才分配正式附件 ID，同名文件各自独立。 */
+    public record NewAttachment(String name, AttachmentSource source) {}
+
+    /** 新账号与附件只发布一条修订。任何正文读取或写块失败都不能发布缺少附件的账号。 */
+    public synchronized void save(String itemID, String kind, String title, String url, String username,
+                                  String password, String notes, String parent, String expected,
+                                  List<NewAttachment> files) throws Exception {
+        if (!files.isEmpty() && (books || itemID != null || !"login".equals(kind) || files.size() > 100))
+            throw new VaultException("仅新增账号可随表单提交附件，最多 100 件。");
         if(bookmarks() && parent==null) parent=TOOLBAR;
         if(TOOLBAR.equals(itemID) || OTHER.equals(itemID)) throw new VaultException("内置收藏夹不能编辑。");
         JSONObject next = editState(itemID,parent,false);
@@ -188,6 +205,12 @@ public final class SpaceSession implements AutoCloseable {
         }
         if (kind.equals("login")) {
             item.getJSONObject("fields").put("username", username).put("password", password);
+            for (NewAttachment file : files) {
+                byte[] data = file.source().read();
+                try {
+                    item.getJSONArray("attachments").put(AttachmentBlocks.create(backend, newID(), file.name(), data, null));
+                } finally { Arrays.fill(data, (byte) 0); }
+            }
         }
         if (bookmarks()) {
             if (parent == null) item.remove("parentID");

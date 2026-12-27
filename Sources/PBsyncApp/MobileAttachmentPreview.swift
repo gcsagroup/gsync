@@ -38,7 +38,7 @@ import ImageIO
 /// 使用附件页所在的导航栈，返回时不重建网格。预览失败仍可下载原文件。
 @MainActor struct MobileAttachmentPreview: View {
     @ObservedObject var model: UnifiedVaultModel
-    let selection: MobileAttachmentSelection
+    let selection: MobileAttachmentContent
     let needsSave: Bool
     @State private var content: Content?
     @State private var failed = false
@@ -49,7 +49,7 @@ import ImageIO
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.epoch != selection.target.epoch {
+            if model.epoch != selection.epoch {
                 Color.clear
             } else if failed {
                 ContentUnavailableView("无法预览此文件", systemImage: "doc.badge.ellipsis",
@@ -71,8 +71,10 @@ import ImageIO
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(MobileAttachmentHeader(title: selection.file.displayName))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                MobileAttachmentDownload(model: model, selection: selection, needsSave: needsSave)
+            if case .stored(let stored) = selection {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MobileAttachmentDownload(model: model, selection: stored, needsSave: needsSave)
+                }
             }
         }
         .task(id: selection) { await load() }
@@ -80,16 +82,16 @@ import ImageIO
     }
 
     private func load() async {
-        guard model.epoch == selection.target.epoch, let kind = selection.file.kind else { return }
+        guard model.epoch == selection.epoch, let kind = selection.file.kind else { return }
         failed = false
         model.touch()
         do {
             let bytes = try await selection.bytes(using: model)
             let result = try await Self.decode(bytes, kind: kind)
-            guard !Task.isCancelled, model.epoch == selection.target.epoch else { return }
+            guard !Task.isCancelled, model.epoch == selection.epoch else { return }
             content = result
         } catch {
-            guard !Task.isCancelled, model.epoch == selection.target.epoch else { return }
+            guard !Task.isCancelled, model.epoch == selection.epoch else { return }
             failed = true
         }
     }

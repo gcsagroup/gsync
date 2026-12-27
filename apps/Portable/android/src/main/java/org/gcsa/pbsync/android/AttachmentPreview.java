@@ -44,9 +44,13 @@ final class AttachmentPreview extends LinearLayout {
         navigation.addView(next, ui.dp(56), ui.dp(48));
         setOrientation(VERTICAL);
         setBackgroundColor(SURFACE);
-        TextView export = ui.iconButton(Icon.DOWNLOAD, "下载附件", download);
-        export.setMinWidth(ui.dp(48));
-        export.setMinHeight(ui.dp(48));
+        // 草稿还没有库内文件可供导出，预览只提供返回。
+        TextView export = null;
+        if (download != null) {
+            export = ui.iconButton(Icon.DOWNLOAD, "下载附件", download);
+            export.setMinWidth(ui.dp(48));
+            export.setMinHeight(ui.dp(48));
+        }
         addView(ui.pageHeader(file.displayName(), "返回附件", app::onBackPressed, export));
         addView(ui.divider());
         addView(content, new LayoutParams(-1, 0, 1));

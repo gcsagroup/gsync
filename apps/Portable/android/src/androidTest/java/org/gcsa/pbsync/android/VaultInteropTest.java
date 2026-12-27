@@ -688,8 +688,14 @@ public final class VaultInteropTest extends Instrumentation {
     /** 真实文件选择器会让应用转入后台，取消后须先解锁同一保险库才能再次看到密钥。 */
     private void cancelInSystemPicker(Activity app,String key) {
         untilUi("打开系统文件选择器", () -> clickButton("保存到文件"));
+        cancelDocumentPicker(app, key);
+        untilUi("解锁后仍能保存", () -> visible(Button.class,"保存到文件") != null);
+    }
+
+    /** 文档选择器允许整个 Activity 锁定，取消后只在原库重新解锁时恢复调用方。 */
+    void cancelDocumentPicker(Activity app, String key) {
         var automation = getUiAutomation();
-        long deadline = android.os.SystemClock.elapsedRealtime() + 20000;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 45000;
         boolean opened = false;
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             var root = automation.getRootInActiveWindow();
@@ -718,7 +724,6 @@ public final class VaultInteropTest extends Instrumentation {
             ((EditText)visible(EditText.class,null)).setText(key);
             return clickButton("解锁");
         });
-        untilUi("解锁后仍能保存", () -> visible(Button.class,"保存到文件") != null);
     }
 
     // 替系统选择器注入结果；真实 Activity 回调和 ContentResolver 完成实际文档写入。

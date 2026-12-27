@@ -26,6 +26,9 @@ struct PBVault {
     bool canPresentKey;
     // 仅供当前绑定的独立连接使用。断开、换库或锁定后销毁整个句柄。
     int64_t localVersion=-1, remoteVersion=-1;
+    // 仅在提交新账号期间逐个构造附件清单，避免把多份 10 MiB 正文放进同一 JSON。
+    // 这里没有文件正文，后续保存只接受当前句柄生成的引用。
+    Json loginFiles=Json::array();
 };
 namespace {
 Path fromUTF8(std::string_view text) {
@@ -124,6 +127,24 @@ Json classify(PBVault& session,const Json& request) {
     return true;
 }
 
+// 每次提交从序号零开始。暂存块不会创建条目或独立修订，只有最终 save 才发布附件引用。
+Json prepareLoginFile(PBVault& session,const Json& request) {
+    // 待确认写入由 save 对比完整请求后核对或重交原修订，不能为重试再次上传正文。
+    if(session.pending) return true;
+    auto index=request.at("index").get<int64_t>();
+    if(index==0) session.loginFiles.clear();
+    if(index<0 || index>=100 || static_cast<size_t>(index)!=session.loginFiles.size())
+        throw Fault("附件清单无效或数量已达上限。");
+    auto data=decode64(request.at("data").get<std::string>());
+    // 上传失败也要擦除解码缓冲区，句柄只接收原生代码生成的清单。
+    struct Wipe {
+        Bytes& bytes;
+        ~Wipe() { secureClear(bytes.data(),bytes.size()); }
+    } wipe{data};
+    session.loginFiles.push_back(attachmentBlocks::create(*session.store,appleUUID(),request.at("name"),data,nullptr));
+    return true;
+}
+
 Json revise(PBVault& session,const Json& request,std::string_view op) {
     auto& store=*session.store;
     bool books=request.at("books");
@@ -156,6 +177,18 @@ Json revise(PBVault& session,const Json& request,std::string_view op) {
         item["title"]=title; item["notes"]=request.value("notes",std::string{});
         if(kind!="folder") item["urls"][0]=request.value("url",std::string{});
         if(kind=="login") { item["fields"]["username"]=request.at("username"); item["fields"]["password"]=request.at("password"); }
+        if(request.contains("newFiles")) {
+            // 保存请求只含有序名称与摘要，重试时不依赖重新生成的块引用和随机 ID。
+            const auto& expected=request.at("newFiles");
+            if(!prior.is_null() || books || kind!="login" || !expected.is_array() || expected.empty() ||
+               expected.size()!=session.loginFiles.size()) throw Fault("新增账号的附件清单不匹配。");
+            for(size_t i=0;i<expected.size();++i) {
+                const auto& file=session.loginFiles.at(i);
+                if(expected.at(i).at("name")!=file.at("name") || expected.at(i).at("digest")!=file.at("digest"))
+                    throw Fault("附件内容已变化，请移除后重新选择。");
+            }
+            item.at("attachments").swap(session.loginFiles);
+        }
     } else if(op=="attach" || op=="removeAttachment") {
         auto& parts=item.at("attachments");
         const auto target=request.value("attachment",std::string{});
@@ -187,6 +220,8 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
         return local->identity()+"."+base64(local->fileSalt());
     }
     if(op=="identity") return store.identity();
+    if(op=="prepareLoginFile") return prepareLoginFile(handle,req);
+    if(op=="clearLoginFiles") { handle.loginFiles.clear(); return true; }
     if(op=="snapshot") {
         const auto generation=store.generation();
         Json rows=Json::array();

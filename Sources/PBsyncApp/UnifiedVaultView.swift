@@ -35,6 +35,7 @@ private enum EditorAttachmentAction {
 struct VaultEditor: Identifiable {
     var id = UUID()
     var item = "", version = "", parent = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
+    var newFiles: [MobileDraftFile] = []
     #if os(macOS)
     var attachments: [[String:Any]] = []
     #else
@@ -44,7 +45,7 @@ struct VaultEditor: Identifiable {
 
     /// 回到原值后直接关闭，口令字段按原始 UTF-8 比较，不因 Unicode 等价而遗漏修改。
     func hasChanges(from initial: VaultEditor) -> Bool {
-        title != initial.title || url != initial.url || username != initial.username ||
+        newFiles != initial.newFiles || title != initial.title || url != initial.url || username != initial.username ||
         !password.utf8.elementsEqual(initial.password.utf8) || notes != initial.notes || parent != initial.parent
     }
 }
@@ -552,9 +553,7 @@ struct UnifiedVaultView: View {
     private func editorForm(_ draft:VaultEditor) -> some View {
         VaultEntryForm(model:model,initial:draft,onSave:{ value in
             model.run {
-                _=try await model.call("save",["id":value.item,"expected":value.version,"books":model.books,"kind":value.kind,
-                    "parent":value.parent,"title":value.title,"url":value.url,"username":value.username,
-                    "password":value.password,"notes":value.notes])
+                try await model.saveEntry(value)
                 finishEntry()
                 try await model.load()
             }
@@ -858,11 +857,14 @@ private struct VaultEntryForm: View {
                     .textFieldStyle(.roundedBorder)
                     .padding(16)
                     .background(Color(uiColor: .systemBackground))
-                if let snapshot = value.attachmentSnapshot, snapshot.target.epoch == model.epoch {
-                    Text(snapshot.files.isEmpty ? "附件" : "附件  ·  \(snapshot.files.count)")
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.horizontal, 18).padding(.top, 16)
+                let count = value.attachmentSnapshot?.files.count ?? value.newFiles.count
+                Text(count == 0 ? "附件" : "附件  ·  \(count)")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 18).padding(.top, 16)
+                if value.item.isEmpty {
+                    MobileDraftAttachments(model: model, epoch: model.epoch, files: $value.newFiles)
+                } else if let snapshot = value.attachmentSnapshot, snapshot.target.epoch == model.epoch {
                     MobileAttachmentSection(model: model, snapshot: snapshot, needsSave: value.hasChanges(from: original)) { updated in
                         // 只采纳本次操作的回执，保留输入内容和原始比较基准，后续保存仍检查同步冲突。
                         value.attachmentSnapshot = updated

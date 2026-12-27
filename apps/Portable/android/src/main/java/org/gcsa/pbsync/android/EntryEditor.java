@@ -36,6 +36,7 @@ final class EntryEditor {
     private final TextView feedback;
     private final AlertDialog dialog;
     private AttachmentSection attachments;
+    private DraftAttachments draftFiles;
     private Button submit;
     private boolean saving;
     private RemoteVault.Pending pending;
@@ -192,12 +193,51 @@ final class EntryEditor {
         page.addView(ui.divider());
         feedback.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
         page.addView(feedback);
-        if (draft != null) {
+        LinearLayout content = (LinearLayout) scroll.getChildAt(0);
+        if (draft == null) {
+            draftFiles = new DraftAttachments(app, ui, this::pickFiles);
+            content.addView(draftFiles);
+        } else {
             attachments = new AttachmentSection(app, ui, session, files, draft.attachments(), this::hasChanges);
-            ((LinearLayout) scroll.getChildAt(0)).addView(attachments);
+            content.addView(attachments);
         }
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         app.showAccount(this, page);
+    }
+
+    private void pickFiles() {
+        if (saving || pending != null) return;
+        var snapshot = new NewAccountDraft(title.getText().toString(), url.getText().toString(),
+            username.getText().toString(), password.getText().toString(), notes.getText().toString(),
+            scroll.getScrollY(), draftFiles.snapshot());
+        feedback.setVisibility(View.GONE);
+        // 加密快照与系统选择器交接期间禁止继续修改，避免返回时覆盖更新的字段。
+        enableInput(false);
+        submit.setEnabled(false);
+        app.pickNewAccountFiles(snapshot, this::pickerFailed);
+    }
+
+    /** 取消选择和读取失败也恢复原字段。成功时定位到新增卡片，口令始终以遮盖状态恢复。 */
+    void restore(NewAccountPicker.Result result) {
+        var restored = result.draft();
+        title.setText(restored.title());
+        url.setText(restored.url());
+        username.setText(restored.username());
+        password.setText(restored.password());
+        notes.setText(restored.notes());
+        draftFiles.restore(restored.files());
+        enableInput(true);
+        submit.setEnabled(true);
+        if (!result.error().isEmpty()) pickerFailed(result.error());
+        scroll.post(() -> scroll.scrollTo(0, restored.scroll()));
+    }
+
+    /** 选择器启动失败时保持原表单可修改。 */
+    void pickerFailed(String message) {
+        enableInput(true);
+        submit.setEnabled(true);
+        feedback.setText(message);
+        feedback.setVisibility(View.VISIBLE);
     }
 
     /** 从导航栈移除或锁定时同步释放编辑框中的口令，不写入临时文件。 */
@@ -206,7 +246,8 @@ final class EntryEditor {
     }
 
     private boolean hasChanges() {
-        return pending != null || changed(original, initialParent, parent(), title.getText(), url.getText(),
+        return pending != null || (draftFiles != null && !draftFiles.isEmpty())
+            || changed(original, initialParent, parent(), title.getText(), url.getText(),
             username.getText(), password.getText(), notes.getText());
     }
 
@@ -230,13 +271,18 @@ final class EntryEditor {
         else app.leaveDetails();
     }
 
+    private void enableInput(boolean enabled) {
+        LibraryUi.enableForm(fields, enabled);
+        View section = draftFiles == null ? attachments : draftFiles;
+        if (section != null) {
+            section.setEnabled(enabled);
+            section.setAlpha(enabled ? 1f : 0.45f);
+        }
+    }
+
     private void setSaving(boolean active) {
         saving = active;
-        LibraryUi.enableForm(fields, !active && pending == null);
-        if (attachments != null) {
-            attachments.setEnabled(!active && pending == null);
-            attachments.setAlpha(attachments.isEnabled() ? 1f : 0.45f);
-        }
+        enableInput(!active && pending == null);
         if (dialog != null) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!active);
         progress.showProgress(active ? (pending == null ? "正在保存" : "正在检查") : null);
         if (!active && pending != null) submit.setText("检查是否已保存");
@@ -255,6 +301,7 @@ final class EntryEditor {
         String link = url.getText().toString(), account = username.getText().toString();
         String value = password.getText().toString(), memo = notes.getText().toString(), target = parent();
         RemoteVault.Pending check = pending;
+        List<SpaceSession.NewAttachment> files = draftFiles == null ? java.util.Collections.emptyList() : draftFiles.submission();
         String expected = attachments != null ? attachments.version() : draft == null ? null : draft.version();
         feedback.setVisibility(View.GONE);
         setSaving(true);
@@ -262,7 +309,7 @@ final class EntryEditor {
             if (check != null) {
                 if (!session.confirmed(check)) throw new VaultException("还无法确认服务器是否已保存这次改动，请稍后再检查。");
             } else session.save(original == null ? null : original.id(), kind, name, link, account,
-                value, memo, target, expected);
+                value, memo, target, expected, files);
             return null;
         }, ignored -> {
             if (dialog != null) dialog.dismiss();

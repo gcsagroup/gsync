@@ -75,6 +75,34 @@ final class MobileVaultTests: XCTestCase {
         } catch is DecodingError {}
     }
 
+    /// 同名文件可分别移除，只有附件时也应提示放弃。读取来源变化后必须拒绝提交。
+    func testNewAccountFilesStayInDraft() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("first".utf8).write(to: url, options: .withoutOverwriting)
+        let epoch = UUID()
+        let first = try await MobileDraftFile(url: url, epoch: epoch)
+        let second = try await MobileDraftFile(url: url, epoch: epoch)
+        XCTAssertNotEqual(first.file.id, second.file.id)
+        let original = VaultEditor()
+        var draft = original
+        draft.newFiles = [first, second]
+        draft.newFiles.removeAll { $0.file.id == first.file.id }
+        XCTAssertTrue(draft.hasChanges(from: original))
+        XCTAssertEqual(draft.newFiles, [second])
+        let data = try await second.bytes()
+        XCTAssertEqual(data, Data("first".utf8))
+        try Data("other".utf8).write(to: url)
+        do {
+            _ = try await second.bytes()
+            XCTFail("不能保存已改变的附件")
+        } catch let error as PBError {
+            XCTAssertEqual(MobileVaultFeedback.message(for: error), "附件内容已变化，请移除后重新选择。")
+        }
+        draft.newFiles.removeAll()
+        XCTAssertFalse(draft.hasChanges(from: original))
+    }
+
     /// 文件大小恰好达到上限时仍可导入，读到额外一个字节后必须终止，不能静默截断。
     func testAttachmentImportLimit() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

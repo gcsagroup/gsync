@@ -200,6 +200,34 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
         #endif
         return data
     }
+    /// 单次保存只发布一条修订。附件正文逐件送往当前句柄，不在内存中拼接整批文件的 Base64。
+    func saveEntry(_ value: VaultEditor) async throws {
+        var request: [String: Any] = ["id": value.item, "expected": value.version, "books": books, "kind": value.kind,
+            "parent": value.parent, "title": value.title, "url": value.url, "username": value.username,
+            "password": value.password, "notes": value.notes]
+        guard !value.newFiles.isEmpty else {
+            _ = try await call("save", request)
+            return
+        }
+        guard !books, value.kind == "login", value.item.isEmpty, value.newFiles.count <= 100 else { throw PBError.conflict }
+        let token = epoch
+        do {
+            for (index, pending) in value.newFiles.enumerated() {
+                guard pending.epoch == epoch else { throw PBError.locked }
+                let data = try await pending.bytes()
+                guard token == epoch else { throw PBError.locked }
+                _ = try await call("prepareLoginFile", ["index": index, "name": pending.file.name,
+                                                        "data": data.base64EncodedString()])
+            }
+            request["newFiles"] = value.newFiles.map { ["name": $0.file.name, "digest": $0.digest] }
+            _ = try await call("save", request)
+        } catch {
+            // 读下一件文件失败时丢弃已准备的清单。锁定已销毁原句柄，不触碰新会话。
+            if token == epoch { _ = try? await call("clearLoginFiles", [:]) }
+            throw error
+        }
+    }
+
     /// 设备解锁材料由系统保护，按所选路径隔离，授权文件只保存在应用私有目录。
     func deviceBinding(_ location:VaultLocation) throws -> URL {
         guard !location.remote else { throw PBError.unauthorized }

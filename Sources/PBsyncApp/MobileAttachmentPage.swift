@@ -61,17 +61,18 @@ import UniformTypeIdentifiers
     let snapshot: MobileAttachmentSnapshot
     let needsSave: Bool
     let onChange: (MobileAttachmentSnapshot) -> Void
-    @State private var preview: MobileAttachmentSelection?
+    @State private var preview: MobileAttachmentContent?
     @State private var removal: MobileAttachmentSelection?
     @State private var picking = false
     @State private var saveNotice = false
     private var target: MobileAttachmentTarget { snapshot.target }
 
     var body: some View {
-        MobileAttachmentGrid(model: model, snapshot: snapshot, needsSave: needsSave, add: {
+        let files = snapshot.files.map { MobileAttachmentContent.stored(snapshot.selection($0)) }
+        MobileAttachmentGrid(model: model, files: files, needsSave: needsSave, add: {
             // 外部文件操作可能触发后台锁定，先保护未提交的账号输入。应用内预览不受影响。
             if needsSave { saveNotice = true } else { picking = true }
-        }, open: { preview = $0 }, remove: { removal = $0 })
+        }, open: { preview = $0 }, remove: { if case .stored(let selection) = $0 { removal = selection } })
         .id(snapshot.version)
         .navigationDestination(item: $preview) { file in
             MobileAttachmentPreview(model: model, selection: file, needsSave: needsSave)
@@ -127,6 +128,42 @@ import UniformTypeIdentifiers
         let data = try await model.call(action, request)
         onChange(try MobileAttachmentSnapshot(response: data, target: target))
         try await model.load()
+    }
+}
+
+/// 未保存账号的文件只进入草稿。取消选择、放弃编辑或移除卡片均不修改源文件和保险库。
+@MainActor struct MobileDraftAttachments: View {
+    @ObservedObject var model: UnifiedVaultModel
+    let epoch: UUID
+    @Binding var files: [MobileDraftFile]
+    @State private var picking = false
+    @State private var preview: MobileAttachmentContent?
+
+    var body: some View {
+        MobileAttachmentGrid(model: model, files: files.map(MobileAttachmentContent.draft),
+                             needsSave: false, add: { picking = true }, open: { preview = $0 },
+                             remove: { selected in files.removeAll { $0.file.id == selected.id } })
+            .navigationDestination(item: $preview) { file in
+                MobileAttachmentPreview(model: model, selection: file, needsSave: false)
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+                guard model.epoch == epoch else { return }
+                switch result {
+                case .failure(let error):
+                    if (error as NSError).code != NSUserCancelledError { model.report(error) }
+                case .success(let urls):
+                    model.run {
+                        guard files.count + urls.count <= 100 else { throw PBError.invalid("附件不存在或数量已达上限。") }
+                        var additions: [MobileDraftFile] = []
+                        for url in urls {
+                            guard epoch == model.epoch else { return }
+                            additions.append(try await MobileDraftFile(url: url, epoch: epoch))
+                        }
+                        guard epoch == model.epoch else { return }
+                        files.append(contentsOf: additions)
+                    }
+                }
+            }
     }
 }
 

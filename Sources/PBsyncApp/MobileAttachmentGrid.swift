@@ -4,11 +4,11 @@ import SwiftUI
 
 @MainActor struct MobileAttachmentGrid: View {
     let model: UnifiedVaultModel
-    let snapshot: MobileAttachmentSnapshot
+    let files: [MobileAttachmentContent]
     let needsSave: Bool
     let add: () -> Void
-    let open: (MobileAttachmentSelection) -> Void
-    let remove: (MobileAttachmentSelection) -> Void
+    let open: (MobileAttachmentContent) -> Void
+    let remove: (MobileAttachmentContent) -> Void
     @ScaledMetric(relativeTo: .subheadline) private var minimumWidth: CGFloat = 144
     @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 44
     @State private var visible = Set<String>()
@@ -16,12 +16,12 @@ import SwiftUI
     @State private var thumbnails: [String: CGImage] = [:]
 
     var body: some View {
-        let next = snapshot.files.first { visible.contains($0.id) && !attempted.contains($0.id) }
+        let next = files.first { visible.contains($0.id) && !attempted.contains($0.id) }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: 12)], spacing: 12) {
-            ForEach(snapshot.files) { file in
-                card(snapshot.selection(file))
-                    .onAppear { if file.kind == .image { visible.insert(file.id) } }
-                    .onDisappear { visible.remove(file.id) }
+            ForEach(files) { content in
+                card(content)
+                    .onAppear { if content.file.kind == .image { visible.insert(content.id) } }
+                    .onDisappear { visible.remove(content.id) }
             }
             Button(action: add) {
                 VStack(spacing: 10) {
@@ -45,8 +45,8 @@ import SwiftUI
 
     private var tile: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
 
-    // 图片、名称与大小共用一个热区。未知类型没有预览动作，下载与删除始终是两个独立按钮。
-    private func card(_ selection: MobileAttachmentSelection) -> some View {
+    // 图片、名称与大小共用一个热区。草稿尚无库内下载目标，只展示移除操作。
+    private func card(_ selection: MobileAttachmentContent) -> some View {
         let file = selection.file
         return VStack(spacing: 0) {
             if file.kind != nil {
@@ -57,11 +57,19 @@ import SwiftUI
                 details(file)
             }
             HStack(spacing: 12) {
-                MobileAttachmentDownload(model: model, selection: selection, needsSave: needsSave)
-                Button(role: .destructive) { remove(selection) } label: {
+                if case .stored(let stored) = selection {
+                    MobileAttachmentDownload(model: model, selection: stored, needsSave: needsSave)
+                }
+                Button(role: .destructive) {
+                    if case .draft = selection {
+                        thumbnails.removeValue(forKey: selection.id)
+                        attempted.remove(selection.id)
+                    }
+                    remove(selection)
+                } label: {
                     MobileActionIcon.trash.image
                 }
-                .accessibilityLabel("删除附件，" + file.name)
+                .accessibilityLabel("移除附件，" + file.name)
             }
             .buttonStyle(CardActionStyle())
             .padding(.bottom, 4)
@@ -97,14 +105,14 @@ import SwiftUI
     }
 
     /// 远端库一次只取一张可见图片。失败时保留类型图标，取消时允许返回后重试。
-    private func thumbnail(_ file: MobileAttachmentFile) async {
+    private func thumbnail(_ file: MobileAttachmentContent) async {
         do {
-            let bytes = try await snapshot.selection(file).bytes(using: model)
+            let bytes = try await file.bytes(using: model)
             let image = try await MobileAttachmentImage.decode(bytes, edge: 216)
-            guard !Task.isCancelled, model.epoch == snapshot.target.epoch else { return }
+            guard !Task.isCancelled, model.epoch == file.epoch else { return }
             thumbnails[file.id] = image
         } catch {
-            guard !Task.isCancelled, model.epoch == snapshot.target.epoch else { return }
+            guard !Task.isCancelled, model.epoch == file.epoch else { return }
         }
         attempted.insert(file.id)
     }

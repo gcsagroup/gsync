@@ -213,6 +213,7 @@ final class AttachmentPageTest {
                 return click("返回列表");
             });
             runner.untilUi("返回原条目", () -> visible(TextView.class, "周末出行") != null);
+            NewAccountFilesTest.verify(runner, activity, render);
         } finally {
             if (screen != null) runner.runOnMainSync(screen::finish);
             runner.waitForIdleSync();

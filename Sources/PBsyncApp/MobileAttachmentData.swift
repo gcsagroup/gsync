@@ -106,6 +106,68 @@ struct MobileAttachmentSelection: Hashable, Sendable {
     #endif
 }
 
+/// 新增账号只在本次解锁内持有系统选择的 URL 和内容摘要。重复选择同一文件也分配不同的卡片 ID。
+struct MobileDraftFile: Hashable, Sendable {
+    let file: MobileAttachmentFile
+    let epoch: UUID
+    let digest: String
+    private let url: URL
+
+    init(url: URL, epoch: UUID) async throws {
+        let name = url.lastPathComponent
+        guard url.isFileURL, !name.isEmpty, name.utf8.count <= 1024 else {
+            throw PBError.invalid("附件名称无效或过长，请重新选择。")
+        }
+        let data = try await MobileAttachmentData.read(url)
+        self.url = url
+        self.epoch = epoch
+        digest = Crypto.digest(data)
+        file = MobileAttachmentFile(id: UUID().uuidString, name: name, remoteSize: data.count)
+    }
+
+    /// 选择后若文件发生变化，不允许把未预览的新内容写入账号。
+    func bytes() async throws -> Data {
+        let data = try await MobileAttachmentData.read(url)
+        guard Crypto.digest(data) == digest else { throw PBError.invalid("附件内容已变化，请移除后重新选择。") }
+        return data
+    }
+}
+
+#if os(iOS)
+/// 预览和卡片区分库内修订与表单临时文件。只有库内修订能下载或执行删除操作。
+enum MobileAttachmentContent: Hashable, Identifiable, Sendable {
+    case stored(MobileAttachmentSelection)
+    case draft(MobileDraftFile)
+
+    var id: String { file.id }
+    var file: MobileAttachmentFile {
+        switch self {
+        case .stored(let selection): return selection.file
+        case .draft(let pending): return pending.file
+        }
+    }
+    var epoch: UUID {
+        switch self {
+        case .stored(let selection): return selection.target.epoch
+        case .draft(let pending): return pending.epoch
+        }
+    }
+
+    /// 文件提供方可能在锁定后才返回。校验会话代次后才交给预览解码。
+    @MainActor func bytes(using model: UnifiedVaultModel) async throws -> Data {
+        switch self {
+        case .stored(let selection): return try await selection.bytes(using: model)
+        case .draft(let pending):
+            guard model.epoch == epoch else { throw PBError.locked }
+            let data = try await pending.bytes()
+            try Task.checkCancellation()
+            guard model.epoch == epoch else { throw PBError.locked }
+            return data
+        }
+    }
+}
+#endif
+
 /// 文件提供方与原生桥接共用单件 10 MiB 上限。读取只使用系统选择的 URL，不创建明文临时文件。
 enum MobileAttachmentData {
     static let limit = 10 * 1024 * 1024
