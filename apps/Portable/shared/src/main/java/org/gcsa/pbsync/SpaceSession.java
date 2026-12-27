@@ -103,7 +103,15 @@ public final class SpaceSession implements AutoCloseable {
     }
 
     /** 附件卡片只持有展示信息，读取正文必须重新核对所属条目、版本和附件 ID。 */
-    public record Attachment(String id, String name, long size) {}
+    public record Attachment(String id, String name, long size) {
+        /** 卡片和预览标题只隐藏末尾扩展名，点文件保留原名。格式识别、删除确认和下载仍使用 name。 */
+        public String displayName() {
+            int dot = name.lastIndexOf('.');
+            int start = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1;
+            if (dot <= start || dot == name.length() - 1 || name.substring(start, dot).trim().isEmpty()) return name;
+            return name.substring(0, dot);
+        }
+    }
     /** 独立附件页的快照，不携带账号口令、备注或附件正文。 */
     public record AttachmentList(String vault, boolean books, String item, String version, List<Attachment> files) {}
 
@@ -121,11 +129,12 @@ public final class SpaceSession implements AutoCloseable {
             java.util.Collections.unmodifiableList(files));
     }
 
-    /** 编辑表单同时获得条目和版本，两者来自同一次后端读取。 */
-    public record Draft(Entry entry,String version) {}
+    /** 编辑器只从同一次修订读取字段、版本和附件数量，打开附件页时再取最新清单。 */
+    public record Draft(Entry entry, String version, int attachmentCount) {}
     public synchronized Draft draft(String itemID) throws Exception {
         JSONObject row=checked().revision(books,id(itemID)), item=row.getJSONObject("item");
-        return new Draft(entry(item,parentID(item),row.getBoolean("deleted"),true),row.getString("id"));
+        return new Draft(entry(item, parentID(item), row.getBoolean("deleted"), true),
+            row.getString("id"), item.getJSONArray("attachments").length());
     }
     public synchronized Entry detail(String itemID) throws Exception { return draft(itemID).entry(); }
     public synchronized boolean confirmed(RemoteVault.Pending pending) throws Exception {

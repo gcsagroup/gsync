@@ -35,6 +35,7 @@ final class EntryEditorDialog {
     private final ScrollView scroll;
     private final TextView feedback;
     private final AlertDialog dialog;
+    private LinearLayout attachments;
     private boolean saving;
     private RemoteVault.Pending pending;
     private ProgressButton progress;
@@ -73,12 +74,6 @@ final class EntryEditorDialog {
         notes.setMinLines(2);
         app.addField(fields, notes, "备注");
         destination = options == null ? null : folderPicker(options);
-        if (original != null && kind.equals("login")) {
-            Button attachments = ui.button("附件", false, this::openAttachments);
-            LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, -2);
-            spacing.topMargin = ui.dp(12);
-            fields.addView(attachments, spacing);
-        }
         feedback = ui.text("", ui.captionSize(), 0xffa32b1e, false);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         feedback.setPadding(0, ui.dp(8), 0, 0);
@@ -150,7 +145,8 @@ final class EntryEditorDialog {
         if (editable()) dialog.setCancelable(false);
         app.protect(dialog, () -> password.getText().clear());
         if (!editable()) return;
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> requestClose());
+        Button close = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        close.setOnClickListener(v -> requestClose());
         dialog.setOnKeyListener((d, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK) return false;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) requestClose();
@@ -161,8 +157,53 @@ final class EntryEditorDialog {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::requestClose);
         }
         Button submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (draft != null && kind.equals("login")) addAttachmentShortcut(close, submit);
         progress = ProgressButton.wrap(submit, ui);
         submit.setOnClickListener(v -> save(saved));
+    }
+
+    // 附件入口固定在操作栏起始侧，打开键盘后仍然可用。只有已保存账号才有稳定的附件目标。
+    private void addAttachmentShortcut(Button close, Button submit) {
+        LinearLayout bar = (LinearLayout) close.getParent();
+        int count = draft.attachmentCount();
+        attachments = ui.row();
+        attachments.setMinimumHeight(ui.dp(50));
+        attachments.setPadding(ui.dp(4), 0, ui.dp(8), 0);
+        attachments.setBackground(ui.ripple(0, 12, 0));
+        attachments.setFocusable(true);
+        attachments.setContentDescription(count == 0 ? "附件" : "附件，" + count + " 个文件");
+        attachments.setOnClickListener(v -> openAttachments());
+        attachments.addView(ui.icon(LibraryUi.Icon.ATTACH, LibraryUi.ACCENT), ui.dp(24), ui.dp(32));
+        TextView label = ui.text("附件", ui.bodySize(), LibraryUi.ACCENT, true);
+        label.setPadding(ui.dp(5), 0, 0, 0);
+        attachments.addView(label, -2, -2);
+        if (count > 0) {
+            TextView badge = ui.text(Integer.toString(count), ui.captionSize(), LibraryUi.ACCENT, true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setMinWidth(ui.dp(22));
+            badge.setMinHeight(ui.dp(22));
+            badge.setPadding(ui.dp(5), 0, ui.dp(5), 0);
+            badge.setBackground(ui.shape(LibraryUi.TINT, 11, 0));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
+            size.setMarginStart(ui.dp(6));
+            attachments.addView(badge, size);
+        }
+        // 先为关闭和保存保留等宽空间。窄屏大字时收起附件文字，保留图标、数量和读屏名称。
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-2, -2);
+        if (bar.getOrientation() == LinearLayout.HORIZONTAL) {
+            slot.setMarginEnd(ui.dp(16));
+            attachments.measure(0, 0);
+            int available = Math.min(app.getWindow().getDecorView().getWidth(), ui.dp(520))
+                - bar.getPaddingLeft() - bar.getPaddingRight() - slot.getMarginEnd();
+            float actionWidth = Math.max(close.getPaint().measureText(close.getText().toString()),
+                submit.getPaint().measureText(submit.getText().toString())) + ui.dp(16);
+            if (attachments.getMeasuredWidth() + 2 * Math.max(ui.dp(48), actionWidth) + ui.dp(10) > available) {
+                label.setVisibility(View.GONE);
+                attachments.setMinimumWidth(ui.dp(48));
+                attachments.setTooltipText("附件");
+            }
+        }
+        bar.addView(attachments, 0, slot);
     }
 
     private boolean hasChanges() {
@@ -200,6 +241,10 @@ final class EntryEditorDialog {
     private void setSaving(boolean active) {
         saving = active;
         LibraryUi.enableForm(fields, !active && pending == null);
+        if (attachments != null) {
+            attachments.setEnabled(!active && pending == null);
+            attachments.setAlpha(attachments.isEnabled() ? 1f : 0.45f);
+        }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(!active);
         progress.showProgress(active ? (pending == null ? "正在保存" : "正在检查") : null);
         if (!active && pending != null) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText("检查是否已保存");

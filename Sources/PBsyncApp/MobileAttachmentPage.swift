@@ -108,7 +108,7 @@ import UniformTypeIdentifiers
     }
 }
 
-/// 保留系统返回手势，单行标题从中间省略，长文件名仍可看到扩展名。
+/// 保留系统返回手势，单行标题从中间省略，长文件名仍可看到首尾。
 struct MobileAttachmentHeader: ViewModifier {
     let title: String
 
@@ -132,7 +132,6 @@ struct MobileAttachmentHeader: ViewModifier {
 @MainActor struct MobileAttachmentDownload: View {
     @ObservedObject var model: UnifiedVaultModel
     let selection: MobileAttachmentSelection
-    var inToolbar = false
     @State private var reading = false
     @State private var exporting = false
     @State private var document: ExportDocument?
@@ -140,14 +139,9 @@ struct MobileAttachmentHeader: ViewModifier {
 
     var body: some View {
         Button { reading = true } label: {
-            Group {
-                if reading { ProgressView().controlSize(.small) }
-                else { MobileActionIcon.download.image.foregroundStyle(pbsyncAccent) }
-            }
-            .frame(minWidth: 44, maxWidth: inToolbar ? 44 : .infinity, minHeight: inToolbar ? 44 : 48)
-            .contentShape(Rectangle())
+            if reading { ProgressView().controlSize(.small) }
+            else { MobileActionIcon.download.image }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel("下载附件，" + selection.file.name)
         .disabled(reading || model.busy)
         .task(id: reading) {

@@ -37,6 +37,17 @@ final class AttachmentPageTest {
             check(view != null && view.getTypeface().equals(reference.getTypeface())
                 && Math.abs(view.getTextSize() - ui.dp(22)) < 1, "操作图标不一致 " + label);
         }
+        // 图标集中排放，但两个点击区域之间必须留有空隙，不能共用一条触摸边界。
+        View download = visible(TextView.class, "下载附件 · 资料.zip");
+        View remove = visible(TextView.class, "删除附件 · 资料.zip");
+        View row = (View) download.getParent();
+        int left = Math.min(download.getLeft(), remove.getLeft());
+        int right = Math.max(download.getRight(), remove.getRight());
+        check(remove.getParent() == row && Math.abs(left + right - row.getWidth()) <= 1
+            && right - left - download.getWidth() - remove.getWidth() >= ui.dp(8), "卡片操作区未居中或间距过小");
+        for (View action : new View[]{download, remove}) {
+            check(action.getHeight() >= ui.dp(48) && action.getWidth() >= ui.dp(48), "卡片操作热区过小");
+        }
     }
 
     private static boolean click(String label) {
@@ -101,17 +112,26 @@ final class AttachmentPageTest {
                 return visible(TextView.class, "周末出行") != null;
             });
             runner.untilUi("打开账号", () -> click("周末出行"));
-            // 有改动时不能进入新页面丢失草稿，恢复原值后可从备注下方进入。
+            // 底栏用同一份草稿的附件数量。未保存时拦截跳转，还原内容后允许打开。
             runner.untilUi("检查编辑草稿", () -> {
                 View save = visible(Button.class, "保存");
-                if (save == null) return false;
+                if (save == null || save.getWidth() == 0) return false;
                 View root = save.getRootView();
+                View shortcut = find(root, LinearLayout.class, "附件，4 个文件");
+                View close = find(root, Button.class, "关闭");
+                check(shortcut != null && close != null && shortcut.getParent() == close.getParent()
+                    && find(shortcut, TextView.class, "4") != null && find(root, Button.class, "附件") == null,
+                    "附件入口应带数量且与关闭按钮共用底栏");
+                if (render) {
+                    try { renderFixture(activity, root, "attachment-editor"); }
+                    catch (java.io.IOException error) { throw new AssertionError(error); }
+                }
                 EditText notes = root.findViewById(find(root, TextView.class, "备注").getLabelFor());
                 notes.setText("未保存的修改");
-                check(click("附件") && visible(TextView.class, "请先保存更改，再打开附件。") != null,
+                check(shortcut.performClick() && visible(TextView.class, "请先保存更改，再打开附件。") != null,
                     "打开附件时丢失未保存的修改");
                 notes.setText("");
-                return click("附件");
+                return shortcut.performClick();
             });
             runner.untilUi("检查缩略图和独立附件页", () -> {
                 View page = activity.findViewById(android.R.id.content);
@@ -127,35 +147,41 @@ final class AttachmentPageTest {
                 check(visible(TextView.class, "替换") == null && visible(TextView.class, "预览") == null,
                     "卡片不应重复提供预览或替换按钮");
                 // 只有可预览文件的图文区域响应点击，下载和删除不依赖预览能力。
-                View zip = visible(TextView.class, "资料.zip");
+                View zip = visible(TextView.class, "资料");
                 check(zip != null && !((View) zip.getParent()).isClickable(), "未知文件不应响应预览点击");
                 check(visible(View.class, "下载附件 · 资料.zip") != null, "未知格式仍须支持下载");
                 if (render) renderPage(activity, "attachments");
-                return click("行程备注.txt");
+                return click("行程备注");
             });
             runner.untilUi("验证全文预览", () -> {
                 View content = visible(TextView.class, "合成内容");
                 if (content == null || content.getWidth() == 0) return false;
                 check(find(activity.findViewById(android.R.id.content), AttachmentPreview.class, null) != null,
                     "预览没有在主窗口打开");
-                checkHeading(activity.findViewById(android.R.id.content), "行程备注.txt");
+                checkHeading(activity.findViewById(android.R.id.content), "行程备注");
                 if (render) renderPage(activity, "attachment-preview");
                 activity.onBackPressed();
                 return true;
             });
-            runner.untilUi("点击文件名预览图片", () -> click("应用图标.png"));
+            runner.untilUi("点击文件名预览图片", () -> click("应用图标"));
             runner.untilUi("返回附件页", () -> visible(PreviewImage.class, null) != null && click("返回附件"));
-            runner.untilUi("打开损坏的 PDF", () -> click("行程.pdf"));
+            runner.untilUi("打开损坏的 PDF", () -> click("行程"));
             runner.untilUi("预览失败保留下载", () -> visible(TextView.class, "无法预览此文件，请检查格式或下载后查看。") != null
                 && visible(View.class, "下载附件") != null && click("返回附件"));
             runner.untilUi("确认删除", () -> click("删除附件 · 资料.zip"));
-            runner.untilUi("取消删除", () -> click("取消"));
+            runner.untilUi("取消删除", () -> {
+                View cancel = visible(Button.class, "取消");
+                if (cancel == null) return false;
+                TextView message = cancel.getRootView().findViewById(android.R.id.message);
+                check(message != null && message.getText().toString().contains("资料.zip"), "删除确认应保留完整文件名");
+                return cancel.performClick();
+            });
             runner.untilUi("再次选择同一文件", () -> click("删除附件 · 资料.zip"));
             runner.untilUi("执行删除", () -> click("删除"));
             runner.untilUi("仅移除指定卡片", () -> {
                 var grid = (AttachmentGrid) visible(AttachmentGrid.class, null);
-                return grid != null && grid.getCount() == 4 && visible(View.class, "资料.zip") == null
-                    && visible(View.class, "行程备注.txt") != null && click("返回列表");
+                return grid != null && grid.getCount() == 4 && visible(View.class, "资料") == null
+                    && visible(View.class, "行程备注") != null && click("返回列表");
             });
             runner.untilUi("返回原条目", () -> visible(TextView.class, "周末出行") != null);
         } finally {

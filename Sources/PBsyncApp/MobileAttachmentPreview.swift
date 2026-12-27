@@ -68,10 +68,10 @@ import ImageIO
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(MobileAttachmentHeader(title: selection.file.name))
+        .modifier(MobileAttachmentHeader(title: selection.file.displayName))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                MobileAttachmentDownload(model: model, selection: selection, inToolbar: true)
+                MobileAttachmentDownload(model: model, selection: selection)
             }
         }
         .task(id: selection) { await load() }

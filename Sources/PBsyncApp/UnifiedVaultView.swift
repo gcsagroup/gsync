@@ -37,6 +37,9 @@ struct VaultEditor: Identifiable {
     var item = "", version = "", parent = "", kind = "login", title = "", url = "", username = "", password = "", notes = ""
     #if os(macOS)
     var attachments: [[String:Any]] = []
+    #else
+    // 数量只用于底栏提示，不属于可编辑字段。进入附件页时再获取最新清单。
+    var attachmentCount = 0
     #endif
 
     /// 回到原值后直接关闭，口令字段按原始 UTF-8 比较，不因 Unicode 等价而遗漏修改。
@@ -514,6 +517,8 @@ struct UnifiedVaultView: View {
                                 notes: item["notes"] as? String ?? "")
         #if os(macOS)
         draft.attachments = item["attachments"] as? [[String: Any]] ?? []
+        #else
+        draft.attachmentCount = (item["attachments"] as? [Any])?.count ?? 0
         #endif
         editor = draft
     }
@@ -689,9 +694,18 @@ private struct VaultEntryForm: View {
         dismiss()
     }
 
+    // 只有已保存账号在底栏提供快捷入口，收藏和文件夹仍保留原来的表单入口。
+    private var accountAttachments: (count: Int, open: () -> Void)? {
+        #if os(iOS)
+        if value.kind == "login", !value.item.isEmpty { return (original.attachmentCount, manageAttachments) }
+        #endif
+        return nil
+    }
+
     var body: some View {
         let name = value.kind == "folder" ? "文件夹" : value.kind == "login" ? "账号" : "收藏"
         VaultForm(title: (value.item.isEmpty ? "新增" : "编辑") + name, primary: "保存",
+                  attachments: accountAttachments,
                   disabled: value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cancel: closeEditor, submit: { onSave(value) }) {
             #if os(iOS)
             entryField("标题", text: $value.title, field: .title, next: value.kind == "folder" ? .notes : .url)
@@ -747,7 +761,9 @@ private struct VaultEntryForm: View {
                 #endif
             if !value.item.isEmpty {
                 #if os(iOS)
-                Button { manageAttachments() } label: { MobileActionIcon.attach.label("附件") }
+                if value.kind != "login" {
+                    Button { manageAttachments() } label: { MobileActionIcon.attach.label("附件") }
+                }
                 Button("移到回收站", role: .destructive) { deleting = true }
                 #else
                 if value.kind == "login" {
@@ -804,6 +820,7 @@ private struct VaultForm<Content: View>: View {
     let title, primary: String
     var compact = false
     var progress: String?
+    var attachments: (count: Int, open: () -> Void)?
     let disabled: Bool
     let cancel, submit: () -> Void
     @ViewBuilder let content: () -> Content
@@ -817,7 +834,10 @@ private struct VaultForm<Content: View>: View {
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
-                    MobileActions(title: primary, disabled: disabled, progress: progress, cancel: cancel, submit: submit)
+                    MobileActions(title: primary, cancelTitle: attachments == nil ? "取消" : "关闭",
+                                  disabled: disabled, progress: progress,
+                                  shortcut: attachments.map { (MobileActionIcon.attach, "附件", $0.count, $0.open) },
+                                  cancel: cancel, submit: submit)
                 }
         }
         .presentationDetents(compact ? [.medium, .large] : [.large])

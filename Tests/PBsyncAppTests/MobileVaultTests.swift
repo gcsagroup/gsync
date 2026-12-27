@@ -4,6 +4,17 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 只隐藏最后一个扩展名。下载保留原名，隐藏文件、无后缀名称和仅有空白的前缀不能被截空。
+    func testAttachmentDisplayName() {
+        let file = MobileAttachmentFile(id: "a", name: "行程.v2.PDF", remoteSize: nil)
+        XCTAssertEqual(file.displayName, "行程.v2")
+        XCTAssertEqual(file.downloadName, "行程.v2.PDF")
+        XCTAssertEqual(file.kind, .pdf)
+        for name in [".env", "说明", "名称.", "目录.v2/说明", " .txt"] {
+            XCTAssertEqual(MobileAttachmentFile(id: "b", name: name, remoteSize: nil).displayName, name)
+        }
+    }
+
     /// 同名附件分别保留，读取和删除定位到原修订下的 ID，新增时不传替换目标。
     func testAttachmentActionsUseRevisionAndFileID() throws {
         let target = MobileAttachmentTarget(item: "item", books: true, epoch: UUID())

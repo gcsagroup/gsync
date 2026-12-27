@@ -36,7 +36,7 @@ final class AttachmentPage extends LinearLayout {
         header.setPadding(ui.dp(2), ui.dp(4), ui.dp(8), ui.dp(4));
         back = ui.iconButton(Icon.LEFT, "返回列表", app::onBackPressed);
         header.addView(back, ui.dp(48), ui.dp(48));
-        // 网格和预览只共用一个标题，长文件名从中间截断以保留扩展名。
+        // 网格和预览共用单行标题，长文件名从中间省略以保留首尾的区分信息。
         title = ui.text("附件", ui.headingSize(), INK, true);
         title.setAccessibilityHeading(true);
         title.setSingleLine();
@@ -70,6 +70,7 @@ final class AttachmentPage extends LinearLayout {
 
     private void showHeading() {
         title.setText("附件");
+        title.setContentDescription(null);
         back.setContentDescription("返回列表");
         download.setVisibility(GONE);
     }
@@ -86,7 +87,8 @@ final class AttachmentPage extends LinearLayout {
     private void openPreview(Attachment file) {
         feedback.setVisibility(GONE);
         grid.setVisibility(GONE);
-        title.setText(file.name());
+        title.setText(file.displayName());
+        title.setContentDescription(file.name());
         back.setContentDescription("返回附件");
         download.setVisibility(VISIBLE);
         preview = new AttachmentPreview(app, ui, file);

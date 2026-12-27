@@ -55,17 +55,15 @@ import SwiftUI
             } else {
                 details(file)
             }
-            Divider().padding(.horizontal, 12)
-            HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 MobileAttachmentDownload(model: model, selection: selection)
                 Button(role: .destructive) { remove(selection) } label: {
-                    MobileActionIcon.trash.image.foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .contentShape(Rectangle())
+                    MobileActionIcon.trash.image
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel("删除附件，" + file.name)
             }
+            .buttonStyle(CardActionStyle())
+            .padding(.bottom, 4)
         }
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: tile)
         .overlay(tile.strokeBorder(pbsyncAccent.opacity(0.16)))
@@ -84,13 +82,14 @@ import SwiftUI
             .frame(width: 68, height: 68)
             .accessibilityHidden(true)
             VStack(spacing: 2) {
-                Text(verbatim: file.name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: file.displayName).font(.subheadline.weight(.medium)).lineLimit(1)
+                    .truncationMode(.middle).accessibilityLabel(file.name)
                 Text(Int64(file.remoteSize ?? 0), format: .byteCount(style: .file, spellsOutZero: false))
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(minHeight: textHeight)
         }
-        .padding(.horizontal, 10).padding(.top, 11).padding(.bottom, 7)
+        .padding(.horizontal, 10).padding(.top, 11).padding(.bottom, 3)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -107,6 +106,19 @@ import SwiftUI
             guard !Task.isCancelled, model.epoch == snapshot.target.epoch else { return }
         }
         attempted.insert(file.id)
+    }
+}
+
+/// 仅卡片操作使用浅色底，保留 48 点触控高度。预览页的下载沿用系统工具栏样式。
+private struct CardActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let color = configuration.role == .destructive ? Color.red : pbsyncAccent
+        return configuration.label
+            .foregroundStyle(color)
+            .frame(width: 56, height: 36)
+            .background(color.opacity(configuration.isPressed ? 0.17 : 0.08), in: RoundedRectangle(cornerRadius: 11))
+            .frame(height: 48)
+            .contentShape(Rectangle())
     }
 }
 

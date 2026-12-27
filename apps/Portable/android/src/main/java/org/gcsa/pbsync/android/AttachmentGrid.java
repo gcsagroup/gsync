@@ -1,6 +1,7 @@
 package org.gcsa.pbsync.android;
 
 import android.graphics.Bitmap;
+import android.graphics.drawable.InsetDrawable;
 import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.view.Gravity;
@@ -128,9 +129,10 @@ final class AttachmentGrid extends GridView {
         tile.setBackground(ui.shape(SURFACE, 16, BORDER));
         LinearLayout details = ui.column();
         details.setGravity(Gravity.CENTER_HORIZONTAL);
-        details.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(8));
+        details.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(5));
         details.addView(artwork(file), new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView title = ui.text(file.name(), ui.bodySize(), INK, true);
+        TextView title = ui.text(file.displayName(), ui.bodySize(), INK, true);
+        title.setContentDescription(file.name());
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         title.setGravity(Gravity.CENTER);
@@ -142,9 +144,6 @@ final class AttachmentGrid extends GridView {
         details.addView(caption, -1, -2);
         tile.addView(details, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout.LayoutParams divider = new LinearLayout.LayoutParams(-1, ui.dp(0.65f));
-        divider.setMargins(ui.dp(12), 0, ui.dp(12), 0);
-        tile.addView(ui.divider(), divider);
         if (PreviewDocument.supports(file.name())) {
             // 图片、文件名和大小共用一个预览热区，下载与删除独立响应，避免一次点击触发两个动作。
             details.setBackground(ui.ripple(0, 16, 0));
@@ -153,14 +152,24 @@ final class AttachmentGrid extends GridView {
             details.setOnClickListener(v -> choose.accept(Action.PREVIEW, file));
         }
         LinearLayout actions = ui.row();
-        actions.addView(ui.iconButton(Icon.DOWNLOAD, "下载附件 · " + file.name(),
-            () -> choose.accept(Action.DOWNLOAD, file)), new LinearLayout.LayoutParams(0, -1, 1));
-        TextView remove = ui.iconButton(Icon.TRASH, "删除附件 · " + file.name(),
-            () -> choose.accept(Action.DELETE, file));
-        remove.setTextColor(0xffb62c28);
-        actions.addView(remove, new LinearLayout.LayoutParams(0, -1, 1));
-        tile.addView(actions, -1, ui.dp(48));
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, 0, 0, ui.dp(4));
+        actions.addView(cardAction(Icon.DOWNLOAD, "下载附件 · " + file.name(), ACCENT, 0xffeaf6f2,
+            () -> choose.accept(Action.DOWNLOAD, file)), ui.dp(56), ui.dp(48));
+        LinearLayout.LayoutParams remove = new LinearLayout.LayoutParams(ui.dp(56), ui.dp(48));
+        remove.setMarginStart(ui.dp(12));
+        actions.addView(cardAction(Icon.TRASH, "删除附件 · " + file.name(), 0xffb62c28, 0xfffdf0ef,
+            () -> choose.accept(Action.DELETE, file)), remove);
+        tile.addView(actions, -1, -2);
         return tile;
+    }
+
+    // 只把底色向内收，实际按钮仍有 48dp 高。两块独立热区之间留空，减少误触删除。
+    private TextView cardAction(Icon icon, String label, int color, int fill, Runnable click) {
+        TextView button = ui.iconButton(icon, label, click);
+        button.setTextColor(color);
+        button.setBackground(new InsetDrawable(ui.ripple(fill, 11, 0), 0, ui.dp(6), 0, ui.dp(6)));
+        return button;
     }
 
     private View artwork(Attachment file) {

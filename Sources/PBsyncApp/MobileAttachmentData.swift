@@ -17,6 +17,14 @@ struct MobileAttachmentFile: Decodable, Identifiable, Hashable, Sendable {
 
     var kind: MobileAttachmentKind? { MobileAttachmentKind(name: name) }
 
+    /// 标题只隐藏末段扩展名。保留 .env 等点文件和多段名称中的版本号，下载、解码仍用原名。
+    var displayName: String {
+        guard let dot = name.lastIndex(of: "."), name.index(after: dot) != name.endIndex else { return name }
+        let start = name.lastIndex(where: { $0 == "/" || $0 == "\\" }).map { name.index(after: $0) } ?? name.startIndex
+        guard dot > start, !name[start..<dot].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return name }
+        return String(name[..<dot])
+    }
+
     /// 仅用短的字母数字后缀标注图标，不尝试读取或执行未知类型。
     var badge: String {
         let suffix = (name as NSString).pathExtension
