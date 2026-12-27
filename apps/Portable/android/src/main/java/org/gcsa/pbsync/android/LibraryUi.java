@@ -178,6 +178,12 @@ final class LibraryUi {
             super.onWindowFocusChanged(focused);
             if (!focused) mask();
         }
+
+        // 同一窗口切到附件预览时不会失焦。返回页面前也要收起临时展开的口令。
+        @Override protected void onVisibilityChanged(View changedView, int visibility) {
+            super.onVisibilityChanged(changedView, visibility);
+            if (visibility != VISIBLE) mask();
+        }
     }
 
     /** 各类口令共用同行按钮，显隐只影响传入的字段。 */
@@ -311,6 +317,21 @@ final class LibraryUi {
         view.setBackground(ripple(0x00000000, 16, 0));
         view.setOnClickListener(v -> click.run());
         return view;
+    }
+
+    /** 独立页面共用单行标题与系统返回入口。右侧操作由具体页面提供，长标题保留首尾。 */
+    LinearLayout pageHeader(String title, String backLabel, Runnable back, View action) {
+        LinearLayout header = row();
+        header.setBackgroundColor(SURFACE);
+        header.setPadding(dp(2), dp(4), dp(8), dp(4));
+        header.addView(iconButton(Icon.LEFT, backLabel, back), dp(48), dp(48));
+        TextView heading = text(title, headingSize(), INK, true);
+        heading.setAccessibilityHeading(true);
+        heading.setSingleLine();
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        if (action != null) header.addView(action, -2, -2);
+        return header;
     }
 
     LinearLayout nav(int icon, String label, boolean selected, Runnable click) {

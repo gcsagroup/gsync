@@ -111,7 +111,6 @@ final class VaultFileActions {
                             out.write(data);
                         } finally { Arrays.fill(data,(byte)0); }
                     } else {
-                        if(!session.draft(op.item).version().equals(op.version)) throw new VaultException("内容已更改，请重新选择附件。");
                         String name="附件";
                         try(Cursor meta=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
                             if(meta!=null && meta.moveToFirst() && meta.getString(0)!=null) name=meta.getString(0);
@@ -119,7 +118,7 @@ final class VaultFileActions {
                         try(InputStream in=app.getContentResolver().openInputStream(uri)) {
                             if(in==null) throw new VaultException("无法读取选择的附件。");
                             byte[] bytes=SpaceSession.readLimited(in,AttachmentBlocks.MAX);
-                            try { session.attach(op.item,null,name,bytes); }
+                            try { session.attach(op.item, null, name, bytes, op.version); }
                             finally { Arrays.fill(bytes,(byte)0); }
                         }
                     }

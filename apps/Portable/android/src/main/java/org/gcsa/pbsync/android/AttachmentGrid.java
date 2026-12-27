@@ -35,17 +35,21 @@ final class AttachmentGrid extends GridView {
     private final BiConsumer<Action, Attachment> choose;
     private final Map<String, Bitmap> thumbnails = new HashMap<>();
     private boolean loading;
+    private final boolean inline;
+    private final android.graphics.Rect viewport = new android.graphics.Rect();
+    private final android.view.ViewTreeObserver.OnScrollChangedListener onScroll = this::loadVisibleImage;
 
-    AttachmentGrid(MainActivity app, LibraryUi ui, SpaceSession session, AttachmentList list, Runnable add,
+    AttachmentGrid(MainActivity app, LibraryUi ui, SpaceSession session, AttachmentList list, boolean inline, Runnable add,
                    BiConsumer<Action, Attachment> choose) {
         super(app);
         this.app = app;
         this.ui = ui;
         this.session = session;
         this.list = list;
+        this.inline = inline;
         this.add = add;
         this.choose = choose;
-        setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(20));
+        setPadding(ui.dp(16), ui.dp(inline ? 4 : 16), ui.dp(16), ui.dp(20));
         setClipToPadding(false);
         setColumnWidth(ui.dp(148));
         setNumColumns(AUTO_FIT);
@@ -62,12 +66,36 @@ final class AttachmentGrid extends GridView {
         });
     }
 
+    // 内嵌时只由账号页滚动。附件上限 100 件，按行测量实际总高，避免两层滚动抢手势。
+    @Override protected void onMeasure(int width, int height) {
+        super.onMeasure(width, inline ? MeasureSpec.makeMeasureSpec(0x00ffffff, MeasureSpec.AT_MOST) : height);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (inline) {
+            getViewTreeObserver().addOnScrollChangedListener(onScroll);
+            // 首屏能直接看到卡片时也要在父滚动容器布局完成后检查可见范围。
+            post(this::loadVisibleImage);
+        }
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == VISIBLE && isAttachedToWindow()) post(this::loadVisibleImage);
+    }
+
     // 一次只向会话队列提交一张可见图片，避免远端库的整页下载阻塞用户操作。
     // 缓存随页面和修订销毁，失败时保留类型标记，滚动不反复重试损坏的文件。
     private void loadVisibleImage() {
         if (loading || !isShown() || !isAttachedToWindow()) return;
+        if (inline && !getLocalVisibleRect(viewport)) return;
         int last = Math.min(getLastVisiblePosition(), list.files().size() - 1);
         for (int i = getFirstVisiblePosition(); i <= last; i++) {
+            if (inline) {
+                View tile = getChildAt(i - getFirstVisiblePosition());
+                if (tile == null || tile.getBottom() <= viewport.top || tile.getTop() >= viewport.bottom) continue;
+            }
             Attachment file = list.files().get(i);
             if (!PreviewDocument.isImage(file.name()) || thumbnails.containsKey(file.id())) continue;
             loading = true;
@@ -86,6 +114,7 @@ final class AttachmentGrid extends GridView {
     }
 
     @Override protected void onDetachedFromWindow() {
+        if (inline) getViewTreeObserver().removeOnScrollChangedListener(onScroll);
         thumbnails.clear();
         super.onDetachedFromWindow();
     }

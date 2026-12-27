@@ -478,6 +478,18 @@ public final class VaultInteropTest extends Instrumentation {
         }
         return null;
     }
+    /** 文字、卡片和系统菜单共享点击路径。原生菜单由 ListView 分发行操作。 */
+    static boolean clickAction(View action) {
+        while (action != null && !action.isClickable()) {
+            if (action.getParent() instanceof android.widget.ListView list) {
+                int position = list.getPositionForView(action);
+                return position >= 0 && list.performItemClick(action, position, list.getItemIdAtPosition(position));
+            }
+            action = action.getParent() instanceof View parent ? parent : null;
+        }
+        return action != null && action.isEnabled() && action.performClick();
+    }
+
     private static boolean clickButton(String label) {
         View view=visible(Button.class,label);
         return view!=null && view.performClick();
@@ -523,10 +535,10 @@ public final class VaultInteropTest extends Instrumentation {
                     check(password.getSelectionStart() == 2 && password.getSelectionEnd() == 4, "密码选区丢失");
                     eye.performClick();
                     check(password.getTransformationMethod() != null && "fixture-only".contentEquals(password.getText()), "隐藏更改了密码");
-                    // 撤销到原值不拦截关闭。仍有修改时先检查标题校验，再验证系统返回不会销毁草稿。
+                    // 撤销到原值直接返回。仍有修改时先检查标题校验，再验证系统返回不会销毁草稿。
                     if (!discard) {
                         password.getText().clear();
-                        return clickButton("关闭");
+                        return visible(TextView.class, "返回列表").performClick();
                     }
                     save.performClick();
                     EditText title = root.findViewById(find(root, TextView.class, "标题").getLabelFor());
@@ -542,7 +554,7 @@ public final class VaultInteropTest extends Instrumentation {
                 if (discard) {
                     untilUi("系统返回保留草稿", () -> clickButton("继续编辑"));
                     untilUi("继续编辑后保留密码", () -> {
-                        View close = visible(Button.class, "关闭");
+                        View close = visible(TextView.class, "返回列表");
                         if (close == null || !close.hasWindowFocus()) return false;
                         View root = close.getRootView();
                         EditText password = root.findViewById(find(root, TextView.class, "密码").getLabelFor());

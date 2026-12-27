@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor struct MobileAttachmentGrid: View {
     let model: UnifiedVaultModel
     let snapshot: MobileAttachmentSnapshot
+    let needsSave: Bool
     let add: () -> Void
     let open: (MobileAttachmentSelection) -> Void
     let remove: (MobileAttachmentSelection) -> Void
@@ -56,7 +57,7 @@ import SwiftUI
                 details(file)
             }
             HStack(spacing: 12) {
-                MobileAttachmentDownload(model: model, selection: selection)
+                MobileAttachmentDownload(model: model, selection: selection, needsSave: needsSave)
                 Button(role: .destructive) { remove(selection) } label: {
                     MobileActionIcon.trash.image
                 }

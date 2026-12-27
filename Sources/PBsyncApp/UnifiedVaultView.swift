@@ -23,7 +23,7 @@ private enum FileAction {
     #endif
 }
 
-// 手机上的编辑器只负责进入附件页，桌面的文件选择器仍可针对单个附件执行原有操作。
+// 手机收藏表单跳转至附件页，账号直接内嵌附件。桌面保留单个文件操作。
 private enum EditorAttachmentAction {
     #if os(iOS)
     case manage
@@ -38,8 +38,8 @@ struct VaultEditor: Identifiable {
     #if os(macOS)
     var attachments: [[String:Any]] = []
     #else
-    // 数量只用于底栏提示，不属于可编辑字段。进入附件页时再获取最新清单。
-    var attachmentCount = 0
+    // 只有已保存账号带有附件清单，文件正文仍在预览或下载时单独读取。
+    var attachmentSnapshot: MobileAttachmentSnapshot?
     #endif
 
     /// 回到原值后直接关闭，口令字段按原始 UTF-8 比较，不因 Unicode 等价而遗漏修改。
@@ -70,6 +70,7 @@ struct UnifiedVaultView: View {
     @State private var action=FileAction.open
     @State private var editor: VaultEditor?
     #if os(iOS)
+    @State private var account: VaultEditor?
     @State private var attachmentTarget: MobileAttachmentTarget?
     @State private var pendingAttachments: MobileAttachmentTarget?
     #else
@@ -141,6 +142,7 @@ struct UnifiedVaultView: View {
         #endif
         .onChange(of:model.epoch) { _,_ in
             #if os(iOS)
+            account = nil
             attachmentTarget = nil
             pendingAttachments = nil
             #else
@@ -171,7 +173,7 @@ struct UnifiedVaultView: View {
                 } else {
                     MobileLibraryPage(model: model, composing: $composing, create: { kind in
                         model.message = ""
-                        editor = VaultEditor(parent: model.trail.last?.id ?? "", kind: kind)
+                        showEditor(VaultEditor(parent: model.trail.last?.id ?? "", kind: kind))
                     }, edit: { row in model.run { try await edit(row) } },
                        attachments: { row in
                            attachmentTarget = MobileAttachmentTarget(item: row.id, books: model.books, epoch: model.epoch)
@@ -188,6 +190,10 @@ struct UnifiedVaultView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { if !composing { navigation } }
             .toolbar(page == .library ? .hidden : .visible, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+            // 导航仅绑定页面是否打开，账号和口令不进入可恢复的导航路径。
+            .navigationDestination(isPresented: Binding(get: { account != nil }, set: { if !$0 { account = nil } })) {
+                if let account { editorForm(account).id(account.id) }
+            }
             .navigationDestination(item: $attachmentTarget) { target in
                 MobileAttachmentPage(model: model, target: target)
             }
@@ -504,6 +510,24 @@ struct UnifiedVaultView: View {
         action=next; filename=next == .backup ? "保险库备份.gsync":"恢复的保险库.gsync"
         master=""; confirm=""; creationFolder=nil; picking=true
     }
+    /// 账号页与附件预览共用导航栈，收藏和桌面端沿用原有表单。
+    private func showEditor(_ draft: VaultEditor) {
+        #if os(iOS)
+        if draft.kind == "login" {
+            account = draft
+            return
+        }
+        #endif
+        editor = draft
+    }
+
+    private func finishEntry() {
+        #if os(iOS)
+        account = nil
+        #endif
+        editor = nil
+    }
+
     private func edit(_ row:UnifiedRow) async throws {
         let data=try await model.call("detail",["books":model.books,"id":row.id])
         guard let rev=try JSONSerialization.jsonObject(with:data) as? [String:Any], let version=rev["id"] as? String,
@@ -518,22 +542,27 @@ struct UnifiedVaultView: View {
         #if os(macOS)
         draft.attachments = item["attachments"] as? [[String: Any]] ?? []
         #else
-        draft.attachmentCount = (item["attachments"] as? [Any])?.count ?? 0
+        if draft.kind == "login" {
+            let target = MobileAttachmentTarget(item: row.id, books: model.books, epoch: model.epoch)
+            draft.attachmentSnapshot = try MobileAttachmentSnapshot(response: data, target: target)
+        }
         #endif
-        editor = draft
+        showEditor(draft)
     }
     private func editorForm(_ draft:VaultEditor) -> some View {
-        VaultEntryForm(initial:draft,onSave:{ value in
+        VaultEntryForm(model:model,initial:draft,onSave:{ value in
             model.run {
                 _=try await model.call("save",["id":value.item,"expected":value.version,"books":model.books,"kind":value.kind,
                     "parent":value.parent,"title":value.title,"url":value.url,"username":value.username,
                     "password":value.password,"notes":value.notes])
-                editor=nil
+                finishEntry()
                 try await model.load()
             }
-        },onDelete:{
+        },onDelete:{ version in
             model.run {
-                _=try await model.call("delete",["books":model.books,"id":draft.item,"expected":draft.version]); editor=nil; try await model.load()
+                _=try await model.call("delete",["books":model.books,"id":draft.item,"expected":version])
+                finishEntry()
+                try await model.load()
             }
         },onFile:{ operation in
             #if os(iOS)
@@ -648,14 +677,17 @@ struct UnifiedVaultView: View {
 
 private struct VaultEntryForm: View {
     @Environment(\.dismiss) var dismiss
+    let model: UnifiedVaultModel
     @State var value: VaultEditor
     #if os(iOS)
     private let original: VaultEditor
     @State private var discarding = false
     @State private var needsSave = false
     #endif
-    var onSave:(VaultEditor)->Void, onDelete:()->Void, onFile:(EditorAttachmentAction)->Void
-    init(initial:VaultEditor,onSave:@escaping(VaultEditor)->Void,onDelete:@escaping()->Void,onFile:@escaping(EditorAttachmentAction)->Void) {
+    let onSave: (VaultEditor) -> Void, onDelete: (String) -> Void, onFile: (EditorAttachmentAction) -> Void
+    init(model: UnifiedVaultModel, initial: VaultEditor, onSave: @escaping (VaultEditor) -> Void,
+         onDelete: @escaping (String) -> Void, onFile: @escaping (EditorAttachmentAction) -> Void) {
+        self.model = model
         #if os(iOS)
         original = initial
         #endif
@@ -694,93 +726,23 @@ private struct VaultEntryForm: View {
         dismiss()
     }
 
-    // 只有已保存账号在底栏提供快捷入口，收藏和文件夹仍保留原来的表单入口。
-    private var accountAttachments: (count: Int, open: () -> Void)? {
-        #if os(iOS)
-        if value.kind == "login", !value.item.isEmpty { return (original.attachmentCount, manageAttachments) }
-        #endif
-        return nil
+    private var missingTitle: Bool {
+        value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
-        let name = value.kind == "folder" ? "文件夹" : value.kind == "login" ? "账号" : "收藏"
-        VaultForm(title: (value.item.isEmpty ? "新增" : "编辑") + name, primary: "保存",
-                  attachments: accountAttachments,
-                  disabled: value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, cancel: closeEditor, submit: { onSave(value) }) {
+        Group {
             #if os(iOS)
-            entryField("标题", text: $value.title, field: .title, next: value.kind == "folder" ? .notes : .url)
-            if value.kind != "folder" {
-                entryField("网址", text: $value.url, field: .url, next: value.kind == "login" ? .username : .notes)
+            if value.kind == "login" {
+                accountPage
+            } else {
+                form.interactiveDismissDisabled(value.hasChanges(from: original))
             }
             #else
-            TextField("标题",text:$value.title)
-            if value.kind != "folder" { TextField("网址",text:$value.url) }
+            form
             #endif
-            if value.kind=="login" {
-                #if os(iOS)
-                entryField("用户名", text: $value.username, field: .username, next: .password)
-                #else
-                TextField("用户名",text:$value.username)
-                #endif
-                LabeledContent("密码") {
-                    HStack(spacing:8) {
-                        Group {
-                            if passwordVisible { TextField("密码",text:$value.password) }
-                            else { SecureField("密码",text:$value.password) }
-                        }
-                        .labelsHidden().privacySensitive().textContentType(.password)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .focused($input, equals: .password).submitLabel(.next).onSubmit { input = .notes }
-                        #endif
-                        Button { passwordVisible.toggle() } label: {
-                            #if os(iOS)
-                            (passwordVisible ? MobileActionIcon.eyeOff : .eye).label(passwordVisible ? "隐藏密码" : "显示密码")
-                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                            #else
-                            Label(passwordVisible ? "隐藏密码":"显示密码",systemImage:passwordVisible ? "eye.slash":"eye")
-                                .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
-                            #endif
-                        }
-                        .buttonStyle(.borderless).help(passwordVisible ? "隐藏密码":"显示密码")
-                    }
-                }
-                #if os(iOS)
-                Button { input = nil; passwordVisible = false; generating = true } label: {
-                    MobileActionIcon.dice.label("密码生成器").frame(minHeight: 44)
-                }
-                .sheet(isPresented: $generating) {
-                    VaultPasswordGeneratorView(fill: { value.password = $0; passwordVisible = false })
-                }
-                #endif
-            }
-            TextField("备注",text:$value.notes,axis:.vertical)
-                #if os(iOS)
-                .focused($input, equals: .notes).lineLimit(2...6)
-                #endif
-            if !value.item.isEmpty {
-                #if os(iOS)
-                if value.kind != "login" {
-                    Button { manageAttachments() } label: { MobileActionIcon.attach.label("附件") }
-                }
-                Button("移到回收站", role: .destructive) { deleting = true }
-                #else
-                if value.kind == "login" {
-                    Menu {
-                        attachmentActions
-                        Divider()
-                        Button("移到回收站",role:.destructive) { deleting=true }
-                    } label: { Label("更多操作",systemImage:"ellipsis.circle") }
-                } else {
-                    attachmentActions
-                    Button("移到回收站",role:.destructive) { deleting=true }
-                }
-                #endif
-            }
         }
         #if os(iOS)
-        .interactiveDismissDisabled(value.hasChanges(from: original))
         .confirmationDialog("放弃未保存的更改？", isPresented: $discarding, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) { dismiss() }
             Button("继续编辑", role: .cancel) {}
@@ -789,11 +751,158 @@ private struct VaultEntryForm: View {
             Button("继续编辑", role: .cancel) {}
         }
         #endif
-        .confirmationDialog("移到回收站？",isPresented:$deleting) { Button("移到回收站",role:.destructive,action:onDelete) }
+        .confirmationDialog("移到回收站？", isPresented: $deleting) {
+            Button("移到回收站", role: .destructive) { onDelete(value.version) }
+        }
+    }
+
+    private var form: some View {
+        let name = value.kind == "folder" ? "文件夹" : value.kind == "login" ? "账号" : "收藏"
+        return VaultForm(title: (value.item.isEmpty ? "新增" : "编辑") + name, primary: "保存",
+                         disabled: missingTitle, cancel: closeEditor, submit: { onSave(value) }) {
+            fields
+        }
+    }
+
+    @ViewBuilder private var fields: some View {
+        #if os(iOS)
+        entryField("标题", text: $value.title, field: .title, next: value.kind == "folder" ? .notes : .url)
+        if value.kind != "folder" {
+            entryField("网址", text: $value.url, field: .url, next: value.kind == "login" ? .username : .notes)
+        }
+        #else
+        TextField("标题",text:$value.title)
+        if value.kind != "folder" { TextField("网址",text:$value.url) }
+        #endif
+        if value.kind=="login" {
+            #if os(iOS)
+            entryField("用户名", text: $value.username, field: .username, next: .password)
+            #else
+            TextField("用户名",text:$value.username)
+            #endif
+            LabeledContent("密码") {
+                HStack(spacing:8) {
+                    Group {
+                        if passwordVisible { TextField("密码",text:$value.password) }
+                        else { SecureField("密码",text:$value.password) }
+                    }
+                    .labelsHidden().privacySensitive().textContentType(.password)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .focused($input, equals: .password).submitLabel(.next).onSubmit { input = .notes }
+                    #endif
+                    Button { passwordVisible.toggle() } label: {
+                        #if os(iOS)
+                        (passwordVisible ? MobileActionIcon.eyeOff : .eye).label(passwordVisible ? "隐藏密码" : "显示密码")
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                        #else
+                        Label(passwordVisible ? "隐藏密码":"显示密码",systemImage:passwordVisible ? "eye.slash":"eye")
+                            .labelStyle(.iconOnly).frame(minWidth:44,minHeight:44)
+                        #endif
+                    }
+                    .buttonStyle(.borderless).help(passwordVisible ? "隐藏密码":"显示密码")
+                }
+            }
+            #if os(iOS)
+            Button { input = nil; passwordVisible = false; generating = true } label: {
+                MobileActionIcon.dice.label("密码生成器").frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .sheet(isPresented: $generating) {
+                VaultPasswordGeneratorView(fill: { value.password = $0; passwordVisible = false })
+            }
+            #endif
+        }
+        #if os(iOS)
+        if value.kind == "login" {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("备注").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("添加备注", text: $value.notes, axis: .vertical)
+                    .focused($input, equals: .notes).lineLimit(2...6)
+            }
+        } else {
+            TextField("备注", text: $value.notes, axis: .vertical)
+                .focused($input, equals: .notes).lineLimit(2...6)
+        }
+        #else
+        TextField("备注", text: $value.notes, axis: .vertical)
+        #endif
+        if !value.item.isEmpty {
+            #if os(iOS)
+            if value.kind != "login" {
+                Button { manageAttachments() } label: { MobileActionIcon.attach.label("附件") }
+                Button("移到回收站", role: .destructive) { deleting = true }
+            }
+            #else
+            if value.kind == "login" {
+                Menu {
+                    attachmentActions
+                    Divider()
+                    Button("移到回收站",role:.destructive) { deleting=true }
+                } label: { Label("更多操作",systemImage:"ellipsis.circle") }
+            } else {
+                attachmentActions
+                Button("移到回收站",role:.destructive) { deleting=true }
+            }
+            #endif
+        }
     }
 
     #if os(iOS)
-    // 独立页面会关闭编辑器，仅在字段没有未保存改动时允许跳转。
+    /// 独立账号页使用单个滚动容器。预览返回继续使用同一草稿，离开页面时收起明文密码。
+    private var accountPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) { fields }
+                    .textFieldStyle(.roundedBorder)
+                    .padding(16)
+                    .background(Color(uiColor: .systemBackground))
+                if let snapshot = value.attachmentSnapshot, snapshot.target.epoch == model.epoch {
+                    Text(snapshot.files.isEmpty ? "附件" : "附件  ·  \(snapshot.files.count)")
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 18).padding(.top, 16)
+                    MobileAttachmentSection(model: model, snapshot: snapshot, needsSave: value.hasChanges(from: original)) { updated in
+                        // 只采纳本次操作的回执，保留输入内容和原始比较基准，后续保存仍检查同步冲突。
+                        value.attachmentSnapshot = updated
+                        value.version = updated.version
+                    }
+                }
+            }
+        }
+        .background(Color(uiColor: .systemBackground).overlay(pbsyncAccent.opacity(0.04)))
+        .scrollDismissesKeyboard(.interactively)
+        .privacySensitive()
+        .navigationTitle(value.item.isEmpty ? "新增账号" : "编辑账号")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: closeEditor) { MobileActionIcon.back.image.frame(width: 44, height: 44) }
+                    .accessibilityLabel("返回列表")
+                    .disabled(model.busy)
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !value.item.isEmpty {
+                    Menu {
+                        Button(role: .destructive) { deleting = true } label: {
+                            MobileActionIcon.trash.label("移到回收站")
+                        }
+                    } label: { MobileActionIcon.more.image }
+                    .accessibilityLabel("更多操作")
+                    .disabled(model.busy)
+                }
+                Button("保存") { input = nil; passwordVisible = false; onSave(value) }
+                    .fontWeight(.semibold)
+                    .disabled(missingTitle || model.busy)
+            }
+        }
+        .onDisappear { input = nil; passwordVisible = false }
+    }
+
+    // 收藏表单需要先关闭才能导航，不能在跳转时丢失尚未保存的字段。
     private func manageAttachments() {
         input = nil
         passwordVisible = false
@@ -820,7 +929,6 @@ private struct VaultForm<Content: View>: View {
     let title, primary: String
     var compact = false
     var progress: String?
-    var attachments: (count: Int, open: () -> Void)?
     let disabled: Bool
     let cancel, submit: () -> Void
     @ViewBuilder let content: () -> Content
@@ -834,9 +942,7 @@ private struct VaultForm<Content: View>: View {
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
-                    MobileActions(title: primary, cancelTitle: attachments == nil ? "取消" : "关闭",
-                                  disabled: disabled, progress: progress,
-                                  shortcut: attachments.map { (MobileActionIcon.attach, "附件", $0.count, $0.open) },
+                    MobileActions(title: primary, disabled: disabled, progress: progress,
                                   cancel: cancel, submit: submit)
                 }
         }

@@ -112,13 +112,17 @@ public final class SpaceSession implements AutoCloseable {
             return name.substring(0, dot);
         }
     }
-    /** 独立附件页的快照，不携带账号口令、备注或附件正文。 */
+    /** 编辑页与独立附件页共用的快照，不携带账号口令、备注或附件正文。 */
     public record AttachmentList(String vault, boolean books, String item, String version, List<Attachment> files) {}
 
     /** 文件名、大小与操作目标从同一修订读取，后续操作使用该版本防止误读同步后的文件。 */
     public synchronized AttachmentList attachmentList(boolean bookmarks, String itemID) throws Exception {
         JSONObject row = checked().revision(bookmarks, id(itemID));
         if (row.getBoolean("deleted")) throw changed();
+        return attachmentList(bookmarks, itemID, row);
+    }
+
+    private AttachmentList attachmentList(boolean bookmarks, String itemID, JSONObject row) throws Exception {
         JSONArray parts = row.getJSONObject("item").getJSONArray("attachments");
         List<Attachment> files = new ArrayList<>();
         for (int i = 0; i < parts.length(); i++) {
@@ -129,12 +133,16 @@ public final class SpaceSession implements AutoCloseable {
             java.util.Collections.unmodifiableList(files));
     }
 
-    /** 编辑器只从同一次修订读取字段、版本和附件数量，打开附件页时再取最新清单。 */
-    public record Draft(Entry entry, String version, int attachmentCount) {}
+    /** 表单和附件元数据取自同一修订，不读取文件正文，避免同步期间拼接不同版本。 */
+    public record Draft(Entry entry, AttachmentList attachments) {
+        /** 初始保存基线与附件预览共用同一个版本号。 */
+        public String version() { return attachments.version(); }
+    }
+    /** 打开时只读一次修订，保存字段时应携带该版本或本页附件操作返回的新版本。 */
     public synchronized Draft draft(String itemID) throws Exception {
         JSONObject row=checked().revision(books,id(itemID)), item=row.getJSONObject("item");
         return new Draft(entry(item, parentID(item), row.getBoolean("deleted"), true),
-            row.getString("id"), item.getJSONArray("attachments").length());
+            attachmentList(books, itemID, row));
     }
     public synchronized Entry detail(String itemID) throws Exception { return draft(itemID).entry(); }
     public synchronized boolean confirmed(RemoteVault.Pending pending) throws Exception {
@@ -194,7 +202,12 @@ public final class SpaceSession implements AutoCloseable {
 
     /** 指定条目附件的独立修订，正文不进入条目版本。 */
     public synchronized void attach(String itemID,String attachment,String name,byte[] data) throws Exception {
-        editAttachments(itemID, null, parts -> {
+        attach(itemID, attachment, name, data, null);
+    }
+
+    /** 文件选择和读取可能跨越同步，提供预期版本时必须在实际写入前重新校验。 */
+    public synchronized void attach(String itemID, String attachment, String name, byte[] data, String expected) throws Exception {
+        editAttachments(itemID, expected, parts -> {
             int pos = attachment == null ? parts.length() : attachmentIndex(parts, attachment);
             if (pos >= 100) throw new VaultException("附件不存在或数量已达上限。");
             parts.put(pos, AttachmentBlocks.create(backend, attachment == null ? newID() : attachment,
@@ -202,16 +215,16 @@ public final class SpaceSession implements AutoCloseable {
         });
     }
 
-    /** 只解除已确认修订中指定 ID 的引用。旧版本和其他条目可能仍共用内容块，不物理清理。 */
-    public synchronized void removeAttachment(String itemID, String attachment, String expected) throws Exception {
+    /** 只解除已确认修订中指定 ID 的引用，保留历史块。回传此次提交的精确修订，不能让旧表单接管其他同步修改。 */
+    public synchronized AttachmentList removeAttachment(String itemID, String attachment, String expected) throws Exception {
         if (expected == null || expected.isEmpty()) throw new VaultException("请重新选择附件。");
-        editAttachments(itemID, expected, parts -> parts.remove(attachmentIndex(parts, attachment)));
+        return editAttachments(itemID, expected, parts -> parts.remove(attachmentIndex(parts, attachment)));
     }
 
     private interface AttachmentEdit { void apply(JSONArray parts) throws Exception; }
 
     // 校验和修改共用同一份父修订。读取后若发生同步，由提交时的库版本检查拒绝覆盖。
-    private void editAttachments(String itemID, String expected, AttachmentEdit edit) throws Exception {
+    private AttachmentList editAttachments(String itemID, String expected, AttachmentEdit edit) throws Exception {
         JSONObject next = editState(itemID, null, false);
         Map<String, JSONObject> history = revisions(next);
         JSONObject prior = latest(history).get(id(itemID));
@@ -219,8 +232,10 @@ public final class SpaceSession implements AutoCloseable {
             throw new VaultException("内容已更改，请重新选择附件。");
         JSONObject item = copy(prior.getJSONObject("item"));
         edit.apply(item.getJSONArray("attachments"));
-        append(next, history, prior, item, false);
+        JSONObject revision = append(next, history, prior, item, false);
+        AttachmentList result = attachmentList(books, itemID, revision);
         persist(next);
+        return result;
     }
 
     private static int attachmentIndex(JSONArray parts, String attachment) throws org.json.JSONException, VaultException {
@@ -362,7 +377,7 @@ public final class SpaceSession implements AutoCloseable {
         else store.commit(true, generation, revisions, 0);
     }
 
-    private void append(JSONObject next, Map<String, JSONObject> history, JSONObject parent,
+    private JSONObject append(JSONObject next, Map<String, JSONObject> history, JSONObject parent,
                         JSONObject item, boolean deleted) throws Exception {
         long time = 0, counter = 0;
         for (JSONObject revision : history.values()) {
@@ -382,6 +397,7 @@ public final class SpaceSession implements AutoCloseable {
         validate(revision, next.getString("kind"));
         next.getJSONArray("revisions").put(revision);
         add(history, revision);
+        return revision;
     }
 
     private static Map<String, JSONObject> revisions(JSONObject state) throws Exception {

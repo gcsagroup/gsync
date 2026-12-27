@@ -115,8 +115,11 @@ final class MobileVaultTests: XCTestCase {
         XCTAssertTrue(added.hasChanges(from: empty))
         let initial = VaultEditor(title: "示例", password: "é")
         var draft = initial
+        // 附件单独提交后只更新保存版本，不能引发放弃提示，也不能清除已有的字段改动。
+        draft.version = "after-attachment"
         XCTAssertFalse(draft.hasChanges(from: initial))
         draft.notes = "尚未保存"
+        draft.version = "after-removal"
         XCTAssertTrue(draft.hasChanges(from: initial))
         draft.notes = ""
         XCTAssertFalse(draft.hasChanges(from: initial))

@@ -31,15 +31,7 @@ final class AssistantUiTest {
             View action = visible(Button.class, title);
             if (action == null) action = visible(LinearLayout.class, title);
             if (action == null) action = visible(TextView.class, title);
-            // 原生菜单的点击由 ListView 分发，文字行本身没有 OnClickListener。
-            while (action != null && !action.isClickable()) {
-                if (action.getParent() instanceof ListView list) {
-                    int position = list.getPositionForView(action);
-                    return position >= 0 && list.performItemClick(action, position, list.getItemIdAtPosition(position));
-                }
-                action = action.getParent() instanceof View parent ? parent : null;
-            }
-            return action != null && action.isEnabled() && action.performClick();
+            return clickAction(action);
         });
     }
 
@@ -134,7 +126,7 @@ final class AssistantUiTest {
             input.getWindowInsetsController().show(android.view.WindowInsets.Type.ime());
             return false;
         });
-        // 编辑面板拥有独立窗口，检查保存按钮。主页面才需要切换应用导航的可见性。
+        // 编辑页的保存按钮固定在顶栏，主页面则需要切换应用导航的可见性。
         if (editor) {
             runner.untilUi("键盘上方保留编辑操作", () -> {
                 View save = visible(Button.class, "保存");
@@ -414,13 +406,13 @@ final class AssistantUiTest {
             expect("隔离账号");
             // 保留当前筛选直到锁定，重新解锁后应恢复到未筛选的列表。
             click("新增账号");
-            // 从表单所在的窗口查找标题，避免误取主页面的同名新增入口。
+            // 独立账号页使用统一的页面标题字号。
             runner.untilUi("账号表单和主操作字号", () -> {
                 EditText input = field("请输入用户名");
                 if (input == null) return false;
                 View panel = input.getRootView();
                 int body = screen.getResources().getConfiguration().screenWidthDp < 360 ? 14 : 15;
-                checkTextSize((TextView)find(panel, TextView.class, "新增账号"), 17);
+                checkTextSize((TextView)find(panel, TextView.class, "新增账号"), new LibraryUi(app).headingSize());
                 checkTextSize(input, body);
                 checkTextSize((Button)find(panel, Button.class, "保存"), body);
                 return true;
@@ -434,7 +426,6 @@ final class AssistantUiTest {
                 if (preview == null) return false;
                 check(preview.length() == 24 && visible(Button.class, "填入密码") != null, "默认长度或填入按钮错误");
                 check(visible(Button.class, "复制密码") == null, "账号生成器不应复制凭据");
-                // 编辑器本身也有关闭按钮，必须操作预览所在的弹窗。
                 return find(preview.getRootView(), Button.class, "关闭").performClick();
             });
             runner.untilUi("取消保留原密码", () -> visible(TextView.class, "生成的密码") == null
@@ -450,7 +441,7 @@ final class AssistantUiTest {
                 return true;
             });
             runner.untilUi("返回账号草稿", () -> visible(Button.class, "填入密码") == null);
-            click("关闭");
+            click("返回列表");
             // 生成的密码也是未保存修改，放弃后才能离开编辑器。
             click("放弃更改");
             click("AI 助手");

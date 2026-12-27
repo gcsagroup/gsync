@@ -15,6 +15,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -59,7 +60,9 @@ public final class MainActivity extends Activity {
     private TextView status, count;
     private LibraryPage library;
     private View libraryScreen;
-    private AttachmentPage attachmentPage;
+    private FrameLayout detailScreen;
+    private EntryEditor accountEditor;
+    private AttachmentPreview attachmentPreview;
     private record BrowseState(String folder, boolean trash, String query) {}
     private BrowseState otherSpace = new BrowseState(null, false, "");
     private final java.util.Map<String,Entry> folderTrail=new java.util.HashMap<>();
@@ -183,7 +186,7 @@ public final class MainActivity extends Activity {
 
     private void show(boolean animate) {
         // 锁定、切库或重新加载主界面时，不再保留可返回的旧页面及其图片。
-        closeAttachments();
+        closeDetails();
         libraryScreen = null;
         library = null;
         syncPage = null;
@@ -429,7 +432,7 @@ public final class MainActivity extends Activity {
         updateStatus();
     }
 
-    /** 同步回调不替换编辑弹窗和助手草稿。只有下载使索引变化时才刷新当前列表。 */
+    /** 同步回调保留编辑页和助手草稿。只有下载使索引变化时才刷新当前列表。 */
     private void syncChanged(boolean imported) {
         if (syncPage != null) syncPage.refreshConnection();
         else if (imported && currentPage == Page.LIBRARY) loadRows(false);
@@ -574,11 +577,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (attachmentPage != null && attachmentPage.closePreview()) return;
+        if (attachmentPreview != null) {
+            closePreview();
+            return;
+        }
         if (busy) return;
-        if (attachmentPage != null) {
-            closeAttachments();
-            setContentView(libraryScreen);
+        if (detailScreen != null) {
+            if (accountEditor != null) accountEditor.requestClose();
+            else leaveDetails();
             return;
         }
         if (currentPage != Page.LIBRARY) { selectPage(Page.LIBRARY); return; }
@@ -942,14 +948,57 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         work(() -> current.attachmentList(books, item), list -> {
             setStatus("");
-            attachmentPage = new AttachmentPage(this, ui, current, fileActions, list);
-            setContentView(attachmentPage);
+            showDetails(new AttachmentSection(this, ui, current, fileActions, list, null));
         }, true);
     }
 
-    private void closeAttachments() {
-        if (attachmentPage != null) attachmentPage.close();
-        attachmentPage = null;
+    /** 账号页与独立附件页都在当前安全窗口内导航，锁定或重建时不恢复草稿。 */
+    void showAccount(EntryEditor editor, View page) {
+        accountEditor = editor;
+        showDetails(page);
+    }
+
+    private void showDetails(View page) {
+        detailScreen = new FrameLayout(this);
+        detailScreen.setSaveFromParentEnabled(false);
+        detailScreen.addView(page, -1, -1);
+        setContentView(detailScreen);
+        page.requestFocus();
+    }
+
+    /** 预览只隐藏来源页，保留滚动位置和未提交的输入，正文仍按打开时的修订读取。 */
+    void previewAttachment(SpaceSession.AttachmentList list, SpaceSession.Attachment file, Runnable download) {
+        if (detailScreen == null || attachmentPreview != null || session == null || busy) return;
+        dismissKeyboard();
+        View source = detailScreen.getChildAt(0);
+        source.requestFocus();
+        source.setVisibility(View.INVISIBLE);
+        SpaceSession current = session;
+        attachmentPreview = new AttachmentPreview(this, ui, file, download);
+        detailScreen.addView(attachmentPreview, -1, -1);
+        attachmentPreview.open(() -> current.attachment(list.books(), list.item(), file.id(), list.version()));
+    }
+
+    private void closePreview() {
+        if (attachmentPreview == null) return;
+        attachmentPreview.close();
+        detailScreen.removeView(attachmentPreview);
+        attachmentPreview = null;
+        detailScreen.getChildAt(0).setVisibility(View.VISIBLE);
+    }
+
+    private void closeDetails() {
+        closePreview();
+        if (accountEditor != null) accountEditor.clear();
+        accountEditor = null;
+        detailScreen = null;
+    }
+
+    /** 确认可离开后复用原列表，保留搜索、目录和滚动位置。 */
+    void leaveDetails() {
+        dismissKeyboard();
+        closeDetails();
+        setContentView(libraryScreen);
     }
 
     private void edit(Entry selected, String kind) {
@@ -970,10 +1019,11 @@ public final class MainActivity extends Activity {
     private record EditorData(SpaceSession.Draft draft,List<Entry> folders) {}
     private void showEditor(SpaceSession.Draft draft, String kind, List<Entry> directoryOptions, String parentAtOpen) {
         try {
-            new EntryEditorDialog(this, ui, session, draft, kind, directoryOptions, parentAtOpen).show(() -> {
+            new EntryEditor(this, ui, session, draft, kind, directoryOptions, parentAtOpen).show(() -> {
+                dismissKeyboard();
                 notice = "";
                 show();
-            });
+            }, fileActions);
         } catch (Exception error) { setStatus(message(error)); }
     }
 

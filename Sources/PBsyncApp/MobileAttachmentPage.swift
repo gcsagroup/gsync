@@ -1,4 +1,4 @@
-// iOS 独立附件页负责当前修订的展示、增删和系统文件选择，导航和预览共用现有解锁会话。
+// iOS 的独立附件页和账号页共用附件操作，预览和系统文件选择只在原解锁会话中生效。
 #if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,9 +8,6 @@ import UniformTypeIdentifiers
     @ObservedObject var model: UnifiedVaultModel
     let target: MobileAttachmentTarget
     @State private var snapshot: MobileAttachmentSnapshot?
-    @State private var preview: MobileAttachmentSelection?
-    @State private var removal: MobileAttachmentSelection?
-    @State private var picking = false
     @State private var failure = ""
 
     var body: some View {
@@ -19,15 +16,12 @@ import UniformTypeIdentifiers
                 Color.clear
             } else if let snapshot {
                 ScrollView {
-                    MobileAttachmentGrid(model: model, snapshot: snapshot, add: { picking = true },
-                                         open: { preview = $0 }, remove: { removal = $0 })
-                        .id(snapshot.version)
+                    MobileAttachmentSection(model: model, snapshot: snapshot, needsSave: false) {
+                        self.snapshot = $0
+                    }
                 }
                 .background(Color(uiColor: .systemBackground).overlay(pbsyncAccent.opacity(0.04)))
                 .disabled(model.busy)
-                .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
-                    importFile(result, into: snapshot)
-                }
                 .safeAreaInset(edge: .bottom) {
                     if !model.message.isEmpty {
                         Text(model.message).font(.callout).padding().frame(maxWidth: .infinity).background(.bar)
@@ -41,17 +35,7 @@ import UniformTypeIdentifiers
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(MobileAttachmentHeader(title: "附件"))
-        .navigationDestination(item: $preview) { file in
-            MobileAttachmentPreview(model: model, selection: file)
-        }
         .task { await load() }
-        .alert("删除附件？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-               presenting: removal) { selection in
-            Button("删除", role: .destructive) { remove(selection) }
-            Button("取消", role: .cancel) {}
-        } message: { selection in
-            Text("将从当前条目中删除“\(selection.file.name)”。历史版本仍保留此附件。")
-        }
     }
 
     private func load() async {
@@ -66,6 +50,44 @@ import UniformTypeIdentifiers
         } catch {
             guard !Task.isCancelled, target.epoch == model.epoch else { return }
             failure = MobileVaultFeedback.message(for: error)
+        }
+    }
+
+}
+
+/// 只管理附件操作。由来源页持有清单和滚动位置，成功后通过回执更新同一条目的保存基线。
+@MainActor struct MobileAttachmentSection: View {
+    @ObservedObject var model: UnifiedVaultModel
+    let snapshot: MobileAttachmentSnapshot
+    let needsSave: Bool
+    let onChange: (MobileAttachmentSnapshot) -> Void
+    @State private var preview: MobileAttachmentSelection?
+    @State private var removal: MobileAttachmentSelection?
+    @State private var picking = false
+    @State private var saveNotice = false
+    private var target: MobileAttachmentTarget { snapshot.target }
+
+    var body: some View {
+        MobileAttachmentGrid(model: model, snapshot: snapshot, needsSave: needsSave, add: {
+            // 外部文件操作可能触发后台锁定，先保护未提交的账号输入。应用内预览不受影响。
+            if needsSave { saveNotice = true } else { picking = true }
+        }, open: { preview = $0 }, remove: { removal = $0 })
+        .id(snapshot.version)
+        .navigationDestination(item: $preview) { file in
+            MobileAttachmentPreview(model: model, selection: file, needsSave: needsSave)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
+            importFile(result, into: snapshot)
+        }
+        .alert("请先保存账号更改，再添加附件。", isPresented: $saveNotice) {
+            Button("继续编辑", role: .cancel) {}
+        }
+        .alert("删除附件？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+               presenting: removal) { selection in
+            Button("删除", role: .destructive) { remove(selection) }
+            Button("取消", role: .cancel) {}
+        } message: { selection in
+            Text("将从当前条目中删除“\(selection.file.name)”。历史版本仍保留此附件。")
         }
     }
 
@@ -103,7 +125,7 @@ import UniformTypeIdentifiers
     private func update(_ action: String, _ request: [String: Any]) async throws {
         guard target.epoch == model.epoch else { return }
         let data = try await model.call(action, request)
-        snapshot = try MobileAttachmentSnapshot(response: data, target: target)
+        onChange(try MobileAttachmentSnapshot(response: data, target: target))
         try await model.load()
     }
 }
@@ -132,13 +154,17 @@ struct MobileAttachmentHeader: ViewModifier {
 @MainActor struct MobileAttachmentDownload: View {
     @ObservedObject var model: UnifiedVaultModel
     let selection: MobileAttachmentSelection
+    let needsSave: Bool
     @State private var reading = false
     @State private var exporting = false
     @State private var document: ExportDocument?
     @State private var failure = ""
 
     var body: some View {
-        Button { reading = true } label: {
+        Button {
+            if needsSave { failure = "请先保存账号更改，再下载附件。" }
+            else { reading = true }
+        } label: {
             if reading { ProgressView().controlSize(.small) }
             else { MobileActionIcon.download.image }
         }

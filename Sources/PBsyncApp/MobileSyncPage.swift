@@ -65,7 +65,6 @@ struct MobileActions: View {
     var cancelTitle = "取消"
     var disabled = false
     var progress: String?
-    var shortcut: (icon: MobileActionIcon, title: String, count: Int, action: () -> Void)?
     let cancel: () -> Void
     let submit: () -> Void
 
@@ -80,23 +79,6 @@ struct MobileActions: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        // 快捷入口不参与主次按钮的等宽分配。大字号下与它们一起切换到纵向布局。
-        if let shortcut {
-            Button(action: shortcut.action) {
-                HStack(spacing: 6) {
-                    shortcut.icon.image
-                    Text(shortcut.title)
-                    if shortcut.count > 0 {
-                        Text(String(shortcut.count)).font(.footnote.weight(.medium))
-                            .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
-                            .background(pbsyncAccent.opacity(0.12), in: Capsule())
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minHeight: 48).contentShape(Rectangle())
-            }
-            .disabled(progress != nil)
-        }
         Button(action: cancel) {
             Text(cancelTitle).fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity, minHeight: 38)

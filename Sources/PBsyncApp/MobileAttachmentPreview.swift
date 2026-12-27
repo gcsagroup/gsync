@@ -39,6 +39,7 @@ import ImageIO
 @MainActor struct MobileAttachmentPreview: View {
     @ObservedObject var model: UnifiedVaultModel
     let selection: MobileAttachmentSelection
+    let needsSave: Bool
     @State private var content: Content?
     @State private var failed = false
 
@@ -71,7 +72,7 @@ import ImageIO
         .modifier(MobileAttachmentHeader(title: selection.file.displayName))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                MobileAttachmentDownload(model: model, selection: selection)
+                MobileAttachmentDownload(model: model, selection: selection, needsSave: needsSave)
             }
         }
         .task(id: selection) { await load() }

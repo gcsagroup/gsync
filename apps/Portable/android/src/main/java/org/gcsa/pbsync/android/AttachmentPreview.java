@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 全屏预览只占用附件页的正文区域。解码与翻页串行执行，返回或锁定后丢弃异步结果。 */
+/** 账号编辑与独立附件页共用全屏预览。解码与翻页串行执行，返回或锁定后丢弃异步结果。 */
 final class AttachmentPreview extends LinearLayout {
     private final MainActivity app;
     private final LibraryUi ui;
@@ -26,7 +26,7 @@ final class AttachmentPreview extends LinearLayout {
     private int index;
     private PreviewDocument document; // 仅在 renderer 上访问。
 
-    AttachmentPreview(MainActivity app, LibraryUi ui, Attachment file) {
+    AttachmentPreview(MainActivity app, LibraryUi ui, Attachment file, Runnable download) {
         super(app);
         this.app = app;
         this.ui = ui;
@@ -44,12 +44,14 @@ final class AttachmentPreview extends LinearLayout {
         navigation.addView(next, ui.dp(56), ui.dp(48));
         setOrientation(VERTICAL);
         setBackgroundColor(SURFACE);
+        TextView export = ui.iconButton(Icon.DOWNLOAD, "下载附件", download);
+        export.setMinWidth(ui.dp(48));
+        export.setMinHeight(ui.dp(48));
+        addView(ui.pageHeader(file.displayName(), "返回附件", app::onBackPressed, export));
+        addView(ui.divider());
         addView(content, new LayoutParams(-1, 0, 1));
         addView(navigation);
     }
-
-    /** 下载与预览共享同一份文件元数据，避免同名文件被混用。 */
-    Attachment file() { return file; }
 
     /** 读取在原会话队列校验，页面可立即返回。读取晚于返回时不能再创建解码任务。 */
     void open(MainActivity.Task<byte[]> read) {

@@ -1,0 +1,127 @@
+package org.gcsa.pbsync.android;
+
+import android.app.AlertDialog;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.util.function.BooleanSupplier;
+import org.gcsa.pbsync.SpaceSession;
+import org.gcsa.pbsync.SpaceSession.Attachment;
+import org.gcsa.pbsync.SpaceSession.AttachmentList;
+import org.gcsa.pbsync.VaultException;
+
+import static org.gcsa.pbsync.android.LibraryUi.*;
+
+/** 独立附件页和账号末尾的附件区共用清单、修订检查与文件操作，不持有账号字段的副本。 */
+final class AttachmentSection extends LinearLayout {
+    private final MainActivity app;
+    private final LibraryUi ui;
+    private final SpaceSession session;
+    private final VaultFileActions actions;
+    private final BooleanSupplier hasChanges;
+    private final TextView feedback;
+    private final TextView heading;
+    private AttachmentList list;
+    private AttachmentGrid grid;
+    private boolean updating;
+
+    AttachmentSection(MainActivity app, LibraryUi ui, SpaceSession session, VaultFileActions actions,
+                      AttachmentList list, BooleanSupplier hasChanges) {
+        super(app);
+        this.app = app;
+        this.ui = ui;
+        this.session = session;
+        this.actions = actions;
+        this.hasChanges = hasChanges;
+        setOrientation(VERTICAL);
+        setBackgroundColor(CANVAS);
+        if (inline()) {
+            heading = ui.text("", ui.bodySize(), INK, true);
+            heading.setPadding(ui.dp(18), ui.dp(16), ui.dp(16), ui.dp(8));
+            heading.setAccessibilityHeading(true);
+            addView(heading);
+        } else {
+            heading = null;
+            addView(ui.pageHeader("附件", "返回列表", app::onBackPressed, null));
+            addView(ui.divider());
+        }
+        feedback = ui.text("", ui.captionSize(), MUTED, false);
+        feedback.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+        feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        feedback.setVisibility(GONE);
+        addView(feedback);
+        display(list);
+    }
+
+    private boolean inline() { return hasChanges != null; }
+
+    /** 表单只跟进本页删除成功后的新版本，外部同步不能悄悄更新保存基线。 */
+    String version() { return list.version(); }
+
+    private void display(AttachmentList current) {
+        int position = grid == null ? 0 : grid.getFirstVisiblePosition();
+        if (grid != null) removeView(grid);
+        list = current;
+        if (inline()) heading.setText(list.files().isEmpty() ? "附件" : "附件  ·  " + list.files().size());
+        grid = new AttachmentGrid(app, ui, session, list, inline(), () -> {
+            if (!updating && isEnabled() && canPick()) actions.addAttachment(list);
+        }, this::choose);
+        if (inline()) {
+            addView(grid, -1, -2);
+        } else {
+            addView(grid, new LayoutParams(-1, 0, 1));
+            grid.setSelection(Math.min(position, list.files().size()));
+        }
+    }
+
+    // 系统文件选择器会触发后台锁定，不能让未保存的账号或口令跨解锁会话保留。
+    private boolean canPick() {
+        if (!inline() || !hasChanges.getAsBoolean()) return true;
+        Toast.makeText(app, "请先保存账号更改，再添加或下载附件。", Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    private void download(Attachment file) {
+        if (canPick()) actions.downloadAttachment(list, file);
+    }
+
+    private void choose(AttachmentGrid.Action action, Attachment file) {
+        if (updating || !isEnabled()) return;
+        switch (action) {
+            case PREVIEW -> app.previewAttachment(list, file, () -> download(file));
+            case DOWNLOAD -> download(file);
+            case DELETE -> confirmRemoval(file);
+        }
+    }
+
+    private void confirmRemoval(Attachment file) {
+        AlertDialog dialog = new AlertDialog.Builder(app).setTitle("删除附件？")
+            .setMessage("将从当前条目中删除“" + file.name() + "”。历史版本仍保留此附件。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除", (d, i) -> remove(file)).create();
+        app.protect(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setBackground(ui.ripple(0xffb62c28, 15, 0));
+    }
+
+    private void remove(Attachment file) {
+        AttachmentList source = list;
+        updating = true;
+        feedback.setVisibility(VISIBLE);
+        feedback.setText("正在删除…");
+        boolean started = app.work(() -> {
+            if (session.bookmarks() != source.books()) throw new VaultException("请重新选择附件。");
+            return session.removeAttachment(source.item(), file.id(), source.version());
+        }, updated -> {
+            updating = false;
+            feedback.setVisibility(GONE);
+            display(updated);
+        }, false, error -> {
+            updating = false;
+            feedback.setText(MainActivity.message(error));
+        });
+        if (!started) {
+            updating = false;
+            feedback.setText("正在处理其他操作，请稍后重试。");
+        }
+    }
+}
