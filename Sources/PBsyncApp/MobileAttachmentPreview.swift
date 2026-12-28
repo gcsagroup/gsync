@@ -39,7 +39,6 @@ import ImageIO
 @MainActor struct MobileAttachmentPreview: View {
     @ObservedObject var model: UnifiedVaultModel
     let selection: MobileAttachmentContent
-    let needsSave: Bool
     @State private var content: Content?
     @State private var failed = false
 
@@ -73,16 +72,18 @@ import ImageIO
         .toolbar {
             if case .stored(let stored) = selection {
                 ToolbarItem(placement: .topBarTrailing) {
-                    MobileAttachmentDownload(model: model, selection: stored, needsSave: needsSave)
+                    MobileAttachmentDownload(model: model, selection: stored)
                 }
             }
         }
         .task(id: selection) { await load() }
-        .onDisappear { content = nil }
+        // 全屏保存框也可能触发消失事件。保留原渲染视图，返回时继续当前页码、缩放和滚动位置。
+        .onDisappear { if model.attachmentPicker.id == nil { content = nil } }
+        .onChange(of: model.epoch) { _, _ in content = nil }
     }
 
     private func load() async {
-        guard model.epoch == selection.epoch, let kind = selection.file.kind else { return }
+        guard content == nil, model.epoch == selection.epoch, let kind = selection.file.kind else { return }
         failed = false
         model.touch()
         do {

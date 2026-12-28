@@ -4,6 +4,41 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class MobileVaultTests: XCTestCase {
+    /// 选择和取消共用一次性请求。普通进入后台、已结束的操作和过期回调都不能继续保留会话。
+    func testAttachmentPickerPreservesOnlyTheCurrentRequest() throws {
+        var picker = MobileAttachmentPicker()
+        let epoch = UUID()
+        let now = ContinuousClock.now
+        XCTAssertFalse(picker.allowsReturn(epoch: epoch, protectedDataAvailable: true, now: now))
+        let first = try XCTUnwrap(picker.begin(epoch: epoch, now: now))
+        let later = now.advanced(by: .seconds(299))
+        XCTAssertNil(picker.begin(epoch: epoch, now: later))
+        XCTAssertTrue(picker.allowsReturn(epoch: epoch, protectedDataAvailable: true, now: later))
+        XCTAssertEqual(picker.finish(first, epoch: epoch, protectedDataAvailable: true, now: later), .accepted)
+        XCTAssertFalse(picker.allowsReturn(epoch: epoch, protectedDataAvailable: true, now: later))
+
+        let second = try XCTUnwrap(picker.begin(epoch: epoch, now: later))
+        XCTAssertEqual(picker.finish(first, epoch: epoch, protectedDataAvailable: true, now: later), .stale)
+        XCTAssertEqual(picker.id, second)
+        XCTAssertEqual(picker.finish(second, epoch: epoch, protectedDataAvailable: true, now: later), .accepted)
+        XCTAssertNil(picker.deadline)
+    }
+
+    /// 模拟系统挂起期间跨过五分钟、锁屏或会话失效。即使没有收到定时回调，也要拒绝文件结果。
+    func testAttachmentPickerRejectsUnsafeReturn() throws {
+        let epoch = UUID()
+        let now = ContinuousClock.now
+        for (source, available, elapsed) in [(epoch, true, 300), (epoch, false, 1), (UUID(), true, 1)] {
+            var picker = MobileAttachmentPicker()
+            let ticket = try XCTUnwrap(picker.begin(epoch: epoch, now: now))
+            let returned = now.advanced(by: .seconds(elapsed))
+            XCTAssertFalse(picker.allowsReturn(epoch: source, protectedDataAvailable: available, now: returned))
+            XCTAssertEqual(picker.finish(ticket, epoch: source, protectedDataAvailable: available, now: returned), .locked)
+            XCTAssertNil(picker.id)
+            XCTAssertEqual(picker.finish(ticket, epoch: epoch, protectedDataAvailable: true, now: returned), .stale)
+        }
+    }
+
     /// 只隐藏最后一个扩展名。下载保留原名，隐藏文件、无后缀名称和仅有空白的前缀不能被截空。
     func testAttachmentDisplayName() {
         let file = MobileAttachmentFile(id: "a", name: "行程.v2.PDF", remoteSize: nil)

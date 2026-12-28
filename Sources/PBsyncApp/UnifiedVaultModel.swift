@@ -3,6 +3,9 @@ import Foundation
 import SwiftUI
 import LocalAuthentication
 import PBsyncCore
+#if os(iOS)
+import UIKit
+#endif
 
 struct UnifiedRow: Codable, Identifiable, Sendable {
     let id, title, kind, parent, username, url: String
@@ -31,6 +34,7 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
     #else
     let sync = MobileVaultSync()
     let assistant = MobileAssistant()
+    @Published private(set) var attachmentPicker = MobileAttachmentPicker()
     private var pendingRefresh = false
     @Published var search = ""
     private(set) var listVersion = UUID()
@@ -66,16 +70,54 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
         }
     }
 
-    /// 下载只刷新列表，不重置空闲锁定的计时器，也不改写编辑器打开时的版本。
+    /// 同步下载只刷新列表。选择文件期间暂缓刷新，避免占用导入回调所需的交互任务。
     func refreshImported() {
         guard session != nil else { return }
-        if busy { pendingRefresh = true; return }
+        if busy || attachmentPicker.id != nil { pendingRefresh = true; return }
         let token = epoch
         busy = true
         Task {
             defer { finish(token) }
             do { try await load() }
             catch { if epoch == token { report(error) } }
+        }
+    }
+
+    /// 仅允许当前解锁会话中的附件按钮发起，读取下载内容或普通文件操作期间不放宽后台锁定。
+    func beginAttachmentPicker(epoch source: UUID) -> UUID? {
+        guard source == epoch, session != nil, !busy, UIApplication.shared.isProtectedDataAvailable,
+              let ticket = attachmentPicker.begin(epoch: source) else { return nil }
+        touch()
+        return ticket
+    }
+
+    /// 未发起附件操作时一律执行原后台锁定。系统恢复执行时先检查受保护数据和包含休眠的期限。
+    func checkAttachmentPicker(background: Bool) {
+        if !background && attachmentPicker.id == nil { return }
+        guard session != nil, attachmentPicker.allowsReturn(epoch: epoch,
+                protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable) else {
+            lock()
+            return
+        }
+    }
+
+    /// 先消费本次请求，再将选择交给原页面。导入优先于等待中的同步刷新，旧回调不干扰新会话。
+    func finishAttachmentPicker(_ ticket: UUID, perform: () -> Void) {
+        let outcome = attachmentPicker.finish(ticket, epoch: epoch,
+            protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)
+        switch outcome {
+        case .stale: return
+        case .locked: lock()
+        case .accepted:
+            guard session != nil else { return }
+            // 系统若在应用仍留在后台时关闭面板，后续不会再发送进入后台事件，须在此恢复普通锁定。
+            guard UIApplication.shared.applicationState != .background else {
+                lock()
+                return
+            }
+            touch()
+            perform()
+            if !busy && pendingRefresh { pendingRefresh = false; refreshImported() }
         }
     }
     #endif
@@ -91,6 +133,7 @@ struct UnifiedRow: Codable, Identifiable, Sendable {
         bridge.clearClipboard()
         #endif
         #if os(iOS)
+        attachmentPicker = MobileAttachmentPicker()
         sync.stop()
         assistant.stop()
         otherSpace = BrowseState()

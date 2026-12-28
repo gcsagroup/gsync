@@ -865,7 +865,7 @@ private struct VaultEntryForm: View {
                 if value.item.isEmpty {
                     MobileDraftAttachments(model: model, epoch: model.epoch, files: $value.newFiles)
                 } else if let snapshot = value.attachmentSnapshot, snapshot.target.epoch == model.epoch {
-                    MobileAttachmentSection(model: model, snapshot: snapshot, needsSave: value.hasChanges(from: original)) { updated in
+                    MobileAttachmentSection(model: model, snapshot: snapshot) { updated in
                         // 只采纳本次操作的回执，保留输入内容和原始比较基准，后续保存仍检查同步冲突。
                         value.attachmentSnapshot = updated
                         value.version = updated.version
@@ -900,6 +900,10 @@ private struct VaultEntryForm: View {
                     .fontWeight(.semibold)
                     .disabled(missingTitle || model.busy)
             }
+        }
+        // 文件面板在 iPad 上可能只覆盖局部区域，开始选择就收起键盘并遮住口令。
+        .onReceive(model.$attachmentPicker) { picker in
+            if picker.id != nil { input = nil; passwordVisible = false }
         }
         .onDisappear { input = nil; passwordVisible = false }
     }

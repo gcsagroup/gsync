@@ -2,6 +2,7 @@
 #if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
+import PBsyncCore
 
 /// 页面只接收稳定的条目标识。编辑和同步可能已更新条目，进入时重新读取一次详情。
 @MainActor struct MobileAttachmentPage: View {
@@ -16,7 +17,7 @@ import UniformTypeIdentifiers
                 Color.clear
             } else if let snapshot {
                 ScrollView {
-                    MobileAttachmentSection(model: model, snapshot: snapshot, needsSave: false) {
+                    MobileAttachmentSection(model: model, snapshot: snapshot) {
                         self.snapshot = $0
                     }
                 }
@@ -55,34 +56,52 @@ import UniformTypeIdentifiers
 
 }
 
+/// 新账号和已有条目共用系统导入面板。只有原操作能接收 URL，取消时只结束当前选择。
+@MainActor private struct AttachmentImporter: ViewModifier {
+    let model: UnifiedVaultModel
+    @Binding var dialog: MobileAttachmentDialog
+    let multiple: Bool
+    let accept: ([URL]) -> Void
+
+    func body(content: Content) -> some View {
+        content.fileImporter(isPresented: $dialog.isPresented, allowedContentTypes: [.data],
+                             allowsMultipleSelection: multiple) { result in
+            dialog.finish(using: model) {
+                switch result {
+                case .failure(let error):
+                    if (error as NSError).code != NSUserCancelledError { model.report(error) }
+                case .success(let urls):
+                    if !urls.isEmpty { accept(urls) }
+                }
+            }
+        } onCancellation: {
+            dialog.finish(using: model)
+        }
+    }
+}
+
 /// 只管理附件操作。由来源页持有清单和滚动位置，成功后通过回执更新同一条目的保存基线。
 @MainActor struct MobileAttachmentSection: View {
     @ObservedObject var model: UnifiedVaultModel
     let snapshot: MobileAttachmentSnapshot
-    let needsSave: Bool
     let onChange: (MobileAttachmentSnapshot) -> Void
     @State private var preview: MobileAttachmentContent?
     @State private var removal: MobileAttachmentSelection?
-    @State private var picking = false
-    @State private var saveNotice = false
+    @State private var dialog = MobileAttachmentDialog()
     private var target: MobileAttachmentTarget { snapshot.target }
 
     var body: some View {
         let files = snapshot.files.map { MobileAttachmentContent.stored(snapshot.selection($0)) }
-        MobileAttachmentGrid(model: model, files: files, needsSave: needsSave, add: {
-            // 外部文件操作可能触发后台锁定，先保护未提交的账号输入。应用内预览不受影响。
-            if needsSave { saveNotice = true } else { picking = true }
+        MobileAttachmentGrid(model: model, files: files, add: {
+            dialog.present(using: model, epoch: target.epoch)
         }, open: { preview = $0 }, remove: { if case .stored(let selection) = $0 { removal = selection } })
         .id(snapshot.version)
         .navigationDestination(item: $preview) { file in
-            MobileAttachmentPreview(model: model, selection: file, needsSave: needsSave)
+            MobileAttachmentPreview(model: model, selection: file)
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
-            importFile(result, into: snapshot)
-        }
-        .alert("请先保存账号更改，再添加附件。", isPresented: $saveNotice) {
-            Button("继续编辑", role: .cancel) {}
-        }
+        .modifier(AttachmentImporter(model: model, dialog: $dialog, multiple: false) { urls in
+            if let url = urls.first { importFile(url, into: snapshot) }
+        })
         .alert("删除附件？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                presenting: removal) { selection in
             Button("删除", role: .destructive) { remove(selection) }
@@ -93,23 +112,13 @@ import UniformTypeIdentifiers
     }
 
     // 选择器和删除确认期间可能发生同步。提交时仍携带用户看到的修订，避免改动同名文件。
-    private func importFile(_ result: Result<URL, Error>, into current: MobileAttachmentSnapshot) {
-        guard target.epoch == model.epoch else { return }
-        switch result {
-        case .failure(let error):
-            if (error as NSError).code != NSUserCancelledError { model.report(error) }
-        case .success(let url):
-            guard !model.busy else {
-                model.message = "正在刷新，请稍后重新选择附件。"
-                return
-            }
-            model.run {
-                guard target.epoch == model.epoch else { return }
-                let bytes = try await MobileAttachmentData.read(url)
-                guard target.epoch == model.epoch else { return }
-                let request = try current.addRequest(name: url.lastPathComponent, data: bytes)
-                try await update("attach", request)
-            }
+    private func importFile(_ url: URL, into current: MobileAttachmentSnapshot) {
+        model.run {
+            guard current.target.epoch == model.epoch else { return }
+            let bytes = try await MobileAttachmentData.read(url)
+            guard current.target.epoch == model.epoch else { return }
+            let request = try current.addRequest(name: url.lastPathComponent, data: bytes)
+            try await update("attach", request)
         }
     }
 
@@ -136,34 +145,28 @@ import UniformTypeIdentifiers
     @ObservedObject var model: UnifiedVaultModel
     let epoch: UUID
     @Binding var files: [MobileDraftFile]
-    @State private var picking = false
+    @State private var dialog = MobileAttachmentDialog()
     @State private var preview: MobileAttachmentContent?
 
     var body: some View {
         MobileAttachmentGrid(model: model, files: files.map(MobileAttachmentContent.draft),
-                             needsSave: false, add: { picking = true }, open: { preview = $0 },
+                             add: { dialog.present(using: model, epoch: epoch) }, open: { preview = $0 },
                              remove: { selected in files.removeAll { $0.file.id == selected.id } })
             .navigationDestination(item: $preview) { file in
-                MobileAttachmentPreview(model: model, selection: file, needsSave: false)
+                MobileAttachmentPreview(model: model, selection: file)
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
-                guard model.epoch == epoch else { return }
-                switch result {
-                case .failure(let error):
-                    if (error as NSError).code != NSUserCancelledError { model.report(error) }
-                case .success(let urls):
-                    model.run {
-                        guard files.count + urls.count <= 100 else { throw PBError.invalid("附件不存在或数量已达上限。") }
-                        var additions: [MobileDraftFile] = []
-                        for url in urls {
-                            guard epoch == model.epoch else { return }
-                            additions.append(try await MobileDraftFile(url: url, epoch: epoch))
-                        }
+            .modifier(AttachmentImporter(model: model, dialog: $dialog, multiple: true) { urls in
+                model.run {
+                    guard files.count + urls.count <= 100 else { throw PBError.invalid("附件不存在或数量已达上限。") }
+                    var additions: [MobileDraftFile] = []
+                    for url in urls {
                         guard epoch == model.epoch else { return }
-                        files.append(contentsOf: additions)
+                        additions.append(try await MobileDraftFile(url: url, epoch: epoch))
                     }
+                    guard epoch == model.epoch else { return }
+                    files.append(contentsOf: additions)
                 }
-            }
+            })
     }
 }
 
@@ -191,22 +194,20 @@ struct MobileAttachmentHeader: ViewModifier {
 @MainActor struct MobileAttachmentDownload: View {
     @ObservedObject var model: UnifiedVaultModel
     let selection: MobileAttachmentSelection
-    let needsSave: Bool
     @State private var reading = false
-    @State private var exporting = false
+    @State private var dialog = MobileAttachmentDialog()
     @State private var document: ExportDocument?
     @State private var failure = ""
 
     var body: some View {
         Button {
-            if needsSave { failure = "请先保存账号更改，再下载附件。" }
-            else { reading = true }
+            reading = true
         } label: {
             if reading { ProgressView().controlSize(.small) }
             else { MobileActionIcon.download.image }
         }
         .accessibilityLabel("下载附件，" + selection.file.name)
-        .disabled(reading || model.busy)
+        .disabled(reading || model.busy || dialog.isPresented)
         .task(id: reading) {
             guard reading else { return }
             defer { reading = false }
@@ -214,21 +215,30 @@ struct MobileAttachmentHeader: ViewModifier {
             do {
                 let bytes = try await selection.bytes(using: model)
                 document = ExportDocument(data: bytes)
-                exporting = true
+                // 读取成功才开始计时，避免把下载前的网络等待误当成系统选择操作。
+                if !dialog.present(using: model, epoch: selection.target.epoch) {
+                    document = nil
+                    failure = "暂时无法打开保存位置，请稍后重试。"
+                }
             } catch {
                 guard !Task.isCancelled, model.epoch == selection.target.epoch else { return }
                 failure = MobileVaultFeedback.message(for: error)
             }
         }
-        .fileExporter(isPresented: $exporting, document: document, contentType: .data,
+        .fileExporter(isPresented: $dialog.isPresented, document: document, contentTypes: [.data],
                       defaultFilename: selection.file.downloadName) { result in
-            if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
-                failure = "保存失败，请检查目标位置后重试。"
+            document = nil
+            dialog.finish(using: model) {
+                if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
+                    failure = "保存失败，请检查目标位置后重试。"
+                }
             }
+        } onCancellation: {
+            document = nil
+            dialog.finish(using: model)
         }
-        .onChange(of: exporting) { _, shown in if !shown { document = nil } }
         .onChange(of: model.epoch) { _, _ in
-            exporting = false
+            dialog = MobileAttachmentDialog()
             document = nil
         }
         .alert("无法下载附件", isPresented: Binding(get: { !failure.isEmpty }, set: { if !$0 { failure = "" } })) {

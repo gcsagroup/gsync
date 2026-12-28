@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor struct MobileAttachmentGrid: View {
     let model: UnifiedVaultModel
     let files: [MobileAttachmentContent]
-    let needsSave: Bool
     let add: () -> Void
     let open: (MobileAttachmentContent) -> Void
     let remove: (MobileAttachmentContent) -> Void
@@ -58,7 +57,7 @@ import SwiftUI
             }
             HStack(spacing: 12) {
                 if case .stored(let stored) = selection {
-                    MobileAttachmentDownload(model: model, selection: stored, needsSave: needsSave)
+                    MobileAttachmentDownload(model: model, selection: stored)
                 }
                 Button(role: .destructive) {
                     if case .draft = selection {
