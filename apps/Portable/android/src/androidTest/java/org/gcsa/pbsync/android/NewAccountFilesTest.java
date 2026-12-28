@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.nio.charset.StandardCharsets;
 import static org.gcsa.pbsync.android.VaultInteropTest.*;
@@ -132,12 +133,63 @@ final class NewAccountFilesTest {
         runner.untilUi("重新进入已修改的账号", () -> visible(TextView.class, "2 项") != null && click("草稿账号"));
         runner.untilUi("保存未覆盖新附件", () -> {
             var grid = (AttachmentGrid) visible(AttachmentGrid.class, null);
-            return grid != null && grid.getCount() == 3 && visible(EditText.class, "继续编辑") != null
-                && click("下载附件 · 新增演示.txt");
+            return grid != null && grid.getCount() == 3 && visible(EditText.class, "继续编辑") != null;
         });
-        // 添加动作结束后不能把免解锁沿用到下一次导出。
-        runner.cancelDocumentPicker(app, "attachments-fixture");
-        runner.untilUi("下载取消后正常解锁回列表", 90000, () -> visible(TextView.class, "草稿账号") != null);
+        verifyDownloads(runner, app, file);
+    }
+
+    // 进入真实保存框再取消，验证系统覆盖窗口后仍回到原编辑器，未提交的输入和滚动位置不变。
+    private static void verifyDownloads(VaultInteropTest runner, MainActivity app, Uri file) throws Exception {
+        String card = "下载附件 · 新增演示.txt";
+        int[] position = new int[1];
+        runner.runOnMainSync(() -> {
+            input(app, "备注").setText("下载期间保留");
+            ScrollView scroll = (ScrollView) visible(ScrollView.class, null);
+            scroll.scrollTo(0, scroll.getChildAt(0).getHeight());
+            position[0] = scroll.getScrollY();
+            check(click(card), "无法打开下载保存框");
+        });
+        runner.awaitDocumentPicker();
+        runner.untilUi("选择保存位置时隐藏账号", () -> !app.hasWindowFocus()
+            && visible(EditText.class, "下载期间保留") == null);
+        runner.dismissDocumentPicker();
+        runner.untilUi("取消下载直接回到原编辑位置", () -> app.hasWindowFocus()
+            && visible(EditText.class, "下载期间保留") != null
+            && visible(ScrollView.class, null).getScrollY() == position[0]);
+
+        // 保存失败后仍可从原卡片重试，成功后也不会提交账号改动或重载页面。
+        saveTo(runner, app, card, Uri.parse("content://invalid.pbsync.test/absent"));
+        verifyFile(runner, app, card, file);
+        runner.untilUi("从编辑页进入预览", () -> visible(EditText.class, "下载期间保留") != null && click("新增演示"));
+        runner.untilUi("正文已显示", () -> visible(TextView.class, "选择时的内容") != null);
+        verifyFile(runner, app, "下载附件", file);
+        runner.untilUi("下载后仍可查看正文", () -> visible(TextView.class, "选择时的内容") != null && click("返回附件"));
+        runner.untilUi("编辑草稿仍在", () -> visible(EditText.class, "下载期间保留") != null && click("返回列表"));
+        runner.untilUi("未替用户提交草稿", () -> click("放弃更改"));
+        runner.untilUi("定位已保存账号", () -> click("草稿账号 · 更多操作"));
+        runner.untilUi("进入独立附件页", () -> click("附件"));
+        verifyFile(runner, app, card, file);
+        runner.untilUi("下载后仍在独立附件页", () -> visible(AttachmentSection.class, null) != null
+            && visible(EditText.class, null) == null && click("返回列表"));
+    }
+
+    // 等到真实结果回调恢复原页面，再通过串行队列确认写入或失败回调已完成。
+    private static void saveTo(VaultInteropTest runner, MainActivity app, String button, Uri target) {
+        runner.pickExport(button, target);
+        var finished = new java.util.concurrent.atomic.AtomicBoolean();
+        runner.untilUi("下载任务结束", () -> visible(View.class, button) != null
+            && app.work(() -> true, finished::set, false));
+        runner.untilUi("可继续在原页面操作", () -> finished.get() && visible(View.class, button) != null);
+    }
+
+    // 复用本测试创建的临时文档。先改写内容，避免误把上一次成功的输出当成本次下载。
+    private static void verifyFile(VaultInteropTest runner, MainActivity app, String button, Uri file) throws Exception {
+        write(app, file, "待写入的临时文件");
+        saveTo(runner, app, button, file);
+        try (var stream = app.getContentResolver().openInputStream(file)) {
+            check(stream != null && "选择时的内容".equals(new String(stream.readAllBytes(), StandardCharsets.UTF_8)),
+                "下载未写出原附件正文");
+        }
     }
 
     private static void write(MainActivity app, Uri uri, String value) throws Exception {

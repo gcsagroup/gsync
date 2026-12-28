@@ -36,7 +36,7 @@ import javax.crypto.Cipher;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 保险库首屏和当前解锁会话。保险库读写在单一工作线程执行，只有主动添加附件可短暂保留后台会话。 */
+/** 保险库首屏和当前解锁会话。保险库读写在单一工作线程执行，只有添加或下载附件可短暂保留后台会话。 */
 public final class MainActivity extends Activity {
     private static final int PICK_VAULT = 21;
     private static final int PICK_DIRECTORY = 22;
@@ -983,15 +983,15 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         work(() -> current.attachmentList(books, item), list -> {
             setStatus("");
-            showDetails(new AttachmentSection(this, ui, current, fileActions, list, null));
+            showDetails(new AttachmentSection(this, ui, current, fileActions, list, AttachmentGrid.Mode.PAGE));
         }, true);
     }
 
-    /** 只允许从当前详情页发起一次附件选择。分屏和全屏下都先遮住账号，匹配结果后才恢复。 */
-    boolean startAttachmentPicker(AttachmentSection target) {
+    /** 仅附件选择和另存使用临时会话。连同预览一起隐藏原页面，收到匹配结果后原样显示。 */
+    boolean startAttachmentPicker(AttachmentSection target, Intent saveAs) {
         if (!active || session == null || detailScreen == null || busy || attachmentPicker != null) return false;
         dismissKeyboard();
-        AttachmentPicker picker = new AttachmentPicker(this, target, this::lockAndClear);
+        AttachmentPicker picker = new AttachmentPicker(this, target, saveAs, this::lockAndClear);
         try {
             picker.launch();
         } catch (RuntimeException failure) {
@@ -1013,7 +1013,7 @@ public final class MainActivity extends Activity {
         SpaceSession current = session;
         boolean started = work(() -> NewAccountPicker.seal(draft, locations, current), picker -> {
             newAccountPicker = picker;
-            if (!startAttachmentPicker(null)) {
+            if (!startAttachmentPicker(null, null)) {
                 newAccountPicker = null;
                 failed.accept("无法打开文件选择器。");
             }

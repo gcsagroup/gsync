@@ -616,15 +616,15 @@ public final class VaultInteropTest extends Instrumentation {
                 return clickButton("解锁");
             });
             untilUi("恢复后可访问保险库",()->visible(Button.class,"锁定")!=null);
-            untilUi("进入同步设置",()->{
-                View nav=visible(android.widget.LinearLayout.class,"同步");
-                while(nav!=null && !nav.isClickable()) nav=nav.getParent() instanceof View p ? p:null;
-                return nav!=null && nav.performClick();
+            // 解锁后的目录加载可能暂时拦截导航。以实际选中同步页为准，不能把点击分发当成页面已经切换。
+            untilUi("进入同步设置", () -> {
+                View tab = visible(android.widget.LinearLayout.class, "同步");
+                if (tab == null) return false;
+                if (tab.isSelected()) return true;
+                clickAction(tab);
+                return false;
             });
-            untilUi("补存密钥入口", () -> {
-                View label = visible(TextView.class, "保存恢复密钥");
-                return label != null && ((View)label.getParent().getParent()).performClick();
-            });
+            untilUi("补存密钥入口", () -> clickAction(visible(TextView.class, "保存恢复密钥")));
             untilUi("复验主密码",()->{
                 EditText input=(EditText)visible(EditText.class,null);
                 if(input==null) return false;
@@ -674,9 +674,9 @@ public final class VaultInteropTest extends Instrumentation {
         check(file != null, "测试文档创建失败");
         try {
             cancelInSystemPicker(app,key);
-            pickExport(Activity.RESULT_OK, android.net.Uri.parse("content://invalid.pbsync.test/absent"));
+            pickExport("保存到文件", android.net.Uri.parse("content://invalid.pbsync.test/absent"));
             untilUi("失败可重试", () -> visible(TextView.class,"保存失败，请检查目标位置后重试") != null);
-            pickExport(Activity.RESULT_OK, file);
+            pickExport("保存到文件", file);
             untilUi("导出成功", () -> visible(TextView.class,"文件已保存") != null);
             try (var input = resolver.openInputStream(file)) {
                 check(input != null && java.util.Arrays.equals(input.readAllBytes(), key.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
@@ -718,8 +718,8 @@ public final class VaultInteropTest extends Instrumentation {
         }
     }
 
-    /** 导出仍须清空原窗口，取消后只在原库重新解锁时恢复调用方。 */
-    void cancelDocumentPicker(Activity app, String key) {
+    /** 导出恢复密钥仍须清空原窗口，取消后只在原库重新解锁时恢复调用方。 */
+    private void cancelDocumentPicker(Activity app, String key) {
         awaitDocumentPicker();
         untilUi("文件选择器覆盖后宿主已清空", () -> {
             ViewGroup content = app.findViewById(android.R.id.content);
@@ -735,15 +735,15 @@ public final class VaultInteropTest extends Instrumentation {
         });
     }
 
-    // 替系统选择器注入结果；真实 Activity 回调和 ContentResolver 完成实际文档写入。
-    private void pickExport(int code, android.net.Uri target) {
+    /** 只模拟选择文本文件的保存位置，Activity 回调与文档写入仍走真实路径。 */
+    void pickExport(String button, android.net.Uri target) {
         var filter = new android.content.IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
         filter.addCategory(Intent.CATEGORY_OPENABLE);
         try { filter.addDataType("text/plain"); }
         catch (android.content.IntentFilter.MalformedMimeTypeException error) { throw new AssertionError(error); }
-        var monitor = addMonitor(filter, new ActivityResult(code, target == null ? null : new Intent().setData(target)), true);
+        var monitor = addMonitor(filter, new ActivityResult(Activity.RESULT_OK, new Intent().setData(target)), true);
         try {
-            untilUi("打开文本保存选择器", () -> clickButton("保存到文件"));
+            untilUi("打开文本保存选择器", () -> clickAction(visible(View.class, button)));
             check(checkMonitorHit(monitor, 1), "未使用系统文本文档选择器");
         } finally { removeMonitor(monitor); }
     }

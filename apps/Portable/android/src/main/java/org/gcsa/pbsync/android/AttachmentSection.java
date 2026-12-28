@@ -3,8 +3,6 @@ package org.gcsa.pbsync.android;
 import android.app.AlertDialog;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
-import java.util.function.BooleanSupplier;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.SpaceSession.Attachment;
 import org.gcsa.pbsync.SpaceSession.AttachmentList;
@@ -18,7 +16,7 @@ final class AttachmentSection extends LinearLayout {
     private final LibraryUi ui;
     private final SpaceSession session;
     private final VaultFileActions actions;
-    private final BooleanSupplier hasChanges;
+    private final AttachmentGrid.Mode mode;
     private final TextView feedback;
     private final TextView heading;
     private AttachmentList list;
@@ -26,16 +24,16 @@ final class AttachmentSection extends LinearLayout {
     private boolean updating;
 
     AttachmentSection(MainActivity app, LibraryUi ui, SpaceSession session, VaultFileActions actions,
-                      AttachmentList list, BooleanSupplier hasChanges) {
+                      AttachmentList list, AttachmentGrid.Mode mode) {
         super(app);
         this.app = app;
         this.ui = ui;
         this.session = session;
         this.actions = actions;
-        this.hasChanges = hasChanges;
+        this.mode = mode;
         setOrientation(VERTICAL);
         setBackgroundColor(CANVAS);
-        if (inline()) {
+        if (mode == AttachmentGrid.Mode.INLINE) {
             heading = inlineHeading(ui);
             addView(heading);
         } else {
@@ -50,8 +48,6 @@ final class AttachmentSection extends LinearLayout {
         addView(feedback);
         display(list);
     }
-
-    private boolean inline() { return hasChanges != null; }
 
     /** 新增与编辑账号的备注下方使用相同的附件分区。 */
     static TextView inlineHeading(LibraryUi ui) {
@@ -72,15 +68,14 @@ final class AttachmentSection extends LinearLayout {
         int position = grid == null ? 0 : grid.getFirstVisiblePosition();
         if (grid != null) removeView(grid);
         list = current;
-        if (inline()) heading.setText(list.files().isEmpty() ? "附件" : "附件  ·  " + list.files().size());
-        var mode = inline() ? AttachmentGrid.Mode.INLINE : AttachmentGrid.Mode.PAGE;
+        if (heading != null) heading.setText(list.files().isEmpty() ? "附件" : "附件  ·  " + list.files().size());
         grid = new AttachmentGrid(app, ui, list.files(), file -> source(current, file), mode, () -> {
             if (!updating && isEnabled() && !actions.addAttachment(list, this)) {
                 feedback.setText("无法打开文件选择器。");
                 feedback.setVisibility(VISIBLE);
             }
         }, this::choose);
-        if (inline()) {
+        if (mode == AttachmentGrid.Mode.INLINE) {
             addView(grid, -1, -2);
         } else {
             addView(grid, new LayoutParams(-1, 0, 1));
@@ -88,13 +83,9 @@ final class AttachmentSection extends LinearLayout {
         }
     }
 
-    // 下载使用系统保存框，仍会触发后台锁定。先保护未提交的账号输入。
+    // 下载只读取卡片对应的修订，账号草稿无需提前保存。
     private void download(Attachment file) {
-        if (inline() && hasChanges.getAsBoolean()) {
-            Toast.makeText(app, "请先保存账号更改，再下载附件。", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        actions.downloadAttachment(list, file);
+        actions.downloadAttachment(list, file, this);
     }
 
     private void choose(AttachmentGrid.Action action, Attachment file) {

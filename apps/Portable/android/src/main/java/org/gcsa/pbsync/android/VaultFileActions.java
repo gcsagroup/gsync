@@ -16,10 +16,15 @@ import org.gcsa.pbsync.SpaceSession.AttachmentList;
 import java.io.*;
 import java.util.*;
 
-/** 调用系统文件选择器。只有添加附件可在原页面完成，跨锁定仅保留操作标识与临时 URI。 */
+/** 调用系统文件选择器。添加和下载附件可在原页面完成，跨锁定仅保留操作标识与临时 URI。 */
 final class VaultFileActions {
     private static final int PICK=38;
-    private enum Mode { ADD, EXPORT, BACKUP, RESTORE }
+    private enum Mode {
+        ADD(AttachmentPicker.SAVED_ITEM), EXPORT(AttachmentPicker.DOWNLOAD), BACKUP(PICK), RESTORE(PICK);
+
+        final int request;
+        Mode(int request) { this.request = request; }
+    }
     // 选择文件会离开应用，跨锁定只保留校验身份和版本所需的标识，不保留文件名、缩略图或正文。
     private record Pending(Mode mode,String vault,boolean books,String item,String attachment,String version) {}
     private final MainActivity app;
@@ -34,16 +39,20 @@ final class VaultFileActions {
 
     /** 添加始终分配新 ID，同名文件也不会覆盖已有附件。 */
     boolean addAttachment(AttachmentList list, AttachmentSection target) {
-        if (!app.startAttachmentPicker(target)) return false;
+        if (!app.startAttachmentPicker(target, null)) return false;
         pending = new Pending(Mode.ADD, list.vault(), list.books(), list.item(), "", list.version());
         selected = null;
         return true;
     }
 
     /** 交给系统保存框的名称与下载目标来自同一条修订。 */
-    void downloadAttachment(AttachmentList list, Attachment file) {
-        pick(new Pending(Mode.EXPORT, list.vault(), list.books(), list.item(), file.id(), list.version()),
-            exportIntent(file.name()));
+    void downloadAttachment(AttachmentList list, Attachment file, AttachmentSection target) {
+        if (!app.startAttachmentPicker(target, exportIntent(file.name()))) {
+            Toast.makeText(app, "暂时无法打开保存位置，请稍后重试。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pending = new Pending(Mode.EXPORT, list.vault(), list.books(), list.item(), file.id(), list.version());
+        selected = null;
     }
 
     /** 跨端附件名可能带路径，保存框只接收末段。实际写入位置始终由用户选择的 URI 决定。 */
@@ -68,20 +77,18 @@ final class VaultFileActions {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             if (!backup) intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            pick(new Pending(backup ? Mode.BACKUP : Mode.RESTORE, session.storage().identity(), false, "", "", ""), intent);
+            pending = new Pending(backup ? Mode.BACKUP : Mode.RESTORE, session.storage().identity(), false, "", "", "");
+            selected = null;
+            app.startActivityForResult(intent, PICK);
         } catch (Exception error) {
+            pending = null;
             app.setStatus("保险库已锁定。");
         }
     }
 
-    private void pick(Pending operation, Intent intent) {
-        pending = operation;
-        selected = null;
-        app.startActivityForResult(intent, PICK);
-    }
+    /** 只接受对应操作的返回值。取消时保留原页面，不能继续使用上次授权的位置。 */
     boolean result(int request, int result, Intent data, SpaceSession session, AttachmentSection target) {
-        if (request != PICK && request != AttachmentPicker.SAVED_ITEM) return false;
-        if (pending == null || (request == AttachmentPicker.SAVED_ITEM) != (pending.mode == Mode.ADD)) return true;
+        if (pending == null || request != pending.mode.request) return false;
         if(result!=Activity.RESULT_OK || data==null || data.getData()==null) { pending=null; selected=null; return true; }
         selected=data.getData();
         // 只有恢复后要继续打开的新库需要跨启动持久授权，备份只借用本次授权。
@@ -98,6 +105,7 @@ final class VaultFileActions {
         else resume(session, target);
         return true;
     }
+    /** 期间发生锁定时，原页面已经销毁，只有重新解锁同一库才能继续。 */
     boolean resume(SpaceSession session) {
         return resume(session, null);
     }
@@ -107,25 +115,42 @@ final class VaultFileActions {
         Pending op=pending; Uri uri=selected; selected=null; pending=null;
         try {
             if(!op.vault.equals(session.storage().identity())) { app.setStatus("请切换回刚才的保险库再试。"); return false; }
-            if (op.mode == Mode.ADD && target != null) {
+            if (op.mode == Mode.EXPORT) {
+                download(session, op, uri, target == null);
+            } else if (op.mode == Mode.ADD && target != null) {
                 target.add(() -> attach(session, op, uri));
-                return true;
+            } else if (op.mode == Mode.ADD) {
+                app.mutate(() -> {
+                    session.select(op.books);
+                    try { attach(session, op, uri); }
+                    finally { session.select(app.currentBooks()); }
+                });
+            } else {
+                app.show();
+                backupForm(session, uri, op.mode == Mode.BACKUP);
             }
-            if(op.mode==Mode.BACKUP || op.mode==Mode.RESTORE) { app.show(); backupForm(session,uri,op.mode==Mode.BACKUP); }
-            else app.mutate(()->{
-                session.select(op.books);
-                try {
-                    if(op.mode==Mode.EXPORT) {
-                        byte[] data=session.attachment(op.books,op.item,op.attachment,op.version);
-                        try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")) {
-                            if(out==null) throw new VaultException("无法保存到这里，请换一个位置。");
-                            out.write(data);
-                        } finally { Arrays.fill(data,(byte)0); }
-                    } else attach(session, op, uri);
-                } finally { session.select(app.currentBooks()); }
-            });
             return true;
         } catch(Exception error) { app.setStatus("保险库已锁定。"); return false; }
+    }
+
+    // 下载是只读操作。先核对原修订，再打开用户授权的目标，失败也不重建仍在使用的编辑或预览页面。
+    private void download(SpaceSession session, Pending op, Uri uri, boolean afterUnlock) {
+        boolean started = app.work(() -> {
+            if (!"content".equals(uri.getScheme())) throw new VaultException("请重新选择保存位置。");
+            byte[] data = session.attachment(op.books, op.item, op.attachment, op.version);
+            try (OutputStream out = app.getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new VaultException("无法保存到这里，请换一个位置。");
+                out.write(data);
+            } finally { Arrays.fill(data, (byte) 0); }
+            return "附件已保存";
+        }, message -> downloadFinished(message, afterUnlock), false,
+            error -> downloadFinished(MainActivity.message(error), afterUnlock));
+        if (!started) downloadFinished("正在处理其他操作，请稍后重试。", afterUnlock);
+    }
+
+    private void downloadFinished(String message, boolean afterUnlock) {
+        if (afterUnlock) app.show();
+        Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
     }
 
     // 直接返回与重新解锁共用同一写入路径。只在原空间读取临时授权，随后按发起时的修订提交。

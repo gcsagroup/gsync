@@ -12,31 +12,40 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
-/** 仅在一次主动添加附件期间保留原会话。所有状态限于主线程，不跨 Activity 重建或锁库。 */
+/** 仅在一次添加或下载附件期间保留原会话。所有状态限于主线程，不跨 Activity 重建或锁库。 */
 final class AttachmentPicker extends BroadcastReceiver {
     static final int NEW_ACCOUNT = 40;
     static final int SAVED_ITEM = 41;
+    static final int DOWNLOAD = 42;
     private static final long LIMIT_MS = 5 * 60_000L;
 
     private final Activity host;
+    private final Intent intent;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable lock;
     private final long deadline = SystemClock.elapsedRealtime() + LIMIT_MS;
     final AttachmentSection target;
     final int request;
 
-    // 新账号允许多选，已有条目将单个附件写入发起选择的修订。
-    AttachmentPicker(Activity host, AttachmentSection target, Runnable lock) {
+    // 下载与添加使用独立请求码，避免把写入目标当成导入来源。只有新增账号允许多选。
+    AttachmentPicker(Activity host, AttachmentSection target, Intent saveAs, Runnable lock) {
         this.host = host;
         this.target = target;
         this.lock = lock;
-        request = target == null ? NEW_ACCOUNT : SAVED_ITEM;
+        if (saveAs != null) {
+            if (target == null || !Intent.ACTION_CREATE_DOCUMENT.equals(saveAs.getAction()))
+                throw new IllegalArgumentException("下载附件需要原附件页和系统保存框。");
+            request = DOWNLOAD;
+            intent = saveAs;
+        } else {
+            request = target == null ? NEW_ACCOUNT : SAVED_ITEM;
+            intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            if (request == NEW_ACCOUNT) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
     }
 
     /** 监听范围仅覆盖文件选择器。启动失败时不能留下可跳过下次后台锁定的状态。 */
     void launch() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        if (request == NEW_ACCOUNT) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
         if (Build.VERSION.SDK_INT >= 33) host.registerReceiver(this, filter, Context.RECEIVER_NOT_EXPORTED);

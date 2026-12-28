@@ -198,7 +198,7 @@ final class EntryEditor {
             draftFiles = new DraftAttachments(app, ui, this::pickFiles);
             content.addView(draftFiles);
         } else {
-            attachments = new AttachmentSection(app, ui, session, files, draft.attachments(), this::hasChanges);
+            attachments = new AttachmentSection(app, ui, session, files, draft.attachments(), AttachmentGrid.Mode.INLINE);
             content.addView(attachments);
         }
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
