@@ -65,7 +65,7 @@ final class AttachmentSection extends LinearLayout {
         return () -> session.attachment(current.books(), current.item(), file.id(), current.version());
     }
 
-    /** 表单只跟进本页删除成功后的新版本，外部同步不能悄悄更新保存基线。 */
+    /** 表单只跟进本页添加或删除成功后的新版本，外部同步不能悄悄更新保存基线。 */
     String version() { return list.version(); }
 
     private void display(AttachmentList current) {
@@ -75,7 +75,10 @@ final class AttachmentSection extends LinearLayout {
         if (inline()) heading.setText(list.files().isEmpty() ? "附件" : "附件  ·  " + list.files().size());
         var mode = inline() ? AttachmentGrid.Mode.INLINE : AttachmentGrid.Mode.PAGE;
         grid = new AttachmentGrid(app, ui, list.files(), file -> source(current, file), mode, () -> {
-            if (!updating && isEnabled() && canPick()) actions.addAttachment(list);
+            if (!updating && isEnabled() && !actions.addAttachment(list, this)) {
+                feedback.setText("无法打开文件选择器。");
+                feedback.setVisibility(VISIBLE);
+            }
         }, this::choose);
         if (inline()) {
             addView(grid, -1, -2);
@@ -85,15 +88,13 @@ final class AttachmentSection extends LinearLayout {
         }
     }
 
-    // 系统文件选择器会触发后台锁定，不能让未保存的账号或口令跨解锁会话保留。
-    private boolean canPick() {
-        if (!inline() || !hasChanges.getAsBoolean()) return true;
-        Toast.makeText(app, "请先保存账号更改，再添加或下载附件。", Toast.LENGTH_SHORT).show();
-        return false;
-    }
-
+    // 下载使用系统保存框，仍会触发后台锁定。先保护未提交的账号输入。
     private void download(Attachment file) {
-        if (canPick()) actions.downloadAttachment(list, file);
+        if (inline() && hasChanges.getAsBoolean()) {
+            Toast.makeText(app, "请先保存账号更改，再下载附件。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        actions.downloadAttachment(list, file);
     }
 
     private void choose(AttachmentGrid.Action action, Attachment file) {
@@ -116,13 +117,22 @@ final class AttachmentSection extends LinearLayout {
 
     private void remove(Attachment file) {
         AttachmentList source = list;
-        updating = true;
-        feedback.setVisibility(VISIBLE);
-        feedback.setText("正在删除…");
-        boolean started = app.work(() -> {
+        update("正在删除…", () -> {
             if (session.bookmarks() != source.books()) throw new VaultException("请重新选择附件。");
             return session.removeAttachment(source.item(), file.id(), source.version());
-        }, updated -> {
+        });
+    }
+
+    /** 在原页面更新附件清单，保留尚未提交的账号字段及滚动位置。 */
+    void add(MainActivity.Task<AttachmentList> write) {
+        update("正在添加…", write);
+    }
+
+    private void update(String message, MainActivity.Task<AttachmentList> write) {
+        updating = true;
+        feedback.setVisibility(VISIBLE);
+        feedback.setText(message);
+        boolean started = app.work(write, updated -> {
             updating = false;
             feedback.setVisibility(GONE);
             display(updated);

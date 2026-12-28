@@ -228,9 +228,9 @@ public final class SpaceSession implements AutoCloseable {
         attach(itemID, attachment, name, data, null);
     }
 
-    /** 文件选择和读取可能跨越同步，提供预期版本时必须在实际写入前重新校验。 */
-    public synchronized void attach(String itemID, String attachment, String name, byte[] data, String expected) throws Exception {
-        editAttachments(itemID, expected, parts -> {
+    /** 文件选择可能跨越同步，写入前核对预期版本。返回本次提交的清单，编辑器只能跟进这条修订。 */
+    public synchronized AttachmentList attach(String itemID, String attachment, String name, byte[] data, String expected) throws Exception {
+        return editAttachments(itemID, expected, parts -> {
             int pos = attachment == null ? parts.length() : attachmentIndex(parts, attachment);
             if (pos >= 100) throw new VaultException("附件不存在或数量已达上限。");
             parts.put(pos, AttachmentBlocks.create(backend, attachment == null ? newID() : attachment,

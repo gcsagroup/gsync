@@ -14,9 +14,8 @@ import javax.crypto.spec.GCMParameterSpec;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.VaultException;
 
-/** 仅为一次系统选文件操作暂存密文。应用照常锁库，重新解锁原库后才能取回草稿，进程退出即失效。 */
+/** 仅为一次附件选择暂存密文。途中锁定时只允许在原库解锁后取回草稿，进程退出即失效。 */
 final class NewAccountPicker {
-    static final int REQUEST = 40;
     private final byte[] iv, sealed;
     private final List<Uri> selected = new ArrayList<>();
 
@@ -44,11 +43,6 @@ final class NewAccountPicker {
         byte[] plain = draft.encode();
         try { return new NewAccountPicker(cipher.getIV(), cipher.doFinal(plain)); }
         finally { Arrays.fill(plain, (byte) 0); }
-    }
-
-    static Intent intent() {
-        return new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
     }
 
     /** 取消选择同样要恢复原输入。只记录临时 URI，不保留 Intent 或请求持久授权。 */

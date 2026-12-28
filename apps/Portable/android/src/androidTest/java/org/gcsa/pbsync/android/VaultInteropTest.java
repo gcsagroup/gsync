@@ -692,8 +692,8 @@ public final class VaultInteropTest extends Instrumentation {
         untilUi("解锁后仍能保存", () -> visible(Button.class,"保存到文件") != null);
     }
 
-    /** 文档选择器允许整个 Activity 锁定，取消后只在原库重新解锁时恢复调用方。 */
-    void cancelDocumentPicker(Activity app, String key) {
+    /** 等待真正的系统文档界面，确保覆盖了宿主离开前台的场景。 */
+    void awaitDocumentPicker() {
         var automation = getUiAutomation();
         long deadline = android.os.SystemClock.elapsedRealtime() + 45000;
         boolean opened = false;
@@ -703,12 +703,10 @@ public final class VaultInteropTest extends Instrumentation {
             android.os.SystemClock.sleep(100);
         }
         check(opened, "未进入系统文件选择器");
-        // onStop 清空内容和密钥弹窗，解锁表单只能在回到前台、核对库位置后出现。
-        untilUi("文件选择器覆盖后宿主已清空", () -> {
-            ViewGroup content = app.findViewById(android.R.id.content);
-            return content.getChildCount() == 1 && content.getChildAt(0) instanceof ViewGroup page
-                && page.getChildCount() == 0 && visible(Button.class, "我已保存") == null;
-        });
+    }
+
+    void dismissDocumentPicker() {
+        var automation = getUiAutomation();
         // DocumentsUI 会恢复上次的子目录。一次返回可能只收起键盘或上移一层，绝不能在应用内追加返回。
         long cancelDeadline = android.os.SystemClock.elapsedRealtime() + 20000;
         while (android.os.SystemClock.elapsedRealtime() < cancelDeadline) {
@@ -718,6 +716,17 @@ public final class VaultInteropTest extends Instrumentation {
             check(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK), "无法取消选址");
             android.os.SystemClock.sleep(700);
         }
+    }
+
+    /** 导出仍须清空原窗口，取消后只在原库重新解锁时恢复调用方。 */
+    void cancelDocumentPicker(Activity app, String key) {
+        awaitDocumentPicker();
+        untilUi("文件选择器覆盖后宿主已清空", () -> {
+            ViewGroup content = app.findViewById(android.R.id.content);
+            return content.getChildCount() == 1 && content.getChildAt(0) instanceof ViewGroup page
+                && page.getChildCount() == 0 && visible(Button.class, "我已保存") == null;
+        });
+        dismissDocumentPicker();
         untilUi("返回后须解锁", () -> {
             if (visible(EditText.class,null)==null || visible(Button.class,"解锁")==null) return false;
             check(visible(Button.class,"我已保存") == null, "在锁定界面展示了密钥");

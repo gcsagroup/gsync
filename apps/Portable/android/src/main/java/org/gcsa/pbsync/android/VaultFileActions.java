@@ -1,6 +1,5 @@
 package org.gcsa.pbsync.android;
 
-// 文件选择器切到后台时主界面照常锁定。仅保留操作、URI 与条目标识；重新解锁同一库后才访问内容。
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -17,6 +16,7 @@ import org.gcsa.pbsync.SpaceSession.AttachmentList;
 import java.io.*;
 import java.util.*;
 
+/** 调用系统文件选择器。只有添加附件可在原页面完成，跨锁定仅保留操作标识与临时 URI。 */
 final class VaultFileActions {
     private static final int PICK=38;
     private enum Mode { ADD, EXPORT, BACKUP, RESTORE }
@@ -33,9 +33,11 @@ final class VaultFileActions {
     }
 
     /** 添加始终分配新 ID，同名文件也不会覆盖已有附件。 */
-    void addAttachment(AttachmentList list) {
-        pick(new Pending(Mode.ADD, list.vault(), list.books(), list.item(), "", list.version()),
-            new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"));
+    boolean addAttachment(AttachmentList list, AttachmentSection target) {
+        if (!app.startAttachmentPicker(target)) return false;
+        pending = new Pending(Mode.ADD, list.vault(), list.books(), list.item(), "", list.version());
+        selected = null;
+        return true;
     }
 
     /** 交给系统保存框的名称与下载目标来自同一条修订。 */
@@ -77,12 +79,13 @@ final class VaultFileActions {
         selected = null;
         app.startActivityForResult(intent, PICK);
     }
-    boolean result(int request,int result,Intent data,SpaceSession session) {
-        if(request!=PICK) return false;
+    boolean result(int request, int result, Intent data, SpaceSession session, AttachmentSection target) {
+        if (request != PICK && request != AttachmentPicker.SAVED_ITEM) return false;
+        if (pending == null || (request == AttachmentPicker.SAVED_ITEM) != (pending.mode == Mode.ADD)) return true;
         if(result!=Activity.RESULT_OK || data==null || data.getData()==null) { pending=null; selected=null; return true; }
         selected=data.getData();
         // 只有恢复后要继续打开的新库需要跨启动持久授权，备份只借用本次授权。
-        if (pending != null && pending.mode == Mode.RESTORE) {
+        if (pending.mode == Mode.RESTORE) {
             int grants = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
             try { app.getContentResolver().takePersistableUriPermission(selected, data.getFlags() & grants); }
             catch (SecurityException denied) {
@@ -92,14 +95,22 @@ final class VaultFileActions {
             }
         }
         if(session==null) app.setStatus("请重新解锁原保险库以继续文件操作。");
-        else resume(session);
+        else resume(session, target);
         return true;
     }
     boolean resume(SpaceSession session) {
+        return resume(session, null);
+    }
+
+    private boolean resume(SpaceSession session, AttachmentSection target) {
         if(pending==null || selected==null) return false;
         Pending op=pending; Uri uri=selected; selected=null; pending=null;
         try {
             if(!op.vault.equals(session.storage().identity())) { app.setStatus("请切换回刚才的保险库再试。"); return false; }
+            if (op.mode == Mode.ADD && target != null) {
+                target.add(() -> attach(session, op, uri));
+                return true;
+            }
             if(op.mode==Mode.BACKUP || op.mode==Mode.RESTORE) { app.show(); backupForm(session,uri,op.mode==Mode.BACKUP); }
             else app.mutate(()->{
                 session.select(op.books);
@@ -110,23 +121,29 @@ final class VaultFileActions {
                             if(out==null) throw new VaultException("无法保存到这里，请换一个位置。");
                             out.write(data);
                         } finally { Arrays.fill(data,(byte)0); }
-                    } else {
-                        String name="附件";
-                        try(Cursor meta=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                            if(meta!=null && meta.moveToFirst() && meta.getString(0)!=null) name=meta.getString(0);
-                        }
-                        try(InputStream in=app.getContentResolver().openInputStream(uri)) {
-                            if(in==null) throw new VaultException("无法读取选择的附件。");
-                            byte[] bytes=SpaceSession.readLimited(in,AttachmentBlocks.MAX);
-                            try { session.attach(op.item, null, name, bytes, op.version); }
-                            finally { Arrays.fill(bytes,(byte)0); }
-                        }
-                    }
+                    } else attach(session, op, uri);
                 } finally { session.select(app.currentBooks()); }
             });
             return true;
         } catch(Exception error) { app.setStatus("保险库已锁定。"); return false; }
     }
+
+    // 直接返回与重新解锁共用同一写入路径。只在原空间读取临时授权，随后按发起时的修订提交。
+    private AttachmentList attach(SpaceSession session, Pending op, Uri uri) throws Exception {
+        if (session.bookmarks() != op.books || !"content".equals(uri.getScheme()))
+            throw new VaultException("请重新选择附件。");
+        String name = "附件";
+        try (Cursor meta = app.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (meta != null && meta.moveToFirst() && !meta.isNull(0)) name = meta.getString(0);
+        }
+        try (InputStream in = app.getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new VaultException("无法读取选择的附件。");
+            byte[] bytes = SpaceSession.readLimited(in, AttachmentBlocks.MAX);
+            try { return session.attach(op.item, null, name, bytes, op.version); }
+            finally { Arrays.fill(bytes, (byte) 0); }
+        }
+    }
+
     private void backupForm(SpaceSession session,Uri tree,boolean backup) {
         LinearLayout form=app.fields();
         EditText name=app.input("文件名",backup?"保险库备份.gsync":"恢复的保险库.gsync",false);

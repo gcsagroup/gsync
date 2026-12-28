@@ -36,13 +36,14 @@ import javax.crypto.Cipher;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
-/** 保险库首屏和当前解锁会话。保险库读写在单一工作线程执行，助手网络由独立会话管理，离开应用即锁定。 */
+/** 保险库首屏和当前解锁会话。保险库读写在单一工作线程执行，只有主动添加附件可短暂保留后台会话。 */
 public final class MainActivity extends Activity {
     private static final int PICK_VAULT = 21;
     private static final int PICK_DIRECTORY = 22;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private VaultLocations locations;
     private VaultFileActions fileActions;
+    private AttachmentPicker attachmentPicker;
     private NewAccountPicker newAccountPicker;
     private WebDavSync syncChannel;
     private SyncPage syncPage;
@@ -103,12 +104,22 @@ public final class MainActivity extends Activity {
         if (session == null) show();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        // 正常返回先收到 onActivityResult。通过其他入口回到前台时不能显示仍在等待结果的账号。
+        if (attachmentPicker != null) lockAndClear();
+    }
+
     @Override protected void onStop() {
         active = false;
+        if (attachmentPicker == null || !attachmentPicker.valid()) lockAndClear();
+        super.onStop();
+    }
+
+    private void lockAndClear() {
         lock();
         for (AlertDialog dialog : new ArrayList<>(protectedDialogs)) dialog.dismiss();
         show();
-        super.onStop();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -117,6 +128,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        closeAttachmentPicker();
         if (syncChannel != null) syncChannel.close();
         SpaceSession opening = session;
         worker.execute(() -> { if (opening != null) opening.close(); });
@@ -146,6 +158,7 @@ public final class MainActivity extends Activity {
     }
 
     private void lock() {
+        closeAttachmentPicker();
         webTools.close();
         if (assistant != null) assistant.close();
         assistant = null;
@@ -524,7 +537,8 @@ public final class MainActivity extends Activity {
     // 目录读取 64 行，额外一行用于控制续页入口。搜索范围变化时重新读取相应索引。
     private record DirectoryResult(List<Entry> rows,long generation,boolean continuing) {}
     private void loadRows(boolean append) {
-        if(library==null || busy) return;
+        // 选择器返回时先处理所选文件，避免后台同步刷新占用唯一的交互任务。
+        if (library == null || busy || attachmentPicker != null) return;
         SpaceSession current=session;
         boolean global=!bookmarks || trash || !searchQuery.trim().isEmpty(), deleted=trash;
         String parent=folder;
@@ -632,7 +646,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == NewAccountPicker.REQUEST) {
+        AttachmentSection target = null;
+        if (attachmentPicker != null) {
+            if (request == attachmentPicker.request && attachmentPicker.valid()) {
+                target = attachmentPicker.target;
+                closeAttachmentPicker();
+                detailScreen.setVisibility(View.VISIBLE);
+            } else lockAndClear();
+        }
+        if (request == AttachmentPicker.NEW_ACCOUNT) {
             if (newAccountPicker != null) {
                 newAccountPicker.result(result, data);
                 if (session != null) resumeNewAccount();
@@ -645,7 +667,7 @@ public final class MainActivity extends Activity {
             recoveryExport.resume(this, locations.recent(), session);
             return;
         }
-        if(fileActions.result(request,result,data,session)) return;
+        if (fileActions.result(request, result, data, session, target)) return;
         if (request == BookmarkWebDialog.SAVE) webTools.save(result == RESULT_OK && data != null ? data.getData() : null);
         if ((request == PICK_VAULT || request == PICK_DIRECTORY) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
@@ -965,13 +987,33 @@ public final class MainActivity extends Activity {
         }, true);
     }
 
-    /** 仅在系统选择器交接期间保留加密草稿，正常锁定不保留账号页面。 */
+    /** 只允许从当前详情页发起一次附件选择。分屏和全屏下都先遮住账号，匹配结果后才恢复。 */
+    boolean startAttachmentPicker(AttachmentSection target) {
+        if (!active || session == null || detailScreen == null || busy || attachmentPicker != null) return false;
+        dismissKeyboard();
+        AttachmentPicker picker = new AttachmentPicker(this, target, this::lockAndClear);
+        try {
+            picker.launch();
+        } catch (RuntimeException failure) {
+            return false;
+        }
+        attachmentPicker = picker;
+        detailScreen.setVisibility(View.INVISIBLE);
+        return true;
+    }
+
+    private void closeAttachmentPicker() {
+        if (attachmentPicker == null) return;
+        attachmentPicker.close();
+        attachmentPicker = null;
+    }
+
+    /** 新账号选择文件时另存一份内存密文，遇到锁屏或超时仍可在原库解锁后恢复。 */
     void pickNewAccountFiles(NewAccountDraft draft, java.util.function.Consumer<String> failed) {
         SpaceSession current = session;
         boolean started = work(() -> NewAccountPicker.seal(draft, locations, current), picker -> {
             newAccountPicker = picker;
-            try { startActivityForResult(NewAccountPicker.intent(), NewAccountPicker.REQUEST); }
-            catch (RuntimeException error) {
+            if (!startAttachmentPicker(null)) {
                 newAccountPicker = null;
                 failed.accept("无法打开文件选择器。");
             }
@@ -979,7 +1021,7 @@ public final class MainActivity extends Activity {
         if (!started) failed.accept("正在处理其他操作，请稍后重试。");
     }
 
-    // 分屏时原编辑器可能仍在；全屏选择器会触发锁定，需要在重新解锁后重建列表和编辑器。
+    // 通常直接回填原编辑器。只有选择期间发生锁定，才需在重新解锁后重建页面。
     private void resumeNewAccount() {
         NewAccountPicker picker = newAccountPicker;
         newAccountPicker = null;
