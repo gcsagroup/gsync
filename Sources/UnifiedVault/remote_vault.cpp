@@ -12,6 +12,13 @@ namespace pb {
 namespace {
 constexpr auto manifest = "manifest.pbv";
 void check(bool ok, const char* message) { if (!ok) throw Fault(message); }
+// 直连提交只使用非负、有符号 64 位代次。拒绝隐式截断，历史回执也必须遵守相同的范围。
+int64_t manifestGeneration(const Json& root) {
+    const auto& value = root.at("generation");
+    check(value.is_number_integer() && (!value.is_number_unsigned() || value.get<uint64_t>() <= INT64_MAX) &&
+          value.get<int64_t>() >= 0, "远端清单代次无效。");
+    return value.get<int64_t>();
+}
 std::string hex(const Bytes& data) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string result;
@@ -244,11 +251,17 @@ private:
     // 成功只由已认证的清单历史证明。历史超出核对窗口时保持待确认，重试不会二次发布。
     bool findReceipt(const UnconfirmedCommit& pending) const {
         refresh();
-        auto proof = root_;
-        for (int i = 0; i < 64 && proof.at("generation").get<int64_t>() > pending.base; ++i) {
-            if (proof.at("operation") == pending.operation) return true;
-            if (!proof.contains("previous")) break;
-            proof = block(text(proof,"previous"), "manifest-history");
+        // 当前清单由会话持有，仅在必要时加载上一代。不能越过提交基线或读取窗口外的第 65 份清单。
+        const Json* proof = &root_;
+        Json prior;
+        auto generation = manifestGeneration(root_);
+        for (int i = 0; i < 64 && generation > pending.base; ++i) {
+            if (proof->at("operation") == pending.operation) return true;
+            if (i == 63 || generation - 1 <= pending.base || !proof->contains("previous")) break;
+            prior = block(text(*proof,"previous"), "manifest-history");
+            --generation;
+            check(manifestGeneration(prior) == generation, "远端清单历史代次不连续。");
+            proof = &prior;
         }
         return false;
     }
@@ -266,15 +279,18 @@ private:
               text(envelope,"id") == id_ && std::ranges::equal(envelope.at("salt").get_binary(),salt_), "远端保险库身份或密钥代次已变化。");
         auto next = unpack(envelope.at("sealed").get_binary(), "manifest");
         check(next.at("pages").is_object() && next.at("pages").size() <= 512 &&
-              next.at("max").is_array() && next.at("max").size() == 2 && next.at("generation").is_number_integer(),
+              next.at("max").is_array() && next.at("max").size() == 2,
               "远端清单结构无效。");
+        const auto generation = manifestGeneration(next);
+        check(root_.is_null() || generation >= manifestGeneration(root_), "远端版本已回退，请检查同步目录。");
         check(next.contains("lookup") && next.at("lookup").is_object() && next.at("lookup").size()<=256,"远端保险库缺少新版查询索引。");
         root_ = std::move(next);
         tag_ = response.etag;
     }
     void refresh() const {
         auto response = dav_->fetch(manifest, tag_);
-        if (response.code == 304) return;
+        // 没有条件标签时，304 不能证明本地快照仍是服务器上的版本。
+        if (response.code == 304 && !tag_.empty()) return;
         check(response.code == 200, "连接已中断，无法核对远端版本。");
         install(response, wire::decode(response.data));
     }
@@ -393,10 +409,12 @@ void Remote::restore(const SqlVault& source) {
     catch(const Fault&) {
         auto checkBack=dav_->fetch(manifest);
         if(checkBack.code!=200 || checkBack.data!=data) throw Fault("恢复清单回执未确认，请重新连接目标核对。");
+        response=std::move(checkBack);
         response.code=201;
     }
     check(response.code==201 || response.code==204,"目标目录已有保险库或恢复未发布。");
     root_=std::move(next);
+    tag_=std::move(response.etag);
 }
 
 void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool creating,bool syncing) {
@@ -469,7 +487,8 @@ void Remote::save(bool books, int64_t base, std::span<const Json> rows, bool cre
         }
         check(result.code == 201 || result.code == 204, "清单发布失败，远端修改尚未确认。");
         root_ = std::move(next);
-        tag_.clear();
+        // 传输层只交付强标签。服务器未提供标签时保留空值，下次必须完整读取清单。
+        tag_ = std::move(result.etag);
         return;
     }
     throw Fault("远端正在被持续修改，请稍后重试。");

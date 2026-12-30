@@ -1,0 +1,81 @@
+// 使用实际远端存储实现与合成内存对象服务，测试条件访问和清单回执，不连接真实 WebDAV。
+#include "remote_vault.hpp"
+#include <iostream>
+
+namespace {
+using namespace pb;
+void check(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+
+// 同一对象每次替换都会生成新标签。允许测试重放旧快照及模拟错误的无条件 304。
+class MemoryObjects final : public VaultTransport {
+public:
+    std::map<std::string, ObjectResponse> objects;
+    int version{}, fullReads{}, manifestReads{}, blockReads{};
+    bool omitTag{}, invalid304{};
+
+    ObjectResponse fetch(std::string_view name, std::string_view tag) override {
+        auto found = objects.find(std::string(name));
+        if (found == objects.end()) return {404};
+        if (name == "manifest.pbv") {
+            ++manifestReads;
+            if (invalid304) return {304};
+            if (tag != found->second.etag) ++fullReads;
+        } else ++blockReads;
+        if (tag == found->second.etag) return {304};
+        return found->second;
+    }
+    ObjectResponse publish(std::string_view name, const Bytes& data, std::string_view tag) override {
+        const std::string key(name);
+        const auto old = objects.find(key);
+        if (old == objects.end() ? !tag.empty() : old->second.etag != tag) return {412};
+        const auto next = "\"" + std::to_string(++version) + "\"";
+        objects[key] = {200, data, next};
+        return {201, {}, omitTag ? "" : next};
+    }
+};
+
+void checkManifest() {
+    auto transport = std::make_shared<MemoryObjects>();
+    auto store = openRemoteVault(transport, "synthetic-test-only", true);
+    const auto first = transport->objects.at("manifest.pbv");
+    check(store->generation() == 1 && transport->fullReads == 0, "未复用提交返回的标签");
+    auto row = store->current(true).front();
+    row["parents"] = Json::array({row.at("id")});
+    row["id"] = "11111111-2222-4333-8444-555555555555";
+    row["time"]["milliseconds"] = 1;
+    store->commit(true, 1, std::span(&row, 1));
+    const int reads = transport->blockReads;
+    check(store->confirmed(UnconfirmedCommit(row.at("id").get<std::string>(), 1)), "无法确认当前提交");
+    check(!store->confirmed(UnconfirmedCommit("missing", 1)) && reads == transport->blockReads,
+          "核对回执读取了基线前的历史");
+    check(!store->confirmed(UnconfirmedCommit("missing", 0)) && transport->blockReads > reads,
+          "窗口内应检查上一代清单");
+    const auto second = transport->objects.at("manifest.pbv");
+    transport->objects["manifest.pbv"] = first;
+    bool refused = false;
+    try { store->generation(); } catch (const Fault&) { refused = true; }
+    check(refused, "接受了回退的清单");
+    transport->objects["manifest.pbv"] = second;
+    check(store->generation() == 2 && transport->fullReads == 1, "回退污染了已确认的清单或标签");
+
+    auto missing = std::make_shared<MemoryObjects>();
+    missing->omitTag = true;
+    auto untagged = openRemoteVault(missing, "synthetic-test-only", true);
+    missing->invalid304 = true;
+    refused = false;
+    try { untagged->generation(); } catch (const Fault&) { refused = true; }
+    check(refused, "无条件请求错误接受了 304");
+    missing->invalid304 = false;
+    check(untagged->generation() == 1 && missing->fullReads == 1, "缺少提交标签时没有完整回读");
+}
+}
+
+int main() {
+    try { checkManifest(); }
+    catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
