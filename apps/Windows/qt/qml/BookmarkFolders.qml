@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "BookmarkTree.js" as Tree
 
 ColumnLayout {
     id: tree
@@ -12,56 +13,16 @@ ColumnLayout {
     readonly property alias view: listing
     signal showTrash
     property var expanded: ({})
-    readonly property var index: {
-        const byId = new Map(), children = new Map();
-        for (const folder of folders) {
-            byId.set(folder.id, folder);
-            if (!children.has(folder.parent))
-                children.set(folder.parent, []);
-            children.get(folder.parent).push(folder);
-        }
-        return {
-            byId,
-            children
-        };
-    }
-    readonly property var visibleRows: {
-        // 迭代展开可见分支，避免深目录递归；损坏的环不能造成无限遍历。
-        const seen = new Set(), result = [];
-        const stack = (index.children.get("") || []).map(node => ({
-                    node,
-                    depth: 0
-                })).reverse();
-        while (stack.length) {
-            const row = stack.pop(), id = row.node.id;
-            if (seen.has(id))
-                continue;
-            seen.add(id);
-            result.push(row);
-            const children = index.children.get(id);
-            if (expanded[id] && children)
-                for (let i = children.length - 1; i >= 0; --i)
-                    stack.push({
-                        node: children[i],
-                        depth: row.depth + 1
-                    });
-        }
-        return result;
-    }
+    readonly property var index: Tree.build(folders)
+    readonly property var visibleRows: Tree.visible(index, expanded)
     function toggle(id) {
         expanded = Object.assign({}, expanded, {
             [id]: !expanded[id]
         });
     }
     function reveal(id) {
-        let row = index.byId.get(id);
-        const next = Object.assign({}, expanded), seen = new Set();
-        while (row && row.parent && !seen.has(row.parent)) {
-            seen.add(row.parent);
-            next[row.parent] = true;
-            row = index.byId.get(row.parent);
-        }
-        expanded = next;
+        const next = Tree.reveal(index, expanded, id);
+        if (next !== expanded) expanded = next;
         const position = visibleRows.findIndex(entry => entry.node.id === id);
         if (position >= 0)
             listing.positionViewAtIndex(position, ListView.Contain);
@@ -135,8 +96,8 @@ ColumnLayout {
                     Keys.onLeftPressed: {
                         if (tree.expanded[branch.node.id])
                             tree.toggle(branch.node.id);
-                        else if (branch.node.parent)
-                            tree.choose(branch.node.parent);
+                        else if (tree.index.parents.get(branch.node.id))
+                            tree.choose(tree.index.parents.get(branch.node.id));
                     }
                 }
             }

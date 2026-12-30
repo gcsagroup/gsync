@@ -20,9 +20,9 @@ PATTERNS = {
     'extensions/browser': ('*.mjs', '*.js', '*.html', '*.css', 'manifest.json', 'icons/*.png'),
     'extensions/bookmarks-only': ('*.mjs', 'popup.html', 'manifest.json'),
     'extensions/windows-bookmarks': ('*.mjs', 'popup.html', 'identities.json'),
-    # 统一测试在非 Windows 主机上也会直接加载这三个脚本。
+    # 统一测试在非 Windows 主机上也会直接加载这些浏览器和 Qt 脚本。
     'apps/Windows/tests': ('browser_connection_check.mjs', 'browser_credentials_check.mjs'),
-    'apps/Windows/qt/qml': ('BookmarkFilters.js',),
+    'apps/Windows/qt/qml': ('BookmarkFilters.js', 'BookmarkTree.js'),
     # PDF 字层测试直接读取 Android 离线渲染脚本，无需设备或 Android SDK。
     'apps/Portable/android/src/main/res/raw': ('pdf_text_layout.js',),
     'tools/format-check': ('dotnet/FormatCheck.csproj', 'dotnet/Program.cs', 'java/FormatCheck.java'),

@@ -21,7 +21,8 @@ class SourceKitTests(unittest.TestCase):
         self.assertTrue({'assets/branding/gsync.png', 'assets/mobile/PBsyncActions.ttf',
                          'apps/Windows/tests/browser_connection_check.mjs',
                          'apps/Windows/tests/browser_credentials_check.mjs',
-                         'apps/Windows/qt/qml/BookmarkFilters.js'} <= names)
+                         'apps/Windows/qt/qml/BookmarkFilters.js',
+                         'apps/Windows/qt/qml/BookmarkTree.js'} <= names)
         catalog = ROOT / 'apps/Apple/Resources/VaultLanding.xcassets'
         for path in catalog.rglob('*'):
             if path.suffix in {'.json', '.svg'}:

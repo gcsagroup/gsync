@@ -6,6 +6,31 @@ import assert from "node:assert/strict"
 
 const filters = vm.createContext({})
 vm.runInContext(readFileSync(new URL("../apps/Windows/qt/qml/BookmarkFilters.js", import.meta.url), "utf8"), filters)
+const tree = vm.createContext({})
+vm.runInContext(readFileSync(new URL("../apps/Windows/qt/qml/BookmarkTree.js", import.meta.url), "utf8"), tree)
+
+test("侧栏保留孤立目录和环形分支，折叠不能泄漏子项或改写存储父链", () => {
+    const rows = [["child", "b"], ["b", "a"], ["a", "b"], ["orphan", "gone"],
+                  ["leaf", "orphan"], ["self", "self"], ["a", ""]].map(([id, parent]) => Object.freeze({id, parent}))
+    const index = tree.build(rows)
+    const visible = expanded => Array.from(tree.visible(index, expanded), r => [r.node.id, r.depth])
+    assert.deepEqual(visible({}), [["a", 0], ["orphan", 0], ["self", 0]])
+    const open = tree.reveal(index, {orphan:true}, "child")
+    assert.deepEqual(visible(open), [["a", 0], ["b", 1], ["child", 2], ["orphan", 0], ["leaf", 1], ["self", 0]])
+    assert.equal(tree.reveal(index, open, "child"), open)
+    assert.equal(index.parents.get("a"), "")
+    assert.equal(index.parents.get("b"), "a")
+    assert.equal(rows[2].parent, "b")
+})
+
+test("一万层逆序目录可以迭代展开并直接定位末级", () => {
+    const folders = Array.from({length:10000}, (_, i) => ({id:String(i), parent:i ? String(i-1) : ""})).reverse()
+    const index = tree.build(folders)
+    const shown = tree.visible(index, tree.reveal(index, {}, "9999"))
+    assert.equal(shown.length, 10000)
+    assert.equal(shown.at(-1).depth, 9999)
+    assert.equal(shown.at(-1).node, folders[0])
+})
 
 test("站点建议只显示主机，不索引凭据、路径和访问参数", () => {
     assert.equal(filters.siteName("https://name@private@www.Example.org:8443/path?key=value"), "example.org")
