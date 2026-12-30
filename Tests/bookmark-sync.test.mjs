@@ -151,3 +151,57 @@ test('批量新增后保存映射失败给出核对提示', async () => {
   await assert.rejects(sync.sync(), /映射未保存/);
   assert.equal(saved.bookmarkBaseline[id], undefined);
 });
+
+function directory(parentID, order) {
+  return {id:crypto.randomUUID(),kind:'folder',title:'目录'+order,parentID,order,urls:[]};
+}
+
+// 父项排序值可以比子项大，目录深度不应受到匹配轮数限制。
+test('一次同步接收超过 64 层的逆序目录', async () => {
+  const {sync, saved, nodes, remote} = fixture();
+  await sync.sync({firstConfirmed:true});
+  let parent = saved.bookmarkMapping['1'];
+  for (let depth=80; depth>0; depth--) {
+    const item = directory(parent,depth);
+    remote.set(item.id,item);
+    parent = item.id;
+  }
+  await sync.sync();
+  const byID = new Map(Object.entries(saved.bookmarkMapping).map(([k,v]) => [v,k]));
+  let browserID = byID.get(parent);
+  for (let i=0; i<80; i++) browserID = nodes.get(browserID).parentId;
+  assert.equal(browserID, '1');
+});
+
+// 翻转父子关系必须先把新父项移出原子树，浏览器拒绝临时形成的环。
+test('已有父子目录互换时先移动新父目录', async () => {
+  const {sync, saved, nodes, remote} = fixture();
+  nodes.set('4',{id:'4',parentId:'1',index:1,title:'原父目录'});
+  nodes.set('5',{id:'5',parentId:'4',index:0,title:'原子目录'});
+  await sync.sync({firstConfirmed:true});
+  const outer = remote.get(saved.bookmarkMapping['4']), inner = remote.get(saved.bookmarkMapping['5']);
+  outer.parentID = inner.id;
+  outer.order = 0;
+  inner.parentID = saved.bookmarkMapping['1'];
+  inner.order = 1;
+  await sync.sync();
+  assert.equal(nodes.get('5').parentId, '1');
+  assert.equal(nodes.get('4').parentId, '5');
+});
+
+// 环和孤儿都需要可访问的落点，仍可确定的下层关系必须保留。
+test('环形目录和缺失父目录只修复断点，保留子树', async () => {
+  const {sync, saved, nodes, remote} = fixture();
+  await sync.sync({firstConfirmed:true});
+  const a = directory(null,2), b = directory(a.id,1), c = directory(b.id,0);
+  a.parentID = b.id;
+  const orphan = directory(crypto.randomUUID(),3), child = directory(orphan.id,0);
+  for (const item of [a,b,c,orphan,child]) remote.set(item.id,item);
+  await sync.sync();
+  const byID = new Map(Object.entries(saved.bookmarkMapping).map(([k,v]) => [v,k]));
+  const parent = item => nodes.get(byID.get(item.id)).parentId;
+  assert.equal(parent(c), byID.get(b.id));
+  assert.equal(parent(orphan), '1');
+  assert.equal(parent(child), byID.get(orphan.id));
+  assert.equal([parent(a),parent(b)].filter(key => key === '1').length, 1);
+});
