@@ -2,15 +2,30 @@
 #include "site_icons.hpp"
 #include "gumbo.h"
 #include "login_actions.hpp"
+#include <memory>
 #include <utility>
 #include "image_thumbnail.hpp"
 #include <QNetworkReply>
 #include <QTimer>
 
 namespace {
-// 复用项目的 HTML 解析器，按 link 的 rel 标记识别图标，支持相对地址及 base。
-QUrl declaredIcon(const QByteArray &html, QUrl base, const QUrl &site) {
-    auto doc = gumbo_parse_with_options(&kGumboDefaultOptions, html.constData(), html.size());
+// 显式默认端口与省略端口属于同一来源，共用缓存和在途请求。
+QUrl canonicalPort(QUrl url) {
+    if ((url.scheme() == "https" && url.port() == 443) || (url.scheme() == "http" && url.port() == 80))
+        url.setPort(-1);
+    return url;
+}
+}
+
+QUrl SiteIcons::declaredIcon(const QByteArray &html, const QUrl &page, const QUrl &site) {
+    auto options = kGumboDefaultOptions;
+    options.max_errors = 0; // 只消费解析树，不为截断的首页前缀保留语法诊断。
+    const auto destroy = [&options](GumboOutput *doc) { gumbo_destroy_output(&options, doc); };
+    std::unique_ptr<GumboOutput, decltype(destroy)> doc(
+        gumbo_parse_with_options(&options, html.constData(), html.size()), destroy);
+    if (!doc || !doc->root || doc->root->type != GUMBO_NODE_ELEMENT)
+        return {};
+    const auto document = canonicalPort(page.adjusted(QUrl::RemoveFragment));
     QUrl href;
     const auto &children = doc->root->v.element.children;
     for (unsigned i = 0; i < children.length; ++i) {
@@ -18,42 +33,52 @@ QUrl declaredIcon(const QByteArray &html, QUrl base, const QUrl &site) {
         if (head->type != GUMBO_NODE_ELEMENT || head->v.element.tag != GUMBO_TAG_HEAD)
             continue;
         const auto &tags = head->v.element.children;
+        // 仅首个带 href 的 base 决定相对路径，后续声明不能改变已经选定的来源。
+        auto base = document;
         for (unsigned j = 0; j < tags.length; ++j) {
             auto *node = static_cast<GumboNode *>(tags.data[j]);
-            if (node->type != GUMBO_NODE_ELEMENT)
+            if (node->type != GUMBO_NODE_ELEMENT || node->v.element.tag != GUMBO_TAG_BASE)
+                continue;
+            if (auto *link = gumbo_get_attribute(&node->v.element.attributes, "href")) {
+                const QUrl value(QString::fromUtf8(link->value).trimmed());
+                if (value.isValid())
+                    base = document.resolved(value);
+                break;
+            }
+        }
+        for (unsigned j = 0; j < tags.length; ++j) {
+            auto *node = static_cast<GumboNode *>(tags.data[j]);
+            if (node->type != GUMBO_NODE_ELEMENT || node->v.element.tag != GUMBO_TAG_LINK)
                 continue;
             const auto &el = node->v.element;
             auto *link = gumbo_get_attribute(&el.attributes, "href");
-            if (!link)
-                continue;
-            if (el.tag == GUMBO_TAG_BASE) {
-                base = base.resolved(QUrl(QString::fromUtf8(link->value)));
-                continue;
-            }
             auto *rel = gumbo_get_attribute(&el.attributes, "rel");
-            if (el.tag != GUMBO_TAG_LINK || !rel)
+            if (!link || !rel)
                 continue;
             const auto tokens = QByteArray(rel->value).simplified().toLower().split(' ');
             if (!tokens.contains("icon") && !tokens.contains("apple-touch-icon"))
                 continue;
-            const auto candidate = base.resolved(QUrl(QString::fromUtf8(link->value))).adjusted(QUrl::RemoveFragment);
-            if (candidate.adjusted(QUrl::RemovePath | QUrl::RemoveQuery) == site) {
+            const auto value = QString::fromUtf8(link->value).trimmed();
+            if (value.isEmpty() || value.startsWith('#'))
+                continue;
+            const auto candidate = canonicalPort(base.resolved(QUrl(value)).adjusted(QUrl::RemoveFragment));
+            // 保留用户信息参与比较，拒绝夹带凭据的地址，也不把首页再作为图片请求一次。
+            if (candidate.isValid() && candidate != document &&
+                candidate.adjusted(QUrl::RemovePath | QUrl::RemoveQuery) == site) {
                 href = candidate;
                 if (tokens.contains("icon"))
-                    break;
+                    return href;
             }
         }
     }
-    gumbo_destroy_output(&kGumboDefaultOptions, doc);
     return href;
-}
 }
 
 QUrl SiteIcons::origin(const QString &address) const {
     const QUrl url(QString::fromStdWString(pb::ui::loginWebsite(address.trimmed().toStdString())), QUrl::StrictMode);
     if (!url.isValid() || (url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty())
         return {};
-    return url.adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    return canonicalPort(url.adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment));
 }
 
 QString SiteIcons::lookup(const QUrl &site) {

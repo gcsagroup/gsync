@@ -13,6 +13,8 @@ class SiteIcons final : public QObject {
     ~SiteIcons() override { clear(); }
     // 排除带凭据的网址，去掉路径和参数，避免读取图标时重放收藏的完整网址。
     Q_INVOKABLE QUrl origin(const QString &address) const;
+    // 只解析内存中的首页前缀。按最终页面地址解析相对路径，返回与 origin 结果同源的图标或空值。
+    static QUrl declaredIcon(const QByteArray &html, const QUrl &page, const QUrl &site);
     // 未命中时合并同来源请求，异步完成通过 ready 通知可见条目。
     Q_INVOKABLE QString lookup(const QUrl &site);
     void clear();
