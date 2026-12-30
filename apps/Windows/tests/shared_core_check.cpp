@@ -1,5 +1,6 @@
 // 以合成数据直接验证跨端 C++ 逻辑。每项可独立运行，不访问外部网站或已保存的保险库。
 #include "remote_lookup.hpp"
+#include "vault_wire.hpp"
 #include "bookmark_reader.h"
 #include <iostream>
 #include <memory>
@@ -10,6 +11,33 @@ using Output = std::unique_ptr<char, decltype(&pb_free_page)>;
 
 void check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
+}
+
+// 协议限制包含根容器与变长前缀。二进制字段允许任意字节，文本和字段名严格按 UTF-8 解释。
+void checkWire() {
+    auto rejected = [](auto operation) {
+        try { operation(); } catch (const Fault&) { return; }
+        throw std::runtime_error("未拒绝无效值");
+    };
+    for (const std::string bad : {"\xc0\x80", "\xe0\x80\x80", "\xed\xa0\x80", "\xf0\x90", "\xf4\x90\x80\x80"}) {
+        const auto binary=Json::binary(Bytes(bad.begin(),bad.end()));
+        auto packet=wire::encode(binary);
+        check(wire::decode(packet)==binary,"二进制字段被当作文本");
+        packet[0]=10;
+        rejected([&]{ wire::decode(packet); });
+        rejected([&]{ wire::encode(bad); });
+        rejected([&]{ wire::encode(Json{{bad,1}}); });
+    }
+    const Json fixture={{"目录😀",Json::array({std::string("x\0y",3),INT64_MIN})}};
+    check(wire::decode(wire::encode(fixture))==fixture,"Unicode 与有符号整数回读失败");
+    auto rows=Json::array();
+    for (int i=0;i<99999;++i) rows.push_back(false);
+    check(wire::decode(wire::encode(rows)).size()==99999,"节点上限被提前拒绝");
+    rows.push_back(false);
+    rejected([&]{ wire::encode(rows); });
+    constexpr auto limit=2*1024*1024;
+    check(wire::encode(Json::binary(Bytes(limit-4))).size()==limit,"最大合法消息编码失败");
+    rejected([&]{ wire::encode(Json::binary(Bytes(limit-3))); });
 }
 
 // 以与 Java 测试相同的顺序插入 51 行，跨越分裂点并核对实际读取和持久化的块数。
@@ -89,6 +117,7 @@ int main(int argc, char** argv) {
     try {
         const std::string_view contract(argv[1]);
         if (contract=="lookup") checkLookup();
+        else if (contract=="wire") checkWire();
         else if (contract=="reading") checkReading();
         else if (contract=="markdown") checkMarkdown();
         else return 2;

@@ -5,22 +5,46 @@
 namespace pb::wire {
 namespace {
 constexpr size_t maxBytes = 2 * 1024 * 1024;
+constexpr unsigned maxValues = 100000;
 void check(bool valid) { if (!valid) throw Fault("远端保险库二进制结构无效或超过大小限制。"); }
 void varint(Bytes& out, uint64_t value) {
     while (value >= 128) { out.push_back(static_cast<unsigned char>(value | 128)); value >>= 7; }
     out.push_back(static_cast<unsigned char>(value));
 }
 void field(Bytes& out, unsigned tag, std::span<const unsigned char> data) {
-    check(data.size() <= maxBytes && out.size() <= maxBytes-data.size());
+    size_t header = 2; // 单字节字段编号及至少一字节的长度。
+    for (auto n=data.size(); n>=128; n>>=7) ++header;
+    check(data.size() <= maxBytes-header && out.size() <= maxBytes-header-data.size());
     out.push_back(static_cast<unsigned char>(tag));
     varint(out, data.size());
     out.insert(out.end(), data.begin(), data.end());
 }
-void stringField(Bytes& out, unsigned tag, const std::string& s) {
-    field(out, tag, {reinterpret_cast<const unsigned char*>(s.data()), s.size()});
+// Protobuf 的文本与键必须和 Java 的严格 UTF-8 解码一致。排除过长编码、代理项及超出
+// Unicode 范围的标量，不改写原始字节。二进制字段不走文本检查。
+void checkText(std::span<const unsigned char> data) {
+    for (size_t i=0; i<data.size();) {
+        const auto lead=data[i++];
+        if (lead<0x80) continue;
+        check(lead>=0xc2 && lead<=0xf4);
+        const unsigned count=lead<0xe0 ? 1 : lead<0xf0 ? 2 : 3;
+        check(count<=data.size()-i);
+        const auto second=data[i];
+        if (lead==0xe0) check(second>=0xa0);
+        if (lead==0xed) check(second<0xa0);
+        if (lead==0xf0) check(second>=0x90);
+        if (lead==0xf4) check(second<0x90);
+        for (unsigned j=0; j<count; ++j) check((data[i++]&0xc0)==0x80);
+    }
 }
-Bytes write(const Json& v, unsigned depth) {
-    check(depth <= 32);
+void stringField(Bytes& out, unsigned tag, const std::string& s) {
+    check(s.size()<=maxBytes);
+    std::span<const unsigned char> bytes{reinterpret_cast<const unsigned char*>(s.data()), s.size()};
+    checkText(bytes);
+    field(out, tag, bytes);
+}
+Bytes write(const Json& v, unsigned depth, unsigned& budget) {
+    check(depth <= 32 && budget);
+    --budget;
     Bytes out;
     if (v.is_string()) stringField(out, 10, v.get_ref<const std::string&>());
     else if (v.is_number_unsigned()) { out.push_back(16); varint(out, v.get<uint64_t>()); }
@@ -32,15 +56,16 @@ Bytes write(const Json& v, unsigned depth) {
     else if (v.is_binary()) field(out, 42, v.get_binary());
     else if (v.is_null()) out = {64, 1};
     else {
-        check(v.is_array() || v.is_object());
+        check((v.is_array() || v.is_object()) && v.size()<=budget);
         Bytes content;
-        for (const auto& [key, value] : v.items()) {
-            auto child = write(value, depth+1);
-            if (v.is_array()) field(content, 10, child);
-            else {
+        if (v.is_array()) {
+            // 数组按原顺序写入，避免 items() 为每个下标生成无用的字符串键。
+            for (const auto& value : v) field(content, 10, write(value, depth+1, budget));
+        } else {
+            for (const auto& [key, value] : v.items()) {
                 Bytes named;
                 stringField(named, 10, key);
-                field(named, 18, child);
+                field(named, 18, write(value, depth+1, budget));
                 field(content, 10, named);
             }
         }
@@ -73,6 +98,7 @@ struct Reader {
     }
     std::string text() {
         auto data = bytes().input;
+        checkText(data);
         return std::string(data.begin(), data.end());
     }
 };
@@ -116,10 +142,13 @@ Json read(Reader r, unsigned depth, unsigned& budget) {
     return result;
 }
 }
-Bytes encode(const Json& value) { return write(value, 0); }
+Bytes encode(const Json& value) {
+    unsigned budget = maxValues;
+    return write(value, 0, budget);
+}
 Json decode(std::span<const unsigned char> bytes) {
     check(bytes.size() <= maxBytes);
-    unsigned budget = 100000;
+    unsigned budget = maxValues;
     return read({bytes}, 0, budget);
 }
 }
