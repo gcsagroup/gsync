@@ -5,23 +5,35 @@ function normalized(value) {
 
 // 只索引站点名，不把网址里的访问参数、用户名或路径放进建议。
 function siteName(url) {
-    const match = /^(?:https?:\/\/)?(?:[^/?#@]*@)?([^/?#:@\s]+)/i.exec(url)
+    // 先截断路径，再从最后一个 @ 后取站点，避免带多个 @ 的旧网址把凭据片段当成站名。
+    const address = String(url || "").trim().replace(/^(?:https?:)?\/\//i, "")
+    const stop = address.search(/[/?#]/)
+    const authority = stop < 0 ? address : address.slice(0, stop)
+    if (/[\s\\]/.test(authority)) return ""
+    const host = authority.slice(authority.lastIndexOf("@") + 1)
+    const match = /^(\[[0-9a-f:.]+\]|[^:@[\]]+)(?::\d+)?$/i.exec(host)
     return match ? normalized(match[1]).replace(/^www\./, "") : ""
 }
 
 // 每条收藏保留一份修订。整条父链参与文件夹匹配，旧数据中的循环父链到首次重复为止。
 function indexPages(pages, folders) {
     const byId = new Map(folders.map(f => [f.id, f]))
+    // 父链只属于本次快照，同目录的条目共享只读集合。无效父链仍按首次重复截断。
+    const ancestry = new Map()
     return pages.map(page => {
-        const parents = new Set()
-        const names = []
-        for (let f = byId.get(page.parent); f && !parents.has(f.id); f = byId.get(f.parent)) {
-            parents.add(f.id)
-            names.push(normalized(f.title))
+        if (!ancestry.has(page.parent)) {
+            const parents = new Set()
+            const names = []
+            for (let f = byId.get(page.parent); f && !parents.has(f.id); f = byId.get(f.parent)) {
+                parents.add(f.id)
+                names.push(normalized(f.title))
+            }
+            ancestry.set(page.parent, {parents, names})
         }
+        const chain = ancestry.get(page.parent)
         const sites = Array.from(new Set(page.urls.map(siteName).filter(site => !!site)))
-        return {id: page.id, revision: page.revision, title: page.title, parents: parents, sites: sites, cached: !!page.cached,
-                search: [normalized(page.title)].concat(sites, names).join("\n")}
+        return {id: page.id, revision: page.revision, title: page.title, parents: chain.parents, sites: sites, cached: !!page.cached,
+                search: [normalized(page.title)].concat(sites, chain.names).join("\n")}
     })
 }
 
@@ -68,21 +80,16 @@ function suggest(rows, folders, directory, selectedId, request) {
         add("topic", term, hits)
         if (options.length === 2) break
     }
-    const selected = rows.find(row => row.id === selectedId)
+    const selected = options.length < 2 && rows.find(row => row.id === selectedId)
     if (selected) add("selected", selected.title || selected.sites[0], [selected])
-    const current = folders.find(f => f.id === directory)
+    const current = options.length < 2 && folders.find(f => f.id === directory)
     if (current) add("folder", current.title, rows.filter(row => row.parents.has(directory)), directory)
     if (options.length < 2) {
         const sites = new Map()
-        const directories = new Map()
         for (const row of rows) {
             for (const site of row.sites) {
                 if (!sites.has(site)) sites.set(site, [])
                 sites.get(site).push(row)
-            }
-            for (const id of row.parents) {
-                if (!directories.has(id)) directories.set(id, [])
-                directories.get(id).push(row)
             }
         }
         const popular = Array.from(sites).filter(pair => pair[1].length > 1)
@@ -91,7 +98,16 @@ function suggest(rows, folders, directory, selectedId, request) {
             add("site", site, items)
             if (options.length === 2) break
         }
-        // 站点分散时补充有内容的目录。与上面相同，父目录的计数包含子目录。
+    }
+    if (options.length < 2) {
+        // 仅在站点建议未填满时为目录分配列表，父目录的计数包含子目录。
+        const directories = new Map()
+        for (const row of rows) {
+            for (const id of row.parents) {
+                if (!directories.has(id)) directories.set(id, [])
+                directories.get(id).push(row)
+            }
+        }
         const ranked = folders.filter(f => directories.has(f.id))
         ranked.sort((a, b) => directories.get(b.id).length - directories.get(a.id).length)
         for (const f of ranked) {
