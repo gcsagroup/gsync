@@ -170,23 +170,66 @@ final class AssistantApi {
             if (provider == Provider.CLAUDE) payload.put("max_tokens", 4096);
             if (provider == Provider.OLLAMA) payload.put("stream", false);
         }
-        JSONObject reply = request(config, payload);
+        return answer(provider, request(config, payload));
+    }
+
+    /** 固定文案可直接展示，避免把模型返回的原文或密钥带入错误提示。 */
+    static final class IncompleteReply extends IOException {
+        IncompleteReply() { super("模型未完整回答，请缩小范围后重试。"); }
+    }
+
+    /** 只允许完整的非流式文本驱动分类。截断、拒答和工具调用即使附带可解析的 JSON 也作废。 */
+    static String answer(Provider provider, JSONObject reply) throws Exception {
         String answer = switch (provider) {
-            case OLLAMA -> reply.getJSONObject("message").getString("content");
-            case GEMINI -> parts(reply.getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts"));
-            case CLAUDE -> parts(reply.getJSONArray("content"));
-            default -> reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+            case OLLAMA -> {
+                JSONObject message = reply.getJSONObject("message");
+                if (!Boolean.TRUE.equals(reply.opt("done")) || !"assistant".equals(message.opt("role"))
+                        || (reply.has("done_reason") && !"stop".equals(reply.opt("done_reason"))))
+                    throw new IncompleteReply();
+                yield messageText(message);
+            }
+            case GEMINI -> {
+                JSONObject candidate = reply.getJSONArray("candidates").getJSONObject(0);
+                if (!"STOP".equals(candidate.opt("finishReason"))) throw new IncompleteReply();
+                yield parts(candidate.getJSONObject("content").getJSONArray("parts"), false);
+            }
+            case CLAUDE -> {
+                if (!"end_turn".equals(reply.opt("stop_reason"))) throw new IncompleteReply();
+                yield parts(reply.getJSONArray("content"), true);
+            }
+            default -> {
+                JSONObject choice = reply.getJSONArray("choices").getJSONObject(0);
+                // 兼容只返回 message 的旧网关。显式 null 表示尚未结束，不能视为缺省。
+                if (choice.has("finish_reason") && !"stop".equals(choice.opt("finish_reason")))
+                    throw new IncompleteReply();
+                yield messageText(choice.getJSONObject("message"));
+            }
         };
-        if (answer.trim().isEmpty() || answer.length() > 64000) throw new IOException("模型未返回有效答复");
+        if (answer.length() > 64000 || answer.trim().isEmpty()) throw new IncompleteReply();
         return answer.trim();
     }
 
-    private static String parts(JSONArray parts) throws Exception {
+    private static String messageText(JSONObject message) throws IncompleteReply {
+        if ((!message.isNull("refusal") && !"".equals(message.opt("refusal")))
+                || (!message.isNull("tool_calls") && (!(message.opt("tool_calls") instanceof JSONArray calls) || calls.length() > 0))
+                || !message.isNull("function_call") || !(message.opt("content") instanceof String text))
+            throw new IncompleteReply();
+        return text;
+    }
+
+    // 思考片段不参与面向用户的答复，遇到非文本操作不能只拼接前面的文字。
+    private static String parts(JSONArray parts, boolean claude) throws Exception {
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < parts.length(); i++) {
             JSONObject part = parts.getJSONObject(i);
-            if (!part.optBoolean("thought")) text.append(part.optString("text", ""));
+            if (claude) {
+                Object type = part.opt("type");
+                if ("thinking".equals(type) || "redacted_thinking".equals(type)) continue;
+                if (!"text".equals(type)) throw new IncompleteReply();
+            } else if (part.optBoolean("thought")) continue;
+            if (!(part.opt("text") instanceof String value) || value.length() > 64000 - text.length())
+                throw new IncompleteReply();
+            text.append(value);
         }
         return text.toString();
     }

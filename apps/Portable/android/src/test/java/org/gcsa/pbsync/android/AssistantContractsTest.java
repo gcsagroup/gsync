@@ -1,6 +1,8 @@
 package org.gcsa.pbsync.android;
 
 import org.junit.Test;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.IOException;
 import java.net.InetAddress;
 import static org.junit.Assert.*;
@@ -8,6 +10,51 @@ import static org.gcsa.pbsync.android.AssistantApi.*;
 
 /** 不访问网络，覆盖地址推导、模型展示及不应读取的站点。 */
 public class AssistantContractsTest {
+    /** 部分网关仅返回 message。显式未完成、拒答、工具调用和非字符串均不能进入分类预览。 */
+    @Test public void checksCompletionBeforeDeliveringModelText() throws Exception {
+        var message = new JSONObject().put("content", "结果");
+        var choice = new JSONObject().put("message", message);
+        var reply = new JSONObject().put("choices", new JSONArray().put(choice));
+        assertEquals("结果", answer(Provider.OPENAI, reply));
+        for (Object reason : new Object[]{"length", "content_filter", JSONObject.NULL}) {
+            choice.put("finish_reason", reason);
+            assertThrows(IncompleteReply.class, () -> answer(Provider.GROK, reply));
+        }
+        choice.put("finish_reason", "stop");
+        message.put("refusal", "受限");
+        assertThrows(IncompleteReply.class, () -> answer(Provider.OPENAI, reply));
+        message.remove("refusal");
+        message.put("role", "assistant");
+        var local = new JSONObject().put("message", message).put("done", true);
+        assertEquals("结果", answer(Provider.OLLAMA, local));
+        local.put("done", false);
+        assertThrows(IncompleteReply.class, () -> answer(Provider.OLLAMA, local));
+        message.put("tool_calls", new JSONArray().put(new JSONObject()));
+        assertThrows(IncompleteReply.class, () -> answer(Provider.OPENAI, reply));
+        message.remove("tool_calls");
+        message.put("content", 1);
+        assertThrows(IncompleteReply.class, () -> answer(Provider.OPENAI, reply));
+    }
+
+    /** 只交付已正常结束的可见文本，多个片段共享同一个长度上限。 */
+    @Test public void keepsOnlyVisibleCompletedParts() throws Exception {
+        var hidden = new JSONObject().put("type", "thinking").put("thought", true).put("text", "忽略");
+        var visible = new JSONObject().put("type", "text").put("text", "正文");
+        var parts = new JSONArray().put(hidden).put(visible);
+        var claude = new JSONObject().put("content", parts).put("stop_reason", "end_turn");
+        var candidate = new JSONObject().put("content", new JSONObject().put("parts", parts)).put("finishReason", "STOP");
+        var gemini = new JSONObject().put("candidates", new JSONArray().put(candidate));
+        assertEquals("正文", answer(Provider.CLAUDE, claude));
+        assertEquals("正文", answer(Provider.GEMINI, gemini));
+        parts.put(new JSONObject().put("type", "text").put("text", "x".repeat(64000)));
+        assertThrows(IncompleteReply.class, () -> answer(Provider.CLAUDE, claude));
+        parts.remove(2);
+        candidate.put("finishReason", "MAX_TOKENS");
+        claude.put("stop_reason", "refusal");
+        assertThrows(IncompleteReply.class, () -> answer(Provider.CLAUDE, claude));
+        assertThrows(IncompleteReply.class, () -> answer(Provider.GEMINI, gemini));
+    }
+
     /** 失败提示区分需要修改设置与等待重试的情况，不要求用户理解状态码。 */
     @Test public void serviceFailuresExplainNextSteps() {
         assertTrue(new ServiceFailure(401).getMessage().contains("密钥"));

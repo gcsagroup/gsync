@@ -246,7 +246,7 @@ final class AssistantPage implements AutoCloseable {
         job = network.submit(() -> {
             try { request.run(token); }
             catch (Exception failure) {
-                String reason = failure instanceof AssistantApi.ServiceFailure
+                String reason = failure instanceof AssistantApi.ServiceFailure || failure instanceof AssistantApi.IncompleteReply
                         || "正文过长，请减少选择的篇数".equals(failure.getMessage())
                     ? failure.getMessage() : "请求未完成，请检查网络和模型设置。";
                 complete(token, () -> chat.reply(reason));
