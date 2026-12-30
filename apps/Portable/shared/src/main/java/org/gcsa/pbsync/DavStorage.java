@@ -1,6 +1,7 @@
 package org.gcsa.pbsync;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
 import okhttp3.Credentials;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -8,6 +9,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -15,6 +17,9 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 /** 远端对象传输。身份验证只发往配置的端点，拒绝重定向和不受限的文件名。 */
 public final class DavStorage {
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
+    private static final int MAX_OBJECT = 2 * 1024 * 1024;
+    private static final Pattern BLOCK_NAME = Pattern.compile("[0-9a-f]{64}\\.pbo");
+    private static final Pattern STRONG_ETAG = Pattern.compile("\"[!#-~]{0,2046}\"");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).callTimeout(30, SECONDS).build();
     // 局域网明文连接不经过系统代理，避免把登录信息交给代理服务器。
@@ -62,23 +67,24 @@ public final class DavStorage {
 
     /** 直连的单次响应保留条件标签和状态。此路径从不安装 OkHttp 磁盘缓存或跟随重定向。 */
     public record ObjectReply(int code,String tag,byte[] data) {}
+    /** GET 使用条件读取，PUT 必须创建或按明确版本替换。锁定后不交付在途结果。 */
     public ObjectReply objectRequest(String name,byte[] upload,String tag) throws IOException {
-        if(!name.equals("manifest.pbv") && !name.matches("[0-9a-f]{64}\\.pbo")) throw new IOException("保险库对象名无效。");
-        if(tag!=null && !tag.matches("\"[!#-~]{0,2046}\"")) throw new IOException("远端版本标签无效。");
+        if(!name.equals("manifest.pbv") && !BLOCK_NAME.matcher(name).matches()) throw new IOException("保险库对象名无效。");
+        if(tag!=null && !STRONG_ETAG.matcher(tag).matches()) throw new IOException("远端版本标签无效。");
         Request.Builder op=request(root.newBuilder().addPathSegment(name).build()).header("Cache-Control","no-store");
         if(upload==null) {
             op.get();
             if(tag!=null) op.header("If-None-Match",tag);
         } else {
-            if(upload.length>2*1024*1024) throw new IOException("远端对象超过上限。");
+            if(upload.length>MAX_OBJECT) throw new IOException("远端对象超过上限。");
             op.put(RequestBody.create(upload,BINARY)).header(tag==null?"If-None-Match":"If-Match",tag==null?"*":tag);
         }
         try(Response reply=client().newCall(op.build()).execute()) {
-            if (revoked.getAsBoolean()) throw new VaultException("保险库已锁定。");
+            checkActive();
             String etag=reply.header("ETag");
-            if(etag!=null && !etag.matches("\"[!#-~]{0,2046}\"")) etag=null;
+            if(etag!=null && !STRONG_ETAG.matcher(etag).matches()) etag=null;
             byte[] data=upload==null && reply.code()==200 && reply.body()!=null
-                ?SpaceSession.readLimited(reply.body().byteStream(),2*1024*1024):new byte[0];
+                ?readBody(reply.body(), MAX_OBJECT):new byte[0];
             return new ObjectReply(reply.code(),etag,data);
         }
     }
@@ -89,8 +95,9 @@ public final class DavStorage {
         Request op = request(root).header("Depth", "1").method("PROPFIND",
             RequestBody.create(body, MediaType.get("application/xml; charset=utf-8"))).build();
         try (Response reply = client().newCall(op).execute()) {
+            checkActive();
             if (reply.code() != 207 || reply.body() == null) throw new VaultException("无法确认目录为空，请检查服务器地址和访问权限。");
-            return SpaceSession.readLimited(reply.body().byteStream(), 1024 * 1024);
+            return readBody(reply.body(), 1024 * 1024);
         }
     }
 
@@ -99,8 +106,20 @@ public final class DavStorage {
     /** 规范化的根目录用于校验 DAV 响应，不能从响应中采纳新的服务器地址。 */
     public String address() { return root.toString(); }
 
-    private Request.Builder request(HttpUrl url) throws IOException {
+    // 长度头只用于提前拒绝，未知长度和解压后的实际数据仍按字节核对。读取期间可能已经锁库。
+    private byte[] readBody(ResponseBody body, int limit) throws IOException {
+        if (body.contentLength() > limit) throw new VaultException("文件超过大小上限。");
+        byte[] data = SpaceSession.readLimited(body.byteStream(), limit);
+        checkActive();
+        return data;
+    }
+
+    private void checkActive() throws VaultException {
         if (revoked.getAsBoolean()) throw new VaultException("保险库已锁定。");
+    }
+
+    private Request.Builder request(HttpUrl url) throws IOException {
+        checkActive();
         return new Request.Builder().url(url).header("Authorization", authorization);
     }
 

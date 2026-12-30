@@ -568,12 +568,19 @@ public final class SpaceSession implements AutoCloseable {
         }
     }
 
+    /** 读取到 EOF，调用方负责关闭。只多读一个字节区分恰好达限与超限，短读不代表结束。 */
     public static byte[] readLimited(InputStream stream, int limit) throws IOException {
-        ByteArrayOutputStream result = new ByteArrayOutputStream();
-        byte[] block = new byte[16384];
-        int count;
-        while ((count = stream.read(block)) != -1) {
-            if (result.size() > limit - count) throw new VaultException("文件超过大小上限。");
+        if (limit < 0) throw new IllegalArgumentException("读取上限不能为负数。");
+        int capacity = Math.min(limit, 16384);
+        ByteArrayOutputStream result = new ByteArrayOutputStream(Math.min(capacity, 1024));
+        byte[] block = new byte[Math.max(1, capacity)];
+        while (true) {
+            int remaining = limit - result.size();
+            int count = stream.read(block, 0, remaining >= block.length ? block.length : remaining + 1);
+            if (count == -1) break;
+            // 部分文件提供方发生故障时持续返回零，继续循环只会占用工作线程。
+            if (count <= 0) throw new VaultException("无法继续读取文件。");
+            if (count > remaining) throw new VaultException("文件超过大小上限。");
             result.write(block, 0, count);
         }
         return result.toByteArray();
