@@ -17,6 +17,9 @@ final class AssistantReader implements AutoCloseable {
     }
 
     private final ExecutorService downloads = Executors.newFixedThreadPool(4);
+    // 提交与撤销使用同一把锁。线程池关闭时移出的排队任务也必须唤醒等待结果的调用者。
+    private final Set<Future<Page>> pending = new HashSet<>();
+    private volatile long generation;
     private final Map<String, Page> cache = new LinkedHashMap<>(32, 0.75f, true);
     private final OkHttpClient http;
     private volatile boolean closed;
@@ -47,17 +50,35 @@ final class AssistantReader implements AutoCloseable {
     /** 相同 URL 只分配一个任务；按输入顺序取回，失败项不进入缓存，下次可补读。 */
     List<Page> read(List<String> urls) throws Exception {
         Map<String, Future<Page>> tasks = new LinkedHashMap<>();
-        for (String url : urls) tasks.computeIfAbsent(url, key -> downloads.submit(() -> fetch(key)));
+        long batch;
         try {
-            List<Page> pages = new ArrayList<>();
+            synchronized (this) {
+                if (closed || Thread.currentThread().isInterrupted()) throw new CancellationException();
+                batch = generation;
+                for (String url : urls) {
+                    if (tasks.containsKey(url)) continue;
+                    Future<Page> task = downloads.submit(() -> fetch(url, batch));
+                    tasks.put(url, task);
+                    pending.add(task);
+                }
+            }
+            List<Page> pages = new ArrayList<>(urls.size());
             for (String url : urls) pages.add(tasks.get(url).get());
+            if (batch != generation) throw new CancellationException();
             return pages;
         } finally {
-            for (Future<Page> task : tasks.values()) task.cancel(true);
+            synchronized (this) {
+                for (Future<Page> task : tasks.values()) {
+                    pending.remove(task);
+                    task.cancel(true);
+                }
+            }
         }
     }
 
-    private Page fetch(String address) {
+    private Page fetch(String address, long batch) {
+        // 取消运行中的请求会腾出线程，尚未逐个取消的排队任务此时也不得开始读取。
+        if (batch != generation) return new Page("", "已取消读取");
         synchronized (cache) {
             Page existing = cache.get(address);
             if (existing != null) return existing;
@@ -65,7 +86,7 @@ final class AssistantReader implements AutoCloseable {
         HttpUrl url = HttpUrl.parse(address);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         try {
-            for (int hop = 0; hop <= 5 && !closed; hop++) {
+            for (int hop = 0; hop <= 5 && batch == generation; hop++) {
                 if (Thread.currentThread().isInterrupted()) break;
                 // OkHttp 可绕过 DNS 直接连接 IP 字面量，故每一跳也单独核验。
                 if (url == null || !url.isHttps() || !url.username().isEmpty() || !url.password().isEmpty())
@@ -97,7 +118,7 @@ final class AssistantReader implements AutoCloseable {
                     if (text.length() > 24000) return new Page("", "文章太长，无法读完");
                     Page result = new Page(text, "");
                     synchronized (cache) {
-                        if (!closed && !Thread.currentThread().isInterrupted()) {
+                        if (batch == generation && !Thread.currentThread().isInterrupted()) {
                             cache.put(address, result);
                             if (cache.size() > 48) cache.remove(cache.keySet().iterator().next());
                         }
@@ -112,12 +133,20 @@ final class AssistantReader implements AutoCloseable {
         return new Page("", "未能完成读取");
     }
 
-    void cancel() { http.dispatcher().cancelAll(); }
+    /** 撤销当前批次，包括尚未发出网络请求的任务。后续确认的批次可复用阅读器。 */
+    synchronized void cancel() {
+        generation++;
+        for (Future<Page> task : pending) task.cancel(true);
+        pending.clear();
+        http.dispatcher().cancelAll();
+    }
 
-    @Override public void close() {
+    /** 锁库后禁止提交新批次，不再向调用方交付缓存中的正文。 */
+    @Override public synchronized void close() {
+        if (closed) return;
         closed = true;
-        downloads.shutdownNow();
         cancel();
+        downloads.shutdownNow();
         synchronized (cache) { cache.clear(); }
     }
 }
