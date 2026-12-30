@@ -45,22 +45,8 @@ struct WebDavSync::Context {
     SyncBinding binding;
     std::shared_ptr<pb::SqlVault> source;
     std::shared_ptr<std::atomic_bool> revoked = std::make_shared<std::atomic_bool>(false);
-    // 仅由串行后台任务读写。记录开始时看见的代次，不把交换期间出现的新编辑误标为已同步。
-    int64_t lastLocal = -1, lastRemote = -1;
-    bool exchange(pb::RevisionStore &remote) {
-        if (source->identity() != remote.identity())
-            throw pb::Fault("此目录属于其他保险库，请更换目录。");
-        const auto localVersion = source->generation();
-        const auto remoteVersion = remote.generation();
-        if (remoteVersion < lastRemote)
-            throw pb::Fault("远端版本已回退，已暂停写入。请核对同步目录。");
-        if (localVersion == lastLocal && remoteVersion == lastRemote)
-            return false;
-        const bool imported = pb::synchronizeVault(*source, remote);
-        lastLocal = localVersion;
-        lastRemote = remoteVersion;
-        return imported;
-    }
+    // 只在同一绑定的串行后台任务之间复用，断开连接后丢弃。
+    pb::SyncProgress progress;
 };
 
 WebDavSync::WebDavSync() {
@@ -163,15 +149,14 @@ void WebDavSync::confirm(const QString &master) {
         bool importedRows = false;
         if (existing) {
             remote = pb::openRemoteVault(transport, password->value, false);
-            importedRows = scope->exchange(*remote);
+            importedRows = pb::synchronizeVault(local, *remote, scope->progress, pb::SyncManifest::justOpened);
         } else {
             // 本地库和远端库使用不同的盐和派生算法。复验一次主密码即可创建可独立解锁的远端库。
             local.verifyMasterPassword(password->value);
             if (*scope->revoked || hasVault(*access, local)) throw pb::Fault("目标目录已变化，请返回重新检查。");
             const auto before = local.generation();
             remote = pb::restoreRemoteVault(transport, password->value, local);
-            scope->lastLocal = before;
-            scope->lastRemote = 1;
+            scope->progress = {before, 1};
         }
         auto key = remote->recoveryKey();
         access->remoteKey = pb::base64(key);
@@ -201,11 +186,12 @@ void WebDavSync::synchronize() {
     if (!context_ || !linked_ || busy_ || !access_) return;
     start([this, scope = context_, access = access_, remote = peer_]() mutable {
         // 恢复授权只允许打开已存在的同一库。目录被清空也不能静默重建、回灌数据。
+        const auto read = remote ? pb::SyncManifest::refresh : pb::SyncManifest::justOpened;
         if (!remote) {
             auto transport = std::make_shared<SessionTransport>(*access, scope->revoked);
             remote = pb::openRemoteVault(transport, access->remoteKey, false, true);
         }
-        const bool importedRows = scope->exchange(*remote);
+        const bool importedRows = pb::synchronizeVault(*scope->source, *remote, scope->progress, read);
         return [this, remote, importedRows] {
             peer_ = remote;
             if (importedRows) {
@@ -223,7 +209,7 @@ void WebDavSync::unlink() {
         timer_.stop();
         access_.reset();
         peer_.reset();
-        context_->lastLocal = context_->lastRemote = -1;
+        context_->progress = {};
         linked_ = false;
         error_.clear();
     } catch (const std::exception &) {

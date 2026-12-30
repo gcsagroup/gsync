@@ -172,11 +172,14 @@ public:
         for(bool books:{true,false}) forEach(books,[&](const Json& row){ visitItem(books,row,visit); });
     }
     // 只在本地库绑定的专用会话中运行。远端版本变化时整次重新规划，不能把旧的获胜指针写回本地。
-    bool synchronize(SqlVault& local) {
+    bool synchronize(SqlVault& local, SyncProgress& progress, SyncManifest read) {
         check(local.identity()==id_,"该目录属于其他保险库，请更换目录。");
         const auto localVersion=local.generation();
+        if(read==SyncManifest::refresh) refresh();
+        auto base=manifestGeneration(root_);
+        check(base>=progress.remote,"远端版本已回退，请检查同步目录。");
+        if(localVersion==progress.local && base==progress.remote) return false;
         auto heads=local.syncHeads();
-        auto base=generation();
         sync::Exchange exchange(local,*this);
         for(bool books:{true,false}) forEach(books,[&](const Json& row){
             const auto id=text(row,"id"), remoteHead=text(row,"revision");
@@ -196,7 +199,10 @@ public:
             ++base;
         }
         check(generation()==base,"远端保险库有新改动，将重新同步。");
-        return exchange.apply(localVersion);
+        const bool changed=exchange.apply(localVersion);
+        // 上传可能推进远端代次。仅确认已交换到的版本，本地沿用起始代次，避免漏掉并发编辑。
+        progress={localVersion,base};
+        return changed;
     }
     void commit(bool books, int64_t generation, std::span<const Json> rows) override {
         std::lock_guard lock(mutex_);
@@ -504,10 +510,10 @@ void commitBookmarkPlan(RevisionStore& store, int64_t generation, std::span<cons
     if(auto peer=dynamic_cast<Remote*>(&store)) peer->commitPlan(generation,rows);
     else store.commit(true,generation,rows);
 }
-bool synchronizeVault(SqlVault& local,RevisionStore& remote) {
+bool synchronizeVault(SqlVault& local,RevisionStore& remote,SyncProgress& progress,SyncManifest read) {
     auto peer=dynamic_cast<Remote*>(&remote);
     check(peer!=nullptr,"同步目标必须是远端保险库。");
-    return peer->synchronize(local);
+    return peer->synchronize(local,progress,read);
 }
 
 }

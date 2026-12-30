@@ -25,7 +25,7 @@ struct PBVault {
     std::optional<PendingWrite> pending;
     bool canPresentKey;
     // 仅供当前绑定的独立连接使用。断开、换库或锁定后销毁整个句柄。
-    int64_t localVersion=-1, remoteVersion=-1;
+    SyncProgress progress;
     // 仅在提交新账号期间逐个构造附件清单，避免把多份 10 MiB 正文放进同一 JSON。
     // 这里没有文件正文，后续保存只接受当前句柄生成的引用。
     Json loginFiles=Json::array();
@@ -375,24 +375,21 @@ extern "C" int pb_sync(PBVault* vault,int mode,const char* url,const char* user,
         if(!*credential) throw Fault("请输入解锁凭据。");
         auto transport=std::make_shared<SyncTransport>(appleDAV(url,user,access),cancelled);
         std::shared_ptr<RevisionStore> remote;
-        const auto before=local->generation();
         bool changed=false;
         if(mode==2) {
+            const auto before=local->generation();
             local->verifyMasterPassword(credential);
             if(cancelled() || appleInspect(url,user,access,local->identity(),cancelled))
                 throw Fault("同步目录已变化，请返回重新检查。");
             remote=restoreRemoteVault(transport,credential,*local);
-            vault->remoteVersion=1;
+            vault->progress={before,1};
         } else {
             remote=openRemoteVault(transport,credential,false,mode==3);
-            if(remote->identity()!=local->identity()) throw Fault("该目录属于其他保险库，请更换目录。");
-            auto version=remote->generation();
-            if(mode==3 && version<vault->remoteVersion) throw Fault("远端版本已回退，请检查同步目录。");
-            if(mode!=3 || before!=vault->localVersion || version!=vault->remoteVersion)
-                changed=synchronizeVault(*local,*remote);
-            vault->remoteVersion=version;
+            // 手动绑定不同目录时不沿用上个目录的代次，失败也不能清除仍有效的旧回执。
+            auto progress=mode==3?vault->progress:SyncProgress{};
+            changed=synchronizeVault(*local,*remote,progress,SyncManifest::justOpened);
+            vault->progress=progress;
         }
-        vault->localVersion=before;
         if(mode!=3) {
             auto bytes=remote->recoveryKey();
             struct Wipe { Bytes& value; ~Wipe(){secureClear(value.data(),value.size());} } wipe{bytes};

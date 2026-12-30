@@ -1,5 +1,7 @@
 // 使用实际远端存储实现与合成内存对象服务，测试条件访问和清单回执，不连接真实 WebDAV。
 #include "remote_vault.hpp"
+#include "sql_vault.hpp"
+#include <QTemporaryDir>
 #include <iostream>
 
 namespace {
@@ -35,6 +37,36 @@ public:
         return {201, {}, omitTag ? "" : next};
     }
 };
+
+// 新开会话复用首次读取。上传成功后下一轮只探测一次，换成回退的独立会话也不能降低已确认代次。
+void checkSyncReceipt() {
+    QTemporaryDir temp;
+    check(temp.isValid(), "无法创建测试目录");
+    const auto path = Path(temp.filePath("local.gsync").toStdWString());
+    auto local = SqlVault::create(path, "synthetic-test-only");
+    auto transport = std::make_shared<MemoryObjects>();
+    auto remote = restoreRemoteVault(transport, "synthetic-test-only", *local);
+    const auto original = transport->objects.at("manifest.pbv");
+    const auto first = local->generation();
+    auto row = local->current(true).front();
+    row["parents"] = Json::array({row.at("id")});
+    row["id"] = "22222222-2222-4333-8444-555555555555";
+    row["time"]["milliseconds"] = 1;
+    local->commit(true, first, std::span(&row, 1));
+    SyncProgress progress;
+    const auto before = transport->manifestReads;
+    check(!synchronizeVault(*local, *remote, progress, SyncManifest::justOpened), "单向上传不应改变本地显示");
+    check(progress.local == local->generation() && progress.remote == 2, "未记录上传后的确认代次");
+    check(transport->manifestReads == before + 2, "新开会话只需提交前后复核");
+    const auto blocks = transport->blockReads;
+    check(!synchronizeVault(*local, *remote, progress, SyncManifest::refresh), "未变更时不应导入");
+    check(transport->manifestReads == before + 3 && transport->blockReads == blocks, "空闲轮次重复读取");
+    transport->objects["manifest.pbv"] = original;
+    auto stale = openRemoteVault(transport, "synthetic-test-only", false);
+    bool refused = false;
+    try { synchronizeVault(*local, *stale, progress, SyncManifest::justOpened); } catch (const Fault&) { refused = true; }
+    check(refused && progress.remote == 2, "重开连接时接受了旧清单");
+}
 
 void checkManifest() {
     auto transport = std::make_shared<MemoryObjects>();
@@ -73,7 +105,7 @@ void checkManifest() {
 }
 
 int main() {
-    try { checkManifest(); }
+    try { checkManifest(); checkSyncReceipt(); }
     catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

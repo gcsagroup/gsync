@@ -11,6 +11,12 @@ class SqlVault;
 std::shared_ptr<RevisionStore> restoreRemoteVault(std::shared_ptr<VaultTransport> target,std::string_view password,const SqlVault& source);
 // 分类预览只对指定代次有效，远端条件写冲突时不允许重放到新的目录树。
 void commitBookmarkPlan(RevisionStore& store, int64_t generation, std::span<const Json> rows);
-// 对同一身份的两个已解锁库交换增量。调用方独占远端会话，返回值表示是否有本地可见条目改变。
-bool synchronizeVault(SqlVault& local, RevisionStore& remote);
+// 同一绑定内最后一次成功交换的起始本地代次和已确认远端代次。切换绑定必须重置。
+struct SyncProgress {
+    int64_t local = -1, remote = -1;
+};
+// 只有本轮刚从服务端打开的会话才能复用已读清单。常驻会话每轮开始都要重新探测。
+enum class SyncManifest { justOpened, refresh };
+// 调用方独占同一身份的两个已解锁库，返回本地可见条目是否改变。失败保留上一轮回执。
+bool synchronizeVault(SqlVault& local, RevisionStore& remote, SyncProgress& progress, SyncManifest manifest);
 }
