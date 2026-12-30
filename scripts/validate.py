@@ -62,7 +62,8 @@ def main():
         # 浏览器直连、原生写入和 Qt 本地筛选共用 Node 运行器，只读取合成资料。
         run('extension',['node','--test','--test-reporter=tap','Tests/extension.test.mjs',
                          'Tests/native-writes.test.mjs','Tests/bookmark-sync.test.mjs',
-                         'Tests/remote-bookmarks.test.mjs','Tests/bookmark-filters.test.mjs'],counted=True)
+                         'Tests/remote-bookmarks.test.mjs','Tests/remote-core.test.mjs',
+                         'Tests/bookmark-filters.test.mjs'],counted=True)
         run('independent-crypto',[py,'scripts/independent-crypto-check.py'])
         run('format-v1',[py,'scripts/check-format-vector.py'])
     finally:
