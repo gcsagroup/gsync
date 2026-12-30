@@ -63,4 +63,6 @@ dependencies {
     implementation 'androidx.sqlite:sqlite:2.7.0'
     implementation 'com.squareup.okhttp3:okhttp:4.11.0'
     testImplementation 'junit:junit:4.13.2'
+    // JVM 模型回执测试需要真实 JSON 解析，设备仍沿用 Android 系统实现。
+    testImplementation 'org.json:json:20260814'
 }
