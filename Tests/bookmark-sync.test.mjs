@@ -117,3 +117,37 @@ test('删除权限错误不报告成功，重试按原身份删除', async () =>
   await sync.sync();
   assert.ok(!nodes.has('3'));
 });
+
+// 前一个新增已在浏览器落地时，后一个新增失败不能让重试给已落地书签分配新身份。
+test('批量新增中途失败后重试不重复创建，也不提前确认整批基线', async () => {
+  const {sync, saved, api, nodes, remote} = fixture();
+  await sync.sync({firstConfirmed:true});
+  const template = remote.get(saved.bookmarkMapping['3']);
+  const first = crypto.randomUUID(), last = crypto.randomUUID();
+  remote.set(first,{...template,id:first,title:'第一项',order:1});
+  remote.set(last,{...template,id:last,title:'第二项',order:2});
+  const create = api.bookmarks.create;
+  api.bookmarks.create = async value => {
+    if (value.title === '第二项') throw new Error('创建中断');
+    return create(value);
+  };
+  await assert.rejects(sync.sync(), /创建中断/);
+  const created = [...nodes.values()].find(node => node.title === '第一项');
+  assert.equal(saved.bookmarkMapping[created.id], first);
+  assert.equal(saved.bookmarkBaseline[last], undefined);
+  api.bookmarks.create = create;
+  await sync.sync();
+  assert.equal([...nodes.values()].filter(node => node.url).length, 3);
+  assert.equal(remote.size, 5);
+});
+
+// 如果存储本身也失败，必须告知身份尚未持久化，以免误以为可以无条件重试。
+test('批量新增后保存映射失败给出核对提示', async () => {
+  const {sync, saved, api, remote} = fixture();
+  await sync.sync({firstConfirmed:true});
+  const id = crypto.randomUUID();
+  remote.set(id,{...remote.get(saved.bookmarkMapping['3']),id,title:'已写入',order:1});
+  api.storage.local.set = async () => { throw new Error('存储配额不足'); };
+  await assert.rejects(sync.sync(), /映射未保存/);
+  assert.equal(saved.bookmarkBaseline[id], undefined);
+});

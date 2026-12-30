@@ -247,7 +247,14 @@ export class BookmarkSync {
       const expected=await this.#writeBack(now,exchange.remote);
       return await this.#finish(exchange,expected);
     } catch(error) {
-      await this.api.storage.local.set({bookmarkLastError:String(error?.message??'同步未完成').slice(0,2000)}).catch(()=>{});
+      // 浏览器创建和删除无法整批回滚。中途失败只保存已落地的编号，不能确认未完成的字段基线。
+      const recovery={bookmarkLastError:String(error?.message??'同步未完成').slice(0,2000)};
+      if(now?.mappingChanged) recovery.bookmarkMapping=now.mapping;
+      try {
+        await this.api.storage.local.set(recovery);
+      } catch(storageError) {
+        if(now?.mappingChanged) throw new Error('同步中断且书签映射未保存，请核对已写入的收藏',{cause:storageError});
+      }
       throw error;
     } finally {this.running=false;}
   }
