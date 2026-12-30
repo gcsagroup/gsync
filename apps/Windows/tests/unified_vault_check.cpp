@@ -39,6 +39,20 @@ int wmain(int argc, wchar_t** argv) {
         const Path folder(argv[1]);
         const Path file = folder / L"中文保险库.gsync";
         auto storage = SqlVault::create(file, "测试口令");
+        // 重复整块与短尾块可完整回读；错误的尾块引用不能被误当作前一块的前缀。
+        const Bytes repeated(3*attachmentBlocks::width+9,0x36);
+        auto descriptor=attachmentBlocks::create(*storage,"sample","repeated.bin",repeated,{});
+        check(attachmentBlocks::read(*storage,descriptor)==repeated,"重复附件块回读不一致");
+        auto invalid=descriptor;
+        invalid["remoteSize"]=static_cast<double>(repeated.size())+0.5;
+        rejected([&] { attachmentBlocks::read(*storage,invalid); });
+        invalid=descriptor;
+        invalid["chunks"][3]=descriptor.at("chunks").at(0);
+        invalid["chunks"][3]["size"]=9;
+        rejected([&] { attachmentBlocks::read(*storage,invalid); });
+        invalid=descriptor;
+        invalid["chunks"][1]["size"]=0;
+        rejected([&] { attachmentBlocks::read(*storage,invalid); });
         rejected([&] { SqlVault::create(file, "other"); });
         // 凭据验证失败只引导核对密码或密钥，文件状态不能由解密失败推断。
         try {
