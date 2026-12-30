@@ -45,6 +45,14 @@ target_link_libraries(Gsync-Server PRIVATE dav_core)
 # 图形契约验收使用真实界面和临时加密库；测试程序单独构建，不随发布目录分发。
 if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
+    # 跨端索引和正文处理使用内存样本，独立于桌面、网络服务和实际保险库。
+    enable_testing()
+    add_executable(SharedCoreCheck ../tests/shared_core_check.cpp)
+    target_include_directories(SharedCoreCheck PRIVATE "${reader}/include")
+    target_link_libraries(SharedCoreCheck PRIVATE vault_core)
+    foreach(contract IN ITEMS lookup)
+        add_test(NAME SharedCore-${contract} COMMAND SharedCoreCheck ${contract})
+    endforeach()
     qt_add_executable(QtWindowsCheck site_icons.cpp image_thumbnail.cpp attachment_preview.cpp ../tests/qt_windows_check.cpp ../tests/qt_dialog_checks.cpp ../tests/qt_ai_checks.cpp session.cpp recovery_view.cpp credential_prompt.cpp integrations.cpp library.cpp bookmark_ai.cpp
         ${sync_sources} hello_binding.cpp ../tests/qt_sync_checks.cpp ../tests/qt_service_checks.cpp
         ${service_sources} startup.cpp ui_tools.cpp desktop_frame.cpp tray_menu.cpp ui.qrc)

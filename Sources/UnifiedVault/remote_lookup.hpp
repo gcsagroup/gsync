@@ -10,6 +10,8 @@ class RemoteLookup {
     struct Group {
         Json bounds;
         std::map<std::string,Json> dirty;
+        // 最后一页删除后 dirty 为空，但仍需从父分片移除这个目录。
+        bool changed = false;
     };
     Json& roots_;
     Load load_;
@@ -30,16 +32,13 @@ class RemoteLookup {
         }
         return it->second;
     }
-    Json leaf(const Group& group, const std::string& id, const std::string& bound) {
-        if (auto it = group.dirty.find(bound); it != group.dirty.end()) return it->second;
-        return load_(group.bounds.at(bound),"rows/"+id);
-    }
     static std::string lower(const Json& bounds, const std::string& key) {
         auto& map = bounds.get_ref<const Json::object_t&>();
         auto it = map.upper_bound(key);
         return it == map.begin() ? "" : std::prev(it)->first;
     }
 public:
+    // 根表属于本次清单快照。回调负责按用途校验不可变块，不在此处发布清单。
     RemoteLookup(Json& roots, Load load, Save save) : roots_(roots), load_(std::move(load)), save_(std::move(save)) {}
     // 有符号序号映射为定长无符号十六进制，字典序与各端 SQL 的 (position,id) 一致。
     static std::string key(int64_t order, std::string_view id) {
@@ -57,7 +56,12 @@ public:
             if (remove) return;
             g.bounds[bound]=""; g.dirty[bound]=Json::object();
         }
-        if (!g.dirty.contains(bound)) g.dirty[bound] = leaf(g,id,bound);
+        if (!g.dirty.contains(bound)) {
+            auto rows = load_(g.bounds.at(bound),"rows/"+id);
+            if (remove && !rows.contains(k)) return;
+            g.dirty.emplace(bound,std::move(rows));
+        }
+        g.changed = true;
         auto& page = g.dirty.at(bound);
         if (remove) {
             page.erase(k);
@@ -73,15 +77,22 @@ public:
             }
         }
     }
+    // 直接定位游标所在的叶页。首个下界被删除时从剩余第一页继续，不扫描之前的所有页。
     std::vector<Json> query(const std::string& id, const PageAfter& after, size_t limit) {
+        if (!limit) return {};
         auto& g=group(id); const auto k=key(after.order,after.id);
-        auto bound=lower(g.bounds,k);
+        const auto& bounds=g.bounds.get_ref<const Json::object_t&>();
+        auto start=bounds.upper_bound(k);
+        if (start!=bounds.begin()) --start;
         std::vector<Json> rows;
-        for (const auto& [start,_] : g.bounds.items()) {
-            if (start<bound) continue;
-            for (auto page=leaf(g,id,start); const auto& [pos,row] : page.items()) {
-                if (pos<=k) continue;
-                rows.push_back(row);
+        for (;start!=bounds.end();++start) {
+            // 暂存页尚无远端引用。仅在本轮迭代借用，不把可变页交给查询方。
+            auto pending=g.dirty.find(start->first);
+            Json loaded;
+            if (pending==g.dirty.end()) loaded=load_(start->second,"rows/"+id);
+            const auto& page=(pending==g.dirty.end()?loaded:pending->second).get_ref<const Json::object_t&>();
+            for (auto it=page.upper_bound(k);it!=page.end();++it) {
+                rows.push_back(it->second);
                 if (rows.size()==limit) return rows;
             }
         }
@@ -89,15 +100,25 @@ public:
     }
     // 先写不可变叶页和目录，调用者再用原 ETag 一次发布所有新入口。
     void flush() {
+        std::set<std::string> changedShards;
         for (auto& [id,g] : groups_) {
+            if (!g.changed) continue;
             for (auto& [bound,rows] : g.dirty) g.bounds[bound]=save_(rows,"rows/"+id);
-            auto& part=shard(id.substr(0,2));
+            const auto prefix=id.substr(0,2);
+            changedShards.insert(prefix);
+            auto& part=shard(prefix);
             if (g.bounds.empty()) part.erase(id);
             else part[id]=save_(g.bounds,"group/"+id);
         }
-        for (auto& [prefix,part] : shards_) {
+        for (const auto& prefix : changedShards) {
+            const auto& part=shards_.at(prefix);
             if (part.empty()) roots_.erase(prefix);
             else roots_[prefix]=save_(part,"lookup/"+prefix);
+        }
+        // 所有写入均成功后再释放暂存页，查询和再次 flush 不应重写未变更的分片。
+        for (auto& [id,g] : groups_) {
+            g.dirty.clear();
+            g.changed=false;
         }
     }
 };
