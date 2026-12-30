@@ -358,6 +358,30 @@ final class CoreTests: XCTestCase {
         let snapshot = try await vault.snapshot()
         XCTAssertEqual(snapshot.items.map(\.id), [item.id])
     }
+    // 版本条件只能指向一个明确对象，标签内部的逗号合法，多个带引号的候选不合法。
+    func testWebDAVSingleStrongVersion() {
+        for tag in ["\"\"", "\"a,b\"", "\"" + String(repeating: "v", count: 2046) + "\""] {
+            XCTAssertTrue(WebDAVStorage.isStrongVersion(tag))
+        }
+        for tag in ["*", "\"", "W/\"old\"", "\"a\",\"b\"", "\"a\r\nb\"", "\"a b\"",
+                    "\"" + String(repeating: "v", count: 2047) + "\""] {
+            XCTAssertFalse(WebDAVStorage.isStrongVersion(tag))
+        }
+    }
+
+    // 正文、目录清单和条件写入各自有完整的成功状态，不能相互借用。
+    func testWebDAVResponseByMethod() throws {
+        try WebDAVStorage.checkResponse(200, method: "GET")
+        try WebDAVStorage.checkResponse(207, method: "PROPFIND")
+        for code in [200, 201, 204] { try WebDAVStorage.checkResponse(code, method: "PUT") }
+        for (code, method) in [(206, "GET"), (204, "GET"), (200, "PROPFIND"), (202, "PUT"), (207, "PUT")] {
+            XCTAssertThrowsError(try WebDAVStorage.checkResponse(code, method: method))
+        }
+        XCTAssertThrowsError(try WebDAVStorage.checkResponse(412, method: "PUT")) {
+            XCTAssertEqual($0 as? PBError, .conflict)
+        }
+    }
+
     func testWebDAVAndCloudWhenLocalServiceProvided() async throws {
         guard let address=ProcessInfo.processInfo.environment["PBSYNC_TEST_DAV_URL"],let url=URL(string:address) else { throw XCTSkip("本地服务集成由 scripts/validate.py 单独启动执行") }
         let storage=try WebDAVStorage(url:url,username:"test-user",password:"synthetic-dav-secret-2026")

@@ -1,3 +1,4 @@
+// Apple 端文件夹和 WebDAV 对象存储。对象名称、版本条件与本地访问授权在存储边界核对。
 import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
@@ -101,13 +102,15 @@ public struct FolderStorage: ObjectStorage, @unchecked Sendable {
 public final class WebDAVStorage: NSObject, ObjectStorage, URLSessionTaskDelegate, @unchecked Sendable {
     public let baseURL: URL
     private let authorization: String
-    private lazy var session: URLSession = {
+    // 并发首次读写共享同一个不可变会话。仅请求期间持有跳转代理，避免会话与存储相互持有。
+    private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20; config.timeoutIntervalForResource = 60
         config.httpCookieStorage = nil; config.urlCredentialStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        return URLSession(configuration: config)
     }()
+    deinit { session.invalidateAndCancel() }
     public init(url: URL, username: String, password: String) throws {
         try Self.validate(url)
         baseURL = url.hasDirectoryPath ? url : url.appendingPathComponent("")
@@ -124,9 +127,32 @@ public final class WebDAVStorage: NSObject, ObjectStorage, URLSessionTaskDelegat
         guard url.host != nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.scheme == "https" || (url.scheme == "http" && loopback) else { throw PBError.invalid("请输入 HTTPS 存储目录地址，凭据请填写在独立输入框。") }
     }
+    /// 每个任务均拒绝重定向，避免重新发送授权头或向跳转目标提交写入。
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil) // 不把授权头带到重定向目标，也不在跳转后提交写入。
+        completionHandler(nil)
     }
+
+    // 与其他客户端一致，只允许单个强实体标签，禁止条件列表、通配符和控制字符。
+    static func isStrongVersion(_ version: String) -> Bool {
+        let bytes = version.utf8
+        guard (2...2048).contains(bytes.count), bytes.first == 34, bytes.last == 34 else { return false }
+        return bytes.dropFirst().dropLast().allSatisfy { $0 == 33 || (35...126).contains($0) }
+    }
+
+    // 未申请分段下载，206 不能当作完整对象。异步受理和多状态响应也不能当作写入回执。
+    static func checkResponse(_ code: Int, method: String) throws {
+        switch code {
+        case 200 where method == "GET" || method == "PUT": return
+        case 207 where method == "PROPFIND": return
+        case 201 where method == "PUT", 204 where method == "PUT": return
+        case 401, 403: throw PBError.unauthorized
+        case 409, 412: throw PBError.conflict
+        case 507: throw PBError.quota
+        case 404: throw PBError.invalid("存储目录或对象不存在，请检查位置和文件下载状态。")
+        default: throw PBError.unavailable
+        }
+    }
+
     private func request(_ method: String, name: String? = nil, body: Data? = nil, headers: [String: String] = [:]) async throws -> StoredBlob {
         if let name, !SafeFile.validName(name) { throw PBError.invalid("无效的存储对象名称。") }
         var request = URLRequest(url: name.map { baseURL.appendingPathComponent($0) } ?? baseURL)
@@ -134,17 +160,10 @@ public final class WebDAVStorage: NSObject, ObjectStorage, URLSessionTaskDelegat
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         let data: Data; let response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await session.data(for: request, delegate: self) }
         catch { throw PBError.unavailable }
         guard let response = response as? HTTPURLResponse else { throw PBError.unavailable }
-        switch response.statusCode {
-        case 200...299: break
-        case 401,403: throw PBError.unauthorized
-        case 409,412: throw PBError.conflict
-        case 507: throw PBError.quota
-        case 404: throw PBError.invalid("存储目录或对象不存在，请检查位置和文件下载状态。")
-        default: throw PBError.unavailable
-        }
+        try Self.checkResponse(response.statusCode, method: method)
         guard data.count <= 128 * 1024 * 1024 else { throw PBError.invalid("远端对象超过大小上限。") }
         return StoredBlob(data: data, version: response.value(forHTTPHeaderField: "ETag"))
     }
@@ -164,7 +183,7 @@ public final class WebDAVStorage: NSObject, ObjectStorage, URLSessionTaskDelegat
         guard readback.data == data else { throw PBError.damaged }
     }
     public func replace(_ name: String, data: Data, version: String) async throws {
-        guard version.hasPrefix("\""), version.hasSuffix("\""), !version.hasPrefix("W/") else { throw PBError.invalid("此服务器没有可用的强版本标识，已拒绝覆盖。") }
+        guard Self.isStrongVersion(version) else { throw PBError.invalid("此服务器没有可用的强版本标识，已拒绝覆盖。") }
         _ = try await request("PUT", name: name, body: data, headers: ["If-Match": version, "Content-Type": "application/octet-stream"])
         guard try await read(name).data == data else { throw PBError.damaged }
     }
