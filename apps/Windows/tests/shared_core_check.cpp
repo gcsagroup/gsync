@@ -109,6 +109,34 @@ void checkMarkdown() {
     for (auto expected : {R"(甲\|乙)", R"(a\\\|b)", "丙  <br>丁", "12. 甲  \n    乙", "> 丙  \n> 丁"})
         check(text.find(expected)!=text.npos, expected);
 }
+
+// HTML 导出与正文识别共享空白规则，后续 base 不得悄悄改写样式表的来源。
+void checkHtml() {
+    const std::string input =
+        "<head><base target='_self'><base href=''><base href='/wrong/'>"
+        "<link rel='alternate\tStyleSheet\nprint' href='a.css'>"
+        "<link rel='not-stylesheet' href='wrong.css'><link rel='stylesheet' href='disabled.css' disabled>"
+        "<style>p:before{content:'a<<b<'}</style></head>"
+        "<body><article>摘要</article><div class='other\tarticle-body\nentry'>选中的正文</div></body>";
+    auto make = [&](const char* format) {
+        return std::unique_ptr<PBArchive, decltype(&pb_archive_free)>(
+            pb_archive_new(format, "标题", "https://example.org/docs/page", input.data(), input.size(), 1),
+            pb_archive_free);
+    };
+    auto page = make("html");
+    check(page && pb_archive_count(page.get()) == 1, "样式表识别错误");
+    const auto url = pb_archive_url(page.get(), 0);
+    check(url && std::string_view(url) == "https://example.org/docs/a.css", "相对资源地址错误");
+    const std::string css = "p{color:red}";
+    pb_archive_supply(page.get(), 0, url, "text/css", css.data(), css.size());
+    Output html(pb_archive_finish(page.get(), "", ""), pb_free_page);
+    check(html && std::string_view(html.get()).find(R"(a\3c \3c b\3c )") != std::string_view::npos, "样式转义错误");
+    auto article = make("md");
+    check(bool(article), "正文提取失败");
+    Output md(pb_archive_finish(article.get(), "", ""), pb_free_page);
+    check(md && std::string_view(md.get()).find("选中的正文") != std::string_view::npos &&
+          std::string_view(md.get()).find("摘要") == std::string_view::npos, "正文容器选择错误");
+}
 }
 
 // 每个 CTest 用例单独报告失败，避免前一项中断其余契约的验证。
@@ -120,6 +148,7 @@ int main(int argc, char** argv) {
         else if (contract=="wire") checkWire();
         else if (contract=="reading") checkReading();
         else if (contract=="markdown") checkMarkdown();
+        else if (contract=="html") checkHtml();
         else return 2;
         return 0;
     } catch (const std::exception& error) {

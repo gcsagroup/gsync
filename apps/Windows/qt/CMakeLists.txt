@@ -69,7 +69,7 @@ if(PBSYNC_QT_TESTS)
     add_executable(SharedCoreCheck ../tests/shared_core_check.cpp)
     target_include_directories(SharedCoreCheck PRIVATE "${reader}/include")
     target_link_libraries(SharedCoreCheck PRIVATE vault_core)
-    foreach(contract IN ITEMS lookup reading markdown wire)
+    foreach(contract IN ITEMS lookup reading markdown wire html)
         add_test(NAME SharedCore-${contract} COMMAND SharedCoreCheck ${contract})
     endforeach()
     qt_add_executable(QtWindowsCheck site_icons.cpp image_thumbnail.cpp attachment_preview.cpp ../tests/qt_windows_check.cpp ../tests/qt_dialog_checks.cpp ../tests/qt_ai_checks.cpp session.cpp recovery_view.cpp credential_prompt.cpp integrations.cpp library.cpp bookmark_ai.cpp

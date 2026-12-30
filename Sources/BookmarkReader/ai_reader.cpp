@@ -7,7 +7,6 @@
 #include <memory>
 #include <regex>
 #include <stdexcept>
-#include <string_view>
 
 using namespace archive;
 namespace {
@@ -48,18 +47,6 @@ bool contains(const Text &s, std::initializer_list<const char *> patterns) {
     for (auto word : patterns)
         if (s.find(word) != Text::npos)
             return true;
-    return false;
-}
-
-// rel 和 class 使用 HTML 的五种空白分词。分页识别与正文过滤必须采用相同的完整词规则。
-bool named(std::string_view word, std::string_view list) {
-    constexpr std::string_view spaces = " \t\n\r\f";
-    for (auto start = list.find_first_not_of(spaces); start != list.npos;) {
-        const auto end = list.find_first_of(spaces, start);
-        if (list.substr(start, end - start) == word) return true;
-        if (end == list.npos) break;
-        start = list.find_first_not_of(spaces, end);
-    }
     return false;
 }
 

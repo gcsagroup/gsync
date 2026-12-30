@@ -1,3 +1,4 @@
+// 共享网页归档入口。只发现和转换资源，网络下载与访问授权由各端调用方负责。
 #include "archive_internal.hpp"
 #include <algorithm>
 #include <cctype>
@@ -315,12 +316,14 @@ static void discoverRoot(PBArchive &p, const Node *n, unsigned depth, int &best)
     if (depth > 192 || n->type != GUMBO_NODE_ELEMENT)
         return;
     auto t = tag(n);
-    if (t == "base" && p.base == p.url) {
+    // 首个 href 即使为空或恰好指向原文，也不能由后面的 base 接管相对资源地址。
+    if (t == "base" && !p.baseChosen && gumbo_get_attribute(&n->v.element.attributes, "href")) {
+        p.baseChosen = true;
         auto u = absolute(p.url, attribute(n, "href"));
         if (!u.empty())
             p.base = u;
     }
-    auto cls = " " + lower(attribute(n, "class")) + " ";
+    auto cls = lower(attribute(n, "class"));
     auto id = lower(attribute(n, "id"));
     int score = 0;
     if (t == "body")
@@ -329,10 +332,10 @@ static void discoverRoot(PBArchive &p, const Node *n, unsigned depth, int &best)
         score = 3;
     if (t == "article")
         score = 4;
-    if (cls.find(" entry-content ") != Text::npos || cls.find(" post-content ") != Text::npos ||
-        cls.find(" article-body ") != Text::npos || id == "article-content")
+    if (named("entry-content", cls) || named("post-content", cls) ||
+        named("article-body", cls) || id == "article-content")
         score = 5;
-    if (cls.find(" article-intro ") != Text::npos || id == "cnblogs_post_body" ||
+    if (named("article-intro", cls) || id == "cnblogs_post_body" ||
         attribute(n, "itemprop") == "articleBody")
         score = 6;
     if (score > best) {

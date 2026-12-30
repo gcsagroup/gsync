@@ -1,3 +1,4 @@
+// 将网页与已提供的样式资源转换为离线 HTML，不执行页面脚本或发起网络请求。
 #include "archive_internal.hpp"
 #include <algorithm>
 #include <cctype>
@@ -5,7 +6,6 @@
 
 using namespace archive;
 namespace {
-bool member(const Text &word, const char *words) { return Text(words).find(" " + word + " ") != Text::npos; }
 bool startsAt(const Text &s, size_t pos, const char *needle) {
     for (size_t i = 0; needle[i]; ++i)
         if (pos + i >= s.size() || std::tolower(static_cast<unsigned char>(s[pos + i])) != needle[i])
@@ -43,12 +43,20 @@ Text cssValue(const Text &s, size_t &pos, bool parenthesis) {
     return trim(value);
 }
 Text safeStyle(Text s) {
-    size_t pos = 0;
-    while ((pos = s.find('<', pos)) != Text::npos) {
-        s.replace(pos, 1, "\\3c ");
-        pos += 4;
+    // 防止样式内容提前闭合 style 标签，按片段一次写出，避免每次转义都移动余下全文。
+    auto pos = s.find('<');
+    if (pos == Text::npos) return s;
+    Text out;
+    out.reserve(s.size());
+    size_t start = 0;
+    while (pos != Text::npos) {
+        out.append(s, start, pos - start);
+        out += "\\3c ";
+        start = pos + 1;
+        pos = s.find('<', start);
     }
-    return s;
+    out.append(s, start, Text::npos);
+    return out;
 }
 } // namespace
 Text PBArchive::css(const Text &s, const Text &baseURL) {
@@ -107,19 +115,19 @@ Text PBArchive::html(const Node *n, unsigned depth) {
     if (n->type != GUMBO_NODE_ELEMENT)
         return {};
     auto t = tag(n);
-    if (t.empty() || member(t, " script iframe frame frameset object embed template base meta noscript canvas "
+    if (t.empty() || named(t, " script iframe frame frameset object embed template base meta noscript canvas "
                                "audio video track source param portal "))
         return {};
     if (t == "title")
         return "<title>" + escape(rawText(n)) + "</title>";
     bool svg = n->v.element.tag_namespace == GUMBO_NAMESPACE_SVG;
-    if (svg && !member(t, " svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient "
+    if (svg && !named(t, " svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient "
                           "radialgradient stop clippath mask pattern symbol use title desc "))
         return {};
     if (!svg && n->v.element.tag_namespace != GUMBO_NAMESPACE_HTML)
         return {};
     if (t == "link") {
-        if (!member("stylesheet", (" " + lower(attribute(n, "rel")) + " ").c_str()) ||
+        if (!named("stylesheet", lower(attribute(n, "rel"))) ||
             gumbo_get_attribute(&n->v.element.attributes, "disabled"))
             return {};
         auto data = resource(base, attribute(n, "href"), Kind::css);
@@ -165,7 +173,7 @@ Text PBArchive::html(const Node *n, unsigned depth) {
         } else if (key == "value" && t != "option" && t != "li")
             continue;
         else if (svg &&
-                 member(key, " viewbox preserveaspectratio gradientunits gradienttransform offset stop-color "
+                 named(key, " viewbox preserveaspectratio gradientunits gradienttransform offset stop-color "
                              "stop-opacity d x y x1 x2 y1 y2 cx cy r rx ry points transform fill fill-opacity "
                              "stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity fill-rule "
                              "clip-rule clip-path opacity text-anchor font-family font-size ")) {
@@ -177,7 +185,7 @@ Text PBArchive::html(const Node *n, unsigned depth) {
                 key = "gradientUnits";
             if (key == "gradienttransform")
                 key = "gradientTransform";
-        } else if (!member(key, " class id lang dir title alt width height colspan rowspan scope span align "
+        } else if (!named(key, " class id lang dir title alt width height colspan rowspan scope span align "
                                 "valign bgcolor border cellspacing cellpadding color face size type start "
                                 "reversed value open hidden role disabled checked selected datetime ") &&
                    key.compare(0, 5, "aria-") != 0 && key.compare(0, 5, "data-") != 0)
@@ -196,7 +204,7 @@ Text PBArchive::html(const Node *n, unsigned depth) {
             out += " src=\"" + escape(data) + "\"";
     }
     out += ">";
-    if (member(t, " area br col hr img input link wbr "))
+    if (named(t, " area br col hr img input link wbr "))
         return out;
     for (auto c : children(n)) {
         out += html(c, depth + 1);
