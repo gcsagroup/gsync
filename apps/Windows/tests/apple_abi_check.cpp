@@ -174,6 +174,15 @@ int wmain(int argc,wchar_t** argv) {
         auto folderPage=call(v,"directory",{{"parent",""}});
         auto roots=folderPage.at("rows");
         ensure(roots.size()==2,"ABI 根目录错误");
+        // 缺失目标的修改不能转成新建操作，即使同时附带合法类型和附件也不能产生修订。
+        for(const auto op:{"attach","removeAttachment","delete","recover"}) {
+            bool refused=false;
+            try { call(v,op,{{"books",false},{"kind","login"},{"name","orphan.bin"},{"data","AA=="}}); }
+            catch(const Fault&) { refused=true; }
+            ensure(refused,"无目标的条目操作意外成功");
+        }
+        ensure(call(v,"directory",{{"parent",""}}).at("generation")==folderPage.at("generation"),
+               "无目标请求改变了保险库版本");
         auto row=call(v,"save",{{"books",false},{"kind","login"},{"title","ABI sample"},{"username","sample"},
             {"password","synthetic-test"},{"url","https://apple.example.test/login"}});
         auto id=row.at("item").at("id");

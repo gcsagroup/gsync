@@ -127,6 +127,20 @@ Json classify(PBVault& session,const Json& request) {
     return true;
 }
 
+// 桥接层拥有解码或读回的临时正文。无论上传、编码或校验是否成功都要清空这份副本。
+struct AttachmentBuffer {
+    Bytes bytes;
+    ~AttachmentBuffer() { secureClear(bytes.data(),bytes.size()); }
+};
+
+// 新建账号和既有条目共用同一个附件入口。拒绝超长编码，解码后仍由分块层核对实际字节数。
+Json makeAttachment(RevisionStore& store,const Json& request,const std::string& id,const Json& prior) {
+    const auto& encoded=request.at("data").get_ref<const std::string&>();
+    if(encoded.size()>4*((attachmentBlocks::maximum+2)/3)) throw Fault("单个附件不能超过 10 MiB。");
+    AttachmentBuffer data{decode64(encoded)};
+    return attachmentBlocks::create(store,id,request.at("name"),data.bytes,prior);
+}
+
 // 每次提交从序号零开始。暂存块不会创建条目或独立修订，只有最终 save 才发布附件引用。
 Json prepareLoginFile(PBVault& session,const Json& request) {
     // 待确认写入由 save 对比完整请求后核对或重交原修订，不能为重试再次上传正文。
@@ -135,13 +149,7 @@ Json prepareLoginFile(PBVault& session,const Json& request) {
     if(index==0) session.loginFiles.clear();
     if(index<0 || index>=100 || static_cast<size_t>(index)!=session.loginFiles.size())
         throw Fault("附件清单无效或数量已达上限。");
-    auto data=decode64(request.at("data").get<std::string>());
-    // 上传失败也要擦除解码缓冲区，句柄只接收原生代码生成的清单。
-    struct Wipe {
-        Bytes& bytes;
-        ~Wipe() { secureClear(bytes.data(),bytes.size()); }
-    } wipe{data};
-    session.loginFiles.push_back(attachmentBlocks::create(*session.store,appleUUID(),request.at("name"),data,nullptr));
+    session.loginFiles.push_back(makeAttachment(*session.store,request,appleUUID(),nullptr));
     return true;
 }
 
@@ -150,6 +158,8 @@ Json revise(PBVault& session,const Json& request,std::string_view op) {
     bool books=request.at("books");
     auto gen=store.generation();
     auto id=request.value("id",std::string{});
+    // 只有明确保存新条目才允许分配身份。缺少目标的删除、恢复和附件操作不能创建空条目。
+    if(id.empty() && op!="save") throw Fault("请选择已有条目。");
     Json prior=nullptr,item;
     if(!id.empty()) {
         prior=store.revision(books,id);
@@ -199,8 +209,7 @@ Json revise(PBVault& session,const Json& request,std::string_view op) {
             parts.erase(it);
         } else {
             if(target.empty()?parts.size()>=100:it==parts.end()) throw Fault("附件不存在或数量已达上限。");
-            auto part=attachmentBlocks::create(store,target.empty()?appleUUID():target,request.at("name"),
-                decode64(request.at("data").get<std::string>()),it==parts.end()?Json{}:*it);
+            auto part=makeAttachment(store,request,target.empty()?appleUUID():target,it==parts.end()?Json{}:*it);
             if(it==parts.end()) parts.push_back(std::move(part)); else *it=std::move(part);
         }
     } else if(op=="delete" && item.at("kind")=="folder" && !store.directory(id,{},1).empty()) throw Fault("请先移出或删除目录中的条目。");
@@ -293,8 +302,10 @@ Json dispatch(PBVault& handle,std::string_view op,const Json& req) {
         auto record=store.revision(books,req.at("id").get<std::string>());
         if(record.at("deleted")==true || (req.contains("expected") && record.at("id")!=req.at("expected")))
             throw Fault("条目已变化，请重新打开附件。");
-        for(const auto& part:record.at("item").at("attachments")) if(part.at("id")==req.at("attachment"))
-            return base64(attachmentBlocks::read(store,part));
+        for(const auto& part:record.at("item").at("attachments")) if(part.at("id")==req.at("attachment")) {
+            AttachmentBuffer data{attachmentBlocks::read(store,part)};
+            return base64(data.bytes);
+        }
         throw Fault("附件不存在。");
     }
     if(op=="restoreRemote") {
