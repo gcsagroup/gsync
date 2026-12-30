@@ -62,6 +62,7 @@ iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB S
 - [第 21–30 轮，助手、远端索引、网页导出和书签合并](reports/project-regression-3.md)
 - [第 31–40 轮，协议边界、首次同步、桌面配置、登录导入和构建验收](reports/project-regression-4.md)
 - [第 41–50 轮，直连索引、移动端取消与授权、共享目录、离线网页、修订历史和构建依赖](reports/project-regression-5.md)
+- [第 51–60 轮，构建工具链、同步历史与回执、PDF 分页、助手上下文、书签恢复和来源合并](reports/project-regression-6.md)
 
 ```sh
 python3 -m venv .venv
