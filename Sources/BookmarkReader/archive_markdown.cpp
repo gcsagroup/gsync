@@ -1,15 +1,18 @@
+// 将本地解析树序列化为 Markdown。只处理本次归档已确认的资源，不直接读取网站或文件。
 #include "archive_internal.hpp"
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
+#include <string_view>
 
 using namespace archive;
 namespace {
 Text escaped(const Text &v) {
     Text s;
+    s.reserve(v.size());
     bool space = false;
     for (unsigned char c : v) {
-        if (std::isspace(c)) {
+        if (c < 128 && std::isspace(c)) {
             space = true;
             continue;
         }
@@ -21,7 +24,7 @@ Text escaped(const Text &v) {
             s += escape(Text(1, static_cast<char>(c)));
             continue;
         }
-        if (Text("\\`*_[]|~").find(c) != Text::npos)
+        if (std::string_view("\\`*_[]|~").find(c) != Text::npos)
             s += '\\';
         s += static_cast<char>(c);
     }
@@ -29,6 +32,30 @@ Text escaped(const Text &v) {
         s += ' ';
     return s;
 }
+// 列表和引用逐行追加前缀，不在长正文中反复插入并搬移后半段。
+void appendIndented(Text &out, const Text &body, const Text &prefix) {
+    for (char c : body) {
+        out += c;
+        if (c == '\n') out += prefix;
+    }
+}
+
+// 表格里普通文字已转义，代码和链接则可能原样包含管道符。只在前置反斜杠为偶数时补转义。
+Text tableCell(const Text &value) {
+    Text result;
+    result.reserve(value.size());
+    bool escaped = false;
+    for (char c : value) {
+        if (c == '\n') result += "<br>";
+        else {
+            if (c == '|' && !escaped) result += '\\';
+            result += c;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    return result;
+}
+
 Text fence(const Text &value, size_t min) {
     size_t longest = 0, n = 0;
     for (char c : value) {
@@ -63,6 +90,7 @@ Text language(const Node *n) {
     return {};
 }
 } // namespace
+// 递归深度和正文大小受归档限制，预扫描与最终导出共用同一套排版规则。
 Text PBArchive::markdown(const Node *n, unsigned depth) {
     if (!n || depth > 192)
         return {};
@@ -127,19 +155,7 @@ Text PBArchive::markdown(const Node *n, unsigned depth) {
             std::vector<Text> line;
             for (auto cell : children(row))
                 if (tag(cell) == "th" || tag(cell) == "td") {
-                    auto value = trim(markdown(cell, depth + 1));
-                    size_t p = 0;
-                    while ((p = value.find('\n', p)) != Text::npos) {
-                        value.replace(p, 1, "<br>");
-                        p += 4;
-                    }
-                    // 管道表格里的代码跨度同样需要转义列分隔符。
-                    for (size_t j = 0; j < value.size(); j++)
-                        if (value[j] == '|' && (j == 0 || value[j - 1] != '\\')) {
-                            value.insert(j, "\\");
-                            ++j;
-                        }
-                    line.push_back(value);
+                    line.push_back(tableCell(trim(markdown(cell, depth + 1))));
                     if (line.size() > 128)
                         throw std::length_error("表格过宽");
                 }
@@ -183,13 +199,9 @@ Text PBArchive::markdown(const Node *n, unsigned depth) {
                 Text marker = t == "ol" ? std::to_string(number) + ". " : "- ";
                 if (number < 2147483647)
                     ++number;
-                Text indent(marker.size(), ' ');
-                size_t offset = 0;
-                while ((offset = item.find('\n', offset)) != Text::npos) {
-                    item.insert(++offset, indent);
-                    offset += indent.size();
-                }
-                list += marker + item + "\n";
+                list += marker;
+                appendIndented(list, item, Text(marker.size(), ' '));
+                list += '\n';
             }
         return list + "\n";
     }
@@ -210,13 +222,9 @@ Text PBArchive::markdown(const Node *n, unsigned depth) {
     if (t == "i" || t == "em")
         return "*" + trim(body) + "*";
     if (t == "blockquote") {
-        auto v = trim(body);
-        size_t off = 0;
-        while ((off = v.find('\n', off)) != Text::npos) {
-            v.insert(++off, "> ");
-            off += 2;
-        }
-        return "\n\n> " + v + "\n\n";
+        Text quoted = "\n\n> ";
+        appendIndented(quoted, trim(body), "> ");
+        return quoted + "\n\n";
     }
     if (t == "p" || t == "div" || t == "section" || t == "article" || t == "figure")
         return "\n\n" + trim(body) + "\n\n";

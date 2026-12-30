@@ -67,6 +67,20 @@ void checkReading() {
     check(blocked.at("text")=="" && blocked.at("next")=="" && blocked.at("reason")!="", "跨站分页被接受");
 }
 
+// 转义后表格列数稳定，列表和引用保留每行的缩进，普通管道符不能被重复转义。
+void checkMarkdown() {
+    const std::string input = R"(<article><table><tr><td>甲|乙</td><td><code>a\\|b</code></td></tr>
+        <tr><td>丙<br>丁</td><td>结束</td></tr></table>
+        <ol start="12"><li>甲<br>乙</li></ol><blockquote>丙<br>丁</blockquote></article>)";
+    std::unique_ptr<PBArchive, decltype(&pb_archive_free)> archive(
+        pb_archive_new("md", "示例", "https://example.org/", input.data(), input.size(), 1), pb_archive_free);
+    check(bool(archive), "未识别归档内容");
+    Output result(pb_archive_finish(archive.get(), "", ""), pb_free_page);
+    check(bool(result), "未导出 Markdown");
+    const std::string_view text(result.get());
+    for (auto expected : {R"(甲\|乙)", R"(a\\\|b)", "丙  <br>丁", "12. 甲  \n    乙", "> 丙  \n> 丁"})
+        check(text.find(expected)!=text.npos, expected);
+}
 }
 
 // 每个 CTest 用例单独报告失败，避免前一项中断其余契约的验证。
@@ -76,6 +90,7 @@ int main(int argc, char** argv) {
         const std::string_view contract(argv[1]);
         if (contract=="lookup") checkLookup();
         else if (contract=="reading") checkReading();
+        else if (contract=="markdown") checkMarkdown();
         else return 2;
         return 0;
     } catch (const std::exception& error) {
