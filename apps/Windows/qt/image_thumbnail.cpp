@@ -50,9 +50,16 @@ QString imageThumbnail(QByteArray &bytes, ThumbnailUse use) {
         || qint64(size.width()) * size.height() > 32 * 1024 * 1024)
         return {};
     const int side = attachment ? 216 : 48;
-    const QSize scaled = size.scaled(side, side, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
-    reader.setScaledSize(scaled);
+    // 极窄图片按比例缩放时短边可能取整为零。小位图保留原像素，矢量图按显示尺寸栅格化。
+    auto target = [side](QSize source) {
+        return source.scaled(side, side, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
+    };
+    if (format == "svg" || size.width() > side || size.height() > side)
+        reader.setScaledSize(target(size));
     reader.setAutoTransform(attachment);
-    const auto image = reader.read();
-    return image.isNull() ? QString{} : pngDataUrl(image.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    auto image = reader.read();
+    // 部分插件忽略请求尺寸，旋转后的方向也可能改变。只在实际超限时再缩放一次。
+    if (image.width() > side || image.height() > side)
+        image = image.scaled(target(image.size()), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return pngDataUrl(image);
 }
