@@ -42,7 +42,7 @@ final class VaultDocument implements AutoCloseable {
         Uri uri = Uri.parse(location);
         name = uri.getQueryParameter("pbsyncLocalName");
         if (!"com.android.externalstorage.documents".equals(uri.getAuthority()) || !DocumentsContract.isTreeUri(uri)
-                || name == null || !VaultLocations.hasVaultSuffix(name) || !name.equals(VaultLocations.filename(name)))
+                || !VaultLocations.isStoredFilename(name))
             throw new VaultException("请选择本机上的文件夹，并允许读写。");
         resolver = app.getContentResolver();
         tree = uri.buildUpon().clearQuery().build();

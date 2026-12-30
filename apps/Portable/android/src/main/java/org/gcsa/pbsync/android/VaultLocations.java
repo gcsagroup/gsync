@@ -29,6 +29,7 @@ import org.gcsa.pbsync.VaultException;
 import org.json.JSONArray;
 
 final class VaultLocations {
+    private static final String SUFFIX = ".gsync";
     private static final String ALIAS = "org.gcsa.pbsync.dav.v2";
     private final Context context;
     private final SharedPreferences preferences;
@@ -43,12 +44,21 @@ final class VaultLocations {
         if (value.startsWith("content://")) {
             // 单文件 URI 可为不含真实文件名的提供方标识，在 resolve 打开授权描述符后验证。
             String child=Uri.parse(value).getQueryParameter("pbsyncLocalName");
-            return child==null || hasVaultSuffix(child) ? value : "";
+            return child==null || isStoredFilename(child) ? value : "";
         }
         return hasVaultSuffix(value) ? value : "";
     }
     /** 本地库名和备份名共用后缀规则，接受其他平台写入的大写后缀。 */
-    static boolean hasVaultSuffix(String name) { return name.toLowerCase(java.util.Locale.ROOT).endsWith(".gsync"); }
+    static boolean hasVaultSuffix(String name) {
+        if (name == null || name.length() < SUFFIX.length()) return false;
+        // 仅比较文件末尾的 ASCII 扩展名，扫描最近位置时不复制完整 URI 或路径。
+        int start = name.length() - SUFFIX.length();
+        for (int i = 0; i < SUFFIX.length(); i++) {
+            char c = name.charAt(start + i);
+            if (c > 127 || Character.toLowerCase(c) != SUFFIX.charAt(i)) return false;
+        }
+        return true;
+    }
     static boolean remote(String value) {
         return value.startsWith("https://") || value.startsWith("http://");
     }
@@ -81,7 +91,7 @@ final class VaultLocations {
         } else {
             file = new java.io.File(location).getName();
         }
-        String name = file != null && hasVaultSuffix(file) ? file.substring(0, file.length() - ".gsync".length()) : "";
+        String name = hasVaultSuffix(file) ? file.substring(0, file.length() - SUFFIX.length()) : "";
         return new Label(name.trim().isEmpty() ? "已选文件" : name, "本地保险库", false);
     }
 
@@ -140,18 +150,33 @@ final class VaultLocations {
 
     /** 仅用于查找并打开旧版的应用内保险库。 */
     Path directory() { return context.getFilesDir().toPath().resolve("vaults"); }
+    /** 新建时允许省略后缀和首尾空格。先检查原始文本，避免 trim 或 URI 编码静默改名。 */
     static String filename(String name) throws IOException {
+        if (name == null) throw new VaultException("请输入文件名。");
+        for (int i = 0; i < name.length();) {
+            int code = name.codePointAt(i);
+            if (Character.isISOControl(code) || (code >= 0xd800 && code <= 0xdfff))
+                throw new VaultException("保险库文件名含无效字符。");
+            i += Character.charCount(code);
+        }
         name = name.trim();
-        if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\")
-                || name.indexOf('\0') >= 0)
+        if (name.isEmpty() || name.startsWith(".") || name.contains("/") || name.contains("\\"))
             throw new VaultException("请输入文件名，不要填写路径。");
-        if (!hasVaultSuffix(name)) name += ".gsync";
+        if (!hasVaultSuffix(name)) name += SUFFIX;
         if (name.getBytes(StandardCharsets.UTF_8).length > 255) throw new VaultException("保险库文件名过长。");
         return name;
     }
+
+    /** 重新打开目录授权时只接受原样回读的子文件名，不能把已选的文件改成同目录下的另一个文件。 */
+    static boolean isStoredFilename(String name) {
+        if (!hasVaultSuffix(name)) return false;
+        try { return name.equals(filename(name)); }
+        catch (IOException invalid) { return false; }
+    }
     /** 新建、备份和恢复必须指定系统目录，缺少目标时禁止回退到应用目录。 */
     String newLocation(Uri tree, String name) throws IOException {
-        if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree))
+        if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree)
+                || tree.getQueryParameter("pbsyncLocalName") != null)
             throw new VaultException("请选择本机上的文件夹。");
         // 单独记录文件名，重开时由 resolve 通过授权核对目录身份。
         return tree.buildUpon().appendQueryParameter("pbsyncLocalName", filename(name)).build().toString();
@@ -222,8 +247,7 @@ final class VaultLocations {
         Uri grantedUri=Uri.parse(value);
         String child=grantedUri.getQueryParameter("pbsyncLocalName");
         if (child!=null) {
-            if (!hasVaultSuffix(child)) throw new VaultException("请选择 .gsync 保险库文件。");
-            child=filename(child);
+            if (!isStoredFilename(child)) throw new VaultException("请选择 .gsync 保险库文件。");
             Uri tree=grantedUri.buildUpon().clearQuery().build();
             grantedUri=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
         }
