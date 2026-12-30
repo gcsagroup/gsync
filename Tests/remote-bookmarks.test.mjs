@@ -129,3 +129,41 @@ test('映射加载限制并发页数且只初始化一次', async () => {
   assert.equal(reads, 9);
   assert.deepEqual(await checkpoint.memory.get('bookmarkMapping'), {bookmarkMapping:{}});
 });
+
+// 同一配置的映射和字段基线必须来自同一次保存，不能只检查自己写到的槽。
+test('映射保存拒绝同一配置的跨页冲突，保留其他配置的并发修改', async () => {
+  const vault = checkpointVault(), profile = crypto.randomUUID(), other = crypto.randomUUID();
+  const one = bookmarkCheckpoint(vault, profile), two = bookmarkCheckpoint(vault, profile);
+  await Promise.all([one.load(), two.load()]);
+  // 固定编号和身份分别落在不同槽，避免随机碰撞掩盖跨页冲突。
+  const mapping = {'42':toolbar};
+  await one.memory.set({bookmarkMapping:mapping});
+  vault.root.clients[other] = {aa:'elsewhere'};
+  await one.save();
+  assert.deepEqual(vault.root.clients[other], {aa:'elsewhere'});
+  await two.memory.set({bookmarkBaseline:{[mapping['42']]:canonical(folder())}});
+  await assert.rejects(two.save(), /映射已变化/);
+  assert.equal(vault.root.generation, 1);
+});
+
+// 条件提交重试只更新清单；映射不变时不写页，删除最后一个键时移除空页。
+test('映射保存重试复用已上传页，未确认前不推进基线', async () => {
+  const vault = checkpointVault(), profile = crypto.randomUUID();
+  const checkpoint = bookmarkCheckpoint(vault, profile);
+  await checkpoint.load();
+  await checkpoint.memory.set({bookmarkMapping:{'42':toolbar}});
+  const put = vault.put, publish = vault.publishManifest.bind(vault);
+  let uploads = 0, attempts = 0;
+  vault.put = data => { uploads++; return put(data); };
+  vault.publishManifest = next => ++attempts === 1 ? false : publish(next);
+  await checkpoint.save();
+  await checkpoint.save();
+  assert.equal(uploads, 1);
+  assert.equal(attempts, 2);
+  const restored = bookmarkCheckpoint(vault, profile);
+  await restored.load();
+  assert.deepEqual((await restored.memory.get('bookmarkMapping')).bookmarkMapping, {'42':toolbar});
+  await restored.memory.set({bookmarkMapping:{}});
+  await restored.save();
+  assert.deepEqual(vault.root.clients[profile], {});
+});

@@ -65,11 +65,13 @@ export function bookmarkCheckpoint(vault,profile) {
         throw error;
       });
     },
+    // 映射键与基线键可能落到不同页，同一配置必须整体比较，其他配置仍可独立提交。
     async save() {
       const {bookmarkMapping,bookmarkBaseline}=await memory.get(['bookmarkMapping','bookmarkBaseline']);
       const fields=new Map();
       for(const [prefix,table] of [['m/',bookmarkMapping],['b/',bookmarkBaseline]]) {
-        for(const k of Object.keys(table??{}).sort()) {
+        // 比较和编码均在页内排序，无需再对所有浏览器节点做一次全量排序。
+        for(const k of Object.keys(table??{})) {
           const key=prefix+k, slot=pageOf(key);
           if(!fields.has(slot)) fields.set(slot,Object.create(null));
           fields.get(slot)[key]=table[k];
@@ -78,7 +80,7 @@ export function bookmarkCheckpoint(vault,profile) {
       const changes=[];
       for(const slot of new Set([...fields.keys(),...known.keys()])) {
         const value=fields.get(slot), encoded=value?snapshot(value):undefined;
-        if(known.get(slot)!==encoded) changes.push([slot,value?await vault.put(value,context+slot):null,encoded]);
+        if(known.get(slot)!==encoded) changes.push({slot,value,encoded});
       }
       if(!changes.length) return;
       await vault.writable();
@@ -86,15 +88,23 @@ export function bookmarkCheckpoint(vault,profile) {
       for(let attempt=0;attempt<4;attempt++) {
         await vault.refresh();
         if(!vault.tag) throw new Error('服务缺少强 ETag，无法保存浏览器身份映射');
-        const next=structuredClone(vault.root);
-        next.clients??={}; next.clients[profile]??={};
-        for(const [slot,hash] of changes) {
-          if((next.clients[profile][slot]??null)!==(hashes.get(slot)??null))
-            throw new Error('本浏览器配置的书签映射已变化，请重新解锁');
-          if(hash) next.clients[profile][slot]=hash; else delete next.clients[profile][slot];
+        const base=vault.root;
+        const current=Object.entries(base.clients?.[profile]??{});
+        if(current.length!==hashes.size || current.some(([slot,hash])=>hashes.get(slot)!==hash)) {
+          throw new Error('本浏览器配置的书签映射已变化，请重新解锁');
         }
-        if(await vault.publishManifest(next,operation,vault.root.generation)) {
-          for(const [slot,hash,encoded] of changes) {
+        const next=structuredClone(base);
+        next.clients??={}; next.clients[profile]??={};
+        for(const change of changes) {
+          const {slot,value}=change;
+          if(value) {
+            // 条件提交冲突后复用已上传的不可变页，重试时重新核对整份配置。
+            change.hash??=await vault.put(value,context+slot);
+            next.clients[profile][slot]=change.hash;
+          } else delete next.clients[profile][slot];
+        }
+        if(await vault.publishManifest(next,operation,base.generation)) {
+          for(const {slot,hash,encoded} of changes) {
             if(hash) { hashes.set(slot,hash); known.set(slot,encoded); }
             else { hashes.delete(slot); known.delete(slot); }
           }
