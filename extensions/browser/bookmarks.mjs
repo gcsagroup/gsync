@@ -1,51 +1,35 @@
+// 扩展书签合并。浏览器操作由注入的 API 执行，存储由本机配对或直连会话分别提供。
 import {canonical,delta,validateRemote} from './policy.mjs';
-// 三个浏览器共用系统目录身份，按角色跨语言匹配，浏览器本地标题由浏览器管理。
-const ROOTS={toolbar:'62b3a4bb-4826-4856-8fb2-cff155b7d801',other:'62b3a4bb-4826-4856-8fb2-cff155b7d802',mobile:'62b3a4bb-4826-4856-8fb2-cff155b7d803',menu:'62b3a4bb-4826-4856-8fb2-cff155b7d804'};
-const rootIDs = new Set(Object.values(ROOTS));
-function rootKind(node,index) {
-  if (node.folderType==='bookmarks-bar') return 'toolbar';
-  if (['other','mobile'].includes(node.folderType)) return node.folderType;
-  if (node.id==='1'||node.id==='toolbar_____') return 'toolbar';
-  if (node.id==='2'||node.id==='unfiled_____') return 'other';
-  if (node.id==='3'||node.id==='mobile______') return 'mobile';
-  if (node.id==='menu________') return 'menu';
-  return index===0?'toolbar':'other';
-}
+import {ROOTS,browserNodes,browserSnapshot,browserWritePlan,isBrowserRoot} from './bookmark-tree.mjs';
+
+// 同一实例串行合并，删除事件可在同步期间独立记录，不依赖临时快照。
 export class BookmarkSync {
-  constructor(api,native,writer=null) {this.api=api;this.native=native;this.writer=writer;this.running=false;}
-  async snapshot() {
-    const saved=await this.api.storage.local.get(['bookmarkMapping','bookmarkBaseline','bookmarkConnected']);
-    const mapping=saved.bookmarkMapping??{}, trees=await this.api.bookmarks.getTree(), roots=trees[0]?.children??[];
-    const nodes=[], local={}, rootMap={};
-    const walk=(node,parentID,index,root=false,rootID=null)=>{
-      if(node.unmodifiable || node.type==='separator') return;
-      const id=rootID??mapping[node.id]??crypto.randomUUID();mapping[node.id]=id;local[id]=node.id;
-      const item={id,kind:node.url?'bookmark':'folder',title:node.title??'',parentID:parentID??null,order:index,urls:node.url?[node.url]:[],fields:{},notes:'',tags:[],attachments:[],sourceData:{}};
-      if(root) {item.fields.browserRoot=Object.keys(ROOTS).find(key=>ROOTS[key]===id);rootMap[id]=node.id;}
-      nodes.push(item);(node.children??[]).forEach((child,i)=>walk(child,id,i));
-    };
-    roots.forEach((root,i)=>walk(root,null,i,true,ROOTS[rootKind(root,i)]));
-    await this.api.storage.local.set({bookmarkMapping:mapping});
-    return {nodes,mapping,local,rootMap,baseline:saved.bookmarkBaseline??{},connected:saved.bookmarkConnected===true};
+  constructor(api,native,writer=null) {
+    this.api=api;
+    this.native=native;
+    this.writer=writer;
+    this.running=false;
   }
   // 书签树与扩展存储分别落盘。浏览器异常退出后，两者缺一条记录不能作为删除凭据。
   async recordRemoval(browserID, info) {
     const {bookmarkConnected,bookmarkMapping={}} = await this.api.storage.local.get(['bookmarkConnected','bookmarkMapping']);
     if (!bookmarkConnected) return;
     const records = {};
-    const visit = (id, node) => {
+    const pending = [{id:browserID,children:info?.node?.children}];
+    while (pending.length) {
+      const {id,children} = pending.pop();
       const uuid = bookmarkMapping[id];
       if (uuid) records['bookmarkRemoval:'+uuid] = true;
-      for (const child of node?.children ?? []) visit(child.id, child);
-    };
-    visit(browserID, info.node);
+      for (const child of children ?? []) pending.push(child);
+    }
     if (Object.keys(records).length) await this.api.storage.local.set(records);
   }
-  async confirmedDelta(nodes, baseline) {
+  // 只有已经收到删除事件的缺失项才能上报，防止浏览器回滚快照后误删远端。
+  async #confirmedDelta(nodes, baseline) {
     const change = delta(nodes, baseline);
     // 缺少 Firefox 菜单等原生根时，本地仅承载其子项，不能把普通目录的位置写回系统根。
-    change.items = change.items.filter(item => !rootIDs.has(item.id) || !item.parentID);
-    change.deleted = change.deleted.filter(id => !rootIDs.has(id));
+    change.items = change.items.filter(item => !isBrowserRoot(item.id) || !item.parentID);
+    change.deleted = change.deleted.filter(id => !isBrowserRoot(id));
     if (change.deleted.length) {
       const records = await this.api.storage.local.get(change.deleted.map(id => 'bookmarkRemoval:'+id));
       const confirmed = change.deleted.filter(id => records['bookmarkRemoval:'+id] === true);
@@ -65,7 +49,7 @@ export class BookmarkSync {
     return change;
   }
   // 首次接入时，已通过文件交换对齐的书签可以共用身份。相同条目按出现次数逐个匹配。
-  async matchFirstSnapshot(snapshot) {
+  async #matchFirstSnapshot(snapshot) {
     const remote = await this.native({command:'bookmarks.pull'});
     validateRemote(remote.items, remote.deleted);
     const signature = (item, parent) => JSON.stringify([parent,item.kind,item.title,item.urls?.[0] ?? '']);
@@ -74,7 +58,7 @@ export class BookmarkSync {
     const candidates = new Map();
     for (const item of [...remote.items].sort((a,b) => b.order-a.order || b.id.localeCompare(a.id))) {
       // 内置根即使被旧版写回到普通父目录下，也不能认领用户的同名目录。
-      if (reserved.has(item.id) || rootIDs.has(item.id)) continue;
+      if (reserved.has(item.id) || isBrowserRoot(item.id)) continue;
       const key = signature(item,item.parentID ?? ROOTS.toolbar);
       if (!candidates.has(key)) candidates.set(key,[]);
       candidates.get(key).push(item.id);
@@ -91,104 +75,177 @@ export class BookmarkSync {
       item.id = match;
       snapshot.mapping[browserID] = match;
     }
-    await this.api.storage.local.set({bookmarkMapping:snapshot.mapping});
+    if (parents.size) snapshot.mappingChanged=true;
   }
+  // 预览可以和后台同步并发，只读取数量，不分配身份或回写映射。
   async preview() {
-    const local=await this.snapshot(), remote=await this.native({command:'bookmarks.pull'});
-    return {localCount:local.nodes.filter(n=>n.kind==='bookmark').length,remoteCount:remote.items.filter(n=>n.kind==='bookmark').length,connected:local.connected};
+    const {bookmarkConnected}=await this.api.storage.local.get('bookmarkConnected');
+    let localCount=0;
+    for (const {node} of browserNodes(await this.api.bookmarks.getTree())) {
+      if (node.url) localCount++;
+    }
+    const remote=await this.native({command:'bookmarks.pull'});
+    validateRemote(remote.items,remote.deleted);
+    return {localCount,remoteCount:remote.items.filter(n=>n.kind==='bookmark').length,connected:bookmarkConnected===true};
   }
+  // 回读失败不能当成节点不存在。位置、内容发生并发变化时留给下一轮合并；
+  // 同级索引可能被本轮插入或删除改变，不单凭索引判断并发编辑。
+  async #unchangedNode(old,local) {
+    const browserID=local[old.id];
+    const [current]=await this.api.bookmarks.get(browserID);
+    if(!current || current.id!==browserID) throw new Error('未找到待写书签，请重试同步');
+    if(current.unmodifiable || current.parentId!==local[old.parentID] ||
+        current.title!==old.title || (current.url??'')!==(old.urls[0]??'')) return null;
+    return current;
+  }
+
+  // 快照按父到子排列，反向遍历即可先删叶子。只用单项删除，让浏览器保护并发新增的子项。
+  async #removeDeleted(now,deleted,expected) {
+    if(!deleted.length) return;
+    const removed=new Set(deleted);
+    for(let i=now.nodes.length-1;i>=0;i--) {
+      const old=now.nodes[i], id=old.id;
+      if(!removed.has(id) || isBrowserRoot(id)) continue;
+      expected[id]=canonical(old);
+      const current=await this.#unchangedNode(old,now.local);
+      if(!current) continue;
+      try {
+        await this.api.bookmarks.remove(current.id);
+      } catch(error) {
+        // 非空目录保留到下一轮；权限和其他 API 故障必须反馈给用户。
+        if(old.kind==='folder' && (await this.api.bookmarks.getChildren(current.id)).length) continue;
+        throw error;
+      }
+      delete now.mapping[current.id];
+      delete expected[id];
+      now.mappingChanged=true;
+    }
+  }
+
+  // 同步前和上传后各采集一份快照。第二份只补交下载期间到达的本机修改。
+  async #exchange(firstConfirmed) {
+    const storage=this.api.storage.local;
+    const {bookmarkMapping:mapping={},bookmarkBaseline:baseline={},bookmarkConnected}=
+      await storage.get(['bookmarkMapping','bookmarkBaseline','bookmarkConnected']);
+    if(bookmarkConnected!==true && !firstConfirmed) throw new Error('首次合并需要在弹窗预览并确认');
+    const before=browserSnapshot(await this.api.bookmarks.getTree(),mapping);
+    if(bookmarkConnected!==true) {
+      // 多次重试保留最早的合并前快照，不能拿部分写回后的结果覆盖它。
+      const saved=await storage.get('bookmarkRecoverySnapshot');
+      if(!saved.bookmarkRecoverySnapshot) await storage.set({bookmarkRecoverySnapshot:before.nodes});
+      await this.#matchFirstSnapshot(before);
+    }
+    // 上传前持久化新身份，回执丢失后仍能复用同一编号。
+    if(before.mappingChanged) await storage.set({bookmarkMapping:mapping});
+    const change=await this.#confirmedDelta(before.nodes,baseline);
+    let remote=await this.native({command:'bookmarks.apply',...change});
+    validateRemote(remote.items,remote.deleted);
+
+    const now=browserSnapshot(await this.api.bookmarks.getTree(),mapping);
+    if(now.mappingChanged) {
+      await storage.set({bookmarkMapping:mapping});
+      now.mappingChanged=false;
+    }
+    const sent=Object.fromEntries(before.nodes.map(n=>[n.id,canonical(n)]));
+    const arrived=await this.#confirmedDelta(now.nodes,sent);
+    if(arrived.items.length || arrived.deleted.length) {
+      remote=await this.native({command:'bookmarks.apply',...arrived});
+      validateRemote(remote.items,remote.deleted);
+    }
+    const acknowledged=new Set([...change.deleted,...arrived.deleted,...remote.deleted]);
+    return {now,remote,acknowledged,baseline};
+  }
+
+  // 浏览器以实际子项数限制插入位置。原生写入只有在明确回退时才交给扩展创建。
+  async #createNode(now,item,parentId) {
+    const siblings=await this.api.bookmarks.getChildren(parentId);
+    const index=Math.min(Math.max(0,item.order),siblings.length);
+    const nativeNode=await this.writer?.create(parentId,index,item,siblings);
+    const node=nativeNode ?? await this.api.bookmarks.create({
+      parentId,index,title:item.title,...(item.kind==='bookmark'?{url:item.urls[0]}:{})
+    });
+    now.mapping[node.id]=item.id;
+    now.local[item.id]=node.id;
+    now.mappingChanged=true;
+  }
+
+  async #updateNode(now,old,item,parentId,reordered) {
+    if(old.kind!==item.kind) throw new Error('书签类型已变更');
+    const actual=await this.#unchangedNode(old,now.local);
+    // 未写入的远端改名不能成为本机基线，否则下轮会把本机旧标题当作改名再上传。
+    if(!actual) return false;
+    if(actual.title!==item.title || (actual.url??'')!==(item.urls[0]??'')) {
+      if(!await this.writer?.existing('rename',actual,item)) {
+        await this.api.bookmarks.update(actual.id,{
+          title:item.title,...(item.kind==='bookmark'?{url:item.urls[0]}:{})
+        });
+      }
+    }
+    if(actual.parentId===parentId && actual.index===item.order) return true;
+    // 同目录移动先扣除当前项，目标位置不能超过移出后的末尾。
+    const siblings=await this.api.bookmarks.getChildren(parentId);
+    const max=Math.max(0,siblings.length-(actual.parentId===parentId?1:0));
+    const index=Math.min(Math.max(0,item.order),max);
+    if(actual.parentId!==parentId || actual.index!==index) {
+      await this.api.bookmarks.move(actual.id,{parentId,index});
+      reordered.add(actual.parentId);
+      reordered.add(parentId);
+    }
+    return true;
+  }
+
+  async #writeBack(now,remote) {
+    const expected={}, byID=new Map(now.nodes.map(item=>[item.id,item]));
+    const reordered=new Set();
+    for(const id of Object.keys(now.rootMap)) expected[id]=canonical(byID.get(id));
+    for(const item of browserWritePlan(remote.items,now)) {
+      const parentId=now.local[item.parentID];
+      if(!parentId) throw new Error('无法确定书签的目标目录');
+      expected[item.id]=canonical(item);
+      const old=byID.get(item.id);
+      if(!old) {
+        await this.#createNode(now,item,parentId);
+        reordered.add(parentId);
+        continue;
+      }
+      if(!await this.#updateNode(now,old,item,parentId,reordered)) expected[item.id]=canonical(old);
+    }
+    await this.#removeDeleted(now,remote.deleted,expected);
+    return expected;
+  }
+
+  async #finish({now,acknowledged,baseline},expected) {
+    // 保留写回期间消失但尚未确认删除的编号，便于延迟到达的删除事件查找身份。
+    const present=new Set();
+    for(const {node} of browserNodes(await this.api.bookmarks.getTree())) present.add(node.id);
+    for(const [browserID,id] of Object.entries(now.mapping)) {
+      if(present.has(browserID) || (expected[id] && now.local[id]===browserID)) continue;
+      delete now.mapping[browserID];
+      now.mappingChanged=true;
+    }
+    const result={bookmarkConnected:true,lastSync:new Date().toISOString(),bookmarkLastError:''};
+    const ids=Object.keys(expected);
+    if(ids.length!==Object.keys(baseline).length || ids.some(id=>baseline[id]!==expected[id])) {
+      result.bookmarkBaseline=expected;
+    }
+    if(now.mappingChanged) result.bookmarkMapping=now.mapping;
+    await this.api.storage.local.set(result);
+    now.mappingChanged=false;
+    if(acknowledged.size) await this.api.storage.local.remove(Array.from(acknowledged,id=>'bookmarkRemoval:'+id));
+    return {count:present.size,message:'已与本机 App 合并；跨设备状态请在 App 查看'};
+  }
+
+  // 首次合并必须由调用方明确确认。只在写回成功后推进字段基线，失败保留上次确认结果。
   async sync({firstConfirmed=false}={}) {
-    if(this.running) return {busy:true};this.running=true;
+    if(this.running) return {busy:true};
+    this.running=true;
+    let now;
     try {
       await this.writer?.recoverCreate();
-      const before=await this.snapshot();if(!before.connected&&!firstConfirmed) throw new Error('首次合并需要在弹窗预览并确认');
-      // 保存浏览器完整合并前快照，未获得确认时绝不写回。
-      if(!before.connected) {
-        const saved = await this.api.storage.local.get('bookmarkRecoverySnapshot');
-        if (!saved.bookmarkRecoverySnapshot) await this.api.storage.local.set({bookmarkRecoverySnapshot:before.nodes});
-        await this.matchFirstSnapshot(before);
-      }
-      const change=await this.confirmedDelta(before.nodes,before.baseline);
-      const remote=await this.native({command:'bookmarks.apply',...change});
-      validateRemote(remote.items,remote.deleted);
-      // 下载期间的用户编辑先补交，再次读取，避免用过期快照覆盖。
-      const now=await this.snapshot(), arrived=await this.confirmedDelta(now.nodes,Object.fromEntries(before.nodes.map(n=>[n.id,canonical(n)])));
-      if(arrived.items.length||arrived.deleted.length) {
-        const latest=await this.native({command:'bookmarks.apply',...arrived});remote.items=latest.items;remote.deleted=latest.deleted;
-        validateRemote(remote.items,remote.deleted);
-      }
-      const expected = {};
-      const mapping=now.mapping, local=now.local, roots=now.rootMap;
-      const parentIDs = new Set(remote.items.map(item=>item.parentID));
-      // 未知浏览器根映射到“其他书签”中的普通目录，保留全部内容。
-      let remaining=[...remote.items].sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id)),passes=0;
-      while(remaining.length&&passes++<=64) {
-        const next=[];
-        for(const item of remaining) {
-          if(roots[item.id]) {local[item.id]=roots[item.id];expected[item.id]=canonical(now.nodes.find(n=>n.id===item.id));continue;}
-          // Firefox 的空“移动书签”等内置根不是用户新增目录。
-          // 当前浏览器没有这个根且尚未接收过内容时，不额外生成同名空目录。
-          // 已有映射或真实子项仍正常同步，保留用户原有的普通同名目录。
-          const systemRoot = rootIDs.has(item.id);
-          if(systemRoot && !local[item.id] && !parentIDs.has(item.id)) continue;
-          // 旧库的普通顶层收藏归工具栏。只有本机缺少的系统根才借用“其他收藏夹”承载内容。
-          const parentID = item.parentID ? local[item.parentID] : roots[systemRoot ? ROOTS.other : ROOTS.toolbar];
-          if(!parentID){next.push(item);continue;}
-          const parentUUID = mapping[parentID] ?? null;
-          expected[item.id] = canonical({...item,parentID:parentUUID});
-          let browserID=local[item.id];
-          if(browserID) {
-            let actual;try{actual=(await this.api.bookmarks.get(browserID))[0];}catch{delete local[item.id];browserID=null;}
-            if(actual) {
-              const baseline=now.nodes.find(n=>n.id===item.id);
-              if(baseline&&(actual.title!==baseline.title||(actual.url??'')!==(baseline.urls[0]??''))) continue;
-              if(actual.title!==item.title||(actual.url??'')!==(item.urls[0]??'')) {
-                if (!await this.writer?.existing('rename',actual,item)) await this.api.bookmarks.update(browserID,{title:item.title,...(item.kind==='bookmark'?{url:item.urls[0]}:{})});
-              }
-              // 索引由浏览器实际节点数限制；移动保留浏览器身份。
-              if(actual.parentId!==parentID||actual.index!==item.order) {
-                const children=await this.api.bookmarks.getChildren(parentID),max=Math.max(0,children.length-(actual.parentId===parentID?1:0));
-                await this.api.bookmarks.move(browserID,{parentId:parentID,index:Math.min(Math.max(0,item.order),max)});
-              }
-            }
-          }
-          if(!browserID) {
-            const siblings = await this.api.bookmarks.getChildren(parentID);
-            const index = Math.min(Math.max(0,item.order),siblings.length);
-            const nativeNode = await this.writer?.create(parentID,index,item,siblings);
-            const node = nativeNode ?? await this.api.bookmarks.create({parentId:parentID,index,title:item.title,...(item.kind==='bookmark'?{url:item.urls[0]}:{})});
-            browserID=node.id;mapping[browserID]=item.id;local[item.id]=browserID;
-          }
-        }
-        if(next.length===remaining.length) {
-          // 环或缺失父目录落到可访问根，不删除内容。
-          for(const item of next)item.parentID=null;
-        }
-        remaining=next;
-      }
-      if(remaining.length)throw new Error('部分目录关系无法整理，已保留原内容');
-      const parentByID = new Map(now.nodes.map(item=>[item.id,item.parentID]));
-      const depth = id => {
-        const seen = new Set();
-        while(parentByID.get(id) && !seen.has(id)) {seen.add(id);id=parentByID.get(id);}
-        return seen.size;
-      };
-      // 先删叶子再删父目录；不能依赖远端墓碑顺序或每分钟多轮重试。
-      for(const id of [...remote.deleted].sort((a,b)=>depth(b)-depth(a))) {
-        const browserID=local[id];if(!browserID||roots[id])continue;
-        const old=now.nodes.find(n=>n.id===id);if(!old)continue;
-        expected[id]=canonical(old);
-        let current;try{current=(await this.api.bookmarks.get(browserID))[0];}catch{continue;}
-        if(current.title!==old.title||(current.url??'')!==(old.urls[0]??''))continue;
-        // 逐节点删除；目录仍有子项则保留，避免吞掉并发新收藏。
-        try{if (!await this.writer?.existing('delete',current,old)) await this.api.bookmarks.remove(browserID);delete mapping[browserID];delete expected[id];}catch{/* 下一轮再处理非空目录。 */}
-      }
-      await this.api.storage.local.set({bookmarkMapping:mapping});
-      const after=await this.snapshot();
-      await this.api.storage.local.set({bookmarkBaseline:expected,bookmarkConnected:true,lastSync:new Date().toISOString(),bookmarkLastError:''});
-      const acknowledged = [...change.deleted,...arrived.deleted,...remote.deleted].map(id => 'bookmarkRemoval:'+id);
-      if (acknowledged.length) await this.api.storage.local.remove(acknowledged);
-      return {count:after.nodes.length,message:'已与本机 App 合并；跨设备状态请在 App 查看'};
+      const exchange=await this.#exchange(firstConfirmed);
+      now=exchange.now;
+      const expected=await this.#writeBack(now,exchange.remote);
+      return await this.#finish(exchange,expected);
     } catch(error) {
       await this.api.storage.local.set({bookmarkLastError:String(error?.message??'同步未完成').slice(0,2000)}).catch(()=>{});
       throw error;
