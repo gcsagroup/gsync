@@ -65,17 +65,11 @@ public actor UnifiedFeatureStore: WebsiteStore {
         }
         try await commit(changes,state.generation); return changes.count
     }
+    /// 使用与本地空间一致的子树范围，在读取时的代次上一次提交删除修订。
     public func delete(_ id:UUID) async throws -> Int {
         let state=try await snapshot(), current=state.current
         guard let prior=current[id],!prior.deleted else { throw PBError.conflict }
-        var deleted:Set<UUID>=[id]
-        if prior.item.kind == .folder {
-            var count=0
-            while count != deleted.count {
-                count=deleted.count
-                for item in state.items where item.parentID.map(deleted.contains)==true { deleted.insert(item.id) }
-            }
-        }
+        let deleted = SpaceState.deletionIDs(for: prior, live: current)
         let rows=try deleted.compactMap { id in try current[id].map { try revision($0.item,$0,deleted:true) } }
         try await commit(rows,state.generation); return rows.count
     }

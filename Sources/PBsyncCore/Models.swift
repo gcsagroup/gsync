@@ -1,3 +1,4 @@
+// Apple 端空间、条目与修订模型。按历史快照计算当前状态，合并通过全部检查后才替换历史。
 import Foundation
 import CryptoKit
 
@@ -101,9 +102,16 @@ public struct LogicalTime: Codable, Equatable, Comparable, Sendable {
     public static func < (lhs: Self, rhs: Self) -> Bool {
         lhs.milliseconds == rhs.milliseconds ? lhs.counter < rhs.counter : lhs.milliseconds < rhs.milliseconds
     }
+    /// 批量写入在同一毫秒内递增计数。计数耗尽时推进一毫秒，时间也耗尽则交由合并校验拒绝。
     public func next(now: Date = Date()) -> Self {
-        let wall = Int64(now.timeIntervalSince1970 * 1000)
-        return wall > milliseconds ? .init(milliseconds: wall) : .init(milliseconds: milliseconds, counter: counter + 1)
+        // 时钟无法表示为毫秒时沿用逻辑顺序，不对非有限值或超大日期做强制整数转换。
+        if let wall = Int64(exactly: (now.timeIntervalSince1970 * 1000).rounded(.towardZero)), wall > milliseconds {
+            return .init(milliseconds: wall)
+        }
+        if counter < UInt64.max - 2 { return .init(milliseconds: milliseconds, counter: counter + 1) }
+        if milliseconds < Int64.max { return .init(milliseconds: milliseconds + 1) }
+        // 两个最高计数为无效值，连续生成多条修订也不能溢出或回绕到旧时间。
+        return .init(milliseconds: milliseconds, counter: UInt64.max)
     }
 }
 
@@ -165,8 +173,31 @@ public struct SpaceState: Codable, Equatable, Sendable {
         }
         return item.parentID
     }
+    /// 从同一份当前快照选取删除范围。只沿存活文件夹展开，非目录下的孤立条目应保留。
+    static func deletionIDs(for target: Revision, live: [UUID: Revision]) -> Set<UUID> {
+        guard !target.deleted else { return [] }
+        var selected: Set<UUID> = [target.item.id]
+        guard target.item.kind == .folder else { return selected }
+        var children: [UUID: [UUID]] = [:]
+        for row in live.values where !row.deleted {
+            if let parent = row.item.parentID { children[parent, default: []].append(row.item.id) }
+        }
+        // 复用父子索引，避免每深入一层都重新计算并排序所有当前修订。循环父链只访问一次。
+        var folders = [target.item.id]
+        while let parent = folders.popLast() {
+            for child in children[parent] ?? [] where selected.insert(child).inserted {
+                if live[child]?.item.kind == .folder { folders.append(child) }
+            }
+        }
+        return selected
+    }
+
+    /// 允许重放相同输入，但已有历史中重复的修订身份属于损坏，不能触发字典构造断言。
     public mutating func merge(_ incoming: [Revision]) throws {
-        var byID = Dictionary(uniqueKeysWithValues: revisions.map { ($0.id, $0) })
+        var byID = Dictionary<UUID, Revision>(minimumCapacity: revisions.count)
+        for revision in revisions {
+            guard byID.updateValue(revision, forKey: revision.id) == nil else { throw PBError.damaged }
+        }
         for revision in incoming {
             try revision.item.validate(in: kind)
             guard revision.time.milliseconds >= 0, revision.time.counter < UInt64.max - 1,

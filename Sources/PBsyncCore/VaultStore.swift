@@ -1,3 +1,4 @@
+// 本地空间的读写和同步事务。只有持有当前解锁会话时才能根据快照追加修订。
 import Foundation
 import CryptoKit
 
@@ -130,19 +131,13 @@ public actor VaultStore {
             try state.merge(revisions); return changed
         }
     }
+    /// 目标与存活的子树在同一个事务内移入回收站，保留原修订作为父版本。
     public func delete(_ id: UUID) throws -> Int {
         try transaction { state in
             let live = state.current
             guard let target = live[id], !target.deleted else { throw PBError.invalid("条目不存在或已在回收站。") }
-            var ids: Set<UUID> = [id]
-            if target.item.kind == .folder {
-                var growing = true
-                while growing {
-                    growing = false
-                    for item in state.items where item.parentID.map(ids.contains) == true && !ids.contains(item.id) { ids.insert(item.id); growing = true }
-                }
-            }
-            var clock = state.revisions.map(\.time).max() ?? LogicalTime(milliseconds: 0)
+            let ids = SpaceState.deletionIDs(for: target, live: live)
+            var clock = state.revisions.lazy.map(\.time).max() ?? LogicalTime(milliseconds: 0)
             let revisions = ids.sorted { $0.uuidString < $1.uuidString }.compactMap { itemID -> Revision? in
                 guard let old = live[itemID], !old.deleted else { return nil }
                 clock = clock.next(); return Revision(deviceID: deviceID, time: clock, parents: [old.id], item: old.item, deleted: true)

@@ -76,6 +76,42 @@ final class CoreTests: XCTestCase {
         let folder=Revision(deviceID:UUID(),time:.init(milliseconds:2),item:Item(kind:.folder,title:"错误类型"))
         XCTAssertThrowsError(try state.merge([folder]))
     }
+    // 删除按存活目录向下展开。环不重复计数，挂在 URL 或已删除目录下的孤立项不能连带删除。
+    func testFolderDeletionScope() throws {
+        let a = UUID(), b = UUID(), link = UUID(), gone = UUID()
+        let items = [Item(id: a, kind: .folder, title: "甲", parentID: b),
+                     Item(id: b, kind: .folder, title: "乙", parentID: a),
+                     Item(id: link, kind: .bookmark, title: "网页", parentID: b),
+                     Item(id: gone, kind: .folder, title: "已删除", parentID: a),
+                     Item(kind: .bookmark, title: "孤立一", parentID: link),
+                     Item(kind: .bookmark, title: "孤立二", parentID: gone)]
+        var state = SpaceState(name: "test", kind: .bookmarks)
+        try state.merge(items.map {
+            Revision(deviceID: UUID(), time: .init(milliseconds: 1), item: $0, deleted: $0.id == gone)
+        })
+        let live = state.current
+        XCTAssertEqual(SpaceState.deletionIDs(for: try XCTUnwrap(live[a]), live: live), Set([a, b, link]))
+        XCTAssertEqual(SpaceState.deletionIDs(for: try XCTUnwrap(live[link]), live: live), Set([link]))
+    }
+
+    // 已有历史损坏与计数耗尽都应受控失败，不能中断进程或部分替换历史。
+    func testMergeRejectsDamagedBaseAndClockExhaustion() throws {
+        let first = Revision(deviceID: UUID(), time: .init(milliseconds: 1), item: login())
+        var state = SpaceState(name: "test", kind: .vault, revisions: [first, first])
+        XCTAssertThrowsError(try state.merge([])) { XCTAssertEqual($0 as? PBError, .damaged) }
+        XCTAssertEqual(state.revisions, [first, first])
+        let earlier = Date(timeIntervalSince1970: 0)
+        let carry = LogicalTime(milliseconds: 10, counter: .max - 2).next(now: earlier)
+        XCTAssertEqual(carry, LogicalTime(milliseconds: 11))
+        XCTAssertEqual(carry.next(now: Date(timeIntervalSince1970: 1e20)), LogicalTime(milliseconds: 11, counter: 1))
+        var exhausted = first
+        exhausted.id = UUID()
+        exhausted.time = LogicalTime(milliseconds: .max, counter: .max - 2).next().next()
+        state.revisions = []
+        XCTAssertThrowsError(try state.merge([first, exhausted]))
+        XCTAssertTrue(state.revisions.isEmpty)
+    }
+
     func testLogicalClockHandlesRollbackAndTie() {
         let clock=LogicalTime(milliseconds:10000,counter:8)
         XCTAssertGreaterThan(clock.next(now:Date(timeIntervalSince1970:1)),clock)
