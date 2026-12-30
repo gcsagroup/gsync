@@ -15,25 +15,27 @@ UI_CASES = {'mac': {'restore', 'locked', 'wrong-password', 'unlock'},
 
 
 def checked_counts(name, output):
-    """读取运行器的最终摘要，禁止以退出码零代替实际测试数。"""
+    """一次验证对应一次完整运行。拒绝拼接或不完整的摘要，避免沿用上一次通过的计数。"""
+    output = output.replace('\r\n', '\n')
     if name == 'python':
-        match = re.search(r'^Ran (\d+) tests? in ', output, re.M)
-        if not match or not re.search(r'^OK\s*$', output, re.M):
+        runs = re.findall(r'^Ran (\d+) tests? in ', output, re.M)
+        if len(runs) != 1 or not re.search(r'^Ran \d+ tests? in [^\n]*\n\s*OK[ \t]*$', output, re.M):
             raise ValueError('Python 测试缺失、失败或跳过')
-        count = int(match[1])
+        count = int(runs[0])
     elif name == 'extension':
         def field(key):
-            match = re.search(r'^# ' + key + r' (\d+)$', output, re.M)
-            if not match:
-                raise ValueError('缺少扩展测试计数：'+key)
-            return int(match[1])
+            values = re.findall(r'^# ' + key + r' (\d+)$', output, re.M)
+            if len(values) != 1:
+                raise ValueError('扩展测试计数缺失或重复：'+key)
+            return int(values[0])
         count = field('pass')
         if count != field('tests') or any(field(k) for k in ('fail', 'skipped', 'todo', 'cancelled')):
             raise ValueError('扩展测试未全部执行通过')
     else:
-        # 只采信整个 XCTest 包的最后摘要。
-        match = re.search(r"Test Suite 'All tests' passed[^\n]*\n\s*Executed (\d+) tests?, with 0 failures", output)
-        if not match or re.search(r"Test Case .* skipped", output):
+        # 只采信整个 XCTest 包的摘要，子套件计数不能相加。
+        summaries = re.findall(r"^Test Suite 'All tests' (passed|failed)\b", output, re.M)
+        match = re.search(r"^Test Suite 'All tests' passed[^\n]*\n\s*Executed (\d+) tests?, with 0 failures?\b", output, re.M)
+        if summaries != ['passed'] or not match or re.search(r"Test Case .* skipped", output):
             raise ValueError('XCTest 包为空、跳过或失败')
         count = int(match[1])
     if count <= 0:
@@ -101,6 +103,7 @@ def products(store_apps=None, team=None):
 
 
 def ui_result(receipt, current):
+    """实操回执必须与两端实际构建匹配，每个场景都需要非空的文字记录。"""
     if receipt is None:
         return '待实操'
     if not isinstance(receipt, dict):
@@ -108,23 +111,26 @@ def ui_result(receipt, current):
     for platform, cases in UI_CASES.items():
         entry = receipt.get(platform, {})
         if not isinstance(entry,dict): return '回执格式无效'
-        if entry.get('cdhashes') != [p['cdhash'] for p in current[platform]]:
+        if not current.get(platform) or entry.get('cdhashes') != [p['cdhash'] for p in current[platform]]:
             return '产物已变化，需重新实操'
         observations = entry.get('observations', {})
         if not isinstance(observations,dict): return '回执格式无效'
         if any(not isinstance(observations.get(case),dict) or observations[case].get('status') != '通过' or
-               not observations[case].get('observed') for case in cases):
+               not isinstance(observations[case].get('observed'), str) or
+               not observations[case]['observed'].strip() for case in cases):
             return '实操未全部通过'
     return '通过'
 
 
 def release_status(runs, current, receipt, *, checked_store=False):
+    """缺少实际运行记录时不能因为空列表的全称判断而通过发布检查。"""
     ui = ui_result(receipt, current) if current else '产物校验失败'
+    automated = bool(runs) and all(r['exitCode'] == 0 for r in runs)
     # 这些项目按产品计划需单独验收并更新。分发渠道的发布动作在验收之后。
-    open_items = json.loads((ROOT / 'distribution/open-gates.json').read_text())
-    return {'automated': '通过' if all(r['exitCode'] == 0 for r in runs) else '失败',
+    open_items = json.loads((ROOT / 'distribution/open-gates.json').read_text(encoding='utf-8'))
+    return {'automated': '通过' if automated else '失败',
             'products': current, 'manualUI': ui, 'openRequirements': open_items,
             'signingStatus': '商店签名及描述文件通过' if checked_store and current else '尚缺已核验的商店包',
             'distributionStatus': {name:'未提供发布回执' for name in ['TestFlight','App Store','GitHub','公开云']},
-            'releaseReady': checked_store and bool(current) and ui == '通过' and not open_items and all(r['exitCode'] == 0 for r in runs)
+            'releaseReady': checked_store and bool(current) and ui == '通过' and not open_items and automated
                             and all(not p['adhoc'] for rows in current.values() for p in rows)}
