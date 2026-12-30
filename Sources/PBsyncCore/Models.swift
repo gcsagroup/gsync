@@ -149,9 +149,11 @@ public struct SpaceState: Codable, Equatable, Sendable {
         }
     }
     public var items: [Item] {
-        current.values.filter { !$0.deleted }.map(\.item).sorted {
-            $0.order == $1.order ? $0.id.uuidString < $1.id.uuidString : $0.order < $1.order
-        }
+        current.values.filter { !$0.deleted }.map(\.item).sorted(by: Self.displayOrder)
+    }
+    // 排序值可能来自不同设备，相同值仍须按同一身份顺序显示和定位移动锚点。
+    static func displayOrder(_ lhs: Item, _ rhs: Item) -> Bool {
+        lhs.order == rhs.order ? lhs.id.uuidString < rhs.id.uuidString : lhs.order < rhs.order
     }
     public func history(for itemID: UUID) -> [Revision] {
         revisions.filter { $0.item.id == itemID }.sorted { Revision.precedes($1, $0) }

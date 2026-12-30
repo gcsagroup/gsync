@@ -68,6 +68,10 @@ public actor VaultStore {
     }
     private func readArchive() throws -> Archive { try Coding.decode(Archive.self, from: Data(contentsOf: fileURL)) }
     func transaction<T>(_ edit: (inout SpaceState) throws -> T) throws -> T {
+        try transaction(persistIf: { _ in true }, edit)
+    }
+    /// 在写锁内判断编辑结果是否需要持久化。跳过写入时丢弃候选，不能将未提交的状态公布给会话。
+    func transaction<T>(persistIf shouldPersist: (T) -> Bool, _ edit: (inout SpaceState) throws -> T) throws -> T {
         guard !migrating else { throw PBError.invalid("迁移期间暂不能编辑，请等待位置切换完成。") }
         guard let key else { throw PBError.locked }
         return try SafeFile.withLock(at: fileURL.appendingPathExtension("lock")) {
@@ -75,6 +79,7 @@ public actor VaultStore {
             guard archive.header == header else { throw PBError.conflict }
             var candidate = try Crypto.restore(archive, key: key)
             let result = try edit(&candidate)
+            guard shouldPersist(result) else { return result }
             try SafeFile.write(Coding.encode(Crypto.archive(candidate, header: header, key: key)), to: fileURL)
             state = candidate; return result
         }
