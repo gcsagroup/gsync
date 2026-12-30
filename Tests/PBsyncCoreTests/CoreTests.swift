@@ -89,6 +89,43 @@ final class CoreTests: XCTestCase {
         for item in items {XCTAssertNil(state.effectiveParent(of:item))}
         XCTAssertNoThrow(try BookmarkHTML.export(state))
     }
+    /// 同名目录按已有次序逐个匹配，重复网址只补缺少的份数，不能跨目录抵消。
+    func testFileMergePreservesDuplicateOccurrenceOrder() throws {
+        let first = Item(kind: .folder, title: "收藏", order: 0)
+        let second = Item(kind: .folder, title: "收藏", order: 1)
+        func link(_ parent: UUID) -> Item {
+            Item(kind: .bookmark, title: "重复", parentID: parent, urls: ["https://example.org"])
+        }
+        let saved = [second, first, link(first.id), link(first.id)]
+        let state = SpaceState(name: "合成", kind: .bookmarks, revisions: saved.map {
+            Revision(deviceID: UUID(), time: .init(milliseconds: 1), item: $0)
+        })
+        let a = Item(kind: .folder, title: "收藏", order: 0)
+        let b = Item(kind: .folder, title: "收藏", order: 1)
+        let input = ImportPreview(items: [b, a, link(a.id), link(a.id), link(a.id), link(b.id)], source: "测试")
+        let additions = try BookmarkFileMerge.additions(input, to: state)
+        XCTAssertEqual(additions.map(\.parentID), [first.id, second.id])
+        XCTAssertEqual(additions.map(\.order), [1, 0])
+    }
+
+    /// 序号已满时仍能复用已有条目，真正追加才报告冲突。网址不能作为其他节点的父目录。
+    func testFileMergeRejectsInvalidParentAndOrderOverflow() throws {
+        let existing = Item(kind: .bookmark, title: "现有", order: .max, urls: ["https://example.org"])
+        let state = SpaceState(name: "合成", kind: .bookmarks, revisions: [
+            Revision(deviceID: UUID(), time: .init(milliseconds: 1), item: existing)
+        ])
+        func additions(_ items: [Item]) throws -> [Item] {
+            try BookmarkFileMerge.additions(ImportPreview(items: items, source: "测试"), to: state)
+        }
+        XCTAssertTrue(try additions([existing]).isEmpty)
+        XCTAssertThrowsError(try additions([Item(kind: .folder, title: "新增")])) {
+            XCTAssertEqual($0 as? PBError, .conflict)
+        }
+        XCTAssertThrowsError(try additions([existing, Item(kind: .folder, title: "错误", parentID: existing.id)])) {
+            XCTAssertEqual($0 as? PBError, .damaged)
+        }
+    }
+
     func testCSVQuotedUnicodeCRLFRoundTrip() throws {
         let data=Data("\u{FEFF}name,url,username,password,note,未知\r\n\"中,文\",https://example.com,user,\"p\"\"ass\",\"第一行\r\n第二行\",保留\r\n".utf8)
         let preview=try PasswordCSV.parse(data);XCTAssertEqual(preview.items.count,1)

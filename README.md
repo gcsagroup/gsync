@@ -55,6 +55,8 @@ iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB S
 
 ## 统一测试
 
+分批回归记录涵盖[浏览器书签同步](reports/browser-bookmark-sync.md)、[跨平台附件、服务和导入工具](reports/project-wide-regression.md)，以及[第三批的助手、远端索引、网页导出、书签合并和构建工具](reports/project-regression-3.md)。
+
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r tools/connectors/requirements-lock.txt
@@ -81,6 +83,8 @@ Windows 解锁保险库后可配对 Edge、Chrome 或 Firefox，插件也可选�
 
 ## 扩展
 
+书签预览只统计可同步的收藏。批量写入中断时，扩展会保留已写入书签的编号，重试时复用。若提示「书签映射未保存」，请先核对浏览器中已经新增的收藏。直连服务器时，未提交的编号只保留在当前解锁会话中。详见[浏览器书签同步回归记录](reports/browser-bookmark-sync.md)。
+
 当前打包版本为 2.1.6。两种 Firefox 包均通过 Mozilla 官方检查，最低版本为 142；ZIP 包内含 MIT 许可及独立的版本、权限和 SHA-256 回执。Firefox 常驻安装仍需 AMO 签名，当前包未签名，不能替代临时加载。具体步骤见 [Firefox 签名准备](distribution/FIREFOX.md)。
 
 `build/extensions/chromium` 用于 Chrome／Edge／Aegis 的开发者加载；Firefox 包位于 `build/extensions/firefox`。仅书签版位于 `build/extensions/chromium-bookmarks` 与 `build/extensions/firefox-bookmarks`。每种浏览器都需要单独验收。
@@ -95,7 +99,9 @@ python3 scripts/install-native-host.py --browser chrome --extension-id 扩展ID 
 
 `tools/connectors/connector.py` 处理合成或用户主动提供的 1PUX／KDBX，以及明确授权的 1Password CLI 保险库。秘密使用受控环境或交互输入，不放到命令参数中。连接器输出可能包含明文，请通过受控管道交给 `pbsync import --format connector`，或使用权限为 0600 的临时文件并按明确生命周期处理。
 
-KDBX 仅生成候选、独立重新加载并核对未知字段与附件，始终不替换原文件；`--apply` 会明确拒绝。候选附带来源 SHA-256 和生成期间来源是否变化的状态，需在来源客户端核对与合并；这不是持续双向写回完成。1Password CLI 在缺少经验证的原子版本条件时拒绝自动覆盖，不把“预览候选”描述成双向同步完成。
+导入 1PUX 时，每个条目最多保留 100 个附件，单个附件上限为 10 MiB。所选保险库的附件按引用次数累计，展开后合计最多 128 MiB。缺失或超限时会中止导入，同名但引用不同的附件分别保留。
+
+KDBX 仅生成加密候选，重新打开后核对修改内容、未知字段与附件。回读失败会清理本次候选，保留原文件和已有候选。候选附带来源 SHA-256 和生成期间来源是否变化的状态，需在来源客户端核对与合并。连接器拒绝通过 `--apply` 覆盖原文件。1Password CLI 在缺少经验证的原子版本条件时也会拒绝自动覆盖。
 
 本机临时签名构建升级后，旧来源的登录钥匙串访问可能需要重新授权。连接页仍可浏览，授权入口位于「连接来源」中的「恢复来源钥匙串授权」。
 
