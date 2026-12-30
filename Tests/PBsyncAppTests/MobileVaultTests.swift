@@ -75,6 +75,7 @@ final class MobileVaultTests: XCTestCase {
         XCTAssertEqual(add["expected"] as? String, "v2")
         XCTAssertEqual(add["data"] as? String, "AAEC")
         XCTAssertThrowsError(try snapshot.addRequest(name: "超限", data: Data(count: MobileAttachmentData.limit + 1)))
+        XCTAssertThrowsError(try snapshot.addRequest(name: String(repeating: "字", count: 342), data: Data()))
     }
 
     /// 跨条目、已删除或损坏的清单不能驱动旧页面执行写操作。
@@ -91,6 +92,10 @@ final class MobileVaultTests: XCTestCase {
         let file = ["id": "same", "name": "附件.txt"]
         XCTAssertThrowsError(try read(files: [file, file])) { XCTAssertEqual($0 as? PBError, .damaged) }
         XCTAssertThrowsError(try read(files: [["id": "one", "name": "附件.txt", "remoteSize": -1]]))
+        XCTAssertThrowsError(try read(files: [["id": "one", "name": ""]]))
+        let full: [[String: Any]] = (0..<100).map { ["id": String($0), "name": "同名.txt"] }
+        try read(files: full)
+        XCTAssertThrowsError(try read(files: full + [["id": "extra", "name": "同名.txt"]]))
     }
 
     /// 未知文件只提供安全的保存名。二进制要按桥接返回的 Base64 原样解码，拒绝损坏的回执。
@@ -102,10 +107,16 @@ final class MobileVaultTests: XCTestCase {
         XCTAssertEqual(MobileAttachmentFile(id: "b", name: "..", remoteSize: nil).downloadName, "附件")
         XCTAssertEqual(MobileAttachmentFile(id: "c", name: "记录.a?b", remoteSize: nil).badge, "FILE")
         let raw = Data([0, 1, 2, 255])
-        let decoded = try await MobileAttachmentData.decode(JSONEncoder().encode(raw))
+        let response = try JSONEncoder().encode(raw)
+        let decoded = try await MobileAttachmentData.decode(response, expectedSize: raw.count)
         XCTAssertEqual(decoded, raw)
+        // Base64 本身合法也不能把长度不符的响应交给预览或保存框。
         do {
-            _ = try await MobileAttachmentData.decode(Data(#""%%%""#.utf8))
+            _ = try await MobileAttachmentData.decode(response, expectedSize: raw.count + 1)
+            XCTFail("附件字节数与修订不一致")
+        } catch PBError.damaged {}
+        do {
+            _ = try await MobileAttachmentData.decode(Data(#""%%%""#.utf8), expectedSize: 0)
             XCTFail("损坏的 Base64 不能当成空文件下载")
         } catch is DecodingError {}
     }

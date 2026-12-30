@@ -62,9 +62,15 @@ struct MobileAttachmentSnapshot {
         let revision = try JSONDecoder().decode(Revision.self, from: response)
         guard !revision.deleted, revision.item.id == target.item else { throw PBError.conflict }
         let parts = revision.item.attachments
-        guard !revision.id.isEmpty, Set(parts.map(\.id)).count == parts.count,
-              parts.allSatisfy({ !$0.id.isEmpty && (0...MobileAttachmentData.limit).contains($0.remoteSize ?? 0) })
-        else { throw PBError.damaged }
+        // 与原生层的清单上限一致。按 ID 去重，同名文件仍可分别预览和下载。
+        guard !revision.id.isEmpty, parts.count <= 100 else { throw PBError.damaged }
+        var identities = Set<String>()
+        for part in parts {
+            guard !part.id.isEmpty, identities.insert(part.id).inserted,
+                  MobileAttachmentData.validName(part.name),
+                  (0...MobileAttachmentData.limit).contains(part.remoteSize ?? 0)
+            else { throw PBError.damaged }
+        }
         self.target = target
         version = revision.id
         files = parts
@@ -72,6 +78,8 @@ struct MobileAttachmentSnapshot {
 
     /// 新增请求不传已有附件 ID，即使文件名相同也由原生层分配新 ID。
     func addRequest(name: String, data: Data) throws -> [String: Any] {
+        guard files.count < 100 else { throw PBError.invalid("附件数量已达上限。") }
+        guard MobileAttachmentData.validName(name) else { throw PBError.invalid("附件名称无效或过长，请重新选择。") }
         guard data.count <= MobileAttachmentData.limit else { throw PBError.invalid("每个附件不能超过 10 MB。") }
         return ["id": target.item, "books": target.books, "expected": version,
                 "name": name, "data": data.base64EncodedString()]
@@ -98,7 +106,7 @@ struct MobileAttachmentSelection: Hashable, Sendable {
         try Task.checkCancellation()
         guard target.epoch == model.epoch else { throw PBError.locked }
         let response = try await model.call("attachment", request)
-        let data = try await MobileAttachmentData.decode(response)
+        let data = try await MobileAttachmentData.decode(response, expectedSize: file.remoteSize ?? 0)
         try Task.checkCancellation()
         guard target.epoch == model.epoch else { throw PBError.locked }
         return data
@@ -115,7 +123,7 @@ struct MobileDraftFile: Hashable, Sendable {
 
     init(url: URL, epoch: UUID) async throws {
         let name = url.lastPathComponent
-        guard url.isFileURL, !name.isEmpty, name.utf8.count <= 1024 else {
+        guard url.isFileURL, MobileAttachmentData.validName(name) else {
             throw PBError.invalid("附件名称无效或过长，请重新选择。")
         }
         let data = try await MobileAttachmentData.read(url)
@@ -172,14 +180,23 @@ enum MobileAttachmentContent: Hashable, Identifiable, Sendable {
 enum MobileAttachmentData {
     static let limit = 10 * 1024 * 1024
 
-    static func decode(_ response: Data) async throws -> Data {
+    /// 原生格式按 UTF-8 字节限制名称，避免多字节名称直到保存时才被拒绝。
+    static func validName(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 1024
+    }
+
+    /// 离开预览后不再解码旧响应。合法的 Base64 仍需与选中修订中的字节数一致。
+    static func decode(_ response: Data, expectedSize: Int) async throws -> Data {
+        try Task.checkCancellation()
+        guard (0...limit).contains(expectedSize) else { throw PBError.damaged }
         let data = try JSONDecoder().decode(Data.self, from: response)
-        guard data.count <= limit else { throw PBError.damaged }
+        guard data.count == expectedSize else { throw PBError.damaged }
         return data
     }
 
     /// 文档提供方可能短读，必须读到 EOF。多读一个字节以区分刚好达到上限和超限。
     static func read(_ url: URL) async throws -> Data {
+        try Task.checkCancellation()
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: url)
