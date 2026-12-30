@@ -14,6 +14,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
+/** 一个已解锁的远端库，串行使用。清单只在响应校验通过后替换，关闭后不再交付会话状态。 */
 public final class RemoteVault implements RevisionBackend {
     private final DavStorage dav;
     private final String id;
@@ -150,7 +151,12 @@ public final class RemoteVault implements RevisionBackend {
         check(header.getInt("format")==3 && header.getInt("epoch")==1 && id.equals(header.getString("id")) &&
             Arrays.equals(salt,(byte[])header.get("salt")),"服务器上的保险库已更换，请重新连接。");
         JSONObject next=unpack((byte[])header.get("sealed"),"manifest");
-        check(next.getLong("generation")>=0 && next.getJSONObject("pages").length()<=512,"无法读取服务器上的保险库，请检查备份。");
+        Object generation = next.get("generation");
+        // JSON 的 getLong 会截断或转换其他类型。仅接受协议中的非负整数，不能用旧清单降低会话基线。
+        check((generation instanceof Long || generation instanceof Integer) && ((Number)generation).longValue() >= 0
+            && next.getJSONObject("pages").length()<=512,"无法读取服务器上的保险库，请检查备份。");
+        if (root != null) check(next.getLong("generation") >= snapshotGeneration(),
+            "服务器上的版本比上次更旧，请检查同步文件夹。");
         check(next.has("lookup") && next.getJSONObject("lookup").length()<=256,"服务器上的保险库格式过旧，请先更新保险库。");
         root=next; etag=reply.tag();
     }
@@ -226,7 +232,13 @@ public final class RemoteVault implements RevisionBackend {
         finally { Arrays.fill(candidate,(byte)0); }
     }
     public byte[] deviceKey(){ return key.clone(); }
-    public long generation() throws Exception { refresh(); return root.getLong("generation"); }
+    /** 仅读取已验收的清单快照，不发请求。只在刚打开连接或完成精确代次交换后用作该轮回执。 */
+    public long snapshotGeneration() throws VaultException {
+        if (root == null) throw new VaultException("保险库已锁定。");
+        return root.optLong("generation");
+    }
+    /** 查询服务器当前代次。网络检查失败时不能返回本地的旧代次。 */
+    public long generation() throws Exception { refresh(); return snapshotGeneration(); }
     public long maxOrder(boolean books) throws Exception { return root.getJSONArray("max").getLong(books?0:1); }
     public JSONObject revision(boolean books,String id) throws Exception {
         refresh();

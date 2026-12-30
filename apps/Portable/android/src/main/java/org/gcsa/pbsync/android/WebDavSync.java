@@ -197,19 +197,21 @@ final class WebDavSync implements AutoCloseable {
     // 仅记住已确认的远端代次。交换期间新增的本地提交留给下一轮，不能将其误记为已上传。
     private boolean exchange(SqlVault local, RemoteVault remote, String url, String user,
                              char[] login, long floor) throws Exception {
-        long version = local.generation(), base = remote.generation();
+        // 调用方为本轮新建的 RemoteVault 已在线读取清单，无需在开始交换前重复请求。
+        long version = local.generation(), base = remote.snapshotGeneration();
         if (base < Math.max(lastRemote, floor)) throw new VaultException("服务器上的版本比上次更旧，请检查同步文件夹。");
         if (version == lastLocal && base == lastRemote) return false;
         boolean imported = VaultExchange.synchronize(local, remote, base);
         if (revoked) throw new VaultException("保险库已锁定。");
-        long confirmed = remote.generation();
+        // synchronize 在导入前已核对精确代次。再次刷新可能读到尚未交换的其他设备提交。
+        long confirmed = remote.snapshotGeneration();
         if (confirmed != floor) {
             byte[] remoteKey = remote.deviceKey();
             try { binding.save(url, user, login, remoteKey, confirmed); }
             finally { Arrays.fill(remoteKey, (byte)0); }
         }
         lastLocal = version;
-        lastRemote = base;
+        lastRemote = confirmed;
         return imported;
     }
 
