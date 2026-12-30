@@ -178,17 +178,38 @@ import PBsyncCore
         XCTAssertFalse(FileManager.default.fileExists(atPath: model.bookmarkExchangeBase.path))
     }
 
+    /// 覆盖多块和非零起点的输出。超限旧文件不能作为有效备份被覆盖。
+    func testExchangeChecksBoundariesBeforeReplacingOutput() throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let output = root.appendingPathComponent("多块.html")
+        let data = Data(repeating: 42, count: 524_291).dropFirst()
+        try BookmarkExchangeFiles.write(data, to: output)
+        XCTAssertEqual(try Data(contentsOf: output), data)
+        let file = try FileHandle(forWritingTo: output)
+        let oversized: UInt64 = 128 * 1024 * 1024 + 1
+        try file.truncate(atOffset: oversized)
+        try file.close()
+        XCTAssertThrowsError(try BookmarkExchangeFiles.read(output))
+        XCTAssertThrowsError(try BookmarkExchangeFiles.write(html, to: output))
+        let attributes = try FileManager.default.attributesOfItem(atPath: output.path)
+        XCTAssertEqual((attributes[.size] as? NSNumber)?.uint64Value, oversized)
+    }
+
     func testOverwriteRetainsPriorOutputAndRejectsSymlink() throws {
         let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
         let output = root.appendingPathComponent("固定.html")
         try BookmarkExchangeFiles.write(html, to: output)
+        // 目录枚举返回的 URL 可能缓存旧长度，原子替换后必须以新文件为准。
+        var selected = output
+        selected.setTemporaryResourceValue(html.count, forKey: .fileSizeKey)
         let updated = html + Data("\n<!-- 新版 -->".utf8)
-        try BookmarkExchangeFiles.write(updated, to: output)
+        try BookmarkExchangeFiles.write(updated, to: selected)
         let backups = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("历史"), includingPropertiesForKeys: nil)
         XCTAssertEqual(backups.count, 1)
         XCTAssertEqual(try Data(contentsOf: backups[0]), html)
         let link = root.appendingPathComponent("链接.html")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: output)
+        XCTAssertThrowsError(try BookmarkExchangeFiles.read(link))
         XCTAssertThrowsError(try BookmarkExchangeFiles.write(html, to: link))
         XCTAssertEqual(try Data(contentsOf: output), updated)
     }
