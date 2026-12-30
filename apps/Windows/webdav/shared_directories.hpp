@@ -18,7 +18,7 @@ std::string directorySegment(std::wstring_view name);
 std::wstring directoryAddress(std::wstring_view endpoint, std::wstring_view name);
 // 缺少清单时仅提供默认地址。读取不会创建目录，也不会自动发布磁盘上的其他文件夹。
 DirectoryList loadDirectories(const Path& root);
-// 在同一数据根目录中加锁并原子替换清单，拒绝用过期列表覆盖其他会话的修改。
+// 先校验整份候选，再在同一数据根目录加锁核对基线。拒绝过期列表，未变化时不重写清单。
 void saveDirectories(const Path& root, const DirectoryList& previous, const DirectoryList& next);
 
 // 句柄固定目录身份并独占写锁，在途请求持有引用，撤下目录不会中断该请求。

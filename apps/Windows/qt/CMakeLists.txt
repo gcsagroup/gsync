@@ -52,6 +52,10 @@ if(PBSYNC_QT_TESTS)
     target_include_directories(ServiceProfilesCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ServiceProfilesCheck PRIVATE Qt6::Core vault_core)
     add_test(NAME Windows-ServiceProfiles COMMAND ServiceProfilesCheck)
+    # 只在临时目录测试共享名的持久化与并发基线，不注册 HTTP 监听前缀。
+    add_executable(SharedDirectoriesCheck ../tests/shared_directories_check.cpp)
+    target_link_libraries(SharedDirectoriesCheck PRIVATE Qt6::Core dav_core shell32)
+    add_test(NAME Windows-SharedDirectories COMMAND SharedDirectoriesCheck)
     # 仅解析合成 HTML，不访问站点或读取实际收藏。
     add_executable(SiteIconsCheck site_icons.cpp image_thumbnail.cpp ../tests/site_icons_check.cpp)
     target_include_directories(SiteIconsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader}/gumbo")

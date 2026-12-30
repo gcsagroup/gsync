@@ -1,6 +1,7 @@
 // 每个数据目录独立保存本机用户发布的连接名称。网络请求不能读写清单或注册本机路径。
 #include "server.hpp"
 #include <algorithm>
+#include <set>
 #include <shlobj.h>
 
 namespace pb::davhost {
@@ -26,6 +27,29 @@ bool reservedDevice(const std::wstring& name) {
     return stem.size()==4 && (sameName(stem.substr(0,3),L"COM") || sameName(stem.substr(0,3),L"LPT")) &&
            std::wstring_view(L"0123456789¹²³").find(stem[3])!=std::wstring_view::npos;
 }
+
+void validateName(const std::wstring& name) {
+    if (name.empty()) throw Fault("请输入目录名。");
+    if (name.size()>255 || !usableName(name) || name.find_first_of(L"<>:\"|?*")!=name.npos ||
+        name.back()==L'.' || name.back()==L' ' || reservedDevice(name) || sameName(name,writerLock) ||
+        sameName(name,listName) || sameName(name,listLock) ||
+        std::ranges::any_of(name,[](wchar_t c){return c<L' ';}))
+        throw Fault("请输入有效的单级目录名，例如 work。");
+}
+
+// 批量回读与保存共用 Windows 的序数忽略大小写规则。视图仅引用校验期间不变的名称，
+// 不重排用户发布顺序，也不为每个目录重复扫描整张表。
+void validateList(const DirectoryList& folders) {
+    auto less = [](std::wstring_view a, std::wstring_view b) {
+        return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE)
+            == CSTR_LESS_THAN;
+    };
+    std::set<std::wstring_view, decltype(less)> names(less);
+    for (const auto& name : folders) {
+        validateName(name);
+        if (!names.insert(name).second) throw Fault("该目录名已存在。");
+    }
+}
 }
 
 Path defaultDataDirectory() {
@@ -40,12 +64,7 @@ Path defaultDataDirectory() {
 }
 
 void appendDirectory(DirectoryList& folders,const std::wstring& name) {
-    if (name.empty()) throw Fault("请输入目录名。");
-    if (name.size()>255 || !usableName(name) || name.find_first_of(L"<>:\"|?*")!=name.npos ||
-        name.back()==L'.' || name.back()==L' ' || reservedDevice(name) || sameName(name,writerLock) ||
-        sameName(name,listName) || sameName(name,listLock) ||
-        std::ranges::any_of(name,[](wchar_t c){return c<L' ';}))
-        throw Fault("请输入有效的单级目录名，例如 work。");
+    validateName(name);
     if (std::ranges::any_of(folders,[&](const auto& f){return sameName(f,name);}))
         throw Fault("该目录名已存在。");
     folders.push_back(name);
@@ -87,22 +106,31 @@ DirectoryList loadDirectories(const Path& root) {
         auto rows=Json::parse(readFile(file));
         if (!rows.is_array()) throw Fault("配置格式无效");
         DirectoryList result;
+        result.reserve(rows.size());
         for (const auto& row : rows)
-            appendDirectory(result,wide(row.get<std::string>()));
+            result.push_back(wide(row.get_ref<const std::string&>()));
+        validateList(result);
         return result;
     } catch (const std::exception&) { throw Fault("无法读取数据目录中的连接地址配置。"); }
 }
 
 void saveDirectories(const Path& root,const DirectoryList& previous,const DirectoryList& next) {
     if (!root.is_absolute()) throw Fault("请选择完整的数据目录路径。");
+    validateList(next);
     std::error_code ec;
     std::filesystem::create_directories(root, ec);
     if (ec) throw Fault("无法创建数据目录，请检查路径和权限。");
+    // 在根目录下创建锁文件前先拒绝目录链接，避免在重定向目标留下文件。
+    const auto dir = GetFileAttributesW(root.c_str());
+    if (dir == INVALID_FILE_ATTRIBUTES || !(dir & FILE_ATTRIBUTE_DIRECTORY) || (dir & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw Fault("请选择普通文件夹作为数据目录。");
     // 清单锁不能与运行期间的库写锁共用，否则服务启动后无法增删连接地址。
     HANDLE handle=CreateFileW((root/listLock).c_str(),GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (handle==INVALID_HANDLE_VALUE) throw Fault("连接目录清单正在使用或不可写。");
     struct Release { HANDLE handle; ~Release(){CloseHandle(handle);} } release{handle};
     if (loadDirectories(root)!=previous) throw Fault("连接目录清单已变化，请重新选择数据目录。");
+    // 即使本地列表未变，也必须先在锁内核对基线，防止用过期视图继续更新服务路由。
+    if (previous == next) return;
     Json rows=Json::array();
     for (const auto& name : next) rows.push_back(utf8(name));
     auto data=rows.dump();
