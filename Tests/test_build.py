@@ -10,11 +10,11 @@ class BuildReceiptTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(prefix='pbsync-build-test-');self.root=Path(self.tmp.name)
         self.old=m.BUILD;m.BUILD=self.root
     def tearDown(self):m.BUILD=self.old;self.tmp.cleanup()
-    def fixture(self,platform='mac',extension_build='7',extension_id=None):
+    def fixture(self,platform='mac',extension_build='7',extension_id=None,main_id=None):
         target=self.root/'PBsync.app';suffix='Contents/Info.plist' if platform=='mac' else 'Info.plist'
         plugin=target/('Contents/PlugIns' if platform=='mac' else 'PlugIns')/'Credentials.appex'
         app_id='com.gcsa.pbsync'+('.ios' if platform=='ios' else '')
-        for bundle,identifier,number in [(target,app_id,'7'),(plugin,extension_id or app_id+'.credentials',extension_build)]:
+        for bundle,identifier,number in [(target,main_id or app_id,'7'),(plugin,extension_id or app_id+'.credentials',extension_build)]:
             path=bundle/suffix;path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(plistlib.dumps({'CFBundleIdentifier':identifier,'CFBundleShortVersionString':'1.0','CFBundleVersion':number}))
         return target
@@ -25,6 +25,34 @@ class BuildReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'版本不一致'):m.verify_product(self.fixture(extension_build='1'),'mac','1.0',7)
     def test_rejects_wrong_bundle_identity(self):
         with self.assertRaisesRegex(ValueError,'身份或数量'):m.verify_product(self.fixture(extension_id='wrong.id'),'mac','1.0',7)
+
+    def test_rejects_swapped_bundle_roles(self):
+        """即使两个标识和构建号均齐全，也不能将主 App 与凭据扩展互换。"""
+        for platform, app_id in [('mac', 'com.gcsa.pbsync'), ('ios', 'com.gcsa.pbsync.ios')]:
+            with self.subTest(platform=platform):
+                target = self.fixture(platform, main_id=app_id + '.credentials', extension_id=app_id)
+                with self.assertRaisesRegex(ValueError, '身份或数量'):
+                    m.verify_product(target, platform, '1.0', 7)
+
+    def test_rejects_extra_extension_and_unknown_platform(self):
+        """遇到未知平台或额外扩展时，不发出可用于验收的构建回执。"""
+        target = self.fixture()
+        with self.assertRaisesRegex(ValueError, '平台'):
+            m.verify_product(target, 'unknown', '1.0', 7)
+        (target / 'Contents/PlugIns/Extra.appex').mkdir()
+        with self.assertRaisesRegex(ValueError, '身份或数量'):
+            m.verify_product(target, 'mac', '1.0', 7)
+
+    def test_failed_build_log_excerpt(self):
+        """超长日志只展示最后 35 条诊断，没有诊断时退回最后 15 行。"""
+        log = self.root / 'build.log'
+        noise = [f'phase {i}' for i in range(100)]
+        issues = [f'warning: 警告 {i}' for i in range(40)] + ['error: 最后一个错误']
+        log.write_text('\n'.join(issues + noise), encoding='utf-8')
+        self.assertEqual(m._failure_excerpt(log).splitlines(), issues[-35:])
+        log.write_text('\n'.join(noise), encoding='utf-8')
+        self.assertEqual(m._failure_excerpt(log).splitlines(), noise[-15:])
+
     def test_rejects_missing_extension(self):
         target=self.fixture();import shutil;shutil.rmtree(target/'Contents/PlugIns')
         with self.assertRaisesRegex(ValueError,'身份或数量'):m.verify_product(target,'mac','1.0',7)

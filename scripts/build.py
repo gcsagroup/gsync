@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """固定构建路径与递增版本；不安装真机、不上传商店、不改系统签名设置。"""
 import argparse, datetime, json, os, plistlib, shutil, subprocess
+from collections import deque
 from pathlib import Path
 from apple_toolchain import select_xcode
 ROOT=Path(__file__).resolve().parents[1]
@@ -24,33 +25,49 @@ def bump(reason):
         with (BUILD/'build-history.jsonl').open('a') as output:output.write(json.dumps(record,ensure_ascii=False)+'\n')
     return version,number
 
+def _failure_excerpt(log):
+    """流式提取最近的构建诊断。完整日志仍留在文件中，无诊断时显示末尾上下文。"""
+    tail = deque(maxlen=15)
+    issues = deque(maxlen=35)
+    with log.open(encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            line = line.rstrip('\r\n')
+            tail.append(line)
+            if 'error:' in line or 'warning:' in line:
+                issues.append(line)
+    return '\n'.join(issues or tail)
+
+
 def run(args,log):
+    """在项目根目录执行构建命令，失败时保留原退出码和日志路径。"""
     with log.open('w') as output:
         result=subprocess.run(args,cwd=ROOT,stdout=output,stderr=subprocess.STDOUT)
     if result.returncode:
         print(f'构建未通过，日志：{log}')
-        lines=log.read_text(errors='replace').splitlines()
-        issues=[line for line in lines if 'error:' in line or 'warning:' in line]
-        print('\n'.join(issues[-35:] or lines[-15:]))
+        print(_failure_excerpt(log))
         raise SystemExit(result.returncode)
 
 def verify_product(target, platform, version, number):
-    """读取实际安装包，而不是用构建参数推断结果。任何主包／扩展不一致都失败。"""
+    """按主包、凭据扩展的顺序回读指定平台的身份和版本，供构建回执与候选验收共用。"""
+    if platform not in ('mac', 'ios'):
+        raise ValueError('未知 Apple 构建平台')
     app_id = 'com.gcsa.pbsync' + ('.ios' if platform == 'ios' else '')
-    expected_ids = {app_id, app_id + '.credentials'}
     relative_info = 'Contents/Info.plist' if platform == 'mac' else 'Info.plist'
     plugins = target / ('Contents/PlugIns' if platform == 'mac' else 'PlugIns')
-    bundles = [target, *sorted(plugins.glob('*.appex'))]
+    extensions = list(plugins.glob('*.appex'))
+    if len(extensions) != 1:
+        raise ValueError('主 App／凭据扩展身份或数量不一致，期望恰好一个扩展。')
     records = []
-    for bundle in bundles:
+    # 集合比较会放过主包与扩展互换标识的产物。回执必须绑定标识与各自所在的包。
+    for bundle, expected_id in ((target, app_id), (extensions[0], app_id + '.credentials')):
         info = plistlib.loads((bundle / relative_info).read_bytes())
+        if not isinstance(info, dict) or info.get('CFBundleIdentifier') != expected_id:
+            raise ValueError(f'主 App／凭据扩展身份或数量不一致：{bundle.name} 应为 {expected_id}')
         actual = (info.get('CFBundleShortVersionString'), info.get('CFBundleVersion'))
         if actual != (version, str(number)):
             raise ValueError(f'产物版本不一致：{bundle.name}，期望 {version} ({number})，回读 {actual}')
-        records.append({'path':str(bundle.relative_to(BUILD)), 'bundleID':info.get('CFBundleIdentifier'),
+        records.append({'path':str(bundle.relative_to(BUILD)), 'bundleID':info['CFBundleIdentifier'],
                         'version':actual[0], 'build':actual[1]})
-    if len(records) != 2 or {record['bundleID'] for record in records} != expected_ids:
-        raise ValueError('主 App／凭据扩展身份或数量不一致，构建不予通过。')
     return records
 
 def build(platform, team=None, configuration='Debug'):

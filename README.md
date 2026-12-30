@@ -55,7 +55,7 @@ iPhone 模拟器包位于 `build/apple/Build/Products/Debug-iphonesimulator/PB S
 
 ## 统一测试
 
-分批回归记录涵盖[浏览器书签同步](reports/browser-bookmark-sync.md)、[跨平台附件、服务和导入工具](reports/project-wide-regression.md)，以及[第三批的助手、远端索引、网页导出、书签合并和构建工具](reports/project-regression-3.md)。
+分批回归记录涵盖[浏览器书签同步](reports/browser-bookmark-sync.md)、[跨平台附件、服务和导入工具](reports/project-wide-regression.md)、[助手、远端索引、网页导出和书签合并](reports/project-regression-3.md)，以及[协议边界、首次同步、桌面配置、登录导入和构建验收](reports/project-regression-4.md)。
 
 ```sh
 python3 -m venv .venv
