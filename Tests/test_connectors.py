@@ -1,4 +1,6 @@
-import importlib.util,json,os,tempfile,unittest,uuid,zipfile
+"""连接器只处理合成来源和临时文件，不读取用户保险库。"""
+import hashlib,importlib.util,json,os,tempfile,unittest,uuid,zipfile
+from unittest.mock import patch
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('connector',ROOT/'tools/connectors/connector.py')
@@ -29,6 +31,51 @@ class ConnectorTests(unittest.TestCase):
         self.assertTrue(result['items'][0]['raw'])
         self.assertEqual(c.onepux(ROOT/'fixtures/synthetic.1pux','unselected-vault')['items'],[])
         with self.assertRaises(c.ConnectorError):c.onepux(ROOT/'fixtures/synthetic.1pux','missing')
+    def test_digest_streams_source(self):
+        """跨越多个缓冲区仍计算完整来源版本。"""
+        content = b'fixture' * 100_000
+        path = self.root / 'source'
+        path.write_bytes(content)
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('不应整件读取')):
+            self.assertEqual(c.digest(path), hashlib.sha256(content).hexdigest())
+
+    def _archive(self, refs):
+        path = self.root / 'files.1pux'
+        item = {'uuid':'source', 'categoryUuid':'003', 'details':{'files':refs}}
+        vault = {'attrs':{'uuid':'selected'}, 'items':[item]}
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('export.data', json.dumps({'accounts':[{'vaults':[vault]}]}))
+            for name in ('a','b__重复.txt','c___重复.txt'):
+                archive.writestr('files/' + name, name[0].encode())
+        return path
+
+    def test_1pux_member_index(self):
+        """同名附件按引用次序分别保留，三种成员命名均使用索引定位。"""
+        path = self._archive([{'documentId':key, 'fileName':'重复.txt'} for key in 'abc'])
+        with patch.object(zipfile.ZipFile,'namelist',side_effect=AssertionError('不应扫描文件名')):
+            files = c.onepux(path,'selected')['items'][0]['attachments']
+        self.assertEqual([item['data'] for item in files], ['YQ==','Yg==','Yw=='])
+
+    def test_1pux_bad_reference_and_limits(self):
+        """缺失、带路径、超量和超大附件均在交付条目前失败，超大文件不解压。"""
+        for refs in (None, {}, [{'fileId':['a']}], [{'fileId':'missing'}], [{'fileId':'a','name':'dir\\a'}], [{'fileId':'a'}]*101):
+            with self.assertRaises(c.ConnectorError):
+                c.onepux(self._archive(refs),'selected')
+        path = self._archive([{'fileId':'a'}])
+        with c.safe_zip(path) as archive, patch.object(c,'MAX_ATTACHMENT',0), \
+                patch.object(archive,'read',side_effect=AssertionError('超限成员不应解压')):
+            with self.assertRaises(c.ConnectorError):
+                c._onepux_attachment(archive,{'fileId':'a'},c.MAX_INPUT)
+
+    def test_1pux_repeated_references_share_expansion_limit(self):
+        """归档本身符合上限，引用同一文件三次仍需按三份正文计量。"""
+        path = self._archive([{'fileId':'large'}] * 3)
+        with zipfile.ZipFile(path, 'a') as archive:
+            archive.writestr('files/large', b'x' * 4096)
+        with patch.object(c, 'MAX_INPUT', 8192):
+            with self.assertRaisesRegex(c.ConnectorError, '累计展开'):
+                c.onepux(path, 'selected')
+
     def test_keepassxc_31_header_hash_after_seed_rotation(self):
         import base64,hashlib,shutil
         from pykeepass import PyKeePass
@@ -74,13 +121,29 @@ class ConnectorTests(unittest.TestCase):
         with self.assertRaises(c.ConnectorError):c.write_kdbx(path,patch,baseline,apply=True)
         self.assertEqual(path.read_bytes(),before)
     def test_kdbx_apply_rejected_before_source_access(self):
-        from unittest.mock import patch
         with patch.object(c,'keepass',side_effect=AssertionError('不得打开来源')), patch.object(c.os,'replace',side_effect=AssertionError('不得替换来源')):
             with self.assertRaisesRegex(c.ConnectorError,'原地写回已禁用'):
                 c.write_kdbx(self.root/'missing.kdbx',self.root/'missing.json','unknown',apply=True)
+
+    def test_kdbx_failed_readback_removes_only_new_candidate(self):
+        """候选无法重新打开时，保留原库和先前候选，只清理本次生成的文件。"""
+        from pykeepass import create_database
+        path = self.root / 'source.kdbx'
+        database = create_database(path, password=os.environ['PBSYNC_SOURCE_PASSWORD'])
+        before = path.read_bytes()
+        previous = self.root / 'source.pbsync-candidate-prior.kdbx'
+        previous.write_bytes(before)
+        changes = self.root / 'changes.json'
+        changes.write_text('[]')
+        with patch('pykeepass.PyKeePass', side_effect=[database, OSError('回读失败')]):
+            with self.assertRaisesRegex(OSError, '回读失败'):
+                c.write_kdbx(path, changes, c.digest(path))
+        self.assertEqual(set(self.root.glob('*.kdbx')), {path, previous})
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(previous.read_bytes(), before)
+
     def test_kdbx_concurrent_source_save_is_preserved(self):
         from pykeepass import create_database,PyKeePass
-        from unittest.mock import patch
         path=self.root/'concurrent.kdbx';db=create_database(path,password='SYNTHETIC-ONLY-2026')
         entry=db.add_entry(db.root_group,'original','test','original');db.save();baseline=c.digest(path)
         patches=self.root/'patch.json';patches.write_text(json.dumps([{'sourceID':str(entry.uuid),'password':'candidate-update'}]))

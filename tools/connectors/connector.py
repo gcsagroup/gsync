@@ -10,7 +10,15 @@ MAX_ATTACHMENT=10*1024*1024
 class ConnectorError(Exception): pass
 
 def encode(data): return base64.b64encode(data).decode()
-def digest(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def digest(path):
+    """按块核对来源版本，避免在打开 KDBX 前后再分配完整文件大小的缓冲区。"""
+    result = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(256 * 1024), b''):
+            result.update(block)
+    return result.hexdigest()
+
+
 def secret(name):
     value=os.environ.get(name)
     if value is None: raise ConnectorError('缺少受控环境中的解锁材料。')
@@ -20,28 +28,91 @@ def base_item(identifier, title, kind='login', urls=None, fields=None, notes='',
     return {'sourceID':str(identifier),'title':title or '未命名','kind':kind,'urls':urls or [],'fields':fields or {},'notes':notes or '', 'tags':[], 'attachments':[], 'raw':encode(json.dumps(raw or {},ensure_ascii=False,separators=(',',':')).encode())}
 
 def safe_zip(path):
+    """只有校验成功才把打开的归档交给调用方；错误路径也须立即释放文件句柄。"""
     if Path(path).stat().st_size>MAX_INPUT: raise ConnectorError('导入包超过 128 MB。')
     archive=zipfile.ZipFile(path)
+    try:
+        _validate_members(archive)
+        return archive
+    except BaseException:
+        archive.close()
+        raise
+
+
+def _validate_members(archive):
+    """检查目录元数据，不解压正文。拒绝别名、符号链接、超量展开和重复成员。"""
     total=0; seen=set()
     for info in archive.infolist():
         name=info.filename; parts=PurePosixPath(name)
-        if parts.is_absolute() or '..' in parts.parts or '\\' in name or '\x00' in name or re.match(r'^[A-Za-z]:',name) or name in seen: raise ConnectorError('导入包包含不安全或重复路径。')
+        # ZipInfo 可能在 NUL 处截断名字，Windows 还会把反斜杠改为正斜杠。
+        if (not name or info.orig_filename != name or parts.is_absolute() or '..' in parts.parts
+                or '\\' in name or re.match(r'^[A-Za-z]:',name) or name in seen):
+            raise ConnectorError('导入包包含不安全或重复路径。')
         seen.add(name)
         if stat.S_ISLNK(info.external_attr>>16): raise ConnectorError('导入包不允许符号链接。')
         total+=info.file_size
         if total>MAX_INPUT or info.file_size>MAX_INPUT or info.file_size>max(1,info.compress_size)*200: raise ConnectorError('导入包展开大小或压缩比超限。')
-    return archive
+
+
+def _onepux_attachment(archive, attachment, remaining):
+    """按三种精确名称查找，返回附件和实际长度。同一成员被重复引用时，每次展开均计入导入上限。"""
+    if not isinstance(attachment, dict):
+        raise ConnectorError('附件引用格式无效。')
+    file_id = attachment.get('documentId') or attachment.get('fileId')
+    name = attachment.get('fileName') or attachment.get('name') or str(file_id)
+    if (not file_id or type(file_id) not in (str, int)
+            or not isinstance(name, str) or len(name.encode('utf-8')) > 1024
+            or any(c in name or c in str(file_id) for c in ('/', '\\', '\x00'))):
+        raise ConnectorError('附件身份或名称无效。')
+    # getinfo 复用 ZipFile 的成员索引，导入多个附件时无需反复建立整个归档的名称列表。
+    for path in (f'files/{file_id}', f'files/{file_id}__{name}', f'files/{file_id}___{name}'):
+        try:
+            info = archive.getinfo(path)
+        except KeyError:
+            continue
+        if info.file_size > MAX_ATTACHMENT:
+            raise ConnectorError('来源附件超过当前 10 MB 上限，已中止导入。')
+        if info.file_size > remaining:
+            raise ConnectorError('来源附件累计展开大小超限，已中止导入。')
+        content = archive.read(info)
+        if len(content) != info.file_size:
+            raise ConnectorError('来源附件不完整，已中止导入。')
+        return {'name':name, 'mediaType':'application/octet-stream', 'data':encode(content)}, len(content)
+    raise ConnectorError('来源引用的附件缺失，已中止导入。')
+
+
+def _onepux_references(details):
+    """保留文档、字段和附属文件的来源顺序。格式不符时拒绝导入，防止静默丢失附件。"""
+    files = details.get('files', [])
+    if not isinstance(files, list):
+        raise ConnectorError('附件清单格式无效。')
+    references = files.copy()
+    for section in details.get('sections', []):
+        for field in section.get('fields', []):
+            ref = field.get('value', {}).get('file')
+            if ref is not None:
+                references.append(ref)
+    if details.get('documentAttributes') is not None:
+        references.append(details['documentAttributes'])
+    if len(references) > 100:
+        raise ConnectorError('单个条目附件超过 100 个，已中止导入。')
+    return references
+
 
 def onepux(path,vault_id=None,listing=False):
+    """列举保险库或导入唯一选中的库，不将附件解包到磁盘。"""
     with safe_zip(path) as archive:
-        if 'export.data' not in archive.namelist(): raise ConnectorError('缺少 1PUX export.data。')
-        data=json.loads(archive.read('export.data'))
+        try:
+            data=json.loads(archive.read('export.data'))
+        except KeyError as error:
+            raise ConnectorError('缺少 1PUX export.data。') from error
         vaults=[v for account in data.get('accounts',[]) for v in account.get('vaults',[])]
         summaries=[{'id':v.get('attrs',{}).get('uuid'),'name':v.get('attrs',{}).get('name',''),'count':len(v.get('items',[]))} for v in vaults]
         if listing: return {'vaults':summaries}
         selected=[v for v in vaults if v.get('attrs',{}).get('uuid')==vault_id]
-        if len(selected)!=1: raise ConnectorError('必须选择一个有效的来源保险库。')
+        if not vault_id or len(selected)!=1: raise ConnectorError('必须选择一个有效的来源保险库。')
         items=[]; warnings=[]
+        remaining = MAX_INPUT
         for source in selected[0].get('items',[]):
             overview=source.get('overview',{}); details=source.get('details',{})
             fields={}; urls=[]
@@ -75,23 +146,10 @@ def onepux(path,vault_id=None,listing=False):
                 warnings.append('缺少来源 ID 的条目仅用于文件迁移，内容变化时需人工核对。')
             item=base_item(identity,overview.get('title'),kind,urls,fields,details.get('notesPlain',''),source)
             item['tags']=overview.get('tags',[])
-            # 1PUX 文档附件与附属文件均按实际文件 ID 解析，不执行解包到磁盘。
-            references=list(details.get('files',[]))
-            for section in details.get('sections',[]):
-                for field in section.get('fields',[]):
-                    ref=field.get('value',{}).get('file')
-                    if isinstance(ref,dict): references.append(ref)
-            if details.get('documentAttributes'): references.append(details['documentAttributes'])
-            for attachment in references:
-                file_id=attachment.get('documentId') or attachment.get('fileId')
-                name=attachment.get('fileName') or attachment.get('name') or str(file_id)
-                if not file_id or '/' in str(file_id) or '/' in name: raise ConnectorError('附件身份或名称无效。')
-                candidates=[f'files/{file_id}',f'files/{file_id}__{name}',f'files/{file_id}___{name}']
-                actual=next((p for p in candidates if p in archive.namelist()),None)
-                if not actual: raise ConnectorError('来源引用的附件缺失，已中止导入。')
-                content=archive.read(actual)
-                if len(content)>MAX_ATTACHMENT: raise ConnectorError('来源附件超过当前 10 MB 上限，已中止导入。')
-                item['attachments'].append({'name':name,'mediaType':'application/octet-stream','data':encode(content)})
+            for ref in _onepux_references(details):
+                attachment, size = _onepux_attachment(archive, ref, remaining)
+                item['attachments'].append(attachment)
+                remaining -= size
             items.append(item)
         return {'schema':1,'source':'1password:'+vault_id,'items':items,'warnings':sorted(set(warnings))}
 
@@ -119,7 +177,19 @@ def read_kdbx(path,keyfile=None):
     if digest(path)!=baseline: raise ConnectorError('读取期间来源库已变化，请重试。')
     return {'schema':1,'source':'keepass:'+str(database.root_group.uuid),'items':items,'warnings':['KDBX 原始条目和历史已保留；自动输入、插件与未知字段的行为不由导入成功证明。'],'baseline':baseline}
 
+def _preserved_kdbx_fields(database):
+    """按当前条目身份核对不允许补丁修改的自定义字段和附件，历史版本不参与当前值比较。"""
+    return {
+        str(entry.uuid): {
+            'custom': dict(entry.custom_properties),
+            'attachments': [(part.filename, hashlib.sha256(part.data).hexdigest()) for part in entry.attachments],
+        }
+        for entry in database.entries if not entry.is_a_history_entry
+    }
+
+
 def write_kdbx(path,patch_path,expected,keyfile=None,apply=False):
+    """仅生成经回读核对的加密候选。并发保存只标记来源变化，不覆盖用户文件。"""
     from pykeepass import PyKeePass
     # 外部客户端不保证遵守同一锁；检查后替换不能充当原子版本提交。
     if apply:
@@ -130,7 +200,7 @@ def write_kdbx(path,patch_path,expected,keyfile=None,apply=False):
     patches=json.load(sys.stdin) if str(patch_path)=='-' else json.loads(Path(patch_path).read_text())
     if not isinstance(patches,list): raise ConnectorError('写回补丁必须是条目数组。')
     database=keepass(original,keyfile)
-    before={str(e.uuid):{'custom':dict(e.custom_properties),'attachments':[(a.filename,hashlib.sha256(a.data).hexdigest()) for a in e.attachments]} for e in database.entries if not e.is_a_history_entry}
+    before = _preserved_kdbx_fields(database)
     changed=[]
     for patch in patches:
         if not isinstance(patch,dict) or not set(patch)<= {'sourceID','title','username','password','url','notes'}: raise ConnectorError('写回字段范围未获支持。')
@@ -143,12 +213,13 @@ def write_kdbx(path,patch_path,expected,keyfile=None,apply=False):
                 setattr(entry,field,patch[field])
         changed.append(str(entry.uuid))
     candidate=original.with_name(original.stem+'.pbsync-candidate-'+uuid.uuid4().hex+'.kdbx')
-    # 3.1 在密文 XML 中也保存头部摘要。PyKeePass 4.2.0 轮换种子时未同步这个字段。
-    # 沿用依赖自己的种子轮换与序列化，并用同一份头部生成摘要和密文。
-    stream=candidate.open('x+b')
+    # 只清理本次独占创建成功的候选。POSIX 在创建时限制为本人读写，Windows 继承目录 ACL，
+    # 避免在文件创建后依赖仅限 Unix 的 fchmod。
+    stream = open(candidate, 'x+b', opener=lambda name, flags: os.open(name, flags, 0o600))
     try:
         with stream:
-            os.fchmod(stream.fileno(),0o600)
+            # 3.1 在密文 XML 中也保存头部摘要。PyKeePass 4.2.0 轮换种子时未同步这个字段。
+            # 沿用依赖自己的种子轮换与序列化，并用同一份头部生成摘要和密文。
             if database.version == (3,1):
                 from pykeepass.kdbx_parsing import KDBX
                 from pykeepass.kdbx_parsing.common import rotate_seeds
@@ -165,17 +236,20 @@ def write_kdbx(path,patch_path,expected,keyfile=None,apply=False):
                 KDBX.build_stream(database.kdbx,stream,password=database.password,keyfile=database.keyfile,transformed_key=None,decrypt=True)
             else:
                 database.save(stream)
-    except Exception:
-        if candidate.exists(): candidate.unlink()
+        # 重新打开失败或内容不匹配都不能留下看似可用的候选。
+        checked = PyKeePass(candidate, password=secret('PBSYNC_SOURCE_PASSWORD'), keyfile=keyfile)
+        if before != _preserved_kdbx_fields(checked):
+            raise ConnectorError('未知字段或附件回读不一致，原文件未修改。')
+        for patch in patches:
+            entry = checked.find_entries(uuid=uuid.UUID(patch['sourceID']), first=True)
+            if entry is None or any(getattr(entry, k) != v for k, v in patch.items() if k != 'sourceID'):
+                raise ConnectorError('写回候选回读不一致，原文件未修改。')
+        source_changed = digest(original) != expected
+    except BaseException:
+        candidate.unlink(missing_ok=True)
         raise
-    checked=PyKeePass(candidate,password=secret('PBSYNC_SOURCE_PASSWORD'),keyfile=keyfile)
-    after={str(e.uuid):{'custom':dict(e.custom_properties),'attachments':[(a.filename,hashlib.sha256(a.data).hexdigest()) for a in e.attachments]} for e in checked.entries if not e.is_a_history_entry}
-    if before!=after: raise ConnectorError('未知字段或附件回读不一致，原文件未修改。')
-    for patch in patches:
-        entry=checked.find_entries(uuid=uuid.UUID(patch['sourceID']),first=True)
-        if any(getattr(entry,k)!=v for k,v in patch.items() if k!='sourceID'): raise ConnectorError('写回候选回读不一致，原文件未修改。')
     return {'changed':len(changed),'candidate':str(candidate),'applied':False,'canApply':False,
-            'expectedSHA256':expected,'sourceChanged':digest(original)!=expected,
+            'expectedSHA256':expected,'sourceChanged':source_changed,
             'reason':'候选已回读校验，未替换来源文件；请在来源客户端核对与合并。'}
 
 
