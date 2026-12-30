@@ -19,7 +19,8 @@ for browser in ('chromium','firefox'):
         shutil.copy2(ROOT/'LICENSE', target/'LICENSE.txt')
         if bookmarks_only:
             shutil.copytree(source/'icons', target/'icons')
-            for shared in ('bookmarks.mjs','native-writes.mjs','crypto.mjs','policy.mjs','style.css'):
+            # 仅书签包也需要共用的目录映射，避免浏览器之间生成不同的根身份。
+            for shared in ('bookmarks.mjs','bookmark-tree.mjs','native-writes.mjs','crypto.mjs','policy.mjs','style.css'):
                 shutil.copy2(source/shared, target/shared)
         path = target/'manifest.json'
         manifest = json.loads(path.read_text(encoding='utf-8'))

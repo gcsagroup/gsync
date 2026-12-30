@@ -1,8 +1,6 @@
 // 将浏览器书签操作转换为远端条目修订。书签映射与基线按浏览器配置加密写入远端，会话中的工作数据只驻留内存。
 import {canonical, normalizeUUID, validateRemote} from './policy.mjs';
-
-const toolbar='62b3a4bb-4826-4856-8fb2-cff155b7d801';
-const systems=new Set([toolbar,...['2','3','4'].map(n=>toolbar.slice(0,-1)+n)]);
+import {ROOTS,isBrowserRoot} from './bookmark-tree.mjs';
 
 // 接入已有书签合并引擎所用的 storage 接口。后台被回收后由远端检查点恢复已提交的映射。
 export function memoryStorage() {
@@ -90,22 +88,38 @@ export function bookmarkCheckpoint(vault,profile) {
 function projection(rows) {
   const live=new Map(rows.filter(r=>!r.deleted).map(r=>[r.id,r]));
   return {items:Array.from(live.values(),r=>({id:r.id,title:r.title,kind:r.kind,order:r.order,
-    parentID:systems.has(r.id)?null:live.get(r.parent)?.kind==='folder'?r.parent:toolbar,urls:r.url?[r.url]:[]})),
-    deleted:rows.filter(r=>r.deleted && !systems.has(r.id)).map(r=>r.id)};
+    parentID:isBrowserRoot(r.id)?null:live.get(r.parent)?.kind==='folder'?r.parent:ROOTS.toolbar,urls:r.url?[r.url]:[]})),
+    deleted:rows.filter(r=>r.deleted && !isBrowserRoot(r.id)).map(r=>r.id)};
 }
+// 根据合并后的结构保护仍有子项的目录。每个待删除身份最多从集合移除一次，环也能终止。
+function removableFoldersAndBookmarks(index, deleted) {
+  const removed=new Set(deleted.filter(id=>!isBrowserRoot(id)));
+  for(const row of index.values()) {
+    if(row.deleted || removed.has(row.id)) continue;
+    let parent=row.parent;
+    while(removed.delete(parent)) parent=index.get(parent)?.parent;
+    if(!removed.size) break;
+  }
+  return removed;
+}
+
+// 直连入口只接收书签增量。原有条目按浏览器基线合并，最后一次提交更新和允许的删除。
 export async function remoteBookmarks(vault,request) {
-  const rows=await vault.list(true);
-  if(request.command==='bookmarks.pull') return projection(rows);
+  if(request.command==='bookmarks.pull') return projection(await vault.list(true));
   if(request.command!=='bookmarks.apply') throw new Error('未知书签操作');
   validateRemote(request.items,request.deleted);
-  const index=new Map(rows.map(r=>[r.id,r])), revisions=[], seen=new Set();
+  const rows=await vault.list(true);
+  if(!request.items.length && !request.deleted.length) return projection(rows);
+  const index=new Map(rows.map(r=>[r.id,r])), revisions=[];
   for(const update of request.items) {
-    seen.add(update.id);
-    const row=index.get(update.id), old=row?await vault.record(true,update.id):null;
+    const row=index.get(update.id);
+    if(row && row.kind!==update.kind) throw new Error('书签类型已变更');
+    // 系统根以库中的角色为准，浏览器本地化标题不需要下载正文或生成修订。
+    if(isBrowserRoot(update.id) && (row || update.kind!=='folder' || update.parentID)) continue;
+    const old=row?await vault.record(true,update.id):null;
     if(old && old.item.kind!==update.kind) throw new Error('书签类型已变更');
-    if(systems.has(update.id) && (row || update.kind!=='folder' || update.parentID)) continue;
     const item=old?structuredClone(old.item):{id:update.id,kind:update.kind,fields:{},notes:'',tags:[],attachments:[],sourceData:{}};
-    if(systems.has(update.id)) item.fields.browserRoot=update.fields?.browserRoot;
+    if(isBrowserRoot(update.id)) item.fields.browserRoot=update.fields?.browserRoot;
     const baseline=request.baselines?.[update.id];
     for(const field of ['title','order','parentID','urls']) {
       if(!old || !baseline || JSON.stringify(baseline[field])!==JSON.stringify(update[field])) {
@@ -113,18 +127,14 @@ export async function remoteBookmarks(vault,request) {
         else item[field]=update[field];
       }
     }
-    if(!old || old.deleted || canonical(item)!==canonical(old.item)) revisions.push(vault.revise(item,old,false));
+    if(!old || old.deleted || canonical(item)!==canonical(old.item)) {
+      revisions.push(vault.revise(item,old,false));
+      // 更新私有索引，不能提前修改保险库缓存。新建、恢复和移动都会改变删除保护范围。
+      index.set(item.id,{id:item.id,parent:item.parentID,deleted:false});
+    }
   }
-  const removed=new Set(request.deleted);
-  // 有仍存活子节点的目录保留。禁止根目录墓碑，以及同一请求中既保存又删除条目。
-  for(const row of rows) {
-    if(row.deleted || removed.has(row.id)) continue;
-    let parent=row.parent;
-    while(removed.delete(parent)) parent=index.get(parent)?.parent;
-  }
-  for(const id of removed) {
-    if(normalizeUUID(id)!==id || seen.has(id)) throw new Error('书签删除请求无效');
-    if(systems.has(id) || !index.has(id) || index.get(id).deleted) continue;
+  for(const id of removableFoldersAndBookmarks(index,request.deleted)) {
+    if(!index.has(id) || index.get(id).deleted) continue;
     const prior=await vault.record(true,id);
     revisions.push(vault.revise(prior.item,prior,true));
   }

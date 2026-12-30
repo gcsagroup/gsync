@@ -14,7 +14,9 @@ def write_browser_resources(output: Path) -> list[Path]:
     identities = json.loads((WINDOWS / 'identities.json').read_text(encoding='utf-8'))
     files = {name: (WINDOWS / name).read_text(encoding='utf-8') for name in
              ('background.mjs', 'connection.mjs', 'credentials.mjs', 'popup.html', 'popup.mjs')}
-    for name in ('bookmarks.mjs', 'policy.mjs', 'crypto.mjs', 'style.css','remote-vault.mjs','remote-lookup.mjs','remote-bookmarks.mjs','vault-wire.mjs'):
+    # 内置包和独立扩展使用同一份浏览器根目录身份与树转换逻辑。
+    for name in ('bookmarks.mjs', 'bookmark-tree.mjs', 'policy.mjs', 'crypto.mjs', 'style.css',
+                 'remote-vault.mjs', 'remote-lookup.mjs', 'remote-bookmarks.mjs', 'vault-wire.mjs'):
         files[name] = (SHARED / name).read_text(encoding='utf-8')
     files['LICENSE.txt'] = (ROOT / 'LICENSE').read_text(encoding='utf-8')
     # 平铺包内的 PNG 以 Base64 保存，安装向导还原原始字节。
