@@ -205,3 +205,67 @@ test('环形目录和缺失父目录只修复断点，保留子树', async () =>
   assert.equal(parent(child), byID.get(orphan.id));
   assert.equal([parent(a),parent(b)].filter(key => key === '1').length, 1);
 });
+
+// 用调用次数验证稳定开销，不依赖机器计时。修改一项时仍需回读并发核对该项。
+test('千条书签无变化时不逐项回读，单条改名只核对该项', async () => {
+  const {sync, api, nodes, saved, remote} = fixture();
+  for (let i=1; i<1000; i++) {
+    const id = String(100+i);
+    nodes.set(id,{id,parentId:'1',index:i,title:'书签'+i,url:'https://example.invalid/'+i});
+  }
+  await sync.sync({firstConfirmed:true});
+  const reads = [], get = api.bookmarks.get, set = api.storage.local.set;
+  let baselineWrites = 0;
+  api.bookmarks.get = id => { reads.push(id); return get(id); };
+  api.storage.local.set = data => {
+    if (data.bookmarkBaseline) baselineWrites++;
+    return set(data);
+  };
+  await sync.sync();
+  assert.equal(reads.length, 0);
+  assert.equal(baselineWrites, 0);
+  remote.get(saved.bookmarkMapping['812']).title = '仅改此项';
+  await sync.sync();
+  assert.deepEqual(reads, ['812']);
+  assert.equal(baselineWrites, 1);
+  assert.equal(nodes.get('812').title, '仅改此项');
+});
+
+// 移动同级节点会让原来位置正确的节点偏移，不能一直用写入前的索引判断。
+test('同级重新排序后重新核对受影响的节点', async () => {
+  const {sync, api, nodes, saved, remote} = fixture();
+  nodes.set('4',{id:'4',parentId:'1',index:1,title:'中间'});
+  nodes.set('5',{id:'5',parentId:'1',index:2,title:'末尾'});
+  await sync.sync({firstConfirmed:true});
+  remote.get(saved.bookmarkMapping['5']).order = 0;
+  remote.get(saved.bookmarkMapping['3']).order = 2;
+  await sync.sync();
+  assert.deepEqual((await api.bookmarks.getChildren('1')).map(n => n.id), ['5','4','3']);
+});
+
+// 保险库的排序值可以不连续；本机展示位置需要跳过分隔线，且不能在下一轮反写稀疏排序。
+test('稀疏排序保留分隔线位置，不产生虚假的本地排序修改', async () => {
+  const {sync, saved, api, nodes, remote} = fixture();
+  nodes.set('4',{id:'4',parentId:'1',index:1,type:'separator'});
+  nodes.set('5',{id:'5',parentId:'1',index:2,title:'目录'});
+  await sync.sync({firstConfirmed:true});
+  const first = saved.bookmarkMapping['3'], second = saved.bookmarkMapping['5'];
+  remote.get(first).order = 100;
+  remote.get(second).order = 300;
+  await sync.sync();
+  await sync.sync();
+  assert.deepEqual((await api.bookmarks.getChildren('1')).map(n => n.id), ['3','4','5']);
+  assert.equal(remote.get(first).order, 100);
+  assert.equal(remote.get(second).order, 300);
+});
+
+// 系统根不接受网址，即使浏览器本身已存在该根也不能静默确认损坏的清单。
+test('系统根类型异常时不确认本轮写回', async () => {
+  const {sync, saved, remote} = fixture();
+  await sync.sync({firstConfirmed:true});
+  const root = remote.get(saved.bookmarkMapping['1']);
+  root.kind = 'bookmark';
+  root.urls = ['https://example.invalid/wrong'];
+  await assert.rejects(sync.sync(), /内置目录类型无效/);
+  assert.equal(JSON.parse(saved.bookmarkBaseline[root.id]).kind, 'folder');
+});

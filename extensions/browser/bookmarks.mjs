@@ -208,6 +208,9 @@ export class BookmarkSync {
         reordered.add(parentId);
         continue;
       }
+      // 无需写入的节点不跨进程逐条回读。若本轮已改变同级位置，必须重新核对实际索引。
+      if(!reordered.has(parentId) && old.parentID===item.parentID && old.order===item.order &&
+          old.kind===item.kind && old.title===item.title && old.urls[0]===item.urls[0]) continue;
       if(!await this.#updateNode(now,old,item,parentId,reordered)) expected[item.id]=canonical(old);
     }
     await this.#removeDeleted(now,remote.deleted,expected);
