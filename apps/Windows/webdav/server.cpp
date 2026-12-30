@@ -5,6 +5,7 @@
 #include <netioapi.h>
 #include <ws2tcpip.h>
 #include <algorithm>
+#include <optional>
 
 namespace pb::davhost {
 namespace {
@@ -14,10 +15,6 @@ void check(ULONG code) {
     if (code == ERROR_ALREADY_EXISTS || code == ERROR_SHARING_VIOLATION)
         throw Fault("监听地址或端口已被其他服务占用。");
     throw Fault("HTTP.sys 初始化失败，系统错误码 " + std::to_string(code));
-}
-bool privateIp(const IN_ADDR& ip) {
-    const auto& b = ip.S_un.S_un_b;
-    return b.s_b1 == 10 || (b.s_b1 == 172 && b.s_b2 >= 16 && b.s_b2 <= 31) || (b.s_b1 == 192 && b.s_b2 == 168);
 }
 InterfaceKind interfaceKind(const IP_ADAPTER_ADDRESSES& adapter) {
     MIB_IF_ROW2 row{};
@@ -37,25 +34,33 @@ std::vector<std::wstring> addresses(Mode mode) {
     if (mode == Mode::local) return {L"127.0.0.1"};
     std::vector<BYTE> bytes(16384);
     ULONG size = static_cast<ULONG>(bytes.size()), rc;
-    do {
-        bytes.resize(size);
+    // 网卡在查询期间反复上下线时，避免界面线程无限重试或反复申请相同大小的缓冲区。
+    for (int attempt = 0; ; ++attempt) {
         rc = GetAdaptersAddresses(AF_INET,
                                   GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
                                   nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(bytes.data()), &size);
-    } while (rc == ERROR_BUFFER_OVERFLOW);
+        if (rc != ERROR_BUFFER_OVERFLOW) break;
+        if (size <= bytes.size() || attempt == 3) throw Fault("本机网卡信息已变化，请重试。");
+        bytes.resize(size);
+    }
     std::vector<ListenAddress> result;
     if (rc == ERROR_NO_DATA) return orderedAddresses({}, mode == Mode::https);
     if (rc != NO_ERROR) throw Fault("读取本机网卡失败。");
     for (auto a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(bytes.data()); a; a = a->Next) {
         if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-        const auto kind = interfaceKind(*a);
+        std::optional<InterfaceKind> kind;
         for (auto u = a->FirstUnicastAddress; u; u = u->Next) {
             if (u->DadState != IpDadStatePreferred && u->DadState != IpDadStateDeprecated) continue;
-            const auto& ip = reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr)->sin_addr;
-            if (ip.S_un.S_un_b.s_b1 == 127 || ip.S_un.S_addr == INADDR_ANY) continue;
-            if (mode == Mode::privateHttp && !privateIp(ip)) continue;
+            const auto& socket = u->Address;
+            if (!socket.lpSockaddr || socket.iSockaddrLength < static_cast<int>(sizeof(sockaddr_in)) ||
+                socket.lpSockaddr->sa_family != AF_INET) continue;
+            const auto& ip = reinterpret_cast<const sockaddr_in*>(socket.lpSockaddr)->sin_addr;
+            const auto& b = ip.S_un.S_un_b;
+            if (!eligibleIPv4(b.s_b1, b.s_b2, mode == Mode::privateHttp)) continue;
+            // 仅对至少有一个可用地址的接口查询系统硬件属性，同一网卡的多个地址共享结果。
+            if (!kind) kind = interfaceKind(*a);
             wchar_t text[INET_ADDRSTRLEN]{};
-            if (InetNtopW(AF_INET, &ip, text, INET_ADDRSTRLEN)) result.push_back({kind, a->Ipv4Metric, text});
+            if (InetNtopW(AF_INET, &ip, text, INET_ADDRSTRLEN)) result.push_back({*kind, a->Ipv4Metric, text});
         }
     }
     return orderedAddresses(std::move(result), mode == Mode::https);
