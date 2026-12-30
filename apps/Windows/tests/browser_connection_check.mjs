@@ -110,3 +110,42 @@ if (channel === 'firefox') {
   assert.equal(attempts, 4);
   assert.deepEqual(commands.slice(-3), ['browser.enroll','bookmarks.apply','browser.synced']);
 }
+
+// 用合成直连实例验证存储失败和锁定竞态，绝不打开真实服务器或读取用户配置。
+const {RemoteVault} = await import(moduleURL('remote-vault.mjs'));
+let opened = 0, closed = 0;
+RemoteVault.open = async () => {
+  ++opened;
+  return {url:new URL('https://example.invalid/'), close() { ++closed; }};
+};
+const originalSet = storage.set;
+storage.set = async () => { throw new Error('模拟存储失败'); };
+assert.match((await message('unlockRemote')).error, /存储失败/);
+assert.deepEqual((await message('state')).payload, {mode:'local', unlocked:false});
+assert.equal(closed, 1);
+
+// 持久化尚未完成时，弹窗必须看不到新会话。迟到的完成通知不能解除用户主动锁定。
+let finishSave, beganSave;
+const saving = new Promise(resolve => { beganSave = resolve; });
+storage.set = async values => {
+  await originalSet(values);
+  beganSave();
+  await new Promise(resolve => { finishSave = resolve; });
+};
+const pendingUnlock = message('unlockRemote');
+await saving;
+assert.deepEqual((await message('state')).payload, {mode:'webdav', unlocked:false});
+assert.deepEqual(await message('lockRemote'), {ok:true});
+finishSave();
+assert.match((await pendingUnlock).error, /取消/);
+assert.equal(closed, 2);
+assert.equal((await message('state')).payload.unlocked, false);
+
+storage.set = originalSet;
+assert.deepEqual(await message('unlockRemote'), {ok:true});
+assert.equal((await message('state')).payload.unlocked, true);
+assert.equal(saved.installationId, claimant);
+assert.equal(saved.remoteBookmarksEnabled, false);
+await message('local');
+assert.equal(opened, 3);
+assert.equal(closed, opened);

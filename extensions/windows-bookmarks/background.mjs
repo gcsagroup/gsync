@@ -18,6 +18,34 @@ let remote, remoteSync, checkpoint, session = 0;
 const mode = async () => (await api.storage.local.get('connectionMode')).connectionMode ?? 'local';
 let active;
 let timer;
+
+// 先在局部准备整套直连会话。异步读取、解锁或保存期间切换模式时，不得把旧连接挂回后台。
+async function unlockRemote(access, generation) {
+  function checkCurrent() {
+    if (generation !== session) throw new Error('解锁操作已取消');
+  }
+  const saved = await api.storage.local.get('installationId');
+  checkCurrent();
+  const installationId = saved.installationId || crypto.randomUUID();
+  const vault = await RemoteVault.open(access);
+  try {
+    checkCurrent();
+    // 映射、删除记录和首次快照只保存在此会话内。持久化一次写入配置，失败时不公布已解锁状态。
+    const state = bookmarkCheckpoint(vault, installationId);
+    const engine = new BookmarkSync({bookmarks:api.bookmarks, storage:{local:state.memory}},
+      request => remoteBookmarks(vault, request));
+    await api.storage.local.set({installationId, connectionMode:'webdav',
+      remoteAddress:vault.url.href, remoteBookmarksEnabled:false});
+    checkCurrent();
+    remote = vault;
+    checkpoint = state;
+    remoteSync = engine;
+  } catch (error) {
+    vault.close();
+    throw error;
+  }
+}
+
 // 只在本次解锁期间记住网站和账号，不将直连保险库的账号标识或访问过的网站写入磁盘。
 const autoFill = new Map();
 async function credential(message) {
@@ -106,16 +134,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
       if (message.action==='lockRemote') return;
       if (message.action==='local') { await api.storage.local.set({connectionMode:'local'}); return; }
       if (message.action==='chooseRemote') { await api.storage.local.set({connectionMode:'webdav'}); return; }
-      const vault=await RemoteVault.open(message.access);
-      if(generation!==session) { vault.close(); throw new Error('解锁操作已取消'); }
-      // 直连时用内存替换合并引擎的整个存储接口，避免首次快照、删除记录或错误回落到磁盘。
-      remote=vault;
-      let {installationId}=await api.storage.local.get('installationId');
-      if(!installationId) { installationId=crypto.randomUUID(); await api.storage.local.set({installationId}); }
-      checkpoint=bookmarkCheckpoint(vault,installationId);
-      remoteSync=new BookmarkSync({bookmarks:api.bookmarks,storage:{local:checkpoint.memory}},q=>remoteBookmarks(vault,q));
-      await api.storage.local.set({connectionMode:'webdav',remoteAddress:vault.url.href,remoteBookmarksEnabled:false});
-      return;
+      return unlockRemote(message.access, generation);
     }
     if(message.action==='state') return {mode:await mode(),unlocked:!!remote};
     if(message.action==='setAutoFill') {
