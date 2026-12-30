@@ -19,31 +19,51 @@ function snapshot(value) {
   return JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
 }
+// 一个解锁会话对应一个配置。首次加载全部成功后才能使用映射，保存以清单回执为准。
 export function bookmarkCheckpoint(vault,profile) {
-  if(normalizeUUID(profile)!==profile) throw new Error('浏览器配置身份无效');
+  if(!profile || normalizeUUID(profile)!==profile) throw new Error('浏览器配置身份无效');
   const memory=memoryStorage(), hashes=new Map(), known=new Map();
   const context='browser/'+profile+'/';
-  let loaded=false;
+  let loading;
   function pageOf(key) {
     let h=2166136261;
     for (const c of key) h=Math.imul(h ^ c.charCodeAt(0),16777619);
     return (h>>>24).toString(16).padStart(2,'0');
   }
-  return {
-    memory,
-    async load() {
-      if(loaded) return;
-      await vault.refresh();
-      const pages=vault.root.clients?.[profile], mapping=Object.create(null), baseline=Object.create(null);
-      for(const [slot,hash] of Object.entries(pages??{})) {
-        const value=await vault.block(hash,context+slot);
+  async function loadPages() {
+    await vault.refresh();
+    const pages=vault.root.clients?.[profile], mapping=Object.create(null), baseline=Object.create(null);
+    const entries=Object.entries(pages??{}), encoded=new Map();
+    // 每批最多并发读取四个不可变页，避免一次发起全部 256 次请求。
+    // 本次结果在局部暂存，任何页失败都不影响下一次读取新清单。
+    for(let offset=0;offset<entries.length;offset+=4) {
+      const batch=entries.slice(offset,offset+4);
+      // 失败时也等待本批结束，避免马上重试时叠加仍在途的下载。
+      const results=await Promise.allSettled(batch.map(([slot,hash])=>vault.block(hash,context+slot)));
+      for(const [i,result] of results.entries()) {
+        if(result.status==='rejected') throw result.reason;
+        const value=result.value;
         for(const [key,data] of Object.entries(value)) {
+          if(!key.startsWith('m/') && !key.startsWith('b/')) throw new Error('浏览器映射字段无效');
           (key.startsWith('m/')?mapping:baseline)[key.slice(2)]=data;
         }
-        hashes.set(slot,hash); known.set(slot,snapshot(value));
+        encoded.set(batch[i][0],snapshot(value));
       }
-      await memory.set({bookmarkMapping:mapping,bookmarkBaseline:baseline,bookmarkConnected:!!pages});
-      loaded=true;
+    }
+    await memory.set({bookmarkMapping:mapping,bookmarkBaseline:baseline,bookmarkConnected:!!pages});
+    for(const [slot,hash] of entries) {
+      hashes.set(slot,hash);
+      known.set(slot,encoded.get(slot));
+    }
+  }
+  return {
+    memory,
+    // 删除通知和同步共用同一次初始化，失败后允许重试，成功后不覆盖会话中的新修改。
+    load() {
+      return loading??=loadPages().catch(error=>{
+        loading=undefined;
+        throw error;
+      });
     },
     async save() {
       const {bookmarkMapping,bookmarkBaseline}=await memory.get(['bookmarkMapping','bookmarkBaseline']);
