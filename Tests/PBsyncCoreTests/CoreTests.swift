@@ -1,3 +1,4 @@
+// 使用合成记录、内存消息与临时目录验证核心模块，不操作个人保险库或浏览器配置。
 import XCTest
 import Foundation
 import CryptoKit
@@ -179,6 +180,43 @@ final class CoreTests: XCTestCase {
         let expired=PairingInvitation(publicKey:Data(repeating:1,count:32),expiresAt:Date().addingTimeInterval(-1))
         XCTAssertThrowsError(try PairingSession.respond(to:expired,payload:payload,confirmedFingerprint:PairingSession.fingerprint(expired)))
     }
+    #if os(macOS)
+    // 管道可以在长度或正文中间短读，连续两帧不能互相吞字节。
+    func testNativeMessageShortReads() throws {
+        var stream = Data([3, 0, 0, 0, 1, 2, 3, 1, 0, 0, 0, 4])
+        func read(_ count: Int) -> Data? {
+            guard !stream.isEmpty else { return nil }
+            let part = stream.prefix(min(count, 2))
+            stream.removeFirst(part.count)
+            return part
+        }
+        XCTAssertEqual(try NativeBridgeServer.readMessage(using: read), Data([1, 2, 3]))
+        XCTAssertEqual(try NativeBridgeServer.readMessage(using: read), Data([4]))
+        XCTAssertNil(try NativeBridgeServer.readMessage(using: read))
+        XCTAssertNil(try NativeBridgeServer.readMessage { _ in Data() })
+    }
+
+    // 只在帧间接受 EOF，非法长度不能触发正文读取。
+    func testNativeMessageBoundsAndTruncation() throws {
+        for header in [Data([0, 0, 0, 0]), Data([1, 0, 16, 0]), Data(repeating: 0, count: 5)] {
+            var calls = 0
+            XCTAssertThrowsError(try NativeBridgeServer.readMessage { _ in
+                calls += 1
+                return calls == 1 ? header : nil
+            })
+            XCTAssertEqual(calls, 1)
+        }
+        for prefix in [Data([1, 0]), Data([2, 0, 0, 0, 1])] {
+            var available = prefix
+            XCTAssertThrowsError(try NativeBridgeServer.readMessage { count in
+                let part = available.prefix(count)
+                available.removeFirst(part.count)
+                return part
+            })
+        }
+    }
+    #endif
+
     func testBridgeEncryptionContextAndExpiry() throws {
         let token=try Crypto.random(32),payload=Data("{\"command\":\"test\"}".utf8)
         let wire=try BridgeWire.make(payload:payload,token:token)

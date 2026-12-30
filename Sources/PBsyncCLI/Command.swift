@@ -1,3 +1,4 @@
+// 本地命令行入口。macOS 本机宿主仅在核对调用者后读取标准输入，标准输出只写协议帧。
 import Foundation
 import PBsyncCore
 #if os(macOS)
@@ -54,15 +55,8 @@ import Darwin
             let allowedURL = root.appendingPathComponent("allowed-native-callers.json")
             let allowed = try Coding.decode([String].self, from: Data(contentsOf: allowedURL))
             guard allowed.contains(caller) else { throw PBError.unauthorized }
-            while true {
-                guard let header = try FileHandle.standardInput.read(upToCount: 4), !header.isEmpty else { return }
-                guard header.count == 4 else { throw PBError.damaged }
-                let count = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << ($1.offset * 8) }
-                guard count > 0, count <= 1_048_576 else { throw PBError.damaged }
-                var data = Data()
-                while data.count < count {
-                    guard let part = try FileHandle.standardInput.read(upToCount: Int(count) - data.count), !part.isEmpty else { throw PBError.damaged }; data += part
-                }
+            let input = FileHandle.standardInput
+            while let data = try NativeBridgeServer.readMessage(using: input.read(upToCount:)) {
                 let response: Data
                 // 本地写回只处理调用浏览器自己的书签。空间数据仍走原有的认证加密通道。
                 if let message = try? JSONSerialization.jsonObject(with: data) as? [String:Any],
@@ -86,6 +80,7 @@ import Darwin
                 var length = UInt32(response.count).littleEndian
                 FileHandle.standardOutput.write(withUnsafeBytes(of: &length) { Data($0) }); FileHandle.standardOutput.write(response)
             }
+            return
         }
         #endif
         let file = URL(fileURLWithPath: try required("file")), device = try AppPaths.deviceID(at: file.deletingLastPathComponent())

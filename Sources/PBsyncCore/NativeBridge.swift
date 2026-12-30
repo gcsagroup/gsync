@@ -1,3 +1,4 @@
+// 定义本机桥接密文信封和 macOS 消息边界。调用方授权与正文处理留给宿主和主程序。
 import Foundation
 import CryptoKit
 #if os(macOS)
@@ -22,6 +23,7 @@ public struct BridgeWire: Codable, Sendable {
 }
 
 #if os(macOS)
+/// 主程序通过同一用户的本地套接字收发请求，命令行宿主复用相同的消息长度约束。
 public final class NativeBridgeServer: @unchecked Sendable {
     private var descriptor: Int32 = -1
     private let path: String
@@ -77,6 +79,36 @@ public final class NativeBridgeServer: @unchecked Sendable {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         try sendFrame(data, fd); return try receiveFrame(fd)
     }
+    private static let messageLimit = 1_048_576
+
+    // 标准输入和套接字都用四字节小端长度，必须先验证再为正文分配空间。
+    private static func frameSize(_ header: Data) throws -> Int {
+        guard header.count == 4 else { throw PBError.damaged }
+        let size = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
+        guard size > 0, size <= messageLimit else { throw PBError.invalid("浏览器消息大小超限。") }
+        return Int(size)
+    }
+
+    /// 从可能短读的管道取一帧。回调最多返回请求的字节数，仅在帧间遇到 EOF 时正常结束。
+    public static func readMessage(using read: (Int) throws -> Data?) throws -> Data? {
+        func exact(_ count: Int, startingWith prefix: Data = Data()) throws -> Data {
+            guard prefix.count <= count else { throw PBError.damaged }
+            var bytes = prefix
+            bytes.reserveCapacity(count)
+            while bytes.count < count {
+                let remaining = count - bytes.count
+                guard let part = try read(remaining), !part.isEmpty, part.count <= remaining else {
+                    throw PBError.damaged
+                }
+                bytes.append(part)
+            }
+            return bytes
+        }
+        guard let first = try read(4), !first.isEmpty else { return nil }
+        let header = try exact(4, startingWith: first)
+        return try exact(frameSize(header))
+    }
+
     private static func receiveFrame(_ fd: Int32) throws -> Data {
         func exact(_ count: Int) throws -> Data {
             var result = Data(count: count), offset = 0
@@ -85,11 +117,11 @@ public final class NativeBridgeServer: @unchecked Sendable {
                 guard size > 0 else { throw PBError.unavailable }; offset += size
             }; return result
         }
-        let header = try exact(4); let count = header.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * $1.offset) }
-        guard count > 0, count <= 1_048_576 else { throw PBError.invalid("浏览器消息大小超限。") }; return try exact(Int(count))
+        let header = try exact(4)
+        return try exact(frameSize(header))
     }
     private static func sendFrame(_ data: Data, _ fd: Int32) throws {
-        guard data.count <= 1_048_576 else { throw PBError.invalid("浏览器消息大小超限。") }
+        guard !data.isEmpty, data.count <= messageLimit else { throw PBError.invalid("浏览器消息大小超限。") }
         var length = UInt32(data.count).littleEndian
         let frame = withUnsafeBytes(of: &length) { Data($0) } + data
         var offset = 0
