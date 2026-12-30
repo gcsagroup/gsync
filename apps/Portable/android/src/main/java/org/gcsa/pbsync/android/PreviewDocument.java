@@ -13,21 +13,15 @@ import android.os.storage.StorageManager;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
 
 /** 单个预览窗口的只读文档。打开、翻页和释放在同一后台队列内执行，不把明文交给外部查看器。 */
 final class PreviewDocument implements AutoCloseable {
     private static final int MAX_EDGE = 2560;
-    private static final int TEXT_PAGE = 16 * 1024;
     private PdfRenderer pdf;
     private Bitmap image;
-    private final List<String> text = new ArrayList<>();
+    private PreviewText text;
 
     private enum Kind { IMAGE, PDF, TEXT, UNKNOWN }
 
@@ -74,7 +68,7 @@ final class PreviewDocument implements AutoCloseable {
                     doc.pdf = openPdf(context, data);
                     if (doc.pdf.getPageCount() < 1) throw new IOException("PDF 没有可显示的页面");
                 }
-                case TEXT -> doc.paginate(decodeText(data));
+                case TEXT -> doc.text = new PreviewText(data);
                 case UNKNOWN -> throw new IOException("暂不支持此格式");
             }
             return doc;
@@ -131,45 +125,14 @@ final class PreviewDocument implements AutoCloseable {
         }
     }
 
-    private static String decodeText(byte[] data) throws CharacterCodingException {
-        ByteBuffer input = ByteBuffer.wrap(data);
-        if (data.length >= 2 && (input.getShort(0) == (short) 0xfeff || input.getShort(0) == (short) 0xfffe))
-            return StandardCharsets.UTF_16.newDecoder().decode(input).toString();
-        boolean bom = data.length >= 3 && data[0] == (byte) 0xef && data[1] == (byte) 0xbb && data[2] == (byte) 0xbf;
-        if (bom) input.position(3);
-        try {
-            return StandardCharsets.UTF_8.newDecoder().decode(input).toString();
-        } catch (CharacterCodingException invalid) {
-            // 无标记的旧版中文文本允许 GB18030；声明了 UTF-8 的损坏文本不猜测编码。
-            if (bom) throw invalid;
-            return Charset.forName("GB18030").newDecoder().decode(ByteBuffer.wrap(data)).toString();
-        }
-    }
-
-    // 限制一次排版的文本量，优先按换行分页，超长行不能拆开代理对或丢失内容。
-    private void paginate(String value) throws IOException {
-        if (value.indexOf('\0') >= 0) throw new IOException("不是可读文本");
-        int start = 0;
-        do {
-            int end = Math.min(start + TEXT_PAGE, value.length());
-            if (end < value.length()) {
-                int newline = value.lastIndexOf('\n', end - 1);
-                if (newline >= start + TEXT_PAGE / 2) end = newline + 1;
-                else if (Character.isHighSurrogate(value.charAt(end - 1))) end--;
-            }
-            text.add(value.substring(start, end));
-            start = end;
-        } while (start < value.length());
-    }
-
-    int count() { return pdf != null ? pdf.getPageCount() : Math.max(1, text.size()); }
+    int count() { return pdf != null ? pdf.getPageCount() : text == null ? 1 : text.count(); }
 
     /** 每次仅交付当前页，位图由窗口持有至换页或关闭。 */
     record Page(Bitmap bitmap, String text) {}
 
     Page page(int index) {
         if (index < 0 || index >= count()) throw new IndexOutOfBoundsException();
-        if (pdf == null) return new Page(image, text.isEmpty() ? null : text.get(index));
+        if (pdf == null) return new Page(image, text == null ? null : text.page(index));
         try (PdfRenderer.Page page = pdf.openPage(index)) {
             int width = page.getWidth(), height = page.getHeight();
             double scale = scale(width, height, MAX_EDGE);
@@ -182,7 +145,7 @@ final class PreviewDocument implements AutoCloseable {
 
     @Override public void close() {
         image = null;
-        text.clear();
+        text = null;
         if (pdf != null) {
             pdf.close();
             pdf = null;
