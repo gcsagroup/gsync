@@ -6,11 +6,8 @@ import PBsyncCore
 /// 子文件名只能是授权目录内的单个普通文件，完整路径仅用于展示，实际打开时仍解析目录书签。
 enum VaultSave {
     static func location(folder: VaultLocation?, filename: String) -> VaultLocation? {
-        let name = filename.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let folder, let bookmark = folder.permission, folder.child == nil, !name.isEmpty, !name.hasPrefix("."),
-              !name.contains("/"), !name.contains(":"), !name.contains("\0") else { return nil }
-        let file = name.lowercased().hasSuffix(".gsync") ? name : name + ".gsync"
-        guard file.utf8.count <= 255 else { return nil }
+        guard let folder, let bookmark = folder.permission, folder.child == nil,
+              let file = VaultLocation.outputFilename(filename) else { return nil }
         let path = (folder.display as NSString).appendingPathComponent(file)
         return VaultLocation(display: path, permission: bookmark, child: file)
     }

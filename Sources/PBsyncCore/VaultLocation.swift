@@ -10,13 +10,36 @@ public struct VaultLocation: Codable, Sendable, Equatable {
     private static let recentKey = "vault.recent.v3"
     private static var sharedDefaults: UserDefaults { UserDefaults(suiteName: AppPaths.group) ?? .standard }
 
+    /// 桌面与移动端新建、备份和恢复共用的输出名。只在用户输入阶段补后缀，保留已有后缀的大小写。
+    public static func outputFilename(_ input: String) -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.unicodeScalars.first != ".", !name.unicodeScalars.contains(":") else { return nil }
+        let file = name.lowercased().hasSuffix(".gsync") ? name : name + ".gsync"
+        return validChild(file) ? file : nil
+    }
+
+    // 目录书签授权的是目录，child 必须是单个原始文件名。重开时不修剪、不补后缀，也不改写大小写。
+    private static func validChild(_ name: String) -> Bool {
+        guard name.utf8.count <= 255, name.lowercased().hasSuffix(".gsync") else { return false }
+        // 按标量检查，组合附标不能隐藏分隔符。保留表情序列中的零宽连接符。
+        return !name.unicodeScalars.contains { scalar in
+            scalar == "/" || scalar == "\\" || scalar.properties.generalCategory == .control
+        }
+    }
+
+    private var validSelection: Bool {
+        if remote { return child == nil }
+        guard display.lowercased().hasSuffix(".gsync") else { return false }
+        return child.map(Self.validChild) ?? true
+    }
+
     /// 主应用和凭据扩展共享最近位置，读取本身不访问文件提供方或改变记录。
     public static var recent: Self? { recent(in: sharedDefaults) }
 
     static func recent(in defaults: UserDefaults) -> Self? {
         guard let data = defaults.data(forKey: recentKey),
               let location = try? JSONDecoder().decode(Self.self, from: data),
-              location.remote || location.display.lowercased().hasSuffix(".gsync") else { return nil }
+              location.validSelection else { return nil }
         return location
     }
 
@@ -24,6 +47,7 @@ public struct VaultLocation: Codable, Sendable, Equatable {
     public func remember() throws { try remember(in: Self.sharedDefaults) }
 
     func remember(in defaults: UserDefaults) throws {
+        guard validSelection else { throw PBError.invalid("请重新选择保险库文件。") }
         defaults.set(try JSONEncoder().encode(self), forKey: Self.recentKey)
     }
 
@@ -79,15 +103,20 @@ public struct VaultLocation: Codable, Sendable, Equatable {
         }
     }
 
+    /// 无本地书签的位置只可走远端连接，不拼接本地子路径。
     public var remote: Bool { permission == nil }
+    /// 选择目录或文件时创建系统书签。若指定目录内的保险库，先核对完整文件名再请求授权。
     public static func file(_ url: URL, child: String? = nil) throws -> Self {
+        if let child, !validChild(child) { throw PBError.invalid("保险库文件名无效，请重新选择。") }
         let acquired = url.startAccessingSecurityScopedResource()
         defer { if acquired { url.stopAccessingSecurityScopedResource() } }
         return Self(display: (child.map { url.appendingPathComponent($0) } ?? url).path,
                     permission: try StorageConfiguration.bookmark(for: url), child: child)
     }
+    /// 返回实际目标和需要持有授权的 URL。已持久化的子路径同样需要在解析书签之前验证。
     public func resolve() throws -> (URL, URL) {
         guard let permission else { throw PBError.unauthorized }
+        if let child, !Self.validChild(child) { throw PBError.invalid("保险库文件名无效，请重新选择。") }
         var stale = false
         #if os(macOS)
         let flags: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]

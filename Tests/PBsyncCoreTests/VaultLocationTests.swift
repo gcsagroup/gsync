@@ -3,6 +3,41 @@ import XCTest
 @testable import PBsyncCore
 
 final class VaultLocationTests: XCTestCase {
+    /// 文件名限制按带后缀的 UTF-8 字节计算。路径分隔符和嵌入的控制字符不能进入保存目标。
+    func testOutputFilenameBoundaries() {
+        let limit = String(repeating: "界", count: 83)
+        XCTAssertEqual(VaultLocation.outputFilename(limit), limit + ".gsync")
+        XCTAssertNil(VaultLocation.outputFilename(limit + "x"))
+        XCTAssertEqual(VaultLocation.outputFilename(" 工作.GsYnC "), "工作.GsYnC")
+        XCTAssertEqual(VaultLocation.outputFilename("👩‍💻"), "👩‍💻.gsync")
+        for name in ["", ".hidden", "../work", "a\\b", "a:b", "a\nb", "a\0b", "a/\u{301}b"] {
+            XCTAssertNil(VaultLocation.outputFilename(name))
+        }
+    }
+
+    /// 旧记录若包含子路径或缺少后缀，在解析系统书签前拒绝，不能替换上次有效的授权。
+    func testStoredChildIsNotRewritten() throws {
+        let suite = "VaultLocationTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = VaultLocation(display: "/test/ a.GSYNC", permission: Data([1]), child: " a.GSYNC")
+        try original.remember(in: defaults)
+        XCTAssertEqual(VaultLocation.recent(in: defaults), original)
+        for name in ["../other.gsync", "sub/a.gsync", "sub\\a.gsync", "work", "a\0.gsync"] {
+            var invalid = original
+            invalid.child = name
+            XCTAssertThrowsError(try invalid.remember(in: defaults))
+            XCTAssertThrowsError(try invalid.resolve()) { error in
+                guard case PBError.invalid(_) = error else { return XCTFail("不应进入系统书签解析") }
+            }
+            XCTAssertEqual(VaultLocation.recent(in: defaults), original)
+        }
+        var corrupt = original
+        corrupt.child = "../other.gsync"
+        defaults.set(try JSONEncoder().encode(corrupt), forKey: "vault.recent.v3")
+        XCTAssertNil(VaultLocation.recent(in: defaults))
+    }
+
     /// 旧检查迟到时，不能移除新授权、改选的其他文件或 WebDAV 地址。
     @MainActor func testOnlyMatchingLocalRecordIsForgotten() throws {
         let suite = "VaultLocationTests." + UUID().uuidString
