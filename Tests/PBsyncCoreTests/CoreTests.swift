@@ -127,6 +127,33 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    // CSV 标记不能吞掉组合字符，只有未加引号的空行可以忽略。
+    func testCSVScalarSeparatorsAndEmptyValues() throws {
+        let mark = "\u{0301}"
+        let text = "\u{FEFF}a,\(mark)b,\"c\"\"\(mark)\"\r\n\r\n\"\",,"
+        XCTAssertEqual(try PasswordCSV.rows(text), [["a", mark + "b", "c\"" + mark], ["", "", ""]])
+        XCTAssertEqual(try PasswordCSV.rows("\"\"\r\n\"\""), [[""], [""]])
+        var state = SpaceState(name: "test", kind: .vault)
+        let item = login(value: "a\"" + mark)
+        try state.merge([Revision(deviceID: UUID(), time: .init(milliseconds: 1), item: item)])
+        let preview = try PasswordCSV.parse(PasswordCSV.export(state))
+        XCTAssertEqual(preview.items.first?.fields["password"], item.fields["password"])
+        XCTAssertThrowsError(try PasswordCSV.rows("\"a\"b"))
+        XCTAssertThrowsError(try PasswordCSV.rows("a\"b"))
+    }
+
+    // 末列和未换行的末行也受限，不能借文件结束绕过提交时的计数。
+    func testCSVFinalColumnAndRowLimits() throws {
+        let full = String(repeating: ",", count: 255)
+        XCTAssertEqual(try PasswordCSV.rows(full).first?.count, 256)
+        XCTAssertThrowsError(try PasswordCSV.rows(full + ","))
+        XCTAssertThrowsError(try PasswordCSV.rows(full + ",\r\n"))
+        let rows = String(repeating: "a\n", count: 100_000)
+        XCTAssertEqual(try PasswordCSV.rows(rows).count, 100_000)
+        XCTAssertThrowsError(try PasswordCSV.rows(rows + "a"))
+        XCTAssertThrowsError(try PasswordCSV.rows(String(repeating: "界", count: 349_526)))
+    }
+
     func testCSVQuotedUnicodeCRLFRoundTrip() throws {
         let data=Data("\u{FEFF}name,url,username,password,note,未知\r\n\"中,文\",https://example.com,user,\"p\"\"ass\",\"第一行\r\n第二行\",保留\r\n".utf8)
         let preview=try PasswordCSV.parse(data);XCTAssertEqual(preview.items.count,1)

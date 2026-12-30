@@ -1,3 +1,4 @@
+// 在内存中转换书签和登录数据，生成导入预览。写库与明文导出授权由调用方负责。
 import Foundation
 
 public struct ImportPreview: Sendable {
@@ -97,32 +98,56 @@ public enum BookmarkHTML {
     }
 }
 
+/// 处理 UTF-8 登录 CSV。引号内保留换行和空值，解析失败时不返回部分记录。
 public enum PasswordCSV {
+    /// 只跳过空行和文件开头的 BOM，表头计入总行数，最后一行可省略行尾符。
     public static func rows(_ text: String) throws -> [[String]] {
         guard text.utf8.count <= 20 * 1024 * 1024 else { throw PBError.invalid("CSV 超过 20 MB。") }
-        let chars = Array(text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text)
-        var result: [[String]] = [], row: [String] = [], field = "", quoted = false, closed = false, index = 0
-        func finishField() { row.append(field); field = ""; closed = false }
-        while index < chars.count {
-            let c = chars[index]
-            if quoted {
-                if c == "\"" {
-                    if index + 1 < chars.count && chars[index + 1] == "\"" { field.append("\""); index += 1 }
-                    else { quoted = false; closed = true }
-                } else { field.append(c) }
-            } else if c == "," { finishField() }
-            else if c == "\n" || c == "\r" || c == "\r\n" {
-                finishField(); if row != [""] { result.append(row) }; row = []
-                if c == "\r", index + 1 < chars.count, chars[index + 1] == "\n" { index += 1 }
-            } else if c == "\"" && field.isEmpty && !closed { quoted = true }
-            else {
-                guard !closed, c != "\"" else { throw PBError.invalid("CSV 引号结构不正确。") }; field.append(c)
-            }
-            guard row.count <= 256, result.count <= 100_000, field.utf8.count <= 1_048_576 else { throw PBError.invalid("CSV 行数或字段大小超限。") }
-            index += 1
+        enum FieldState { case unquoted, quoted, closed }
+        var state = FieldState.unquoted
+        var result: [[String]] = [], row: [String] = [], field = ""
+        func finishField() throws {
+            guard row.count < 256 else { throw PBError.invalid("CSV 列数超限。") }
+            row.append(field)
+            field = ""
+            state = .unquoted
         }
-        guard !quoted else { throw PBError.invalid("CSV 引号未闭合。") }
-        if !field.isEmpty || !row.isEmpty || closed { finishField(); result.append(row) }
+        func finishRow() throws {
+            // CRLF 的 LF 和独立空行都不产生记录。带引号的空字段则是明确写出的值。
+            guard !row.isEmpty || !field.isEmpty || state == .closed else { return }
+            guard result.count < 100_000 else { throw PBError.invalid("CSV 行数超限。") }
+            try finishField()
+            result.append(row)
+            row = []
+        }
+
+        // CSV 分隔符是独立标量。按字形分割会让逗号与下一字段开头的组合字符粘连，
+        // 也会为整个文件额外建立 Character 数组。
+        let scalars = text.unicodeScalars
+        for scalar in scalars.dropFirst(scalars.first == "\u{FEFF}" ? 1 : 0) {
+            if scalar == "\"" {
+                switch state {
+                case .unquoted:
+                    guard field.isEmpty else { throw PBError.invalid("CSV 引号结构不正确。") }
+                    state = .quoted
+                case .quoted:
+                    state = .closed
+                case .closed:
+                    field.append("\"")
+                    state = .quoted
+                }
+            } else if state != .quoted && scalar == "," {
+                try finishField()
+            } else if state != .quoted && (scalar == "\r" || scalar == "\n") {
+                try finishRow()
+            } else {
+                guard state != .closed else { throw PBError.invalid("CSV 引号结构不正确。") }
+                field.unicodeScalars.append(scalar)
+            }
+            guard field.utf8.count <= 1_048_576 else { throw PBError.invalid("CSV 字段大小超限。") }
+        }
+        guard state != .quoted else { throw PBError.invalid("CSV 引号未闭合。") }
+        try finishRow()
         return result
     }
     public static func parse(_ data: Data, source: String = "password-csv") throws -> ImportPreview {
@@ -145,9 +170,10 @@ public enum PasswordCSV {
         }
         return ImportPreview(items: items, warnings: ["CSV 只承载部分登录字段；通行密钥、附件及历史需要完整加密备份。未知列已加密保留。"], source: source)
     }
+    /// 仅导出保险库的登录项。按字面量转义双引号，避免组合字符影响 CSV 边界。
     public static func export(_ state: SpaceState) throws -> Data {
         guard state.kind == .vault else { throw PBError.invalid("当前空间不是保险库。") }
-        func quote(_ text: String) -> String { "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+        func quote(_ text: String) -> String { "\"" + text.replacingOccurrences(of: "\"", with: "\"\"", options: .literal) + "\"" }
         let rows = state.items.filter { $0.kind == .login }.map { [$0.title, $0.urls.first ?? "", $0.fields["username"] ?? "", $0.fields["password"] ?? "", $0.notes].map(quote).joined(separator: ",") }
         return Data((["name,url,username,password,note"] + rows).joined(separator: "\r\n").utf8)
     }
