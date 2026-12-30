@@ -65,4 +65,6 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     // JVM 模型回执测试需要真实 JSON 解析，设备仍沿用 Android 系统实现。
     testImplementation 'org.json:json:20260814'
+    // 本地单元测试通过同一拉取解析接口检查 DAV 目录，设备使用系统解析器。
+    testImplementation 'net.sf.kxml:kxml2:2.3.0'
 }
