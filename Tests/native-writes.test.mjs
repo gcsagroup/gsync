@@ -1,3 +1,4 @@
+// 模拟浏览器存储与原生宿主，验证回退、写入确认和失败重试，不调用真实浏览器。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {NativeWrites} from '../extensions/browser/native-writes.mjs';
@@ -23,6 +24,36 @@ test('空目录、文件夹和末尾插入直接交给扩展',async()=>{
   assert.equal(await f.writer.create('1',1,item,f.nodes),null);
   assert.equal(await f.writer.create('1',0,item,[{id:'9',title:'目录'}]),null);
   assert.equal(f.calls.length,0);
+});
+test('超限目录和消息不写恢复标记，并行探测只请求一次授权',async()=>{
+  const f=fixture(()=>assert.fail());
+  const storage=f.writer.api.storage.local;
+  const save=storage.set;
+  storage.set=async values=>{
+    assert.ok(!Object.hasOwn(values,'pendingNativeCreate'),'未发送的请求不能进入恢复流程');
+    await save(values);
+  };
+  assert.equal(await f.writer.create('1',0,item,Array(3001).fill(original)),null);
+  assert.equal(await f.writer.create('1',-1,item,f.nodes),null);
+  assert.equal(f.calls.length,0);
+  assert.deepEqual(await Promise.all([f.writer.supports(),f.writer.supports()]),[true,true]);
+  assert.equal(await f.writer.create('1',0,{...item,title:'中'.repeat(300000)},f.nodes),null);
+  assert.deepEqual(f.calls.map(x=>x.nativeBookmarkRoute),['available','authorize']);
+});
+
+// 丢失回执后，其他同步已认领的身份不能覆盖，清理中断也不应重复保存整份映射。
+test('原生恢复保留冲突映射和待核对记录，同一身份重试只清理标记',async()=>{
+  const f=fixture(()=>{throw Error('中断');});
+  await assert.rejects(f.writer.create('1',0,item,f.nodes),/中断/);
+  f.nodes.push({id:'11',title:item.title,url:item.urls[0]});
+  f.store.bookmarkMapping={'11':'other'};
+  f.writer.api.storage.local.set=async()=>assert.fail('不应覆盖已保存的映射');
+  await assert.rejects(f.writer.recoverCreate(),/身份已变化/);
+  assert.equal(f.store.bookmarkMapping['11'],'other');
+  assert.equal(f.store.pendingNativeCreate.uuid,item.id);
+  f.store.bookmarkMapping['11']=item.id;
+  assert.equal((await f.writer.recoverCreate()).id,'11');
+  assert.equal(f.store.pendingNativeCreate,undefined);
 });
 test('原生新增回读浏览器身份；未发送写入时才返回备用通道',async()=>{
   const f=fixture(nodes=>{nodes.unshift({id:'9',title:item.title,url:item.urls[0]});return 'sent';});
