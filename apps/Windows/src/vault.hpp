@@ -92,7 +92,8 @@ public:
     void attach(std::string_view item,std::string_view attachment,std::string name,const Bytes& data);
     // 详情页直接操作附件时核对看到的条目版本，同时保留历史修订引用的内容块。
     void changeAttachments(std::string_view item, std::string_view revision, std::span<const AttachmentChange> files);
-    Bytes attachment(std::string_view item,std::string_view attachment) const;
+    // 预览与下载绑定详情页版本，回收站只允许读取明确选中的版本。省略版本仅供读取活动条目的最新内容。
+    Bytes attachment(std::string_view item,std::string_view attachment,std::string_view expected = {}) const;
     std::shared_ptr<RevisionStore> storage() const { return store_; }
     // 仅给 Windows 本机同步配置提供独立的 DPAPI 熵，不暴露主密码，也不复用浏览器配对材料。
     Bytes syncBindingKey(std::string_view path) const { return localPurposeKey("webdav-sync-v1|" + std::string(path)); }

@@ -56,7 +56,7 @@ ColumnLayout {
         const owner = entryId, version = revision;
         const destination = systemUi.chooseFile(true, qsTr("下载附件"), "*", file.name.split(/[\\/]/).pop());
         if (destination && vault.opened && entryId === owner && revision === version)
-            vault.exportAttachment(owner, file.id, destination);
+            vault.exportAttachment(owner, version, file.id, destination);
     }
     // 每次加载或退出编辑均按当前条目重取；后台同步不能覆盖正在编辑的附件草稿。
     onStoredChanged: refresh()
@@ -73,6 +73,7 @@ ColumnLayout {
                 width: parts.tileSize; height: width
                 file: modelData
                 owner: parts.entryId
+                revision: parts.revision
                 position: index
                 readOnly: parts.trash
                 enabled: !vault.busy && !vault.pending

@@ -6,6 +6,7 @@ Control {
     id: tile
     required property var file
     required property string owner
+    required property string revision
     required property int position
     required property bool readOnly
     readonly property bool hasExport: !!file.id && !file.source
@@ -17,12 +18,18 @@ Control {
     function reload() {
         artwork = ""
         thumbnail = false
-        request = vault.opened && file ? vault.requestAttachmentPreview(owner, file.id || "", file.name, file.source || "") : 0
+        request = vault.opened && file ? vault.requestAttachmentPreview(owner, revision, file.id || "", file.name, file.source || "") : 0
     }
     // 同一帧设置 owner 和 file 只需一次请求，销毁卡片也会撤销尚未执行的定时器。
     Timer { id: previewTimer; interval: 0; running: true; onTriggered: tile.reload() }
     onFileChanged: if (previewTimer) previewTimer.restart()
     onOwnerChanged: if (previewTimer) previewTimer.restart()
+    // 同一附件 ID 可被替换。修订变化时先撤销旧回调，再合并本帧的刷新。
+    onRevisionChanged: {
+        request = 0
+        artwork = ""
+        if (previewTimer) previewTimer.restart()
+    }
     Connections {
         target: vault
         function onAttachmentPreviewReady(id, image, isThumbnail) {

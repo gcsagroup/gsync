@@ -82,9 +82,10 @@ class Session final : public QObject {
     // Windows 界面仅管理密码库条目的附件，路径由文件选择器提供。
     // 空草稿直接提交附件操作，有草稿则将字段及附件一起保存；过期界面不能写入另一条记录。
     Q_INVOKABLE void saveAttachments(QString id, QString revision, QVariantList changes, QVariantMap draft);
-    Q_INVOKABLE void exportAttachment(QString id, QString part, QString file);
+    // 下载必须对应用户选定文件名时看到的修订，失效时不触碰目标文件。
+    Q_INVOKABLE void exportAttachment(QString id, QString revision, QString part, QString file);
     // 已保存的图片按库内身份读取，草稿路径只来自本次文件选择。请求号供卡片丢弃旧缩略图。
-    Q_INVOKABLE uint requestAttachmentPreview(QString owner, QString part, QString name, QString draftPath);
+    Q_INVOKABLE uint requestAttachmentPreview(QString owner, QString revision, QString part, QString name, QString draftPath);
     // 仅处理用户在当前库选中的网址。锁定、取消及任务结束后清空进度。
     Q_INVOKABLE QVariantList bookmarkPages(bool byEntry = false);
     // 各协议按库分别保存在本机。获取模型也须先验证已存密钥与服务地址的绑定。

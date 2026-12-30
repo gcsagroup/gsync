@@ -1057,8 +1057,17 @@ Json Vault::attachments(std::string_view id) const {
     if(!store_) throw Fault("请选择统一保险库。");
     return store_->revision(state_.at("kind")=="bookmarks",id).at("item").at("attachments");
 }
-Bytes Vault::attachment(std::string_view id,std::string_view attachment) const {
-    for(const auto& part:attachments(id)) if(part.at("id")==attachment) return attachmentBlocks::read(*store_,part);
+Bytes Vault::attachment(std::string_view id,std::string_view attachment,std::string_view expected) const {
+    // 只在取修订时占用会话锁，后续按这份不可变清单读取，避免逐块下载阻塞其他条目。
+    const auto row=[&] {
+        std::lock_guard guard(stateMutex_);
+        if(!store_) throw Fault("请选择统一保险库。");
+        return store_->revision(state_.at("kind")=="bookmarks",id);
+    }();
+    require(expected.empty() ? !row.at("deleted").get<bool>() : row.at("id")==expected,
+            "条目已变化，请重新打开附件。");
+    for(const auto& part:row.at("item").at("attachments"))
+        if(part.at("id")==attachment) return attachmentBlocks::read(*store_,part);
     throw Fault("附件不存在。");
 }
 void Vault::attach(std::string_view id,std::string_view attachment,std::string name,const Bytes& data) {

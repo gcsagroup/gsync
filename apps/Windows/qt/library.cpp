@@ -239,12 +239,13 @@ void Session::saveAttachments(QString id, QString revision, QVariantList changes
         };
     });
 }
-void Session::exportAttachment(QString id, QString part, QString file) {
-    if (!logins_ || file.isEmpty())
+// 保存对话框关闭后仍可能发生同步，实际读取时再次核对修订。
+void Session::exportAttachment(QString id, QString revision, QString part, QString file) {
+    if (!logins_ || file.isEmpty() || revision.isEmpty())
         return;
     auto logins = logins_;
     run([=]() -> Done {
-        auto data = logins->attachment(id.toStdString(), part.toStdString());
+        auto data = logins->attachment(id.toStdString(), part.toStdString(), revision.toStdString());
         pb::ui::WipeBuffer wipe{data};
         pb::writeAtomic(pb::Path(file.toStdWString()), data);
         return [] {};

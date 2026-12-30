@@ -70,14 +70,24 @@ inline void verify(std::shared_ptr<RevisionStore> store,const Path& profile,cons
     std::fill(original.begin()+attachmentBlocks::width,original.end(),0x64);
     accounts->attach(id,"","three-blocks.bin",original);
     auto before=accounts->attachments(id).at(0);
+    const auto openedVersion=accounts->detail(id).revision;
     auto attachment=before.at("id").get<std::string>();
     auto changed=original; changed[attachmentBlocks::width+5]^=7;
     accounts->attach(id,attachment,"three-blocks.bin",changed);
     auto parts=accounts->attachments(id).at(0).at("chunks");
     for(int i=0;i<3;i++) expect((parts.at(i).at("ref")==before.at("chunks").at(i).at("ref"))==(i!=1),"替换附件错误重写了块。");
     expect(accounts->attachment(id,attachment)==changed,"分块回读与原件不符。");
+    // 同一 ID 的替换不应被旧缩略图或下载请求读取。
+    bool staleRejected=false;
+    try { (void)accounts->attachment(id,attachment,openedVersion); } catch(const Fault&) { staleRejected=true; }
+    expect(staleRejected,"旧附件请求读到了新版本。");
     accounts->attach(id,"","empty.bin",{});
     accounts->remove(id);
+    // 详情切入回收站后仍可显式下载。未指定版本的活动条目读取不能跨过删除。
+    bool deletedRejected=false;
+    try { (void)accounts->attachment(id,attachment); } catch(const Fault&) { deletedRejected=true; }
+    expect(deletedRejected && accounts->attachment(id,attachment,accounts->detail(id).revision)==changed,
+           "回收站附件读取未核对版本。");
     expect(store->site("https://moved.example.test:8443").empty(),"删除后站点索引未清理。");
     SqlVault::backup(*store,backup,"backup-test",false);
     auto restored=SqlVault::open(backup,"backup-test");

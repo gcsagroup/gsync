@@ -27,9 +27,9 @@ QString fileTypeIcon(QString suffix) {
     return pngDataUrl(image);
 }
 
-QString fileThumbnail(pb::Vault &vault, const QString &owner, const QString &part, const QString &path) {
+QString fileThumbnail(pb::Vault &vault, const QString &owner, const QString &revision, const QString &part, const QString &path) {
     if (path.isEmpty()) {
-        auto data = vault.attachment(owner.toStdString(), part.toStdString());
+        auto data = vault.attachment(owner.toStdString(), part.toStdString(), revision.toStdString());
         pb::ui::WipeBuffer wipe{data};
         auto bytes = QByteArray::fromRawData(reinterpret_cast<const char *>(data.data()), data.size());
         return imageThumbnail(bytes, ThumbnailUse::Attachment);
@@ -45,12 +45,13 @@ QString fileThumbnail(pb::Vault &vault, const QString &owner, const QString &par
 }
 } // namespace
 
-uint Session::requestAttachmentPreview(QString owner, QString part, QString name, QString draftPath) {
-    if (!logins_ || name.isEmpty())
+// 草稿可能尚无修订。已保存的图片只使用详情页指定的修订，防止同一附件被替换后显示错图。
+uint Session::requestAttachmentPreview(QString owner, QString revision, QString part, QString name, QString draftPath) {
+    if (!logins_ || name.isEmpty() || (draftPath.isEmpty() && revision.isEmpty()))
         return 0;
     const uint request = ++previewRequest_;
     // 列表刷新或切库时只承认原代次、原卡片的回调。队列使用弱引用，避免延长旧库的生命周期。
-    previewPool_.start([this, epoch = generation_, books = std::weak_ptr(logins_), request, owner, part, name, draftPath] {
+    previewPool_.start([this, epoch = generation_, books = std::weak_ptr(logins_), request, owner, revision, part, name, draftPath] {
         const auto vault = books.lock();
         if (!vault)
             return;
@@ -59,7 +60,7 @@ uint Session::requestAttachmentPreview(QString owner, QString part, QString name
         // 无扩展名或未知后缀也可能是粘贴保存的图片；由解码器核对内容。
         if (mime.name().startsWith("image/") || mime.isDefault()) {
             try {
-                image = fileThumbnail(*vault, owner, part, draftPath);
+                image = fileThumbnail(*vault, owner, revision, part, draftPath);
             } catch (const std::exception &) {
                 // 附件在预览期间被替换或暂不可读，仍显示文件类型，其他卡片不受影响。
             }
