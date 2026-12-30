@@ -7,6 +7,7 @@
 #include <memory>
 #include <regex>
 #include <stdexcept>
+#include <string_view>
 
 using namespace archive;
 namespace {
@@ -50,8 +51,16 @@ bool contains(const Text &s, std::initializer_list<const char *> patterns) {
     return false;
 }
 
-bool named(const Text &word, const char *list) {
-    return !word.empty() && Text(list).find(" " + word + " ") != Text::npos;
+// rel 和 class 使用 HTML 的五种空白分词。分页识别与正文过滤必须采用相同的完整词规则。
+bool named(std::string_view word, std::string_view list) {
+    constexpr std::string_view spaces = " \t\n\r\f";
+    for (auto start = list.find_first_not_of(spaces); start != list.npos;) {
+        const auto end = list.find_first_of(spaces, start);
+        if (list.substr(start, end - start) == word) return true;
+        if (end == list.npos) break;
+        start = list.find_first_not_of(spaces, end);
+    }
+    return false;
 }
 
 bool present(const Node *n, const char *attr) {
@@ -179,19 +188,23 @@ struct Page {
             auto label = lower(trim(rawText(n)));
             auto accessible = lower(trim(attribute(n, "aria-label")));
             auto rel = lower(attribute(n, "rel"));
-            std::replace_if(rel.begin(), rel.end(), htmlSpace, ' ');
             auto isNext = [](const Text &s) {
                 return s == "下一页" || s == "下页" || s == "下一頁" || s == "next" || s == "next page" ||
                        s == "下一页 »" || s == "下一页 ›" || s == "next »" || s == "next ›";
             };
-            bool disabled = present(n, "disabled") || lower(attribute(n, "aria-disabled")) == "true" ||
-                            named("disabled", (" " + lower(attribute(n, "class")) + " ").c_str());
-            if (!disabled && (named("prev", (" " + rel + " ").c_str()) || label == "上一页" || label == "上一頁" ||
-                              label == "previous page" || accessible == "previous page"))
+            const bool disabled = present(n, "disabled") || lower(attribute(n, "aria-disabled")) == "true" ||
+                                  named("disabled", lower(attribute(n, "class")));
+            // 图标链接常只有无障碍名称。相邻文章不能被误认成当前文章的前后页。
+            const auto otherArticle = [](const Text &text) {
+                return contains(text, {"next post", "next article", "previous post", "previous article",
+                                       "下一篇", "上一篇"});
+            };
+            const bool paging = !disabled && !otherArticle(label) && !otherArticle(accessible);
+            if (paging && (named("prev", rel) || label == "上一页" || label == "上一頁" ||
+                           label == "previous page" || accessible == "previous page" ||
+                           accessible == "上一页" || accessible == "上一頁"))
                 previous = true;
-            if (!disabled && (named("next", (" " + rel + " ").c_str()) || isNext(label) || isNext(accessible))) {
-                if (contains(label, {"next post", "next article", "下一篇"}))
-                    return;
+            if (paging && (named("next", rel) || isNext(label) || isNext(accessible))) {
                 if (attribute(n, "href").empty())
                     missingNext = true;
                 else
@@ -251,8 +264,8 @@ struct Page {
         if (!inArticle && !contentRoot && named(t, " p pre blockquote ") && visibleLetters(rawText(n)) >= 8)
             outsideParagraph = true;
         if (t == "a") {
-            auto rel = " " + lower(attribute(n, "rel")) + " ";
-            if (named("next", rel.c_str()) || named("prev", rel.c_str()))
+            const auto rel = lower(attribute(n, "rel"));
+            if (named("next", rel) || named("prev", rel))
                 return;
         }
         if (t == "iframe" || t == "canvas" || t == "object" || t == "embed") {
