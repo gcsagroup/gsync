@@ -3,6 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {web
 import {originOf,sameOrigin,delta,canonical,validateRemote} from '../extensions/browser/policy.mjs';
 import {encrypt,decrypt} from '../extensions/browser/crypto.mjs';
 import {BookmarkSync} from '../extensions/browser/bookmarks.mjs';
+import {mockBrowser as mock} from './bookmark-fixture.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 
 // 已保存的连接模式仍能恢复。页面使用服务器名称，未授权时不向后台发送连接请求。
@@ -35,17 +36,22 @@ test('HTTPS 精确匹配拒绝伪装、明文和用户信息',()=>{assert.equal(
 test('只传播相对基线的真实变化与显式删除',()=>{const a={id:'a',kind:'bookmark',title:'A',urls:['https://example.com'],order:0};const b={...a,id:'b',title:'B'};const baseline={a:canonical(a),b:canonical(b)};assert.deepEqual(delta([a],baseline),{items:[],deleted:['b']});assert.deepEqual(delta([a,b],baseline),{items:[],deleted:[]});});
 test('加密原生消息校验身份、方向和篡改',async()=>{const token=Buffer.alloc(32,7).toString('base64'),request=await encrypt({command:'test'},token),response=await encrypt({ok:true},token,request);assert.deepEqual(await decrypt(response,token,request),{ok:true});await assert.rejects(decrypt(request,token,request));await assert.rejects(decrypt({...response,id:crypto.randomUUID()},token,request));const bytes=Buffer.from(response.sealed,'base64');bytes[20]^=1;await assert.rejects(decrypt({...response,sealed:bytes.toString('base64')},token,request));});
 test('远端重复身份与非法条目被拒绝',()=>{const item={id:crypto.randomUUID(),kind:'bookmark',title:'A',urls:['https://example.com'],order:0};assert.throws(()=>validateRemote([item,{...item}],[]));assert.throws(()=>validateRemote([{...item,kind:'login'}],[]));});
-function mock(){
-  let next=10;const saved={},nodes=new Map([['0',{id:'0',title:'',children:[]}],['1',{id:'1',parentId:'0',title:'书签栏',index:0}],['2',{id:'2',parentId:'0',title:'其他书签',index:1}],['3',{id:'3',parentId:'1',title:'本地收藏',url:'https://example.com/local',index:0}]]);
-  const children=id=>[...nodes.values()].filter(n=>n.parentId===id).sort((a,b)=>a.index-b.index);
-  const tree=id=>({...nodes.get(id),...(!nodes.get(id).url?{children:children(id).map(n=>tree(n.id))}:{})});
-  const api={storage:{local:{async get(keys){return Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,saved[k]]));},async set(values){Object.assign(saved,structuredClone(values));},async remove(keys){for(const key of keys)delete saved[key];}}},bookmarks:{
-    async getTree(){return [tree('0')];},async get(id){if(!nodes.has(id))throw Error();return [{...nodes.get(id)}];},async getChildren(id){return children(id).map(n=>({...n}));},
-    async create(value){const node={...value,id:String(next++),index:children(value.parentId).length};nodes.set(node.id,node);return {...node};},
-    async update(id,value){Object.assign(nodes.get(id),value);return {...nodes.get(id)};},async move(id,value){nodes.get(id).parentId=value.parentId;nodes.get(id).index=value.index;return {...nodes.get(id)};},
-    async remove(id){if(children(id).length)throw Error('nonempty');nodes.delete(id);}
-  }};return {api,saved,nodes};
-}
+// 活跃项和删除项使用同一套身份。错误的目录身份不能被悄悄改成顶层目录。
+test('书签清单统一删除身份大小写并拒绝矛盾的写入',()=>{
+  const id=crypto.randomUUID(), item={id,kind:'folder',title:'目录',order:0};
+  const deleted=[id.toUpperCase()];
+  validateRemote([],deleted);
+  assert.deepEqual(deleted,[id]);
+  for(const tombstones of [[id,id.toUpperCase()],['invalid'],[null]]) {
+    assert.throws(()=>validateRemote([],tombstones));
+  }
+  assert.throws(()=>validateRemote([{...item}],[id.toUpperCase()]));
+  for(const parentID of ['invalid',0,false]) {
+    assert.throws(()=>validateRemote([{...item,parentID}],[]));
+  }
+  validateRemote([item],[]);
+  assert.deepEqual(item.urls,[]);
+});
 test('排序修改携带原字段基线，区分改名与其他端的更新',async()=>{
   const {api,nodes,saved}=mock(),remote=new Map(),requests=[];
   nodes.set('4',{id:'4',parentId:'1',title:'相邻收藏',url:'https://example.invalid/neighbor',index:1});
