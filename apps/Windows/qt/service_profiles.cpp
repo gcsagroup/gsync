@@ -16,6 +16,13 @@ QString directoryKey(const QString &directory) {
     return QDir::cleanPath(QDir::fromNativeSeparators(directory)).toCaseFolded();
 }
 
+// 读写共用同一边界。单条非法记录会使所有目录都无法回读，必须在替换旧文件前拒绝。
+bool validProfile(const ServiceProfile &entry) {
+    return !entry.directory.contains(QChar::Null) && pb::Path(entry.directory.toStdWString()).is_absolute()
+        && !entry.host.isEmpty() && entry.port >= 1 && entry.port <= 65535
+        && !entry.user.isEmpty() && !entry.password.isEmpty();
+}
+
 // DPAPI 返回的内存归 LocalFree 所有。解密区不拷贝给文件系统或异常消息。
 struct Blob : DATA_BLOB {
     Blob() : DATA_BLOB{} {}
@@ -52,9 +59,7 @@ QList<ServiceProfile> readProfiles(const pb::Path &file) {
     while (!stream.atEnd()) {
         auto &entry = entries.emplaceBack();
         stream >> entry.directory >> entry.host >> entry.port >> entry.https >> entry.user >> entry.password;
-        if (stream.status() != QDataStream::Ok || !pb::Path(entry.directory.toStdWString()).is_absolute()
-            || entry.host.isEmpty() || entry.port < 1 || entry.port > 65535 || entry.user.isEmpty()
-            || entry.password.isEmpty())
+        if (stream.status() != QDataStream::Ok || !validProfile(entry))
             throw pb::Fault(unreadable);
     }
     if (entries.isEmpty())
@@ -80,7 +85,12 @@ std::optional<ServiceProfile> ServiceProfiles::find(const QString &directory) co
 }
 
 void ServiceProfiles::save(const ServiceProfile &settings) const {
+    if (!validProfile(settings))
+        throw pb::Fault(unsaved);
     auto entries = readProfiles(file_);
+    // 只有首项相同才能跳过写入。重新启用较早的目录仍需更新下次启动的默认选择。
+    if (!entries.isEmpty() && entries.constFirst() == settings)
+        return;
     const auto key = directoryKey(settings.directory);
     entries.removeIf([&](const ServiceProfile &entry) { return directoryKey(entry.directory) == key; });
     entries.prepend(settings);

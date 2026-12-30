@@ -4,10 +4,12 @@
 #include <QString>
 #include <optional>
 
+// 单个监听目录的完整设置。仅比较同一次保存的实际字段，禁止向界面传递密码。
 struct ServiceProfile {
     QString directory, host, user, password;
     int port{};
     bool https{};
+    bool operator==(const ServiceProfile &) const = default;
     ~ServiceProfile();
 };
 
@@ -17,7 +19,7 @@ class ServiceProfiles {
     explicit ServiceProfiles(const pb::Path &profile);
     // 省略路径时只取上次成功的服务。指定路径时找不到绝不借用其他目录的凭据。
     std::optional<ServiceProfile> find(const QString &directory = {}) const;
-    // 新配置与最近一次选择原子提交。已有配置损坏时拒绝用不完整的内容覆盖。
+    // 新配置与最近一次选择原子提交。拒绝损坏的旧文件或无效的新设置，最近配置未变时不重写。
     void save(const ServiceProfile &settings) const;
 
   private:
