@@ -1,4 +1,6 @@
+"""只在回环端口和临时目录验证条件读写、账号授权与进程重启。"""
 import base64,concurrent.futures,importlib.util,json,tempfile,threading,unittest,urllib.request,urllib.error
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -32,6 +34,34 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request('PUT',data=b'cipher-2',headers={'If-Match':created[2]['ETag']})[0],204)
         self.assertEqual(self.request('GET')[1],b'cipher-2')
         self.assertEqual(self.request('DELETE')[0],405)
+    def test_metadata_and_conditional_reads(self):
+        """多块密文的目录、HEAD 与 GET 版本一致，缓存命中不返回正文。"""
+        payload = b'x' * (512 * 1024 + 3)
+        created = self.request('PUT', data=payload, headers={'If-None-Match':'*'})
+        tag = created[2]['ETag']
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('元数据请求不应整件读入')):
+            status, body, headers = self.request('HEAD')
+            self.assertEqual((status, body, headers['ETag'], int(headers['Content-Length'])), (200, b'', tag, len(payload)))
+            for method in ('HEAD', 'GET'):
+                for condition in (tag, '*', '"older", W/' + tag):
+                    status, body, headers = self.request(method, headers={'If-None-Match':condition})
+                    self.assertEqual((status, body, headers['ETag']), (304, b'', tag))
+            listing = self.request('PROPFIND', '/dav/test/', b'', {'Depth':'1'})
+            self.assertIn(tag.encode(), listing[1])
+            self.assertEqual(self.request('PUT', data=b'new', headers={'If-Match':tag})[0], 204)
+        self.assertEqual(self.request('GET', headers={'If-None-Match':tag})[:2], (200, b'new'))
+        self.assertEqual(self.request('GET', auth='invalid', headers={'If-None-Match':'*'})[0], 401)
+
+    def test_mixed_write_conditions_do_not_create_or_replace(self):
+        """创建与更新条件冲突时保留原状态。"""
+        mixed = {'If-None-Match':'*','If-Match':'"wrong"'}
+        self.assertEqual(self.request('PUT', data=b'a', headers=mixed)[0], 428)
+        self.assertEqual(self.request('GET')[0], 404)
+        tag = self.request('PUT', data=b'b', headers={'If-None-Match':'*'})[2]['ETag']
+        mixed = {'If-None-Match':'"other"','If-Match':tag}
+        self.assertEqual(self.request('PUT', data=b'c', headers=mixed)[0], 428)
+        self.assertEqual(self.request('GET')[1], b'b')
+
     def test_simultaneous_conditional_creation_has_one_winner(self):
         def attempt(i):return self.request('PUT',data=f'cipher-{i}'.encode(),headers={'If-None-Match':'*'})[0]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:statuses=list(pool.map(attempt,range(6)))
@@ -59,7 +89,9 @@ class ServerTests(unittest.TestCase):
         device=post('approve',{'space':'space_a'},owner['token'])[1]
         path='/account/space_a/space.gsync'
         def access(method,path,token,data=None):
-            return self.request(method,path,data,{'If-None-Match':'*'},'Bearer '+token)[:2]
+            # 仅创建时要求目标不存在。回读需要正文，不能携带命中所有已存在对象的缓存条件。
+            conditions = {'If-None-Match':'*'} if method == 'PUT' else {}
+            return self.request(method,path,data,conditions,'Bearer '+token)[:2]
         self.assertEqual(access('PUT',path,device['token'],b'first-copy')[0],201)
         old=access('GET',path,device['token'])[1]
         self.assertEqual(access('GET',path.replace('space_a','other'),device['token'])[0],403)

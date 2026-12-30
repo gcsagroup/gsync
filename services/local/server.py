@@ -3,7 +3,7 @@
 from __future__ import annotations
 import sqlite3, time, secrets as random_secrets, uuid
 from contextlib import closing
-import argparse, base64, hashlib, hmac, json, os, re, shutil, tempfile, threading
+import argparse, base64, hashlib, hmac, json, os, re, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -83,19 +83,30 @@ class StorageServer(ThreadingHTTPServer):
                 return {}
             raise AccountError(404)
 
+def file_etag(source):
+    """调用方持有存储锁。仅计算版本时分块读取，避免为目录中每个对象分配完整副本。"""
+    digest = hashlib.sha256()
+    for block in iter(lambda: source.read(256 * 1024), b''):
+        digest.update(block)
+    return '"' + digest.hexdigest() + '"'
+
+
 class Handler(BaseHTTPRequestHandler):
+    """本地验证端点。版本核对与数据读取共享同一个文件快照，响应不缓存。"""
     protocol_version = 'HTTP/1.1'
     server_version = 'PBsyncLocal/1'
     def log_message(self, *_): pass
-    def send(self, status, data=b'', content_type='application/octet-stream', etag=None):
+    def send(self, status, data=b'', content_type='application/octet-stream', etag=None, length=None):
+        """HEAD 报告对应 GET 长度。无正文的更新与缓存命中响应省略长度字段。"""
         if status >= 400: self.close_connection = True
         self.send_response(status)
-        self.send_header('Content-Length', str(len(data)))
+        if status not in (204, 304):
+            self.send_header('Content-Length', str(len(data) if length is None else length))
         self.send_header('Content-Type', content_type)
         self.send_header('Cache-Control', 'no-store')
         if etag: self.send_header('ETag', etag)
         self.end_headers()
-        if self.command != 'HEAD': self.wfile.write(data)
+        if self.command != 'HEAD' and status not in (204, 304): self.wfile.write(data)
     def target(self):
         parts = urlsplit(self.path)
         path = unquote(parts.path)
@@ -126,13 +137,29 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def etag(data): return '"' + hashlib.sha256(data).hexdigest() + '"'
     def do_GET(self):
+        """HEAD 和缓存命中只读摘要，标签失配时从原句柄读取正文，避免版本与内容错配。"""
         resolved = self.target()
         if not resolved: return
         path, segments = resolved
-        if len(segments) != 3 or not path.is_file(): self.send(404); return
+        if len(segments) != 3: self.send(404); return
         with LOCK:
             if segments[0]=='account' and not self.target(): return
-            data = path.read_bytes()
+            if not path.is_file(): self.send(404); return
+            with path.open('rb') as source:
+                size = os.fstat(source.fileno()).st_size
+                if size > MAX_OBJECT: self.send(413); return
+                condition = self.headers.get('If-None-Match')
+                if self.command == 'HEAD' or condition:
+                    tag = file_etag(source)
+                    if condition and any(t.strip() in ('*', tag, 'W/' + tag) for t in condition.split(',')):
+                        self.send(304, etag=tag)
+                        return
+                    if self.command == 'HEAD':
+                        self.send(200, etag=tag, length=size)
+                        return
+                    source.seek(0)
+                data = source.read(size + 1)
+                if len(data) != size: self.send(409); return
         self.send(200, data, etag=self.etag(data))
     def do_POST(self):
         match = re.fullmatch(r'/auth/(register|reset|login|logout|approve|devices|revoke)',self.path)
@@ -162,8 +189,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = []
             for child in sorted(path.iterdir()):
                 if child.is_file() and not child.is_symlink() and OBJECT.fullmatch(child.name):
-                    data = child.read_bytes()
-                    rows.append(f'<d:response><d:href>/{escape("/".join(segments))}/{child.name}</d:href><d:propstat><d:prop><d:getetag>{escape(self.etag(data))}</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>')
+                    with child.open('rb') as source:
+                        tag = file_etag(source)
+                    rows.append(f'<d:response><d:href>/{escape("/".join(segments))}/{child.name}</d:href><d:propstat><d:prop><d:getetag>{escape(tag)}</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>')
         self.send(207, ('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' + ''.join(rows) + '</d:multistatus>').encode(), 'application/xml')
     def do_PUT(self):
         resolved = self.target()
@@ -175,10 +203,13 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if segments[0]=='account' and not self.target(): return
             exists = path.exists()
-            if self.headers.get('If-None-Match') == '*':
+            # 与 Windows 服务一致，创建和替换条件必须互斥。旧对象只需计算版本。
+            if self.headers.get('If-None-Match') == '*' and 'If-Match' not in self.headers:
                 if exists: self.send(412); return
-            elif self.headers.get('If-Match'):
-                if not exists or not hmac.compare_digest(self.etag(path.read_bytes()), self.headers['If-Match']): self.send(412); return
+            elif self.headers.get('If-Match') and 'If-None-Match' not in self.headers:
+                if not exists: self.send(412); return
+                with path.open('rb') as source:
+                    if self.headers['If-Match'] != file_etag(source): self.send(412); return
             else: self.send(428); return
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(prefix='.pending-', dir=path.parent)
