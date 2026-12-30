@@ -41,7 +41,7 @@ public final class VaultExchange {
         for (boolean books : new boolean[]{true, false}) {
             for (JSONObject index : peer.indexAtRoot(books)) {
                 String id = index.getString("id");
-                Head head = heads.remove(id);
+                Head head = heads.get(id);
                 if (!seen.add(id) || (head != null && head.books != books)) throw inconsistent();
                 String current = index.getString("revision");
                 if (head != null && current.equals(head.revision) && index.getJSONArray("branches").length() == 0) continue;
@@ -54,6 +54,7 @@ public final class VaultExchange {
             }
         }
         for (var entry : heads.entrySet()) {
+            if (seen.contains(entry.getKey())) continue;
             Head head = entry.getValue();
             compare(head.books, entry.getKey(), head, null, Collections.emptyMap());
         }
@@ -79,20 +80,31 @@ public final class VaultExchange {
     private static void checkParents(Map<String, JSONObject> history) throws Exception {
         for (JSONObject row : history.values()) {
             JSONArray parents = row.getJSONArray("parents");
+            Set<String> seen = parents.length() > 1 ? new HashSet<>() : null;
             for (int i = 0; i < parents.length(); i++) {
-                JSONObject parent = history.get(parents.getString(i));
+                String id = parents.getString(i);
+                if (seen != null && !seen.add(id)) throw inconsistent();
+                JSONObject parent = history.get(id);
                 if (parent == null || SpaceSession.compare(parent, row) >= 0) throw inconsistent();
             }
         }
     }
 
+    /** 首次发布与日常交换共用单条历史校验。先收齐本条修订，再核对父链，允许 SQL 无序返回。 */
+    static Map<String, JSONObject> localHistory(String id, boolean books, Head head,
+                                                List<JSONObject> rows) throws Exception {
+        Map<String, JSONObject> history = new LinkedHashMap<>();
+        for (JSONObject row : rows) add(history, row, id, books);
+        if (head != null && (head.books != books || !history.containsKey(head.revision))) throw inconsistent();
+        checkParents(history);
+        return history;
+    }
+
     private void compare(boolean books, String id, Head head, String current,
                          Map<String, JSONObject> remote) throws Exception {
-        Map<String, JSONObject> here = new HashMap<>();
-        for (JSONObject row : local.itemHistory(id)) add(here, row, id, books);
+        Map<String, JSONObject> here = localHistory(id, books, head, local.itemHistory(id));
         JSONObject winner = current == null ? null : remote.get(current);
-        if ((current != null && winner == null) || (head != null && !here.containsKey(head.revision))) throw inconsistent();
-        checkParents(here);
+        if (current != null && winner == null) throw inconsistent();
         checkParents(remote);
         for (var entry : remote.entrySet()) {
             JSONObject row = entry.getValue(), existing = here.get(entry.getKey());

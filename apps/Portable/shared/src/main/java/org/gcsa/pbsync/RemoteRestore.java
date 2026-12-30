@@ -52,17 +52,18 @@ final class RemoteRestore {
         long version = local.generation();
         for (var entry : local.syncHeads().entrySet()) {
             var head = entry.getValue();
-            JSONObject winner = null;
-            for (JSONObject row : local.itemHistory(entry.getKey())) {
-                if (!entry.getKey().equals(row.getJSONObject("item").getString("id")))
-                    throw new VaultException("本机的记录不一致，请检查备份。");
-                if (head.revision().equals(row.getString("id"))) winner = row;
-                else visitor.row(head.books(), false, row);
-            }
-            if (winner == null) throw new VaultException("本机缺少最新版本，请检查备份。");
-            visitor.row(head.books(), true, winner);
+            visitLocalItem(entry.getKey(), head, local.itemHistory(entry.getKey()), visitor);
         }
         if (version != local.generation()) throw new VaultException("本地有新改动，请重新连接。");
+    }
+
+    /** 在上传本条的附件或历史块之前拒绝重复、断裂或循环的修订，最后才交付当前版本。 */
+    static void visitLocalItem(String id, VaultExchange.Head head, List<JSONObject> rows,
+                               RevisionBackend.Visitor visitor) throws Exception {
+        var history = VaultExchange.localHistory(id, head.books(), head, rows);
+        JSONObject winner = history.remove(head.revision());
+        for (JSONObject row : history.values()) visitor.row(head.books(), false, row);
+        visitor.row(head.books(), true, winner);
     }
 
     private void copyAttachment(JSONObject part) throws Exception {
