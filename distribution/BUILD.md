@@ -1,5 +1,7 @@
 # PB Sync 内部候选的构建与恢复
 
+源码包白名单包含 Apple 工程引用的品牌图、移动字体、登录页图集，以及跨平台回归使用的 Windows 浏览器测试脚本和 Qt 收藏筛选脚本。缺少必需输入、输入路径重定向、归档重名或回读不一致都会阻止替换原候选。
+
 项目自有代码采用 MIT 许可证，完整授权文本位于仓库及源码归档根目录的 `LICENSE`。归档内的 `distribution/dependencies.json` 将每个锁定依赖映射到它自己的授权文本。Mac 和 iPhone 的主程序及凭据扩展中均附 ZIPFoundation 的 MIT 文本。Mac 包内的 pbsync-connector 包含解释器及文件连接器依赖，授权文本在 Contents/Resources/ConnectorNotices。安装后的 1PUX、KDBX 不需要 Python、Homebrew 或源码。可选的 1Password 在线连接仍需用户自行安装并授权官方 op CLI。
 
 在项目根目录执行下列命令。本轮环境为 Xcode 27.2、XcodeGen 2.46.0、Python 3.14、Node.js 及 iOS 26.5 模拟器。构建需要访问 Package.resolved 所列的 Swift 依赖或其已有缓存，以及锁文件对应的 Python 包。
