@@ -34,28 +34,61 @@ record NewAccountDraft(String title, String url, String username, String passwor
             }
             if (name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > 1024)
                 throw new VaultException("附件名称无效或过长，请重新选择。");
-            byte[] bytes = read(resolver, uri);
-            try {
-                var card = new SpaceSession.Attachment(UUID.randomUUID().toString(), name, bytes.length);
-                return new File(card, uri, MessageDigest.getInstance("SHA-256").digest(bytes));
-            } finally { Arrays.fill(bytes, (byte) 0); }
+            return inspect(name, uri, resolver.openInputStream(uri));
         }
 
-        private static byte[] read(ContentResolver resolver, Uri uri) throws Exception {
-            try (InputStream input = resolver.openInputStream(uri)) {
+        /** 接管选择器返回的流。提供方的大小可能过期，只按实际字节计数，首次选择不分配整份正文。 */
+        static File inspect(String name, Uri uri, InputStream input) throws Exception {
+            try (input) {
                 if (input == null) throw new VaultException("无法读取附件，请重新选择。");
-                return SpaceSession.readLimited(input, AttachmentBlocks.MAX);
+                MessageDigest hash = MessageDigest.getInstance("SHA-256");
+                byte[] buffer = new byte[16 * 1024];
+                int size = 0;
+                try {
+                    while (true) {
+                        int remaining = AttachmentBlocks.MAX - size;
+                        int count = input.read(buffer, 0, Math.min(buffer.length, remaining + 1));
+                        if (count == -1) break;
+                        if (count <= 0) throw new VaultException("无法继续读取文件。");
+                        if (count > remaining) throw new VaultException("文件超过大小上限。");
+                        hash.update(buffer, 0, count);
+                        size += count;
+                    }
+                    var card = new SpaceSession.Attachment(UUID.randomUUID().toString(), name, size);
+                    return new File(card, uri, hash.digest());
+                } finally { Arrays.fill(buffer, (byte) 0); }
+            }
+        }
+
+        /** 按选择时的大小直接读到最终数组。短读、变长、同长替换及关闭失败都不能交付或保留正文。 */
+        byte[] verified(InputStream input) throws Exception {
+            byte[] bytes = null;
+            boolean delivered = false;
+            try {
+                try (input) {
+                    if (input == null || card.size() < 0 || card.size() > AttachmentBlocks.MAX)
+                        throw new VaultException("无法读取附件，请重新选择。");
+                    bytes = new byte[(int) card.size()];
+                    int offset = 0;
+                    while (offset < bytes.length) {
+                        int count = input.read(bytes, offset, bytes.length - offset);
+                        if (count <= 0) break;
+                        offset += count;
+                    }
+                    if (offset != bytes.length || input.read() != -1 ||
+                            !MessageDigest.isEqual(digest, MessageDigest.getInstance("SHA-256").digest(bytes)))
+                        throw new VaultException("附件内容已变化，请移除后重新选择。");
+                }
+                delivered = true;
+                return bytes;
+            } finally {
+                if (!delivered && bytes != null) Arrays.fill(bytes, (byte) 0);
             }
         }
 
         /** 只使用系统选择器授予的临时访问权，缓冲区交给解码器或写入端负责清空。 */
         SpaceSession.AttachmentSource source(ContentResolver resolver) {
-            return () -> {
-                byte[] bytes = read(resolver, uri);
-                if (MessageDigest.isEqual(digest, MessageDigest.getInstance("SHA-256").digest(bytes))) return bytes;
-                Arrays.fill(bytes, (byte) 0);
-                throw new VaultException("附件内容已变化，请移除后重新选择。");
-            };
+            return () -> verified(resolver.openInputStream(uri));
         }
     }
 
