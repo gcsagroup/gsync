@@ -12,6 +12,27 @@ import static org.junit.Assert.assertEquals;
 
 /** 保险库界面只能显示固定的业务提示，不能把文件系统、文档提供方和网络异常原文带到界面。 */
 public class VaultMessageTest {
+    /** 多层包装不能丢失证书错误，TLS 内部错误也不应被解释成用户输入了错误的主密码。 */
+    @Test public void nestedLoginErrorsKeepSafeMessages() {
+        var tls = new javax.net.ssl.SSLHandshakeException("private");
+        tls.initCause(new IOException("private", new java.security.cert.CertificateException("private")));
+        assertEquals("无法验证服务器证书，请检查证书是否受信任、是否与地址匹配。",
+            ServerLoginFeedback.message(new java.util.concurrent.ExecutionException(tls)));
+        assertEquals("无法建立安全连接，请检查服务器的 HTTPS 和证书配置。",
+            ServerLoginFeedback.message(new javax.net.ssl.SSLException(new javax.crypto.BadPaddingException())));
+        assertEquals("找不到服务器，请检查域名和网络连接。",
+            ServerLoginFeedback.message(new IOException(new java.net.UnknownHostException("private"))));
+    }
+
+    /** 普通中断不同于超时。异常链成环时仍返回固定提示，不能阻塞登录界面。 */
+    @Test(timeout = 2000) public void boundedInterruptedLogin() {
+        var outer = new IOException("private");
+        var interrupted = new java.io.InterruptedIOException("private");
+        outer.initCause(interrupted);
+        interrupted.initCause(outer);
+        assertEquals("服务器请求已中断，请稍后重试。", ServerLoginFeedback.message(outer));
+    }
+
     /** 建连失败和服务器证书不受信任不能误报主密码错误，也不能展示底层异常携带的地址。 */
     @Test public void distinguishesConnectionFailuresFromVaultUnlock() {
         String privateDetail = "https://private.example.test/secret";
