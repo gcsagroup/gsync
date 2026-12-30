@@ -9,8 +9,8 @@ import subprocess
 from build import BUILD, ROOT, bump
 
 
-def select_jdk():
-    """只考虑可编译、可生成 Android 系统镜像的 JDK。IDE 只带运行时的安装不参与排序。"""
+def _jdk_candidates():
+    """从环境和平台默认安装位置收集候选，不改变用户的 JAVA_HOME。"""
     homes = set()
     if os.environ.get("JAVA_HOME"):
         homes.add(Path(os.environ["JAVA_HOME"]))
@@ -29,19 +29,33 @@ def select_jdk():
         for base in (Path("/Library"), Path.home() / "Library"):
             homes.update((base / "Java/JavaVirtualMachines").glob("*/Contents/Home"))
         homes.update(Path("/Applications").glob("Android Studio*.app/Contents/jbr/Contents/Home"))
-    candidates = []
+    return homes
+
+
+def select_jdk():
+    """应用与共享库均要求 Java 17。优先最新完整安装，同版本优先已配置的 JAVA_HOME。"""
+    preferred = os.environ.get("JAVA_HOME")
+    preferred = Path(preferred).absolute() if preferred else None
     suffix = ".exe" if os.name == "nt" else ""
-    for home in homes:
+    candidates = []
+    # Wrapper 的工作目录与启动脚本的目录不同，必须先固定相对路径的含义。
+    for home in {path.absolute() for path in _jdk_candidates()}:
         if not all((home / "bin" / (name + suffix)).is_file() for name in ("java", "javac", "jlink")):
             continue
-        release = home / "release"
-        if release.is_file():
-            found = re.search(r'^JAVA_VERSION="(\d+(?:\.\d+)*)', release.read_text(encoding="utf-8"), re.M)
-            if found:
-                candidates.append((tuple(map(int, found[1].split("."))), home))
+        try:
+            release = (home / "release").read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            # 残留安装或损坏的版本文件不能阻止使用其他可用的工具链。
+            continue
+        found = re.search(r'^JAVA_VERSION="(\d+(?:\.\d+)*)(?:[-+][^"\r\n]+)?"[ \t]*$', release, re.M)
+        if not found:
+            continue
+        version = tuple(map(int, found[1].split(".")))
+        if version[0] >= 17:
+            candidates.append((version, home == preferred, home))
     if not candidates:
-        raise SystemExit("缺少包含 java、javac 和 jlink 的本机 JDK。")
-    return max(candidates)[1]
+        raise SystemExit("缺少包含 java、javac 和 jlink 的本机 JDK 17 或更高版本。")
+    return max(candidates)[2]
 
 
 def build_android(offline):
