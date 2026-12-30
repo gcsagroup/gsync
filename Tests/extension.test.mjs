@@ -286,6 +286,6 @@ test('远端整棵目录删除在同一轮按子到父完成，并保留并发�
     assert.equal(nodes.has('8'),concurrent);
     assert.equal(nodes.has('9'),concurrent);
     assert.ok(nodes.has('3'),'原有网址必须保留');
-    if(concurrent)assert.ok(nodes.has('6'));
+    if(concurrent)assert.equal(nodes.get('6')?.parentId,'9','同步期间新增的书签留在原目录');
   }
 });
