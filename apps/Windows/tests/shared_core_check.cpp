@@ -1,6 +1,7 @@
 // 以合成数据直接验证跨端 C++ 逻辑。每项可独立运行，不访问外部网站或已保存的保险库。
 #include "remote_lookup.hpp"
 #include "vault_wire.hpp"
+#include "vault_sync.hpp"
 #include "bookmark_reader.h"
 #include <iostream>
 #include <memory>
@@ -11,6 +12,43 @@ using Output = std::unique_ptr<char, decltype(&pb_free_page)>;
 
 void check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
+}
+
+// 本地与远端都允许乱序分支，但不得在条目不一致、父链损坏或时钟溢出时开始传输。
+void checkSync() {
+    const Json root={{"id","a"},{"item",{{"id","book"}}},{"time",{{"milliseconds",1},{"counter",0}}},
+                     {"deviceID","device"},{"parents",Json::array()}};
+    auto child=root;
+    child["id"]="b";
+    child["parents"]={"a"};
+    auto merged=child;
+    merged["id"]="c";
+    merged["parents"]={"a","b"};
+    std::vector<Json> rows{merged,root,child}, empty;
+    check(sync::checkedHistory("book","c",rows).at("b")==&rows[2],"逆序历史索引错误");
+    check(sync::checkedHistory("book","",empty).empty(),"空端无法首次同步");
+    auto reject=[](std::vector<Json> input, const char* head="b") {
+        try { sync::checkedHistory("book",head,input); } catch(const Fault&) { return; }
+        throw std::runtime_error("未拒绝错误的同步历史");
+    };
+    reject({child});
+    reject({root,child,root});
+    reject({root,child},"");
+    reject({root,child},"missing");
+    auto invalid=child;
+    invalid["item"]["id"]="other";
+    reject({root,invalid});
+    invalid=child;
+    invalid["parents"]={"a","a"};
+    reject({root,invalid});
+    invalid=child;
+    invalid["time"]["counter"]=-1;
+    reject({root,invalid});
+    invalid=child;
+    invalid["time"]["milliseconds"]=UINT64_MAX;
+    reject({root,invalid});
+    invalid["time"]["milliseconds"]=0;
+    reject({root,invalid});
 }
 
 // 协议限制包含根容器与变长前缀。二进制字段允许任意字节，文本和字段名严格按 UTF-8 解释。
@@ -145,6 +183,7 @@ int main(int argc, char** argv) {
     try {
         const std::string_view contract(argv[1]);
         if (contract=="lookup") checkLookup();
+        else if (contract=="sync") checkSync();
         else if (contract=="wire") checkWire();
         else if (contract=="reading") checkReading();
         else if (contract=="markdown") checkMarkdown();
