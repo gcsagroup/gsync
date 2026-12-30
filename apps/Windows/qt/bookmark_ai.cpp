@@ -1,6 +1,7 @@
 // Qt 助手入口。对话与收藏读取各自限制输入，只有用户确认分类才能移动条目。
 #include "session.hpp"
 #include "bookmark_web.hpp"
+#include "ai_request_text.hpp"
 #include <QJsonDocument>
 
 namespace {
@@ -139,10 +140,10 @@ void Session::askAI(QString question, QVariantList history, QString reading, boo
         const auto role = fields.value("role").toString();
         if (role != "user" && role != "assistant") continue;
         messages.push_back({{"role", role.toStdString()},
-                            {"text", fields.value("text").toString().left(1600).toStdString()}});
+                            {"text", aiRequestText(fields.value("text").toString(), 1600)}});
     }
     Json request{{"question", question.toStdString()}, {"history", std::move(messages)},
-                 {"reading", reading.left(16000).toStdString()}};
+                 {"reading", aiRequestText(reading, 16000)}};
     run([this, books = books_, request = std::move(request), afterReading]() -> Done {
         const auto answer = pb::answerAI(books->loadAISettings(), request, afterReading, cancelled_);
         // 窗口锁定由 run 的代次检查拦截，用户点取消后也不展示迟到的回复。

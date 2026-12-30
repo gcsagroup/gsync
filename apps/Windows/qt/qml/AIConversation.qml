@@ -90,9 +90,7 @@ QtObject {
         const organize = pending.organize
         const complete = result.rows.filter(row => row.analysis?.status === "complete")
         // 追问只附上本批已核验的归纳与摘要，不附网址、目录路径或失败详情。
-        const topics = (result.digest?.themes || []).map(p => p.text)
-        const differences = (result.digest?.differences || []).map(p => p.text)
-        reading = topics.concat(differences, complete.map(row => row.analysis.summary)).join("\n").slice(0, 16000)
+        reading = Classification.readingContext(result.digest, complete)
         // 阅读在生成答复之前结束。先记下这一刻的清单，后续只补正文，不让结果跑到回复后面。
         reportIndex = messages.count
         report = result

@@ -1,4 +1,29 @@
-// 分类文字只在本机生成。目录、标题和原文依据仅供当前解锁会话展示，不拼进模型的问答历史。
+// 分类文字只在本机生成。阅读上下文只提取归纳与完整摘要，目录、标题和原文依据仅供当前会话展示。
+
+// 与 Qt 请求上限一致，按 UTF-16 单元截断但不拆开代理对。已满时不再拼接后续文章。
+function readingContext(digest, complete) {
+    let result = ""
+    let first = true
+    function append(text) {
+        if (!first) result += "\n"
+        first = false
+        const remaining = 16000 - result.length
+        if (!remaining) return false
+        if (text.length <= remaining) {
+            result += text
+            return result.length < 16000
+        }
+        const last = text.charCodeAt(remaining - 1)
+        result += text.slice(0, last >= 0xd800 && last <= 0xdbff ? remaining - 1 : remaining)
+        return false
+    }
+    for (const group of [digest?.themes || [], digest?.differences || []])
+        for (const point of group)
+            if (!append(point.text || "")) return result
+    for (const row of complete)
+        if (row.analysis?.status === "complete" && !append(row.analysis.summary || "")) break
+    return result
+}
 
 // 兼容仍只返回通用筛选动作的模型。仅在已请求选取收藏时匹配明确的归档用语，
 // 避免把“整理文章要点”或常规问答误判为需要移动收藏。
