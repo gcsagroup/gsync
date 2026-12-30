@@ -24,7 +24,8 @@ let package = Package(
         .target(name: "PBsyncCore", dependencies: ["UnifiedVault", "VaultFormat", "BookmarkReader", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .executableTarget(name: "PBsyncApp", dependencies: ["PBsyncCore"]),
         .executableTarget(name: "PBsyncCLI", dependencies: ["PBsyncCore"]),
-        .testTarget(name: "PBsyncCoreTests", dependencies: ["PBsyncCore"]),
+        // 测试直接在内存构造多文件 Safari 包，不依赖真实浏览器导出或设备文件。
+        .testTarget(name: "PBsyncCoreTests", dependencies: ["PBsyncCore", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
         .testTarget(name: "PBsyncAppTests", dependencies: ["PBsyncApp", "PBsyncCore"])
     ],
     cxxLanguageStandard: .cxx20
