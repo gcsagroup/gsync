@@ -103,7 +103,7 @@ export function bookmarkCheckpoint(vault,profile) {
             next.clients[profile][slot]=change.hash;
           } else delete next.clients[profile][slot];
         }
-        if(await vault.publishManifest(next,operation,base.generation)) {
+        if(await vault.publishManifest(next,operation,base)) {
           for(const {slot,hash,encoded} of changes) {
             if(hash) { hashes.set(slot,hash); known.set(slot,encoded); }
             else { hashes.delete(slot); known.delete(slot); }

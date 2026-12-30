@@ -167,3 +167,49 @@ test('映射保存重试复用已上传页，未确认前不推进基线', async
   await restored.save();
   assert.deepEqual(vault.root.clients[profile], {});
 });
+
+// 后台读取凭据也会刷新同一个会话。旧清单不得借用新版本的条件标签通过服务器核对。
+test('生成清单历史期间的并发刷新不能改变提交绑定的版本', async () => {
+  const vault = new RemoteVault();
+  const base = vault.root = {generation:3};
+  vault.tag = '"before"';
+  vault.id = crypto.randomUUID();
+  vault.salt = new Uint8Array(32);
+  vault.put = async value => {
+    assert.equal(value, base);
+    vault.root = {generation:4};
+    vault.tag = '"after"';
+    return 'history';
+  };
+  vault.seal = async () => new Uint8Array(32);
+  const conditions = [];
+  vault.request = async (_method, _name, _body, headers) => {
+    conditions.push(headers['If-Match']);
+    return {status:412};
+  };
+  assert.equal(await vault.publishManifest({...base}, crypto.randomUUID(), base), false);
+  assert.deepEqual(conditions, ['"before"']);
+  // 构建候选页期间已经切换版本时，不再发送过期的请求。
+  assert.equal(await vault.publishManifest({...base}, crypto.randomUUID(), base), false);
+  assert.equal(conditions.length, 1);
+  assert.equal(vault.tag, '"after"');
+});
+
+// 网络中断时只接受基准版本之后的操作回执，不能把旧历史当成本次发布成功。
+test('清单提交丢失回执时按原始代数限制历史回查', async () => {
+  const vault = new RemoteVault(), operation = crypto.randomUUID();
+  vault.id = crypto.randomUUID();
+  vault.salt = new Uint8Array(32);
+  vault.put = async () => 'history';
+  vault.seal = async () => new Uint8Array(32);
+  vault.request = async () => { throw new Error('回执丢失'); };
+  vault.refresh = async () => { vault.root = {generation:5, previous:'proof'}; };
+  for (const generation of [4, 3]) {
+    const base = vault.root = {generation:3};
+    vault.tag = '"before"';
+    vault.block = async () => ({generation, operation});
+    const publication = vault.publishManifest({...base}, operation, base);
+    if (generation === 4) assert.equal(await publication, true);
+    else await assert.rejects(publication, /保存结果待确认/);
+  }
+});

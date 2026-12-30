@@ -43,6 +43,7 @@ async function limitedBody(response) {
   return data;
 }
 
+// 单个解锁会话的远端读写入口。书签和凭据共享清单，条件提交必须绑定候选的原始版本。
 export class RemoteVault {
   // 调用方只将位置写入扩展配置。断开或切换保险库时必须释放本实例。
   static async open({address,user,password,master}, fetcher=fetch) {
@@ -177,7 +178,7 @@ export class RemoteVault {
     for(let attempt=0;attempt<4;attempt++) {
       await this.refresh();
       expect(this.tag,'服务缺少强 ETag，此保险库只读');
-      const base=this.root.generation, next=structuredClone(this.root), changed=new Map();
+      const base=this.root, next=structuredClone(base), changed=new Map();
       const index=new RemoteLookup(this,next.lookup);
       for(const rev of revisions) {
         const it=rev.item,key=slot(books,it.id);
@@ -204,17 +205,21 @@ export class RemoteVault {
     }
     throw new Error('远端持续变化，请稍后重试');
   }
-  // 条目事务和浏览器身份索引使用相同的条件提交与回执核对，不覆盖同时提交的其他目录。
+  // base 是创建候选清单时的原始对象。构建期间若被并发读取刷新，调用方须重新合并。
+  // 固定此版本的强 ETag，避免写入历史页期间借用后续版本的标签覆盖其他操作。
   async publishManifest(next,op,base) {
-    next.generation++; next.operation=op; next.previous=await this.put(this.root,'manifest-history');
+    if(this.root!==base) return false;
+    const tag=this.tag;
+    expect(tag,'服务缺少强 ETag，无法提交清单');
+    next.generation++; next.operation=op; next.previous=await this.put(base,'manifest-history');
     const envelope=encodeValue({format:3,epoch:1,id:this.id,salt:this.salt,sealed:await this.seal(next,'manifest')});
     let result;
-    try { result=await this.request('PUT','manifest.pbv',envelope,{'If-Match':this.tag}); }
+    try { result=await this.request('PUT','manifest.pbv',envelope,{'If-Match':tag}); }
     catch {
       try {
         await this.refresh();
         let proof=this.root;
-        for(let i=0;i<64 && proof.generation>base;i++) {
+        for(let i=0;i<64 && proof.generation>base.generation;i++) {
           if(proof.operation===op) return true;
           if(!proof.previous) break;
           proof=await this.block(proof.previous,'manifest-history');
@@ -224,7 +229,9 @@ export class RemoteVault {
     }
     if(result.status===412) return false;
     expect([201,204].includes(result.status),'清单未提交');
-    this.root=next; this.tag='';
+    // 回执到达时会话可能已刷新或关闭，避免把旧候选重新装入。后续读取重新核对清单。
+    if(this.root===base) this.root=next;
+    this.tag='';
     return true;
   }
   async requestCredential(command,request) {
