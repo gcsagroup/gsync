@@ -74,21 +74,33 @@ def verify(executable):
             assert request(port, "PUT", name, b"wrong", **create)[0] == 400
             assert request(port, "PUT", name, payload, **create)[0] == 201
             assert request(port, "GET", name)[2] == payload
+            # 目录外部恢复的超限对象不应直接下发。存在性核对也不传输整块密文。
+            assert request(port, "GET", name, **create) == (304, None, b"")
+            oversized = "f" * 64 + ".pbo"
+            with (Path(folder) / oversized).open("wb") as obj:
+                obj.truncate(2 * 1024 * 1024 + 1)
+            assert request(port, "GET", oversized)[0] == 413
             assert request(port, "PUT", MANIFEST, b"one")[0] == 428
             assert request(port, "PUT", MANIFEST, b"on", **create, **{"Content-Range": "bytes 0-1/3"})[0] == 400
-            assert request(port, "PUT", MANIFEST, b"one", **create)[0] == 201
+            created, receipt, _ = request(port, "PUT", MANIFEST, b"one", **create)
+            assert created == 201
             code, initial, body = request(port, "GET", MANIFEST)
             assert code == 200 and body == b"one" and initial and initial.startswith('"')
+            assert receipt == initial
+            assert request(port, "GET", MANIFEST, **create) == (304, initial, b"")
             assert request(port, "GET", MANIFEST, **{"If-None-Match": initial})[0] == 304
             assert request(port, "PUT", name, payload, **{"If-Match": initial})[0] == 428
             def update(data):
-                return request(port, "PUT", MANIFEST, data, **{"If-Match": initial})[0]
+                return request(port, "PUT", MANIFEST, data, **{"If-Match": initial})[:2]
             choices = [b"left", b"right"]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(update, choices))
-            assert sorted(results) == [204, 412]
+            statuses = [result[0] for result in results]
+            assert sorted(statuses) == [204, 412]
             committed = request(port, "GET", MANIFEST)
-            assert committed[1] != initial and committed[2] == choices[results.index(204)]
+            winner = statuses.index(204)
+            assert results[winner][1] == committed[1] != initial and committed[2] == choices[winner]
+            assert results[statuses.index(412)][1] is None
         with serve(executable, folder, port):
             assert request(port, "GET", MANIFEST) == committed
             assert request(port, "PUT", MANIFEST, b"outdated", **{"If-Match": initial})[0] == 412

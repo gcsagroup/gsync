@@ -111,13 +111,17 @@ void list(HANDLE queue,const HTTP_REQUEST& request,const Path& dir,const std::st
 constexpr unsigned maxChunkBytes = 2 * 1024 * 1024;
 
 // 清单的 ETag 由实际发送的密文字节决定。同一份清单在服务重启后也有相同强标签。
+std::string manifestTag(const Bytes& data) {
+    return "\"" + base64(sha256(data)) + "\"";
+}
+
 std::string manifestTag(HANDLE file, DWORD size) {
     if (size > maxChunkBytes) throw Fault("清单超过大小上限");
     Bytes data(size);
     DWORD count{};
     if (size && (!ReadFile(file, data.data(), size, &count, nullptr) || count != size))
         throw Fault("清单读取不完整");
-    return "\"" + base64(sha256(data)) + "\"";
+    return manifestTag(data);
 }
 
 void get(HANDLE queue, const HTTP_REQUEST& request, const Path& path, bool manifest) {
@@ -135,20 +139,22 @@ void get(HANDLE queue, const HTTP_REQUEST& request, const Path& path, bool manif
         reply(queue, id, 403);
         return;
     }
+    // 目录也可能由用户手工恢复。核对已打开的文件大小，不能向客户端发送超出写入上限的对象。
+    if (info.nFileSizeHigh || info.nFileSizeLow > maxChunkBytes) {
+        reply(queue, id, 413);
+        return;
+    }
     HTTP_DATA_CHUNK chunk{};
     chunk.DataChunkType = HttpDataChunkFromFileHandle;
     chunk.FromFileHandle.FileHandle = file.handle;
     chunk.FromFileHandle.ByteRange.Length.QuadPart = HTTP_BYTE_RANGE_TO_EOF;
-    std::string tag;
-    if (manifest) {
-        if (info.nFileSizeHigh) throw Fault("清单超过大小上限");
-        tag = manifestTag(file.handle, info.nFileSizeLow);
-        if (header(request, HttpHeaderIfNoneMatch) == tag) {
-            reply(queue, id, 304, nullptr, false, tag);
-            return;
-        }
+    const auto tag = manifest ? manifestTag(file.handle, info.nFileSizeLow) : std::string{};
+    const auto none = header(request, HttpHeaderIfNoneMatch);
+    if (none == "*" || (manifest && none == tag)) {
+        reply(queue, id, 304, nullptr, false, tag);
+        return;
     }
-    reply(queue, id, 200, (info.nFileSizeLow || info.nFileSizeHigh) ? &chunk : nullptr, false, tag);
+    reply(queue, id, 200, info.nFileSizeLow ? &chunk : nullptr, false, tag);
 }
 
 USHORT publish(const Path& target, const Bytes& body, bool replace) {
@@ -248,7 +254,10 @@ void put(HANDLE queue, const HTTP_REQUEST& request, const Path& path) {
             return;
         }
     }
-    reply(queue, id, publish(path, body, replace));
+    // 使用本次提交的密文计算回执，不能重新打开路径后误报另一写入者的版本。
+    const auto tag = manifest ? manifestTag(body) : std::string{};
+    const auto status = publish(path, body, replace);
+    reply(queue, id, status, nullptr, false, status == 201 || status == 204 ? tag : std::string_view{});
 }
 } // namespace
 
