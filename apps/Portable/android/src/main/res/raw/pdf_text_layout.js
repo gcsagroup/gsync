@@ -77,9 +77,12 @@
         const style = getComputedStyle(element);
         if (style.display === 'none' || Number(style.opacity) === 0 || style.contentVisibility === 'hidden') return;
         if (style.clip !== 'auto' && /^rect\(0px,? 0px,? 0px,? 0px\)$/.test(style.clip)) return;
-        const box = element.getBoundingClientRect();
         const clipsX = /^(hidden|clip|scroll|auto)$/.test(style.overflowX);
         const clipsY = /^(hidden|clip|scroll|auto)$/.test(style.overflowY);
+        // visibility 可以被子元素覆盖，不能跳过整个子树。隐藏的图片本身不参与换页。
+        const image = element.tagName === 'IMG' && style.visibility === 'visible';
+        // 每页都会遍历完整文档，普通容器既不裁剪也不产生分页边界，无需向 WebView 查询字框。
+        const box = clipsX || clipsY || image ? element.getBoundingClientRect() : null;
         if (clipsX || clipsY) {
             clip = {left: clipsX ? Math.max(clip.left, box.left) : clip.left,
                     right: clipsX ? Math.min(clip.right, box.right) : clip.right,
@@ -87,7 +90,7 @@
                     bottom: clipsY ? Math.min(clip.bottom, box.bottom) : clip.bottom};
             if (clip.left >= clip.right || clip.top >= clip.bottom) return;
         }
-        if (element.tagName === 'IMG' && intersects(box, clip)) band(box);
+        if (image && intersects(box, clip)) band(box);
         for (let child = element.firstChild; child; child = child.nextSibling) {
             if (child.nodeType === 1) visit(child, clip);
             else if (child.nodeType === 3 && style.visibility === 'visible') textNode(child, style, clip);

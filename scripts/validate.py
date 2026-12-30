@@ -59,11 +59,11 @@ def main():
                 # 单独读取 XCTest 框架实际计数，构建时的并行调度摘要不计入。
                 run(suite,['xcrun','xctest',ROOT/f'build/swift/out/Products/Debug/{suite}.xctest'],counted=True)
         run('python',[py,'-m','unittest','discover','-s','Tests','-p','test_*.py','-v'],counted=True)
-        # 浏览器直连、原生写入和 Qt 本地筛选共用 Node 运行器，只读取合成资料。
+        # 浏览器直连、原生写入、Qt 筛选和 Android PDF 排版共用 Node，只读取合成资料。
         run('extension',['node','--test','--test-reporter=tap','Tests/extension.test.mjs',
                          'Tests/native-writes.test.mjs','Tests/bookmark-sync.test.mjs',
                          'Tests/remote-bookmarks.test.mjs','Tests/remote-core.test.mjs',
-                         'Tests/bookmark-filters.test.mjs'],counted=True)
+                         'Tests/bookmark-filters.test.mjs','Tests/pdf-layout.test.mjs'],counted=True)
         run('independent-crypto',[py,'scripts/independent-crypto-check.py'])
         run('format-v1',[py,'scripts/check-format-vector.py'])
     finally:
