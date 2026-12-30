@@ -1,5 +1,4 @@
 """构建完整的 Windows Qt Fluent 应用目录。两个入口共享一套 Qt DLL、样式和平台插件。"""
-import filecmp
 import os
 import re
 import sys
@@ -12,6 +11,19 @@ from build import BUILD, ROOT, bump
 from windows_sqlcipher import build_sqlcipher
 
 
+def _same_file(left: Path, right: Path) -> bool:
+    """部署工具会保留修改时间。同名同大小的 DLL 仍须逐块核对，不能复用上次发布的比较缓存。"""
+    if left.stat().st_size != right.stat().st_size:
+        return False
+    with left.open('rb') as source, right.open('rb') as target:
+        while True:
+            block = source.read(256 * 1024)
+            if block != target.read(256 * 1024):
+                return False
+            if not block:
+                return True
+
+
 def _same_runtime(staged: Path, package: Path) -> bool:
     """只有两个入口以外的文件清单和内容完全相同时，才允许在原目录更新。"""
     def files(folder: Path) -> set[Path]:
@@ -21,7 +33,7 @@ def _same_runtime(staged: Path, package: Path) -> bool:
     binaries = {Path("Gsync.exe"), Path("Gsync-Server.exe")}
     if not binaries <= entries or entries != files(package):
         return False
-    return all(filecmp.cmp(staged / name, package / name, shallow=False) for name in entries - binaries)
+    return all(_same_file(staged / name, package / name) for name in entries - binaries)
 
 
 def _replace_executables(staged: Path, package: Path) -> None:
@@ -45,6 +57,13 @@ def publish_qt(staged: Path, package: Path) -> None:
     root = package.parent.resolve()
     if package.resolve() != root / "app" or rollback.resolve() != root / ".app-rollback":
         raise ValueError("Qt 发布和回滚目录必须是构建目录内的固定目录，不能是链接")
+    # 在清理旧槽位前排除路径重叠，避免误删本轮暂存包或把当前应用移动到自身内部。
+    source = staged.resolve()
+    for protected in (root / "app", root / ".app-rollback"):
+        if source == protected or source in protected.parents or protected in source.parents:
+            raise ValueError("暂存包不能和应用或回滚目录重叠")
+    if staged.is_symlink() or (staged.exists() and not staged.is_dir()):
+        raise ValueError("暂存包必须是独立目录")
     # 回滚目录留在临时目录之外，避免替换失败且还原受阻时丢失唯一的可用版本。
     if rollback.exists():
         if not package.exists():

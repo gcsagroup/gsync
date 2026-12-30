@@ -1,15 +1,44 @@
 """用临时文件验证 Qt 发布的回滚与清理，仅操作当前测试创建的目录。"""
 from pathlib import Path
+import os
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from windows_qt import publish_qt
+from windows_qt import _same_runtime, publish_qt
 
 
 class WindowsQtPackage(unittest.TestCase):
+    def test_runtime_same_timestamp_is_rechecked(self):
+        """重复使用暂存目录时，时间戳与长度相同也不能沿用旧 DLL 的比较结果。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            app, staged = Path(tmp) / 'app', Path(tmp) / 'staged'
+            for folder in (app, staged):
+                folder.mkdir()
+                for exe in ('Gsync.exe', 'Gsync-Server.exe'):
+                    (folder / exe).touch()
+                (folder / 'Qt6Core.dll').write_bytes(b'a' * 262144 + b'b')
+            self.assertTrue(_same_runtime(staged, app))
+            dll = staged / 'Qt6Core.dll'
+            stamp = dll.stat()
+            dll.write_bytes(b'a' * 262144 + b'c')
+            os.utime(dll, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertFalse(_same_runtime(staged, app))
+
+    def test_overlap_rejected_before_rollback_cleanup(self):
+        """误传回滚槽位、当前包或其子目录时，当前版本和暂存内容均须原样保留。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app, rollback = root / 'app', root / '.app-rollback'
+            for target in (app, rollback):
+                (target / 'nested').mkdir(parents=True)
+            for staged in (app, rollback, app / 'nested', rollback / 'nested', root):
+                with self.assertRaises(ValueError):
+                    publish_qt(staged, app)
+                self.assertTrue((app / 'nested').is_dir() and (rollback / 'nested').is_dir())
+
     def test_locked_package(self):
         """目录句柄被占用时只能替换相同运行库下的两个程序，第二个失败须完整还原。"""
         for mode in ("same", "changed", "locked"):
