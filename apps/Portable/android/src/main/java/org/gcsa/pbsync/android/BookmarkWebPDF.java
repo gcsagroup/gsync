@@ -19,9 +19,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -46,7 +44,6 @@ final class BookmarkWebPDF {
 
     private static final class Pages {
         private final WebView web;
-        private final File target;
         private final String layoutScript;
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         private final PdfSelectionFont fonts;
@@ -58,10 +55,9 @@ final class BookmarkWebPDF {
         private int top, number;
         private boolean closed;
 
-        Pages(WebView web, File target, String layoutScript, PdfSelectionFont fonts, int width, int height, int pageHeight,
+        Pages(WebView web, String layoutScript, PdfSelectionFont fonts, int width, int height, int pageHeight,
               CompletableFuture<Void> complete, AtomicBoolean cancelled, AtomicLong lastProgress) {
             this.web = web;
-            this.target = target;
             this.layoutScript = layoutScript;
             this.fonts = fonts;
             textPaint.setColor(Color.WHITE); // 分页边缘的抗锯齿像素也保持与纸张底色一致。
@@ -98,8 +94,7 @@ final class BookmarkWebPDF {
                             if (top < height) {
                                 web.post(Pages.this::next);
                             } else {
-                                try (OutputStream out = Files.newOutputStream(target.toPath())) { pdf.writeTo(out); }
-                                close();
+                                // 最后一页已 finishPage。通知后台后主线程不再接触文档，直到后台安排清理。
                                 complete.complete(null);
                             }
                         } catch (JSONException e) {
@@ -264,7 +259,7 @@ final class BookmarkWebPDF {
                                     }
                                     if ((long) height > 1000L * pageHeight) throw new IOException("网页分页失败");
                                     started = true;
-                                    pages[0] = new Pages(web, file, layoutScript, fonts, width, height, pageHeight,
+                                    pages[0] = new Pages(web, layoutScript, fonts, width, height, pageHeight,
                                         complete, cancelled, lastProgress);
                                     pages[0].next();
                                 } catch (Exception e) {
@@ -290,6 +285,9 @@ final class BookmarkWebPDF {
                     if (SystemClock.elapsedRealtime() - lastProgress.get() >= PAGE_TIMEOUT_MS) throw e;
                 }
             }
+            // Future 发布全部绘制结果。序列化和磁盘写入由等待分页的工作线程完成，
+            // finally 只在写入结束后才投递关闭任务，避免主线程卡顿或并发关闭 PdfDocument。
+            PdfOutput.write(file.toPath(), pages[0].pdf::writeTo);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException();
