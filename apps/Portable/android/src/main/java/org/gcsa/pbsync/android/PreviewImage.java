@@ -13,30 +13,42 @@ final class PreviewImage extends ImageView {
     private final Matrix transform = new Matrix();
     private final ScaleGestureDetector pinch;
     private final GestureDetector drag;
-    private float zoom = 1, left, top, fit;
+    private final PreviewViewport viewport;
 
     PreviewImage(Context context, Bitmap bitmap, String description) {
         super(context);
         setScaleType(ScaleType.MATRIX);
         setImageBitmap(bitmap);
+        viewport = new PreviewViewport(getDrawable().getIntrinsicWidth(), getDrawable().getIntrinsicHeight());
         setContentDescription(description);
         setSaveEnabled(false);
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private float x, y;
+            @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
+                x = detector.getFocusX();
+                y = detector.getFocusY();
+                return true;
+            }
             @Override public boolean onScale(ScaleGestureDetector detector) {
-                scale(zoom * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
+                float nextX = detector.getFocusX(), nextY = detector.getFocusY();
+                viewport.scaleTo(viewport.zoom() * detector.getScaleFactor(), x, y, nextX, nextY);
+                x = nextX;
+                y = nextY;
+                position();
                 return true;
             }
         });
         drag = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent event) { return true; }
             @Override public boolean onDoubleTap(MotionEvent event) {
-                scale(zoom > 1 ? 1 : 2.5f, event.getX(), event.getY());
+                float x = event.getX(), y = event.getY();
+                viewport.scaleTo(viewport.zoom() > 1 ? 1 : 2.5f, x, y, x, y);
+                position();
                 return true;
             }
             @Override public boolean onScroll(MotionEvent start, MotionEvent end, float dx, float dy) {
                 if (!pinch.isInProgress()) {
-                    left -= dx;
-                    top -= dy;
+                    viewport.drag(dx, dy);
                     position();
                 }
                 return true;
@@ -52,30 +64,13 @@ final class PreviewImage extends ImageView {
 
     @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
         super.onSizeChanged(w, h, oldWidth, oldHeight);
-        zoom = 1;
-        fit = Math.min((float) w / getDrawable().getIntrinsicWidth(), (float) h / getDrawable().getIntrinsicHeight());
-        position();
-    }
-
-    // 保持手指下的内容不动，缩小时把比视口短的一边重新居中。
-    private void scale(float value, float x, float y) {
-        float next = Math.max(1, Math.min(6, value));
-        left = x + (left - x) * next / zoom;
-        top = y + (top - y) * next / zoom;
-        zoom = next;
+        viewport.resize(w, h);
         position();
     }
 
     private void position() {
-        float factor = fit * zoom;
-        left = clamp(left, getWidth() - getDrawable().getIntrinsicWidth() * factor);
-        top = clamp(top, getHeight() - getDrawable().getIntrinsicHeight() * factor);
-        transform.setScale(factor, factor);
-        transform.postTranslate(left, top);
+        transform.setScale(viewport.factor(), viewport.factor());
+        transform.postTranslate(viewport.left(), viewport.top());
         setImageMatrix(transform);
-    }
-
-    private static float clamp(float start, float space) {
-        return space >= 0 ? space / 2 : Math.min(0, Math.max(space, start));
     }
 }
