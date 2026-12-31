@@ -11,6 +11,7 @@ import android.widget.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -33,12 +34,35 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
     private String selected;
     private boolean closed;
 
-    private record Option(String id, String label, String searchable) {
+    /** 展示与提交分开。分隔符只影响搜索，不能据此猜测服务端的真实 ID。 */
+    record Option(String id, String label, String searchable) {
+        private static final Pattern SEPARATORS = Pattern.compile("[\\s:_-]+");
+
         Option(String id) {
-            this(id, display(id));
+            this(id, display(id), searchKey(id));
         }
-        private Option(String id, String label) {
-            this(id, label, (id + " " + label).toLowerCase(Locale.ROOT));
+
+        // 显示名将 ID 中的分隔符改为空格或连字符。只索引一次，避免匹配到 ID 和标签的拼接边界。
+        static String searchKey(String value) {
+            return SEPARATORS.matcher(value.toLowerCase(Locale.ROOT)).replaceAll(" ").trim();
+        }
+
+        static List<Option> filter(List<Option> options, String query) {
+            String term = searchKey(query);
+            if (term.isEmpty()) return options;
+            List<Option> matches = new ArrayList<>();
+            for (Option option : options) if (option.searchable.contains(term)) matches.add(option);
+            return matches;
+        }
+
+        /** 原始 ID 精确匹配优先。标签重名或只输入搜索片段时必须点选，无匹配时才允许自定义。 */
+        static String resolve(List<Option> matches, String query) {
+            String typed = query.trim();
+            if (typed.isEmpty()) return "";
+            for (Option option : matches) if (option.id.equals(typed)) return typed;
+            if (matches.size() == 1 && matches.get(0).label.equalsIgnoreCase(typed))
+                return matches.get(0).id;
+            return matches.isEmpty() ? typed : "";
         }
     }
 
@@ -105,7 +129,6 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
             public void afterTextChanged(Editable text) {
                 selected = text.length() == 0 ? source.model() : "";
                 clear.setVisibility(text.length() == 0 ? GONE : VISIBLE);
-                feedback("");
                 filter();
             }
         });
@@ -125,12 +148,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
         if (!selected.isEmpty()) return selected;
         // 首次加载中还不能确定输入的是新 ID 还是已有模型的搜索片段。
         if (progress.getVisibility() == VISIBLE) return "";
-        String typed = query.getText().toString().trim();
-        for (Option option : rows.matches) if (option.id().equals(typed)) return typed;
-        if (rows.matches.size() == 1 && rows.matches.get(0).label().equalsIgnoreCase(typed))
-            return rows.matches.get(0).id();
-        // 输入是子串时必须点选，避免将搜索词误保存为模型。服务未列出的自定义 ID 仍可直接提交。
-        return rows.matches.isEmpty() ? typed : "";
+        return Option.resolve(rows.matches, query.getText().toString());
     }
 
     void feedback(String text) {
@@ -139,14 +157,14 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
     }
 
     private void filter() {
-        String term = query.getText().toString().trim().toLowerCase(Locale.ROOT);
-        rows.matches.clear();
-        for (Option option : all) if (option.searchable().contains(term)) rows.matches.add(option);
+        rows.matches = Option.filter(all, query.getText().toString());
         rows.notifyDataSetChanged();
         if (list.getFirstVisiblePosition() != 0 || (list.getChildCount() > 0 && list.getChildAt(0).getTop() < 0)) list.setSelection(0);
         // 搜索无匹配时保持窗口高度，避免用户连续输入时面板上下跳动。
         list.setVisibility(all.isEmpty() && progress.getVisibility() != VISIBLE ? GONE : VISIBLE);
-        if (!all.isEmpty() && rows.matches.isEmpty()) feedback("可以直接使用输入的模型名称");
+        // 请求完成后重新计算提示，避免还在显示加载期间的“手动输入”。
+        feedback(!all.isEmpty() && rows.matches.isEmpty() && progress.getVisibility() != VISIBLE
+            ? "可以直接使用输入的模型名称" : "");
     }
 
     private void load() {
@@ -194,7 +212,7 @@ final class AssistantModelPicker extends LinearLayout implements AutoCloseable {
     }
 
     private final class Rows extends BaseAdapter {
-        final List<Option> matches = new ArrayList<>();
+        List<Option> matches = java.util.Collections.emptyList();
         @Override public int getCount() { return matches.size(); }
         @Override public Option getItem(int index) { return matches.get(index); }
         @Override public long getItemId(int index) { return index; }
