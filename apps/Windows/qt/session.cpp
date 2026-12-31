@@ -1,5 +1,6 @@
 // 管理解锁会话、最近保险库和异步任务。仅将成功打开的保险库写入本机记录。
 #include "session.hpp"
+#include "vault_locations.hpp"
 #include "hello_binding.hpp"
 #include "remote_vault.hpp"
 #include "sql_vault.hpp"
@@ -20,23 +21,8 @@ struct Secret {
     std::string value;
 };
 
-// 位置记录只接受有界的 UTF-8 文本。目录提示不可用时仍允许用户选择别的位置。
-QString readLocation(const pb::Path &file) {
-    std::error_code ec;
-    if (std::filesystem::file_size(file, ec) > 131072 || ec)
-        return {};
-    const auto data = pb::readFile(file);
-    return QString::fromUtf8(reinterpret_cast<const char *>(data.data()), data.size());
-}
-
-// 本地文件可以尚未创建。不把 WebDAV 地址、相对路径或空字符串解释成程序工作目录。
-QString vaultParent(const QString &file) {
-    const pb::Path path(file.toStdWString());
-    if (!path.is_absolute() || !pb::SqlVault::hasFileSuffix(path))
-        return {};
-    return QDir::fromNativeSeparators(QString::fromStdWString(path.parent_path().native()));
-}
 } // namespace
+using vaultLocations::vaultParent;
 Session::Session(pb::Path profile) : profile_(std::move(profile)) {
     connect(this, &Session::contentsChanged, &webDavSync_, &WebDavSync::edited);
     connect(&webDavSync_, &WebDavSync::imported, this, &Session::contentsChanged);
@@ -44,11 +30,7 @@ Session::Session(pb::Path profile) : profile_(std::move(profile)) {
     // 允许新地址先返回，同时限制快速反复展开菜单时仍在退出的网络任务数。
     modelListPool_.setMaxThreadCount(2);
     try {
-        location_ = readLocation(profile_ / L"last-location");
-        // 最近记录可能来自其他版本。只展示本版可打开的本地文件或 WebDAV 地址。
-        if (!location_.startsWith("https://", Qt::CaseInsensitive) && !location_.startsWith("http://", Qt::CaseInsensitive)
-            && !pb::SqlVault::hasFileSuffix(location_.toStdWString()))
-            location_.clear();
+        location_ = vaultLocations::recent(profile_);
     } catch (const std::exception &e) {
         error_ = QString::fromUtf8(e.what());
     }
@@ -73,15 +55,10 @@ QString Session::vaultPickerDirectory(const QString &selectedFile) const {
     const auto recent = vaultParent(location_);
     if (!recent.isEmpty() && recent != selected && QDir(recent).exists())
         return recent;
-    if (recent.isEmpty()) {
-        try {
-            const auto saved = readLocation(profile_ / L"last-local-directory");
-            if (pb::Path(saved.toStdWString()).is_absolute() && QDir(saved).exists())
-                return saved;
-        } catch (const std::exception &) {
-            // 目录是可选提示，读取失败不应阻止打开其他保险库。
-        }
-    }
+    // 最近一次本地目录也可能已被删除，此时仍尝试之前保留的目录。
+    const auto saved = vaultLocations::read(profile_ / L"last-local-directory");
+    if (pb::Path(saved.toStdWString()).is_absolute() && saved != recent && saved != selected && QDir(saved).exists())
+        return saved;
     const auto documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     return !documents.isEmpty() && QDir(documents).exists() ? documents : QDir::homePath();
 }

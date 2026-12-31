@@ -47,6 +47,11 @@ if(PBSYNC_QT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
     # 跨端索引和正文处理使用内存样本，独立于桌面、网络服务和实际保险库。
     enable_testing()
+    # 只读取临时目录生成的位置记录，不启动界面或访问远端地址。
+    add_executable(VaultLocationsCheck ../tests/vault_locations_check.cpp)
+    target_include_directories(VaultLocationsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(VaultLocationsCheck PRIVATE Qt6::Core vault_core)
+    add_test(NAME Windows-VaultLocations COMMAND VaultLocationsCheck)
     # 只对临时目录使用当前账号的 DPAPI，验证配置拒写和最近使用顺序，不启动监听。
     add_executable(ServiceProfilesCheck service_profiles.cpp ../tests/service_profiles_check.cpp)
     target_include_directories(ServiceProfilesCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
