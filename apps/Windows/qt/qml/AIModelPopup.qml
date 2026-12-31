@@ -11,13 +11,13 @@ ChoicePopup {
     property string loadError: ""
     property var names: []
     property bool loading: false
-    readonly property string query: ModelNames.searchKey(inSettings ? fieldFilter : search.text)
-    readonly property var matches: !query ? names : names.filter(name => ModelNames.searchKey(name).includes(query))
+    readonly property var modelIndex: ModelNames.modelIndex(names)
+    readonly property var matches: ModelNames.matchingIds(modelIndex, inSettings ? fieldFilter : search.text)
     readonly property bool selectable: !loading && matches.length > 0
     signal picked(string name)
     focus: !inSettings
     topPadding: inSettings ? 5 : 49
-    desiredRows: Math.min(maxRows, Math.max(1, inSettings ? matches.length : names.length))
+    desiredRows: Math.min(maxRows, Math.max(1, inSettings ? matches.length : modelIndex.ids.length))
     // 输入框保留键盘焦点，短列表和长列表始终朝同一侧展开，筛选时避免来回跳动。
     above: inSettings ? spaceAbove > spaceBelow : true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
@@ -112,7 +112,7 @@ ChoicePopup {
     options.delegate: ChoiceItem {
         required property string modelData
         objectName: "aiModelChoice-" + modelData
-        text: popup.selectable ? ModelNames.display(modelData) : modelData
+        text: popup.selectable ? popup.modelIndex.labels.get(modelData) || modelData : modelData
         enabled: popup.selectable
         selected: enabled && modelData === popup.currentModel
         highlighted: enabled && ListView.isCurrentItem

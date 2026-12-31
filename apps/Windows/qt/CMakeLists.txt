@@ -70,7 +70,8 @@ if(PBSYNC_QT_TESTS)
     add_executable(AITextCheck ../tests/ai_text_check.cpp)
     target_include_directories(AITextCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(AITextCheck PRIVATE Qt6::Qml)
-    add_test(NAME Windows-AIText COMMAND AITextCheck "${CMAKE_CURRENT_SOURCE_DIR}/qml/AIClassification.js")
+    add_test(NAME Windows-AIText COMMAND AITextCheck "${CMAKE_CURRENT_SOURCE_DIR}/qml/AIClassification.js"
+             "${CMAKE_CURRENT_SOURCE_DIR}/qml/AIModelNames.js")
     # 使用内存对象服务和临时 SQL 库核对条件读取、代次回退及双向交换回执。
     add_executable(RemoteManifestCheck ../tests/remote_manifest_check.cpp)
     target_link_libraries(RemoteManifestCheck PRIVATE vault_core Qt6::Core)

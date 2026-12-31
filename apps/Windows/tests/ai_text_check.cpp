@@ -1,4 +1,4 @@
-// 验证 QML 归纳与 C++ 请求使用相同的长度边界，不创建窗口或请求外部模型。
+// 用实际 Qt 脚本引擎验证模型菜单与问答请求的文本契约，不创建窗口或请求外部模型。
 #include "ai_request_text.hpp"
 #include <QCoreApplication>
 #include <QFile>
@@ -7,7 +7,7 @@
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     QFile script(app.arguments().at(1));
     if (!script.open(QIODevice::ReadOnly)) return 2;
     QJSEngine engine;
@@ -22,6 +22,25 @@ int main(int argc, char** argv) {
             throw Error("摘要截断了代理对");
         if (readingContext({themes:[{text:prefix}]}, rows) !== prefix + "\n")
             throw Error("分隔符未计入长度");
+    )JS"));
+    if (result.isError()) {
+        std::cerr << result.toString().toStdString() << '\n';
+        return 1;
+    }
+    // 同一个显示名可能对应不同服务 ID，不能把候选标签或合并后的拼写传回服务。
+    QFile names(app.arguments().at(2));
+    if (!names.open(QIODevice::ReadOnly)) return 2;
+    auto source = QString::fromUtf8(names.readAll());
+    source.remove(".pragma library");
+    result = engine.evaluate(source + QString::fromUtf8(R"JS(
+        const models = modelIndex(["gpt-6:astra","gpt-6-astra","gpt-6:astra","org/custom_A","deepseek-r1"]);
+        if (models.ids.length !== 4 || matchingIds(models, " ") !== models.ids) throw Error("候选去重失败");
+        for (const id of models.ids.slice(0,2))
+            if (models.labels.get(id) !== id) throw Error("同名模型无法区分");
+        if (models.labels.get("deepseek-r1") !== "DeepSeek R1") throw Error("模型显示错误");
+        if (matchingIds(models, "GPT 6_Astra").join(",") !== "gpt-6:astra,gpt-6-astra")
+            throw Error("筛选改变了模型身份或顺序");
+        if (matchingIds(models, "custom a")[0] !== "org/custom_A") throw Error("自定义 ID 被改写");
     )JS"));
     if (result.isError()) {
         std::cerr << result.toString().toStdString() << '\n';

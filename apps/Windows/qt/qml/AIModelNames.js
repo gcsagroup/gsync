@@ -26,5 +26,28 @@ function display(id) {
 
 // 允许按显示名或原始 ID 搜索，如 “GPT-6.3 Astra” 和 “gpt-6.3-astra”。
 function searchKey(value) {
-    return value.trim().toLowerCase().replace(/[\s:-]+/g, " ")
+    return value.toLowerCase().replace(/[\s:_-]+/g, " ").trim()
+}
+
+// 一次响应只构建一次索引，避免逐次按键重新处理全部名称。同名标签回退到原始 ID，不能合并不同版本。
+function modelIndex(names) {
+    const labels = new Map(), keys = new Map(), seen = new Set(), repeated = new Set()
+    for (const id of names) {
+        if (!id || keys.has(id)) continue
+        const label = display(id)
+        if (seen.has(label)) repeated.add(label)
+        seen.add(label)
+        labels.set(id, label)
+        keys.set(id, searchKey(id))
+    }
+    if (repeated.size)
+        for (const [id, label] of labels)
+            if (repeated.has(label)) labels.set(id, id)
+    return {ids: Array.from(keys.keys()), labels, keys}
+}
+
+// 下拉列表和提交始终传递区分大小写的原始 ID。筛选不改变服务端的排列顺序。
+function matchingIds(index, text) {
+    const key = searchKey(text)
+    return key ? index.ids.filter(id => index.keys.get(id).includes(key)) : index.ids
 }
