@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "vault.hpp"
+#include "dav_directory.hpp"
 #include "vault_transport.hpp"
 #include "vault_wire.hpp"
 #include <windows.h>
@@ -170,43 +171,7 @@ private:
         check(response.code);
         if (response.code!=207) throw Fault("请检查服务器地址。");
 
-        Com<IStream> stream;
-        stream.value = SHCreateMemStream(response.data.data(), static_cast<UINT>(response.data.size()));
-        Com<IXmlReader> reader;
-        if (!stream.value || FAILED(CreateXmlReader(__uuidof(IXmlReader), reinterpret_cast<void**>(&reader.value), nullptr)) ||
-            FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
-            FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth, 32)) ||
-            FAILED(reader->SetInput(stream.value))) throw Fault("服务器返回的目录清单无效。");
-
-        std::set<std::string> names;
-        XmlNodeType type{};
-        HRESULT result;
-        bool href = false, multistatus = false;
-        std::wstring text;
-        while ((result = reader->Read(&type)) == S_OK) {
-            if (type == XmlNodeType_Element) {
-                const wchar_t *name{}, *ns{};
-                if (FAILED(reader->GetLocalName(&name,nullptr)) || FAILED(reader->GetNamespaceUri(&ns,nullptr))) throw Fault("服务器返回的目录清单无效。");
-                if (std::wstring_view(ns)!=L"DAV:") continue;
-                if (std::wstring_view(name)==L"multistatus") multistatus=true;
-                if (std::wstring_view(name)==L"href" && !reader->IsEmptyElement()) {
-                    href = true;
-                    text.clear();
-                }
-            } else if (href && (type == XmlNodeType_Text || type == XmlNodeType_CDATA)) {
-                const wchar_t* value{};
-                UINT length{};
-                if (SUCCEEDED(reader->GetValue(&value, &length))) text.append(value, length);
-            } else if (href && type == XmlNodeType_EndElement) {
-                href = false;
-                auto name = child(trim(text));
-                if (requireEmpty && (!name || !name->empty()))
-                    throw Fault("此目录已有其他内容，请选择保险库目录或空目录。");
-                if (name && objectName(*name)) names.insert(std::move(*name));
-            }
-        }
-        if (result != S_FALSE || !multistatus) throw Fault("服务器返回的目录清单无效。");
-        return names;
+        return parseDavDirectory(response.data, requireEmpty, [this](const auto& href) { return child(href); });
     }
 
     static void check(DWORD code) {
@@ -273,6 +238,85 @@ private:
     Http session_, server_;
     std::wstring decodedRoot_, authorization_;
 };
+}
+
+// 只把 multistatus/response 的直接 href 看作目录项。锁信息和其他属性中的链接不参与目录判断。
+std::set<std::string> parseDavDirectory(const Bytes& data, bool requireEmpty,
+    const std::function<std::optional<std::string>(const std::wstring&)>& child) {
+    constexpr auto invalid = "服务器返回的目录清单无效。";
+    if (data.empty() || data.size() > 8 * 1024 * 1024) throw Fault(invalid);
+    Com<IStream> stream;
+    stream.value = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
+    Com<IXmlReader> reader;
+    if (!stream.value || FAILED(CreateXmlReader(__uuidof(IXmlReader), reinterpret_cast<void**>(&reader.value), nullptr)) ||
+        FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
+        FAILED(reader->SetProperty(XmlReaderProperty_MaxElementDepth, 32)) ||
+        FAILED(reader->SetInput(stream.value))) throw Fault("服务器返回的目录清单无效。");
+
+    std::set<std::string> names;
+    XmlNodeType type{};
+    HRESULT result;
+    enum class Field { none, href, status };
+    Field field = Field::none;
+    bool response = false, found = false, self = false;
+    std::wstring text;
+    while ((result = reader->Read(&type)) == S_OK) {
+        UINT depth{};
+        if (FAILED(reader->GetDepth(&depth))) throw Fault(invalid);
+        if (type == XmlNodeType_Element) {
+            if (field != Field::none) throw Fault(invalid);
+            if (depth > 2) continue;
+            const wchar_t *name{}, *ns{};
+            if (FAILED(reader->GetLocalName(&name, nullptr)) || FAILED(reader->GetNamespaceUri(&ns, nullptr)))
+                throw Fault(invalid);
+            const bool dav = ns && std::wstring_view(ns) == L"DAV:";
+            if (depth == 0) {
+                if (!dav || std::wstring_view(name) != L"multistatus" || reader->IsEmptyElement()) throw Fault(invalid);
+            } else if (depth == 1 && std::wstring_view(name) == L"response") {
+                if (!dav || reader->IsEmptyElement()) throw Fault(invalid);
+                response = true;
+                found = false;
+            } else if (depth == 2 && response && dav) {
+                if (std::wstring_view(name) == L"href") {
+                    if (found) throw Fault(invalid);
+                    field = Field::href;
+                } else if (std::wstring_view(name) == L"status") {
+                    field = Field::status;
+                } else continue;
+                if (reader->IsEmptyElement()) throw Fault(invalid);
+                text.clear();
+            }
+        } else if (field != Field::none && (type == XmlNodeType_Text || type == XmlNodeType_CDATA)) {
+            const wchar_t* value{};
+            UINT length{};
+            if (FAILED(reader->GetValue(&value, &length))) throw Fault(invalid);
+            text.append(value, length);
+        } else if (type == XmlNodeType_EndElement && field == Field::status) {
+            // 直接状态针对资源本身。propstat 中可选属性的失败不能据此判定目录不可读。
+            const auto line = trim(text);
+            const auto space = line.find(L' ');
+            if (!line.starts_with(L"HTTP/") || space == line.npos || line.size() < space + 4 ||
+                line[space + 1] != L'2' || line.find_first_not_of(L"0123456789", space + 1) < space + 4 ||
+                (line.size() > space + 4 && line[space + 4] != L' ')) throw Fault(invalid);
+            field = Field::none;
+        } else if (type == XmlNodeType_EndElement && field == Field::href) {
+            field = Field::none;
+            found = true;
+            auto location = trim(text);
+            if (location.empty()) throw Fault(invalid);
+            auto name = child(location);
+            if (requireEmpty && (!name || !name->empty()))
+                throw Fault("此目录已有其他内容，请选择保险库目录或空目录。");
+            if (name && name->empty()) self = true;
+            else if (name && objectName(*name)) names.insert(std::move(*name));
+        } else if (type == XmlNodeType_EndElement && depth == 1 && response) {
+            if (!found) throw Fault(invalid);
+            response = false;
+        }
+    }
+    // 空的或截断的 207 不能证明目录可用，更不能作为在该位置创建保险库的依据。
+    if (result != S_FALSE || !self) throw Fault(invalid);
+    return names;
 }
 
 std::shared_ptr<Storage> webdav(std::wstring_view address, std::wstring_view user, std::wstring_view password) {

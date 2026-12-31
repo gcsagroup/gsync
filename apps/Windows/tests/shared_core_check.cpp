@@ -3,6 +3,8 @@
 #include "vault_wire.hpp"
 #include "vault_sync.hpp"
 #include "web_body.hpp"
+#include "dav_directory.hpp"
+#include "vault.hpp"
 #include "bookmark_reader.h"
 #include <iostream>
 #include <memory>
@@ -13,6 +15,29 @@ using Output = std::unique_ptr<char, decltype(&pb_free_page)>;
 
 void check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
+}
+
+// 只有目录自身的响应能证明空目录。锁所有者等嵌套地址不参与旧库对象枚举。
+void checkDavListing() {
+    auto parse = [](std::string rows, bool empty = true) {
+        auto xml = "<multistatus xmlns='DAV:'>" + rows + "</multistatus>";
+        return parseDavDirectory(Bytes(xml.begin(), xml.end()), empty, [](const std::wstring& href) {
+            return href.starts_with(L"/dav/") ? std::optional(utf8(href.substr(5))) : std::nullopt;
+        });
+    };
+    const std::string self = "<response><href>/dav/</href><propstat><prop><owner>"
+        "<href>/elsewhere</href></owner></prop><status>HTTP/1.1 404 Missing</status></propstat></response>";
+    const std::string item = "<response><href><![CDATA[/dav/space.gsync]]></href></response>";
+    check(parse(self).empty(), "属性内的链接被当作目录项");
+    check(parse(self + item, false) == std::set<std::string>{"space.gsync"}, "目录项未正确枚举");
+    for (const auto& rows : std::vector<std::string>{"", item, self + item, self + "<response/>",
+             self + "<response><href/></response>", self + "<response><propstat/></response>",
+             self + "<response><href>/dav/</href><href>/dav/</href></response>",
+             "<response><href>/dav/</href><status>HTTP/1.1 403 Forbidden</status></response>",
+             "<response><href>/dav/</href>", "<response><href><a>/dav/</a></href></response>"}) {
+        try { parse(rows); } catch (const Fault&) { continue; }
+        throw std::runtime_error("无法证明目录为空时允许了建库");
+    }
 }
 
 // 模拟分段到达的 WinHTTP 正文。短读、超额和异常退出均不能将额度退回后续资源。
@@ -216,6 +241,7 @@ int main(int argc, char** argv) {
         const std::string_view contract(argv[1]);
         if (contract=="lookup") checkLookup();
         else if (contract=="webbody") checkWebBody();
+        else if (contract=="davlisting") checkDavListing();
         else if (contract=="sync") checkSync();
         else if (contract=="wire") checkWire();
         else if (contract=="reading") checkReading();
