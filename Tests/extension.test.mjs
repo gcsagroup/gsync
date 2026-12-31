@@ -89,7 +89,7 @@ import {committedCandidate,canAutoSave} from '../extensions/browser/save-policy.
 test('只有同标签首个新文档的成功响应允许自动保存',()=>{
   const successURL='https://example.com/signed-in', time=Date.now();
   const pending={automatic:true,url:'https://example.com/login',successURL,documentId:'original',username:'synthetic',time,tabID:9};
-  const event={url:successURL,frameId:0,documentId:'landing',transitionType:'form_submit'};
+  const event={url:successURL,tabId:9,frameId:0,documentId:'landing',transitionType:'form_submit'};
   const sender={tab:{id:9},...event};
   const evidence={navigation:'navigate',status:200,loginFormAbsent:true};
   const committed=committedCandidate(pending,event);
@@ -104,6 +104,31 @@ test('只有同标签首个新文档的成功响应允许自动保存',()=>{
   const failed=committedCandidate(pending,{...event,url:pending.url});
   assert.equal(canAutoSave(committedCandidate(failed,event),sender,evidence,time),false);
   assert.equal(canAutoSave(committedCandidate(committed,event),sender,evidence,time),false);
+});
+
+// 标签或文档信息缺失时退回手动确认，后续成功页不能恢复已失效的自动授权。
+test('导航证据绑定原标签，畸形响应和过期候选均不能自动保存', () => {
+  const time = 1000, url = 'https://example.com/success';
+  const pending = {automatic:true, tabID:7, documentId:'form', username:'sample', time,
+    url:'https://example.com/login', successURL:url};
+  const event = {tabId:7, frameId:0, url, documentId:'new', transitionType:'form_submit'};
+  const sender = {...event, tab:{id:7}};
+  const evidence = {navigation:'navigate', status:299, loginFormAbsent:true};
+  const committed = committedCandidate(pending, {...event, transitionQualifiers:['server_redirect']});
+  assert.equal(canAutoSave(committed, sender, evidence, time + 119999), true);
+  for (const change of [{tabId:8}, {tabId:undefined}, {documentId:'form'},
+    {transitionQualifiers:'client_redirect'}, {transitionQualifiers:['forward_back']}]) {
+    const failed = committedCandidate(pending, {...event, ...change});
+    assert.equal(committedCandidate(failed, event).automatic, false);
+  }
+  assert.equal(committedCandidate({...pending, documentId:undefined}, event).automatic, false);
+  for (const status of [200.5, '200', [200], 199, 300, undefined])
+    assert.equal(canAutoSave(committed, sender, {...evidence, status}, time), false);
+  for (const now of [time - 1, time + 120000, String(time)])
+    assert.equal(canAutoSave(committed, sender, evidence, now), false);
+  assert.equal(canAutoSave(committed, {}, evidence, time), false);
+  assert.equal(canAutoSave(committed, sender, null, time), false);
+  assert.equal(canAutoSave({...committed, time:'1000'}, sender, evidence, time), false);
 });
 
 test('浏览器在写回末尾新建的收藏会进入下一轮上传',async()=>{
