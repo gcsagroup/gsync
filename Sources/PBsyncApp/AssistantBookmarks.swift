@@ -3,13 +3,18 @@ import Foundation
 import PBsyncCore
 
 struct AssistantBookmark: Decodable, Identifiable, Equatable, Sendable {
-    let id, parent, url, kind: String
-    private let originalTitle: String
-    private enum CodingKeys: String, CodingKey { case id, parent, url, kind, originalTitle = "title" }
+    let id, parent, url, kind, title: String
+    private enum CodingKeys: CodingKey { case id, parent, url, kind, title }
 
-    // 折叠换行和方向控制符，防止一个标题在确认单中伪装成多条移动建议。
-    var title: String {
-        originalTitle.replacingOccurrences(of: #"[\s\p{Cc}\p{Cf}]+"#, with: " ", options: .regularExpression)
+    // 只在生成阅读快照时折叠换行和方向控制符。匹配、目录路径与确认单使用同一显示值，不回写原题名。
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        parent = try fields.decode(String.self, forKey: .parent)
+        url = try fields.decode(String.self, forKey: .url)
+        kind = try fields.decode(String.self, forKey: .kind)
+        title = try fields.decode(String.self, forKey: .title)
+            .replacingOccurrences(of: #"[\s\p{Cc}\p{Cf}]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
     }
 }
@@ -32,6 +37,7 @@ struct AssistantCatalog: Decodable, Sendable {
     let articles: [AssistantBookmark]
     private let folders: [AssistantBookmark]
     private static let toolbar = "62b3a4bb-4826-4856-8fb2-cff155b7d801"
+    private static let invalidFolderCharacters = CharacterSet(charactersIn: "/\\:").union(.controlCharacters).union(.newlines)
     private enum CodingKeys: CodingKey { case generation, rows }
 
     init(from decoder: Decoder) throws {
@@ -117,7 +123,8 @@ struct AssistantCatalog: Decodable, Sendable {
               let result = try? JSONDecoder().decode(Response.self, from: Data(json.utf8)) else { throw invalid }
         let dirs = targets
         var remaining = Set(pages.indices.filter { !pages[$0].text.isEmpty })
-        let children = folders.filter { $0.parent == Self.toolbar }
+        // 同名目录可由不同设备各自创建。只有唯一命中时才能将新建建议改为复用，不能按列表顺序猜测。
+        let children = Dictionary(grouping: folders.filter { $0.parent == Self.toolbar }, by: \.title)
         var moves = [Int: AssistantMove]()
         for move in result.moves {
             guard move.id > 0, remaining.remove(move.id - 1) != nil,
@@ -133,10 +140,11 @@ struct AssistantCatalog: Decodable, Sendable {
             } else {
                 if name.isEmpty { continue }
                 guard name.utf8.count <= 256, name != ".", name != "..",
-                      name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)) == nil else { throw invalid }
+                      name.rangeOfCharacter(from: Self.invalidFolderCharacters) == nil else { throw invalid }
                 path = "收藏夹栏 / " + name
-                if let existing = children.first(where: { $0.title == name }) {
-                    folder = existing.id
+                if let matches = children[name] {
+                    guard matches.count == 1 else { throw invalid }
+                    folder = matches[0].id
                     name = ""
                 }
             }

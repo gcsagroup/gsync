@@ -4,6 +4,30 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class AssistantTests: XCTestCase {
+    /// 同一显示名不能让模型替用户任选一个目录，唯一的已有目录仍可复用，预览始终保持单行。
+    func testClassificationNeedsUnambiguousFolderNames() throws {
+        let toolbar = "62b3a4bb-4826-4856-8fb2-cff155b7d801"
+        func suggestions(_ titles: [String], name: String) throws -> [AssistantMove] {
+            var rows = titles.enumerated().map { index, title in
+                ["id": "dir\(index)", "title": title, "kind": "folder", "url": "", "parent": toolbar]
+            }
+            rows.append(["id": "a", "title": "A\u{202e}\nB", "kind": "bookmark", "url": "https://example.org/", "parent": ""])
+            let source: [String: Any] = ["generation": 1, "rows": rows]
+            let catalog = try JSONDecoder().decode(AssistantCatalog.self, from: JSONSerialization.data(withJSONObject: source))
+            let move: [String: Any] = ["id": 1, "folder": 0, "newFolder": name]
+            let answer = try JSONSerialization.data(withJSONObject: ["moves": [move]])
+            return try catalog.suggestions(String(decoding: answer, as: UTF8.self), items: catalog.articles,
+                                           pages: [AssistantArticle(text: "示例正文")])
+        }
+        let reused = try XCTUnwrap(suggestions(["技术"], name: "技术").first)
+        XCTAssertEqual(reused.folder, "dir0")
+        XCTAssertTrue(reused.newFolder.isEmpty)
+        XCTAssertEqual(reused.title, "A B")
+        XCTAssertThrowsError(try suggestions(["技术", " 技术 "], name: "技术"))
+        XCTAssertThrowsError(try suggestions([], name: "技术\u{2028}另一条建议"))
+        XCTAssertEqual(try suggestions([], name: "新闻").first?.newFolder, "新闻")
+    }
+
     /// 用户可以区分需要修改设置还是稍后重试，不需要识别服务状态码。
     func testServiceErrorsExplainNextSteps() {
         XCTAssertTrue(AssistantService.failureMessage(status: 401).contains("密钥"))
