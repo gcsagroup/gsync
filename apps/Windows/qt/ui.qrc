@@ -29,6 +29,7 @@
     <file>qml/AIClassification.js</file>
     <file>qml/AISuggestField.qml</file><file>qml/AIEndpointField.qml</file>
     <file>qml/BookmarkFilters.js</file>
+    <file>qml/PathDisplay.js</file>
     <file>qml/BookmarkTaskDialog.qml</file>
     <file>qml/AIAssistant.qml</file><file>qml/AIConversation.qml</file><file>qml/AIReviewDialog.qml</file>
     <file>qml/AIReview.qml</file><file>qml/AIDigest.qml</file><file>qml/BookmarkAnalysis.qml</file>

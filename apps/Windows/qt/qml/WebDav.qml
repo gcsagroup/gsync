@@ -4,6 +4,7 @@ import QtQuick.Controls
 // 运行时通过 C++ 选择样式，显式导入让部署工具也能发现对应的插件。
 import QtQuick.Controls.FluentWinUI3 as Fluent
 import QtQuick.Layouts
+import "PathDisplay.js" as Paths
 
 DesktopWindow {
     id: root
@@ -186,8 +187,8 @@ DesktopWindow {
                             // 输入时立即隐藏旧地址，短暂停顿或离开输入框后再读取新位置。
                             function applyLocation() {
                                 pending.stop();
-                                if (text !== service.root)
-                                    service.selectRoot(text);
+                                if (!matchesLocation)
+                                    service.selectRoot(nativeText);
                             }
                             onTextEdited: {
                                 addRow.visible = false;
@@ -209,9 +210,9 @@ DesktopWindow {
                             Layout.maximumWidth: 132
                             enabled: !service.running
                             onClicked: {
-                                let f = systemUi.chooseFolder(folder.text);
+                                const f = systemUi.chooseFolder(folder.nativeText);
                                 if (f)
-                                    service.selectRoot(folder.nativePath(f));
+                                    service.selectRoot(Paths.nativePath(f));
                             }
                         }
                         RowLayout {
@@ -297,7 +298,7 @@ DesktopWindow {
                             font.weight: Font.DemiBold
                         }
                         Repeater {
-                            model: folder.text === service.root ? service.routes : []
+                            model: folder.matchesLocation ? service.routes : []
                             RowLayout {
                                 required property var modelData
                                 Layout.fillWidth: true
