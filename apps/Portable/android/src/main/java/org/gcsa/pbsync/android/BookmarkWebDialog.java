@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.*;
 
 /** 在当前解锁窗口发起单条或批量网页操作，导出只经系统选择器交付。 */
 final class BookmarkWebDialog {
@@ -144,8 +143,7 @@ final class BookmarkWebDialog {
         AlertDialog progress = new AlertDialog.Builder(owner).setTitle("网页工具 · 0 / " + rows.size()).setView(view)
             .setNegativeButton("关闭", null).setPositiveButton("保存文件…", null).create();
         dialog = progress;
-        List<File> files = new ArrayList<>();
-        Map<File,File> imageFolders = new HashMap<>();
+        int[] saved = {0};
         boolean[] closed = {false};
         int[] done = {0};
         cancel = () -> {
@@ -165,39 +163,22 @@ final class BookmarkWebDialog {
         progress.getButton(-1).setOnClickListener(v -> {
             progress.getButton(-1).setEnabled(false);
             pool.execute(() -> {
-                File prepared = null;
                 try {
-                    prepared = File.createTempFile("bookmark-save-", ".tmp", owner.getCacheDir());
-                    String name, mime;
-                    if (files.size() == 1 && imageFolders.isEmpty()) {
-                        File file = files.get(0); name = file.getName();
-                        Files.copy(file.toPath(), prepared.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        mime = format.equals("pdf") ? "application/pdf" : format.equals("html") ? "text/html" : "text/markdown";
-                    } else {
-                        name = "Gsync-网页-" + format + ".zip"; mime = "application/zip";
-                        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(prepared))) {
-                            for (File file : files) {
-                                zip.putNextEntry(new ZipEntry(file.getName())); Files.copy(file.toPath(), zip); zip.closeEntry();
-                                File images = imageFolders.get(file);
-                                if (images != null) for (File image : Objects.requireNonNull(images.listFiles())) {
-                                    zip.putNextEntry(new ZipEntry(images.getName() + "/" + image.getName()));
-                                    Files.copy(image.toPath(), zip); zip.closeEntry();
-                                }
-                            }
-                        }
-                    }
-                    File ready = prepared;
+                    // 所有结果到齐后才允许点击，数组下标对应原始选择，不依赖并发下载完成顺序。
+                    BookmarkExport export = BookmarkExport.prepare(owner.getCacheDir(), adapter.results, format);
                     owner.runOnUiThread(() -> {
-                        if (closed[0]) { ready.delete(); return; }
-                        clearHandoff(); handoff = ready;
+                        if (closed[0]) { export.file().delete(); return; }
+                        clearHandoff(); handoff = export.file();
                         progress.dismiss();
                         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType(mime).putExtra(Intent.EXTRA_TITLE, name);
+                            .setType(export.mime()).putExtra(Intent.EXTRA_TITLE, export.name());
                         try { owner.startActivityForResult(intent, SAVE); }
-                        catch (android.content.ActivityNotFoundException error) { clearHandoff(); toast("系统文件选择器不可用"); }
+                        catch (android.content.ActivityNotFoundException | SecurityException error) {
+                            clearHandoff();
+                            toast("系统文件选择器不可用");
+                        }
                     });
-                } catch (IOException e) {
-                    if (prepared != null) prepared.delete();
+                } catch (IOException | SecurityException e) {
                     owner.runOnUiThread(() -> { if (!closed[0]) { toast("无法打包文件"); progress.getButton(-1).setEnabled(true); } });
                 }
             });
@@ -224,12 +205,9 @@ final class BookmarkWebDialog {
                     if (closed[0]) return;
                     adapter.results[index] = answer;
                     adapter.notifyDataSetChanged();
-                    if (answer.file() != null) {
-                        files.add(answer.file());
-                        if (answer.images() != null) imageFolders.put(answer.file(), answer.images());
-                    }
+                    if (answer.file() != null) saved[0]++;
                     progress.setTitle("网页工具 · " + (++done[0]) + " / " + rows.size());
-                    if (done[0] == rows.size() && !files.isEmpty()) progress.getButton(-1).setEnabled(true);
+                    if (done[0] == rows.size() && saved[0] > 0) progress.getButton(-1).setEnabled(true);
                 });
             }
         });
@@ -246,7 +224,7 @@ final class BookmarkWebDialog {
                     Files.copy(file.toPath(), output);
                 }
                 owner.runOnUiThread(() -> toast("网页文件已保存"));
-            } catch (IOException e) { owner.runOnUiThread(() -> toast("保存失败，请检查所选位置")); }
+            } catch (IOException | SecurityException e) { owner.runOnUiThread(() -> toast("保存失败，请检查所选位置")); }
             finally { file.delete(); }
         }).start();
     }
