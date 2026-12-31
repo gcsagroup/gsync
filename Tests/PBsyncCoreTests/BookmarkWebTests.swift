@@ -1,3 +1,4 @@
+// 额度测试只用合成字节数，其余网页导出测试使用本机测试服务。
 #if os(macOS)
 import XCTest
 import PDFKit
@@ -8,6 +9,39 @@ private actor PageResults {
     var reports: [String: WebExportResult] = [:]
     func recordReport(_ row: WebBookmark, _ result: WebExportResult) { reports[row.id] = result }
     func record(_ row: WebBookmark, _ status: String) { rows[row.id] = status }
+}
+
+final class ArchiveResourceBudgetTests: XCTestCase {
+    // 最后一批必须共享剩余额度。即使四个任务同时达到单文件上限，也不会多分配可保存的正文。
+    func testConcurrentReservationAndLastFile() {
+        let mib = 1024 * 1024
+        var budget = ArchiveResourceBudget()
+        XCTAssertEqual(budget.nextBatch.count, 4)
+        for _ in 0..<4 { budget.consume(6 * mib) }
+        XCTAssertEqual(budget.remaining, 8 * mib)
+        XCTAssertEqual(budget.nextBatch.count, 1)
+        XCTAssertEqual(budget.nextBatch.limit, 6 * mib)
+        budget.consume(6 * mib)
+        XCTAssertEqual(budget.nextBatch.limit, 2 * mib)
+        budget.consume(2 * mib)
+        XCTAssertEqual(budget.nextBatch.count, 0)
+        XCTAssertEqual(budget.nextBatch.limit, 0)
+    }
+
+    // 声明超限未开始读取时不扣额度，中断的部分正文照计，最后一次读取允许一个探测字节。
+    func testPartialFailuresAndProbe() {
+        var budget = ArchiveResourceBudget()
+        budget.consume(0)
+        XCTAssertEqual(budget.remaining, 32 * 1024 * 1024)
+        while budget.remaining > 0 {
+            let batch = budget.nextBatch
+            XCTAssertTrue((1...4).contains(batch.count))
+            XCTAssertGreaterThan(batch.limit, 0)
+            XCTAssertLessThanOrEqual(batch.count * batch.limit, budget.remaining)
+            budget.consume(min(345_671, budget.remaining + 1))
+        }
+        XCTAssertEqual(budget.remaining, 0)
+    }
 }
 
 final class BookmarkWebTests: XCTestCase {

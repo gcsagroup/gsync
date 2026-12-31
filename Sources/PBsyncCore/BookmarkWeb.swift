@@ -89,6 +89,25 @@ private final class PageRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
+/// 每个归档页面独占一份额度。父任务先为整批预留上限，收齐结果后只扣实际读取的正文。
+struct ArchiveResourceBudget {
+    static let fileLimit = 6 * 1024 * 1024
+    static let pageFailure = "网页资源总量达到 32 MB 限制"
+    private(set) var remaining = 32 * 1024 * 1024
+
+    // 先减少并发数，最后才缩小单次额度，避免把仍可完整下载的文件拆分成几份过小的配额。
+    var nextBatch: (count: Int, limit: Int) {
+        guard remaining > 0 else { return (0, 0) }
+        let count = min(BookmarkWeb.concurrency, max(1, remaining / Self.fileLimit))
+        return (count, min(Self.fileLimit, remaining))
+    }
+
+    // 下载中断时已读内容也占用额度，超限探测字节不能使余额变为负数。
+    mutating func consume(_ count: Int) {
+        remaining = max(0, remaining - count)
+    }
+}
+
 public enum BookmarkWeb {
     public static let concurrency = 4
     private static let byteLimit = 2 * 1024 * 1024
@@ -237,14 +256,18 @@ public enum BookmarkWeb {
     private enum ResourceResponse {
         case body(URL, String, Data)
         case http(Int)
-        case failed(String)
+        case failed(String, consumed: Int = 0)
     }
 
-    private static func downloadResource(_ url: URL, source: String, session: URLSession) async -> ResourceResponse {
+    // 不信任声明长度，流式读取仍按当前批次的单任务额度截断。提前返回时停止对应的网络任务。
+    private static func downloadResource(_ url: URL, source: String, session: URLSession, limit: Int) async -> ResourceResponse {
+        var bytes = Data()
         do {
             var req = URLRequest(url: url)
             req.timeoutInterval = 8
             let (stream, response) = try await session.bytes(for: req)
+            var finished = false
+            defer { if !finished { stream.task.cancel() } }
             guard let http = response as? HTTPURLResponse, let resolved = http.url else { return .failed("无法下载这个文件") }
             if !(200..<300).contains(http.statusCode) {
                 if (300..<400).contains(http.statusCode), let location = http.value(forHTTPHeaderField: "Location"),
@@ -255,50 +278,56 @@ public enum BookmarkWeb {
                 }
                 return .http(http.statusCode)
             }
-            let limit = 6 * 1024 * 1024
-            guard http.expectedContentLength <= limit else { return .failed("资源超过 6 MB 限制") }
-            var bytes = Data()
+            let reason = limit < ArchiveResourceBudget.fileLimit ? ArchiveResourceBudget.pageFailure : "资源超过 6 MB 限制"
+            guard http.expectedContentLength <= limit else { return .failed(reason) }
             for try await byte in stream {
-                if bytes.count >= limit { return .failed("资源超过 6 MB 限制") }
-                if Task.isCancelled { return .failed("已取消") }
+                if bytes.count >= limit { return .failed(reason, consumed: bytes.count + 1) }
+                if Task.isCancelled { return .failed("已取消", consumed: bytes.count + 1) }
                 bytes.append(byte)
             }
+            finished = true
             return .body(resolved, http.mimeType ?? "", bytes)
         } catch let error as URLError {
+            let reason: String
             switch error.code {
-            case .timedOut: return .failed("请求超时")
-            case .cannotFindHost, .dnsLookupFailed: return .failed("找不到文件所在的网站")
-            case .cannotConnectToHost: return .failed("无法连接文件所在的网站")
-            case .notConnectedToInternet: return .failed("网络未连接")
-            case .httpTooManyRedirects: return .failed("网页跳转次数过多")
-            default: return .failed("未能下载文件，请检查网络")
+            case .timedOut: reason = "请求超时"
+            case .cannotFindHost, .dnsLookupFailed: reason = "找不到文件所在的网站"
+            case .cannotConnectToHost: reason = "无法连接文件所在的网站"
+            case .notConnectedToInternet: reason = "网络未连接"
+            case .httpTooManyRedirects: reason = "网页跳转次数过多"
+            default: reason = "未能下载文件，请检查网络"
             }
-        } catch { return .failed("未能下载文件，请稍后重试") }
+            return .failed(reason, consumed: bytes.count)
+        } catch { return .failed("未能下载文件，请稍后重试", consumed: bytes.count) }
     }
 
     private static func loadResources(_ page: OpaquePointer, session: URLSession, source: String) async throws {
-        var index = 0, total = 0
+        var index = 0
+        var budget = ArchiveResourceBudget()
         let deadline = Date().addingTimeInterval(90)
-        while index < pb_archive_count(page), total < 32 * 1024 * 1024, Date() < deadline {
+        while index < pb_archive_count(page), budget.remaining > 0, Date() < deadline {
             try Task.checkCancellation()
-            let end = min(index + 4, pb_archive_count(page))
+            let batch = budget.nextBatch
+            let end = min(index + batch.count, pb_archive_count(page))
             await withTaskGroup(of: (Int, ResourceResponse).self) { group in
                 for i in index..<end {
                     guard let url = URL(string: String(cString: pb_archive_url(page, i))) else {
                         pb_archive_fail(page, i, "文件链接无效")
                         continue
                     }
-                    group.addTask { (i, await downloadResource(url, source: source, session: session)) }
+                    group.addTask { (i, await downloadResource(url, source: source, session: session, limit: batch.limit)) }
                 }
                 for await (i, result) in group {
                     switch result {
                     case .body(let url, let mime, let data):
-                        total += data.count
+                        budget.consume(data.count)
                         data.withUnsafeBytes {
                             pb_archive_supply(page, i, url.absoluteString, mime, $0.bindMemory(to: CChar.self).baseAddress, data.count)
                         }
                     case .http(let code): pb_archive_fail_http(page, i, Int32(code))
-                    case .failed(let reason): pb_archive_fail(page, i, reason)
+                    case .failed(let reason, let consumed):
+                        budget.consume(consumed)
+                        pb_archive_fail(page, i, reason)
                     }
                 }
             }
@@ -306,7 +335,7 @@ public enum BookmarkWeb {
         }
         try Task.checkCancellation()
         for i in index..<pb_archive_count(page) {
-            pb_archive_fail(page, i, total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "下载超时，请重试")
+            pb_archive_fail(page, i, budget.remaining == 0 ? ArchiveResourceBudget.pageFailure : "下载超时，请重试")
         }
     }
 
