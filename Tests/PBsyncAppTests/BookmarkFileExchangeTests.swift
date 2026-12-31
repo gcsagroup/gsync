@@ -1,3 +1,4 @@
+// 使用独立临时空间验证 Safari 导入导出、文件授权与会话边界，不打开真实浏览器。
 #if os(macOS)
 import XCTest
 import PBsyncCore
@@ -143,6 +144,36 @@ import PBsyncCore
         XCTAssertNotNil(model.bookmarkFileSelection)
         XCTAssertEqual(model.current?.items, original)
         XCTAssertEqual(try Data(contentsOf: output), before)
+        await model.lockAll()
+    }
+
+    // 用户可能把上次的导出文件选作新来源。手动合并后要保留来源原文，改为请求另存。
+    func testManualMergeDoesNotReplaceItsInput() async throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let (model, id) = try await model(root)
+        let source = model.exchangeFiles(id).output("Safari-收藏夹.zip")
+        try SafeFile.write(html, to: source)
+        await model.synchronizeBookmarkFile(selectedInput: source)
+        XCTAssertEqual(model.current?.items.count, 4)
+        XCTAssertEqual(try Data(contentsOf: source), html)
+        let pending = try XCTUnwrap(model.bookmarkExportSelection)
+        XCTAssertEqual(pending.space, id)
+        XCTAssertEqual(try SafariBookmarks.preview(pending.data).items.count, 4)
+        await model.lockAll()
+    }
+
+    // 不同文件名也可能共享同一文件身份，不能只比较路径字符串。
+    func testExportRecognizesHardLinkedInput() async throws {
+        let root = temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let (model, id) = try await model(root)
+        let name = "Safari-收藏夹.zip"
+        let output = model.exchangeFiles(id).output(name)
+        let source = root.appendingPathComponent("原文件.html")
+        try SafeFile.write(html, to: output)
+        try FileManager.default.linkItem(at: output, to: source)
+        model.saveBookmarkExport(data: Data("新版本".utf8), name: name, protecting: source)
+        XCTAssertNotNil(model.bookmarkExportSelection)
+        XCTAssertEqual(try Data(contentsOf: output), html)
         await model.lockAll()
     }
 

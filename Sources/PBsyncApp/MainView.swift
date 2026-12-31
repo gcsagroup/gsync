@@ -390,7 +390,7 @@ struct MainView: View {
             guard session == model.sensitivePresentationID, space == model.selectedID, model.current != nil else { return }
             #if os(macOS)
             if model.current?.kind == .bookmarks {
-                await model.saveBookmarkExport(data: data, name: name,
+                model.saveBookmarkExport(data: data, name: name,
                     message: kind == "archive" ? "加密备份已保存" : "书签文件已导出，Safari 尚需导入")
                 return
             }
