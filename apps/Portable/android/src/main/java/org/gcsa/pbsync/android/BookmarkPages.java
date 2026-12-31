@@ -48,7 +48,6 @@ final class BookmarkPages {
     static final class PageFailure extends IOException {
         PageFailure(String message) { super(message); }
     }
-    private static final int LIMIT = 2 * 1024 * 1024;
     // WebDAV 允许局域网 HTTP 后，网页和每次资源跳转仍只访问 HTTPS 或调试回环地址。
     final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
         HttpUrl url = chain.request().url();
@@ -101,8 +100,7 @@ final class BookmarkPages {
                 boolean pdf = mime.equals("application/pdf") && format.equals("pdf");
                 boolean html = mime.equals("text/html") || mime.equals("application/xhtml+xml");
                 if (!pdf && !html && !mime.equals("text/plain")) throw new PageFailure("这个网页无法保存为所选格式");
-                if (body.contentLength() > LIMIT) throw new PageFailure("网页超过 2 MB");
-                byte[] data = bounded(body.byteStream(), LIMIT);
+                byte[] data = ArchiveBudget.document().read(body.byteStream(), body.contentLength());
                 String imageName = "images-" + (index + 1);
                 File images = new File(directory, imageName);
                 List<MissingResource> issues = new ArrayList<>();
@@ -146,22 +144,12 @@ final class BookmarkPages {
         throw new PageFailure("网页跳转次数过多");
     }
 
-    private static byte[] bounded(InputStream input, int limit) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buffer = new byte[16384]; int n;
-        while ((n = input.read(buffer)) != -1) {
-            if (bytes.size() + n > limit) throw new PageFailure("网页资源超过大小限制");
-            bytes.write(buffer, 0, n);
-        }
-        return bytes.toByteArray();
-    }
-
     private void loadResources(long page, HttpUrl source) throws IOException {
-        int total = 0;
+        ArchiveBudget budget = ArchiveBudget.resources();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
         byte[] origin = source.toString().getBytes(UTF_8);
         int i = 0;
-        for (; i < count(page) && total < 32 * 1024 * 1024 && System.nanoTime() < deadline; i++) {
+        for (; i < count(page) && !budget.exhausted() && System.nanoTime() < deadline; i++) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             HttpUrl url = HttpUrl.parse(new String(address(page, i), UTF_8));
             for (int hop = 0; ; hop++) {
@@ -182,10 +170,8 @@ final class BookmarkPages {
                     ResponseBody body = response.body();
                     if (!response.isSuccessful()) failHttp(page, i, response.code());
                     else if (body == null) fail(page, i, "服务器返回空内容".getBytes(UTF_8));
-                    else if (body.contentLength() > 6 * 1024 * 1024) fail(page, i, "资源超过 6 MB 限制".getBytes(UTF_8));
                     else {
-                        byte[] asset = bounded(body.byteStream(), 6 * 1024 * 1024);
-                        total += asset.length;
+                        byte[] asset = budget.read(body.byteStream(), body.contentLength());
                         String mime = body.contentType() == null ? "" : body.contentType().toString();
                         supply(page, i, url.toString().getBytes(UTF_8), mime.getBytes(UTF_8), asset);
                     }
@@ -202,7 +188,7 @@ final class BookmarkPages {
                 break;
             }
         }
-        String remaining = total >= 32 * 1024 * 1024 ? "网页资源总量达到 32 MB 限制" : "下载超时，请重试";
+        String remaining = budget.exhausted() ? ArchiveBudget.TOTAL_LIMIT : "下载超时，请重试";
         for (; i < count(page); i++) fail(page, i, remaining.getBytes(UTF_8));
     }
 }
