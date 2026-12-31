@@ -304,6 +304,8 @@ std::vector<Entry> SqlVault::folders() const {
 }
 
 std::vector<Entry> SqlVault::site(std::string_view origin) const {
+    // 未设置网址或无法解析的条目共用空索引键。与远端一致，仅允许规范的 HTTPS 来源参与查询。
+    if (origin.empty() || credentialOrigin(origin) != origin) return {};
     std::lock_guard guard(mutex_);
     Statement q(db_, "SELECT id,title,username FROM items WHERE bookmarks=0 AND deleted=0 AND origin=? AND kind='login' ORDER BY id");
     q.bind(1,origin);

@@ -1,4 +1,4 @@
-// 使用实际远端存储实现与合成内存对象服务，测试条件访问和清单回执，不连接真实 WebDAV。
+// 用临时本地库和合成内存对象服务核对站点索引、条件访问和清单回执，不连接真实 WebDAV。
 #include "remote_vault.hpp"
 #include "sql_vault.hpp"
 #include <QTemporaryDir>
@@ -37,6 +37,36 @@ public:
         return {201, {}, omitTag ? "" : next};
     }
 };
+
+// 同一批记录在本地和远端必须按相同来源筛选，空来源不能代表所有未配置站点的登录项。
+void checkSiteLookup() {
+    QTemporaryDir temp;
+    check(temp.isValid(), "无法创建测试目录");
+    auto local = SqlVault::create(Path(temp.filePath("sites.gsync").toStdWString()), "synthetic-test-only");
+    auto row = local->current(true).front();
+    row["id"] = "10000000-1111-4111-8111-111111111111";
+    auto& item = row["item"];
+    item["id"] = "20000000-1111-4111-8111-111111111111";
+    item["kind"] = "login";
+    item["fields"] = Json{{"username", "synthetic"}};
+    item["urls"] = Json::array();
+    auto other = row;
+    other["id"] = "30000000-1111-4111-8111-111111111111";
+    other["item"]["id"] = "40000000-1111-4111-8111-111111111111";
+    other["item"]["urls"] = Json::array({"https://Example.invalid:8443/login"});
+    const Json records[] = {row, other};
+    local->commit(false, local->generation(), records);
+    auto remote = restoreRemoteVault(std::make_shared<MemoryObjects>(), "synthetic-test-only", *local);
+    auto verify = [](const RevisionStore& store) {
+        for (const auto* origin : {"", "http://example.invalid", "https://example.invalid",
+                                   "https://example.invalid:8443/login"})
+            check(store.site(origin).empty(), "无效来源或不同端口返回了登录项");
+        const auto rows = store.site("https://example.invalid:8443");
+        check(rows.size() == 1 && rows.front().username == "synthetic", "规范来源没有命中唯一登录项");
+    };
+    verify(*local);
+    verify(*remote);
+}
 
 // 新开会话复用首次读取。上传成功后下一轮只探测一次，换成回退的独立会话也不能降低已确认代次。
 void checkSyncReceipt() {
@@ -105,7 +135,7 @@ void checkManifest() {
 }
 
 int main() {
-    try { checkManifest(); checkSyncReceipt(); }
+    try { checkManifest(); checkSyncReceipt(); checkSiteLookup(); }
     catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -22,6 +22,8 @@ std::string credentialOrigin(std::string_view url) {
 }
 std::vector<Entry> Vault::site(std::string_view origin) const {
     if (store_) return store_->site(origin);
+    // 旧格式没有站点索引，在展开条目前排除空来源，避免匹配所有无网址的记录。
+    if (origin.empty() || credentialOrigin(origin) != origin) return {};
     auto rows = entries();
     std::erase_if(rows,[&](const Entry& row) { return row.kind!="login" || credentialOrigin(row.url)!=origin; });
     return rows;
