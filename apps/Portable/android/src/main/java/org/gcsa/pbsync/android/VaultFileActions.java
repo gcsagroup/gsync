@@ -26,7 +26,14 @@ final class VaultFileActions {
         Mode(int request) { this.request = request; }
     }
     // 选择文件会离开应用，跨锁定只保留校验身份和版本所需的标识，不保留文件名、缩略图或正文。
-    private record Pending(Mode mode,String vault,boolean books,String item,String attachment,String version) {}
+    // 复制库或从备份恢复时可以保留原身份。只有位置和身份同时匹配，才能继续上次选择器的操作。
+    record Scope(String vault, String location) {
+        boolean matches(String currentVault, String currentLocation) {
+            return vault != null && !vault.isEmpty() && vault.equals(currentVault)
+                && location != null && !location.isEmpty() && location.equals(currentLocation);
+        }
+    }
+    private record Pending(Mode mode, Scope scope, boolean books, String item, String attachment, String version) {}
     private final MainActivity app;
     private final VaultLocations locations;
     private Pending pending;
@@ -40,7 +47,7 @@ final class VaultFileActions {
     /** 添加始终分配新 ID，同名文件也不会覆盖已有附件。 */
     boolean addAttachment(AttachmentList list, AttachmentSection target) {
         if (!app.startAttachmentPicker(target, null)) return false;
-        pending = new Pending(Mode.ADD, list.vault(), list.books(), list.item(), "", list.version());
+        pending = new Pending(Mode.ADD, new Scope(list.vault(), locations.recent()), list.books(), list.item(), "", list.version());
         selected = null;
         return true;
     }
@@ -51,7 +58,7 @@ final class VaultFileActions {
             Toast.makeText(app, "暂时无法打开保存位置，请稍后重试。", Toast.LENGTH_SHORT).show();
             return;
         }
-        pending = new Pending(Mode.EXPORT, list.vault(), list.books(), list.item(), file.id(), list.version());
+        pending = new Pending(Mode.EXPORT, new Scope(list.vault(), locations.recent()), list.books(), list.item(), file.id(), list.version());
         selected = null;
     }
 
@@ -77,7 +84,8 @@ final class VaultFileActions {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             if (!backup) intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            pending = new Pending(backup ? Mode.BACKUP : Mode.RESTORE, session.storage().identity(), false, "", "", "");
+            Scope scope = new Scope(session.storage().identity(), locations.recent());
+            pending = new Pending(backup ? Mode.BACKUP : Mode.RESTORE, scope, false, "", "", "");
             selected = null;
             app.startActivityForResult(intent, PICK);
         } catch (Exception error) {
@@ -114,7 +122,10 @@ final class VaultFileActions {
         if(pending==null || selected==null) return false;
         Pending op=pending; Uri uri=selected; selected=null; pending=null;
         try {
-            if(!op.vault.equals(session.storage().identity())) { app.setStatus("请切换回刚才的保险库再试。"); return false; }
+            if (!op.scope.matches(session.storage().identity(), locations.recent())) {
+                app.setStatus("保险库或位置已改变，请在原保险库重新选择文件。");
+                return false;
+            }
             if (op.mode == Mode.EXPORT) {
                 download(session, op, uri, target == null);
             } else if (op.mode == Mode.ADD && target != null) {
