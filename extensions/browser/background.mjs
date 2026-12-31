@@ -4,27 +4,15 @@ import {encrypt,decrypt} from './crypto.mjs';
 import {originOf,sameOrigin} from './policy.mjs';
 import {BookmarkSync} from './bookmarks.mjs';
 import {DirectSession} from './direct-session.mjs';
+import {connectionState} from './connection-state.mjs';
 const api=globalThis.browser??chrome;
-let direct, sessionEpoch=0;
+const connections = connectionState(api.storage, (access, profile) => DirectSession.open(access, api, profile));
 const remoteMode=async()=> (await api.storage.local.get('connectionMode')).connectionMode==='webdav';
-function unlocked() { if(!direct) throw new Error('请在设置中解锁服务器上的保险库'); return direct; }
-async function credential(request) { return await remoteMode()?unlocked().credential(request):native(request); }
-// 切换位置使旧网页票据与异步解锁失效；恢复同步前须显式确认所连接的远端库。
-async function connection(action,access) {
-  const epoch=++sessionEpoch;
-  direct?.close(); direct=undefined;
-  await api.storage.session.clear();
-  if(action!=='unlockRemote') {
-    await api.storage.local.set({connectionMode:action==='useLocal'?'local':'webdav',remoteEnabled:false});
-    return;
-  }
-  await api.storage.local.set({connectionMode:'webdav',remoteEnabled:false});
-  let {remoteProfile}=await api.storage.local.get('remoteProfile');
-  if(!remoteProfile) { remoteProfile=crypto.randomUUID(); await api.storage.local.set({remoteProfile}); }
-  const opened=await DirectSession.open(access,api,remoteProfile);
-  if(epoch!==sessionEpoch) { opened.close(); throw new Error('连接已切换'); }
-  direct=opened; await api.storage.local.set({remoteAddress:opened.vault.url.href});
+function unlocked() {
+  if (!connections.current) throw new Error('请在设置中解锁服务器上的保险库');
+  return connections.current;
 }
+async function credential(request) { return await remoteMode()?unlocked().credential(request):native(request); }
 async function native(payload) {
   const {pairingToken}=await api.storage.local.get('pairingToken');if(!pairingToken)throw new Error('请先在设置中配对本机 App');
   const request=await encrypt(payload,pairingToken),wire=await api.runtime.sendNativeMessage('com.gcsa.pbsync',request);
@@ -65,9 +53,30 @@ api.alarms.onAlarm.addListener(async alarm => {
 });
 const bookmarks=new BookmarkSync(api,native,globalThis.chrome && !api.runtime.getBrowserInfo ? new NativeWrites(api) : null);
 let queued=false;
-function schedule(){if(queued)return;queued=true;setTimeout(async()=>{queued=false;try{if(await remoteMode()) { if(direct && (await api.storage.local.get('remoteEnabled')).remoteEnabled) await direct.bookmarks('sync',false); return; } const {bookmarkConnected}=await api.storage.local.get('bookmarkConnected');if(bookmarkConnected)await bookmarks.sync();}catch{await api.action.setBadgeText({text:'!'});}},1000);}
+function schedule() {
+  if (queued) return;
+  queued = true;
+  setTimeout(async () => {
+    queued = false;
+    try {
+      const {current:session, generation} = connections;
+      const settings = await api.storage.local.get(['connectionMode', 'remoteEnabled', 'bookmarkConnected']);
+      if (generation !== connections.generation) return;
+      if (settings.connectionMode === 'webdav') {
+        if (session && session === connections.current && settings.remoteEnabled)
+          await session.bookmarks('sync', false);
+      } else if (settings.bookmarkConnected) await bookmarks.sync();
+    } catch { await api.action.setBadgeText({text:'!'}); }
+  }, 1000);
+}
 for(const event of ['onCreated','onChanged','onMoved','onChildrenReordered','onImportEnded'])api.bookmarks[event]?.addListener(schedule);
-api.bookmarks.onRemoved.addListener((id, info) => remoteMode().then(remote=>remote ? direct?.bookmarks('removed',{id,info}):bookmarks.recordRemoval(id,info)).then(schedule).catch(() => api.action.setBadgeText({text:'!'})));
+api.bookmarks.onRemoved.addListener((id, info) => {
+  const {current:session, generation} = connections;
+  remoteMode().then(remote => {
+    if (generation !== connections.generation || session !== connections.current) return;
+    return remote ? session?.bookmarks('removed', {id,info}) : bookmarks.recordRemoval(id,info);
+  }).then(schedule).catch(() => api.action.setBadgeText({text:'!'}));
+});
 api.alarms.create('pbsync-reconcile',{periodInMinutes:1});
 api.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='pbsync-reconcile')schedule();});
 async function activeTab(){const [tab]=await api.tabs.query({active:true,currentWindow:true});if(!tab?.id||!originOf(tab.url))throw new Error('仅允许当前 HTTPS 网页');return tab;}
@@ -129,13 +138,13 @@ api.runtime.onMessage.addListener((message,sender,sendResponse)=>{
     }
     if(sender.id!==api.runtime.id||!sender.url?.startsWith(api.runtime.getURL('')))throw new Error('扩展调用来源无效');
     switch(message.action){
-      case 'unlockRemote': case 'lockRemote': case 'useLocal': return connection(message.action,message.access);
-      case 'connection':return {remote:await remoteMode(),unlocked:!!direct};
+      case 'unlockRemote': case 'lockRemote': case 'useLocal': return connections.change(message.action,message.access);
+      case 'connection':return {remote:await remoteMode(),unlocked:!!connections.current};
       case 'previewBookmarks':return await remoteMode()?unlocked().bookmarks('preview'):bookmarks.preview();
       case 'syncBookmarks': {
         if(!await remoteMode()) return bookmarks.sync({firstConfirmed:message.firstConfirmed===true});
         const vault=unlocked(), result=await vault.bookmarks('sync',message.firstConfirmed);
-        if(vault===direct && message.firstConfirmed && !result?.busy) await api.storage.local.set({remoteEnabled:true});
+        if (message.firstConfirmed === true && !result?.busy) await connections.enable(vault);
         return result;
       }
       case 'credentials':{const tab=await activeTab();return {items:await credential({command:'credential.list',url:tab.url}),origin:originOf(tab.url)};}
