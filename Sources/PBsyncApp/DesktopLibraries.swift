@@ -201,9 +201,10 @@ struct DesktopPasswordLibrary: View {
     let edit: (Item) -> Void
     let delete: (Item) -> Void
 
-    private var rows: [Item] { model.visibleItems.filter { source == nil || VaultItemSource($0) == source } }
-
     var body: some View {
+        // 空状态、列表和详情共用本次渲染的同一批修订；未限制来源时直接使用原数组。
+        let items = model.visibleItems
+        let rows = source.map { selected in items.filter { VaultItemSource($0) == selected } } ?? items
         VStack(alignment: .leading, spacing: 0) {
             Picker("来源", selection: $source) {
                 Text("全部来源").tag(Optional<VaultItemSource>.none)

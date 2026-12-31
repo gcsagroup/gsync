@@ -1,3 +1,4 @@
+// Apple 客户端的界面状态和已解锁空间操作。列表仅使用本次读取的快照，不持久化搜索结果。
 import Foundation
 import LocalAuthentication
 import SwiftUI
@@ -17,6 +18,46 @@ struct ExportDocument: FileDocument {
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+extension SpaceState {
+    /// 从同一份最新修订筛选可见行。搜索和回收站跨目录，正常浏览只显示当前目录的直接子项。
+    func libraryItems(search: String, showDeleted: Bool, folder: UUID?) -> [Item] {
+        let live = current
+        var validParents = [UUID: Bool]()
+        var rows = [Item]()
+        for revision in live.values where revision.deleted == showDeleted {
+            let item = revision.item
+            if !search.isEmpty {
+                // 只搜索界面允许的字段，不把密码、备注和附件内容作为匹配依据。
+                guard item.title.localizedCaseInsensitiveContains(search)
+                    || item.urls.contains(where: { $0.localizedCaseInsensitiveContains(search) })
+                    || item.fields["username"]?.localizedCaseInsensitiveContains(search) == true else { continue }
+            } else if kind == .bookmarks && !showDeleted {
+                // 同一父目录的整条祖先链只核对一次。失效或循环的父链仍按存储层约定回到根目录。
+                var parent = item.parentID
+                if let id = parent {
+                    if let folder, folder != id { continue }
+                    if validParents[id] == nil {
+                        validParents[id] = effectiveParent(of: item, live: live) != nil
+                    }
+                    if validParents[id] == false { parent = nil }
+                }
+                guard parent == folder else { continue }
+            }
+            rows.append(item)
+        }
+        // 只排序筛选结果。密码库中的同名条目也按稳定身份打破平局，避免回收站随字典顺序跳动。
+        rows.sort {
+            if $0.order != $1.order { return $0.order < $1.order }
+            if kind != .bookmarks {
+                let comparison = $0.title.localizedStandardCompare($1.title)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+            }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        return rows
+    }
 }
 
 @MainActor final class AppModel: ObservableObject {
@@ -107,18 +148,7 @@ struct ExportDocument: FileDocument {
         return "\(label)（已锁定）"
     }
     var visibleItems: [Item] {
-        guard let current else { return [] }
-        let live = current.current
-        let candidates = showDeleted ? current.current.values.filter(\.deleted).map(\.item) : current.items
-        return candidates.filter { item in
-            let textMatch = search.isEmpty || item.title.localizedCaseInsensitiveContains(search) || item.urls.contains { $0.localizedCaseInsensitiveContains(search) } || (item.fields["username"] ?? "").localizedCaseInsensitiveContains(search)
-            let folderMatch = !search.isEmpty || showDeleted || current.kind != .bookmarks || current.effectiveParent(of: item, live:live) == selectedFolder
-            return textMatch && folderMatch
-        }.sorted {
-            if $0.order != $1.order { return $0.order < $1.order }
-            if current.kind == .bookmarks { return $0.id.uuidString < $1.id.uuidString }
-            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
+        current?.libraryItems(search: search, showDeleted: showDeleted, folder: selectedFolder) ?? []
     }
     init(root profile: URL? = nil, startBrowserBridge: Bool = true, unifiedOnly: Bool = false) {
         usesSeparateProfile = profile != nil || ProcessInfo.processInfo.arguments.contains("--profile")

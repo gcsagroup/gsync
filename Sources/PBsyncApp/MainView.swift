@@ -1,3 +1,4 @@
+// Apple 主窗口按当前解锁状态切换空间。移动端列表仅在本次视图构建期间复用可见行。
 import SwiftUI
 import PBsyncCore
 import UniformTypeIdentifiers
@@ -315,11 +316,12 @@ struct MainView: View {
                 }.padding(16)
                 if model.current?.clockWarning == true { Label("检测到设备时间异常；已保留冲突历史，请核对设备时间。", systemImage: "clock.badge.exclamationmark").font(.caption).foregroundStyle(.orange).padding(8) }
                 Divider()
-                if model.visibleItems.isEmpty {
+                let rows = model.visibleItems
+                if rows.isEmpty {
                     ContentUnavailableView(model.showDeleted ? "回收站是空的" : (model.search.isEmpty ? "从第一条内容开始" : "没有找到匹配内容"), systemImage: model.showDeleted ? "trash" : "tray", description: Text(model.search.isEmpty ? "新增条目，或通过文件导入现有数据。" : "试试其他标题、网址或用户名。"))
                 } else {
                     List(selection: $selection) {
-                        ForEach(model.visibleItems) { item in
+                        ForEach(rows) { item in
                             HStack(spacing: 14) {
                                 Image(systemName: icon(item.kind)).font(.title3).foregroundStyle(.tint).frame(width: 38, height: 38).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                                 VStack(alignment: .leading, spacing: 4) {
