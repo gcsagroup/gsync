@@ -4,51 +4,95 @@ import Darwin
 import Network
 import Security
 
-/// 仅解码单次 HTTP/1.1 响应。拒绝长度矛盾、半截分块和未支持的压缩结果，防止截断正文进入分析。
+/// 每条连接只解码一条 HTTP/1.x 响应。拒绝长度矛盾、半截分块和未支持的压缩结果。
 struct StaticPageResponse {
+    private static let bodyLimit = 2_097_152
+    private static let headerLimit = 65_536
+    private static let uniqueFields: Set<String> = ["content-length", "transfer-encoding", "location",
+                                                     "content-type", "content-encoding"]
     let status: Int
     let headers: [String: String]
     let body: Data
 
     init(_ data: Data) throws {
-        guard let boundary = data.range(of: Data("\r\n\r\n".utf8)), boundary.lowerBound < 65536,
+        guard let boundary = data.range(of: Data("\r\n\r\n".utf8)),
+              boundary.lowerBound - data.startIndex < Self.headerLimit,
               let header = String(data: data[..<boundary.lowerBound], encoding: .isoLatin1) else { throw PBError.damaged }
         let lines = header.components(separatedBy: "\r\n")
         let first = lines[0].split(separator: " ")
-        guard first.count >= 2, first[0].hasPrefix("HTTP/1."), let code = Int(first[1]) else { throw PBError.damaged }
+        // 状态码会传入只接受 Int32 的共享提示接口，在解析入口限定为有效的三位数。
+        guard first.count >= 2, first[0] == "HTTP/1.0" || first[0] == "HTTP/1.1",
+              first[1].utf8.count == 3, let code = Int(first[1]), (100...599).contains(code) else { throw PBError.damaged }
         status = code
         var fields = [String: String]()
         for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { throw PBError.damaged }
-            let name = line[..<colon].lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if fields[name] != nil && ["content-length","transfer-encoding","location"].contains(name) { throw PBError.damaged }
+            let (name, value) = try Self.field(line)
+            if fields[name] != nil && Self.uniqueFields.contains(name) { throw PBError.damaged }
             fields[name] = value
         }
         headers = fields
         guard code == 200 else { body = Data(); return }
         guard (fields["content-encoding"] ?? "identity").lowercased() == "identity" else { throw PBError.unsupported }
-        let raw = Data(data[boundary.upperBound...])
+        // 分块时直接遍历原响应切片，避免先复制一份包含分块头的完整正文。
+        let raw = data[boundary.upperBound...]
         if let transfer = fields["transfer-encoding"] {
             guard transfer.lowercased() == "chunked", fields["content-length"] == nil else { throw PBError.damaged }
             body = try Self.chunks(raw)
         } else {
-            if let size = fields["content-length"], Int(size) != raw.count { throw PBError.damaged }
-            body = raw
+            if let size = fields["content-length"] {
+                guard size.utf8.allSatisfy({ (48...57).contains($0) }), Int(size) == raw.count else { throw PBError.damaged }
+            }
+            guard raw.count <= Self.bodyLimit else { throw PBError.quota }
+            body = Data(raw)
         }
-        guard body.count <= 2_097_152 else { throw PBError.quota }
+    }
+
+    // 字段名必须是 ASCII 标记，冒号前的空白不能使长度或编码字段绕过重复检查。
+    private static func field(_ line: String) throws -> (String, String) {
+        guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
+              !line.utf8.contains(where: { $0 == 0 || $0 == 10 || $0 == 13 }) else { throw PBError.damaged }
+        let name = line[..<colon]
+        guard name.utf8.allSatisfy({ byte in
+            switch byte {
+            case 48...57, 65...90, 97...122: return true
+            default: return "!#$%&'*+-.^_`|~".utf8.contains(byte)
+            }
+        }) else { throw PBError.damaged }
+        return (name.lowercased(), line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+    }
+
+    // 连接关闭后没有下一条响应。零块后只允许完整尾字段及一个结束空行，尾字段不得重定义解码依据。
+    private static func validateTrailers(_ data: Data) throws {
+        if data.elementsEqual([13, 10]) { return }
+        guard data.count <= headerLimit, data.suffix(4).elementsEqual([13, 10, 13, 10]),
+              let text = String(data: data.dropLast(4), encoding: .isoLatin1) else { throw PBError.damaged }
+        for line in text.components(separatedBy: "\r\n") {
+            let (name, _) = try field(line)
+            guard !uniqueFields.contains(name) else { throw PBError.damaged }
+        }
     }
 
     private static func chunks(_ raw: Data) throws -> Data {
         let end = Data("\r\n".utf8)
-        var cursor = 0, output = Data()
-        while let line = raw.range(of: end, in: cursor..<raw.count) {
+        var cursor = raw.startIndex, output = Data()
+        while let line = raw.range(of: end, in: cursor..<raw.endIndex) {
             let size = raw[cursor..<line.lowerBound].prefix { $0 != 59 }
-            guard !size.isEmpty, size.count <= 16, let n = Int(String(decoding: size, as: UTF8.self), radix: 16),
-                  n >= 0, n <= raw.count - line.upperBound - 2 else { throw PBError.damaged }
+            guard !size.isEmpty, size.count <= 16 else { throw PBError.damaged }
+            // 按字节解析十六进制，不为每个块分配字符串。逐位检查剩余额度也限制了下一步乘法的范围。
+            var n = 0
+            for byte in size {
+                switch byte {
+                case 48...57: n = n * 16 + Int(byte) - 48
+                case 65...70: n = n * 16 + Int(byte) - 55
+                case 97...102: n = n * 16 + Int(byte) - 87
+                default: throw PBError.damaged
+                }
+                guard n <= bodyLimit - output.count else { throw PBError.quota }
+            }
             cursor = line.upperBound
+            guard n <= raw.endIndex - cursor - 2 else { throw PBError.damaged }
             if n == 0 {
-                guard raw[cursor...].starts(with: end) || raw[cursor...].suffix(4).elementsEqual([13,10,13,10]) else { throw PBError.damaged }
+                try validateTrailers(raw[cursor...])
                 return output
             }
             output.append(raw[cursor..<(cursor+n)])
