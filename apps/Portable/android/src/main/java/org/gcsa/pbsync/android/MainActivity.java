@@ -68,9 +68,8 @@ public final class MainActivity extends Activity {
     private record BrowseState(String folder, boolean trash, String query) {}
     private BrowseState otherSpace = new BrowseState(null, false, "");
     private final java.util.Map<String,Entry> folderTrail=new java.util.HashMap<>();
-    private boolean globalRows;
     private long directoryGeneration=-1;
-    private List<Entry> allRows = java.util.Collections.emptyList();
+    private LibraryRows libraryRows = new LibraryRows(List.of(), false);
     private boolean bookmarks = true;
     private enum Page { LIBRARY, SYNC, ASSISTANT }
     private Page currentPage = Page.LIBRARY;
@@ -152,7 +151,7 @@ public final class MainActivity extends Activity {
             trash = otherSpace.trash();
             searchQuery = otherSpace.query();
             otherSpace = previous;
-            allRows = java.util.Collections.emptyList();
+            libraryRows = new LibraryRows(List.of(), false);
         }
         selectPage(Page.LIBRARY);
     }
@@ -177,7 +176,7 @@ public final class MainActivity extends Activity {
         otherSpace = new BrowseState(null, false, "");
         libraryName = "";
         notice = "";
-        allRows = java.util.Collections.emptyList();
+        libraryRows = new LibraryRows(List.of(), false);
         folderTrail.clear();
     }
 
@@ -489,7 +488,7 @@ public final class MainActivity extends Activity {
             searchQuery = query;
             // 只有从目录切换到全库搜索或清空搜索时才重新读取索引。
             boolean globalSearch = !query.trim().isEmpty();
-            if (bookmarks && !trash && globalRows != globalSearch) loadRows(false);
+            if (bookmarks && !trash && libraryRows.global() != globalSearch) loadRows(false);
             else filterRows();
         }, row -> {
             if (busy) return;
@@ -527,7 +526,10 @@ public final class MainActivity extends Activity {
     private void changeFolder(String id) {
         if (busy) return;
         dismissKeyboard();
-        for(Entry row:allRows) if(row.id().equals(id)) folderTrail.put(id,row);
+        for (Entry row : libraryRows.entries()) if (row.id().equals(id)) {
+            folderTrail.put(id, row);
+            break;
+        }
         folder = id;
         notice = "";
         searchQuery = "";
@@ -535,31 +537,30 @@ public final class MainActivity extends Activity {
     }
 
     // 目录读取 64 行，额外一行用于控制续页入口。搜索范围变化时重新读取相应索引。
-    private record DirectoryResult(List<Entry> rows,long generation,boolean continuing) {}
+    private record DirectoryResult(LibraryRows rows, long generation, boolean continuing, boolean more) {}
     private void loadRows(boolean append) {
         // 选择器返回时先处理所选文件，避免后台同步刷新占用唯一的交互任务。
         if (library == null || busy || attachmentPicker != null) return;
         SpaceSession current=session;
         boolean global=!bookmarks || trash || !searchQuery.trim().isEmpty(), deleted=trash;
         String parent=folder;
-        Entry after=append && !allRows.isEmpty()?allRows.get(allRows.size()-1):null;
+        List<Entry> loaded = libraryRows.entries();
+        Entry after = append && !libraryRows.global() && !loaded.isEmpty() ? loaded.get(loaded.size() - 1) : null;
         long savedGeneration=directoryGeneration;
         work(()->{
-            if(global) return new DirectoryResult(current.entries(deleted),-1,false);
+            if (global) return new DirectoryResult(new LibraryRows(current.entries(deleted), true), -1, false, false);
             long generation=current.storage().generation();
             boolean continuing=after!=null && savedGeneration==generation;
             var result=current.directory(parent,continuing?after:null,65);
             if(generation!=current.storage().generation()) throw new VaultException("保险库内容已更改，请刷新后重试。");
-            return new DirectoryResult(result,generation,continuing);
+            boolean more = result.size() > 64;
+            return new DirectoryResult(new LibraryRows(more ? result.subList(0, 64) : result, false), generation, continuing, more);
         },result->{
-            globalRows=global;
             if(!java.util.Objects.equals(folder,parent) || trash!=deleted || global!=(!bookmarks || trash || !searchQuery.trim().isEmpty())) { loadRows(false); return; }
-            var page=result.rows(); directoryGeneration=result.generation();
-            boolean more=!global && page.size()>64;
-            List<Entry> next=result.continuing()?new ArrayList<>(allRows):new ArrayList<>();
-            next.addAll(more?page.subList(0,64):page);
-            allRows=next;
-            library.pagination(more);
+            directoryGeneration = result.generation();
+            if (result.continuing()) libraryRows.append(result.rows());
+            else libraryRows = result.rows();
+            library.pagination(result.more());
             filterRows();
         },false);
     }
@@ -570,19 +571,8 @@ public final class MainActivity extends Activity {
 
     private void filterRows() {
         if (library == null) return;
-        String query = searchQuery.trim().toLowerCase(java.util.Locale.ROOT);
-        List<Entry> visible = new ArrayList<>();
-        for (Entry entry : allRows) {
-            if (query.isEmpty()) {
-                if (!trash && !java.util.Objects.equals(folder, entry.parent())) continue;
-            } else {
-                String words = (entry.title() + "\n" + entry.url() + "\n" + entry.username())
-                    .toLowerCase(java.util.Locale.ROOT);
-                if (!words.contains(query)) continue;
-            }
-            visible.add(entry);
-        }
-        count.setText(library.display(visible, !query.isEmpty()));
+        String query = searchQuery.trim();
+        count.setText(library.display(libraryRows.visible(query, folder, trash), !query.isEmpty()));
     }
 
     private void dismissKeyboard() {
