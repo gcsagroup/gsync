@@ -52,6 +52,11 @@ if(PBSYNC_QT_TESTS)
     target_include_directories(VaultLocationsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(VaultLocationsCheck PRIVATE Qt6::Core vault_core)
     add_test(NAME Windows-VaultLocations COMMAND VaultLocationsCheck)
+    # 仅核对服务托盘底图的取样范围，不启动托盘或 HTTP 服务。
+    add_executable(ServiceTrayLayersCheck ../tests/service_tray_layers_check.cpp)
+    target_include_directories(ServiceTrayLayersCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ServiceTrayLayersCheck PRIVATE Qt6::Gui)
+    add_test(NAME Windows-ServiceTrayLayers COMMAND ServiceTrayLayersCheck)
     # 只对临时目录使用当前账号的 DPAPI，验证配置拒写和最近使用顺序，不启动监听。
     add_executable(ServiceProfilesCheck service_profiles.cpp ../tests/service_profiles_check.cpp)
     target_include_directories(ServiceProfilesCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

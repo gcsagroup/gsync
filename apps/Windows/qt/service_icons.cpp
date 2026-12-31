@@ -1,23 +1,10 @@
 // 同步服务的图标仅在 Qt 主线程合成。窗口保留原资源的留白，托盘独立使用满幅副本。
 #include "service.hpp"
+#include "service_tray_layers.hpp"
 #include <QPainter>
 #include <QPainterPath>
 
 namespace {
-// 直接从大图裁切再缩小，避免将 14 像素的小图二次放大。忽略抗锯齿留下的极淡孤立像素，
-// 只取整体外接矩形，内部图案、圆角与透明度均保留。
-QImage traySource() {
-    const auto source = QIcon(QStringLiteral(":/Gsync.ico")).pixmap(QSize(256, 256), 1.0).toImage();
-    QRect bounds;
-    for (int y = 0; y < source.height(); ++y) {
-        for (int x = 0; x < source.width(); ++x) {
-            if (qAlpha(source.pixel(x, y)) > 4)
-                bounds |= QRect(x, y, 1, 1);
-        }
-    }
-    return bounds.isEmpty() ? source : source.copy(bounds);
-}
-
 // 高光绕图标中心匀速走正圆。每一瓣先旋转再沿同一半径平移，不依赖锁的轮廓。
 QPixmap trayHighlight(qreal progress) {
     QPainterPath petal(QPointF(-8, 0));
@@ -81,20 +68,23 @@ QIcon DavService::windowIcon() const {
 }
 
 QIcon DavService::trayIcon(std::optional<qreal> progress) const {
-    static const QImage source = traySource();
+    // 整圈 36 帧共享七份只读底图。只缓存 QImage，退出时不依赖图形后端销毁 QPixmap。
+    static const auto bases = serviceTray::baseLayers(
+        QIcon(QStringLiteral(":/Gsync.ico")).pixmap(QSize(256, 256), 1.0).toImage());
+    if (bases.isEmpty()) return windowIcon();
     const bool rotating = progress.has_value() && running() && !stopping();
     const auto overlay = rotating ? trayHighlight(*progress) : QPixmap();
-    const QIcon status(QStringLiteral(":") + statusIcon().path());
+    const auto status = rotating ? QIcon() : QIcon(QStringLiteral(":") + statusIcon().path());
     QIcon result;
-    for (int size : {16, 20, 24, 32, 40, 48, 64}) {
-        auto layer = QPixmap::fromImage(source.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    for (const auto &base : bases) {
+        auto layer = QPixmap::fromImage(base);
         QPainter painter(&layer);
         if (rotating) {
             // 只叠色，不改变托盘的透明轮廓。高光可自然掠过锁身边缘。
             painter.setCompositionMode(QPainter::CompositionMode_SourceAtop);
             painter.drawPixmap(0, 0, overlay.scaled(layer.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
         } else {
-            paintBadge(painter, status, size);
+            paintBadge(painter, status, base.width());
         }
         painter.end();
         result.addPixmap(layer);
