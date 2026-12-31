@@ -5,6 +5,32 @@ import PBsyncCore
 @testable import PBsyncApp
 
 final class DesktopVaultTests: XCTestCase {
+    /// 移动菜单保留目录显示顺序，禁用子孙、失去父级的目录和循环链，正常的同名目录仍可选。
+    func testBookmarkMenuUsesLiveFoldersOnly() {
+        let root = Item(kind: .folder, title: "资料", order: 1)
+        let child = Item(kind: .folder, title: "文章", parentID: root.id, order: 2)
+        let sibling = Item(kind: .folder, title: "文章", order: 3)
+        let deleted = Item(kind: .folder, title: "已删除")
+        let orphan = Item(kind: .folder, title: "孤立", parentID: deleted.id, order: 4)
+        var loop = Item(kind: .folder, title: "循环", order: 5)
+        loop.parentID = loop.id
+        let bookmark = Item(kind: .bookmark, title: "非目录")
+        let invalid = Item(kind: .folder, title: "父级不是目录", parentID: bookmark.id, order: 6)
+        let rows = [loop, deleted, child, root, sibling, orphan, bookmark, invalid].map {
+            Revision(deviceID: UUID(), time: LogicalTime(milliseconds: 1), item: $0, deleted: $0.id == deleted.id)
+        }
+        let folders = DesktopBookmarkFolders(SpaceState(name: "测试", kind: .bookmarks, revisions: rows))
+        XCTAssertEqual(folders.items.map(\.id), [root, child, sibling, orphan, loop, invalid].map(\.id))
+        XCTAssertEqual(folders.destination(child, moving: root.id).path, "资料 / 文章")
+        XCTAssertFalse(folders.destination(child, moving: root.id).enabled)
+        XCTAssertTrue(folders.destination(sibling, moving: root.id).enabled)
+        for folder in [orphan, loop, invalid] {
+            let target = folders.destination(folder, moving: root.id)
+            XCTAssertFalse(target.enabled)
+            XCTAssertEqual(target.path, folder.title)
+        }
+    }
+
     /// 无记录直接欢迎，已核对的文件直接解锁。远端缺少登录信息时允许从连接页退回欢迎页。
     func testHomeUsesOnlyAvailableLocationsAndCredentials() {
         let local = VaultLocation(display: "/fixture/work.gsync", permission: Data([1]))

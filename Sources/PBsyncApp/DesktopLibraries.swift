@@ -1,3 +1,4 @@
+// macOS 收藏与账号库视图。菜单只基于当前显示快照生成候选，提交时由存储层再次核对条目。
 #if os(macOS)
 import SwiftUI
 import PBsyncCore
@@ -7,9 +8,9 @@ private struct BookmarkFolder: Identifiable {
     let children: [BookmarkFolder]?
     var id: UUID { item.id }
 
-    static func tree(in state: SpaceState) -> [Self] {
+    static func tree(in state: SpaceState, folders: [Item]) -> [Self] {
         let live = state.current
-        let groups = Dictionary(grouping: state.items.filter { $0.kind == .folder }) {
+        let groups = Dictionary(grouping: folders) {
             state.effectiveParent(of: $0, live: live)
         }
         func branch(_ parent: UUID?) -> [Self] {
@@ -22,6 +23,33 @@ private struct BookmarkFolder: Identifiable {
     }
 }
 
+/// 侧栏与移动菜单共享本次显示的有序目录。索引只包含存活目录，不能跨同步或锁库复用。
+struct DesktopBookmarkFolders {
+    let items: [Item]
+    private let byID: [UUID: Item]
+
+    init(_ state: SpaceState) {
+        let folders = state.items.filter { $0.kind == .folder }
+        items = folders
+        byID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+    }
+
+    /// 一次遍历同时生成路径并排除子孙。断链或成环时与侧栏一致仅显示本级，不能选为移动目标。
+    func destination(_ folder: Item, moving: UUID) -> (path: String, enabled: Bool) {
+        var seen: Set<UUID> = [folder.id]
+        var titles = [folder.title]
+        var enabled = folder.id != moving
+        var parent = folder.parentID
+        while let id = parent {
+            guard seen.insert(id).inserted, let next = byID[id] else { return (folder.title, false) }
+            if id == moving { enabled = false }
+            titles.append(next.title)
+            parent = next.parentID
+        }
+        return (titles.reversed().joined(separator: " / "), enabled)
+    }
+}
+
 struct DesktopBookmarkLibrary: View {
     @EnvironmentObject private var model: AppModel
     @Binding var selection: UUID?
@@ -30,14 +58,14 @@ struct DesktopBookmarkLibrary: View {
     let delete: (Item) -> Void
 
     private var arranging: Bool { model.search.isEmpty && !model.showDeleted }
-    private var rows: [Item] { model.visibleItems }
-    private var current: Item? { rows.first { $0.id == selection } }
 
     var body: some View {
+        let rows = model.visibleItems
+        let folders = DesktopBookmarkFolders(state)
         HSplitView {
             List {
                 folderRow("根目录", icon: "square.stack", id: nil)
-                OutlineGroup(BookmarkFolder.tree(in: state), children: \.children) { folder in
+                OutlineGroup(BookmarkFolder.tree(in: state, folders: folders.items), children: \.children) { folder in
                     folderRow(folder.item.title, icon: "folder", id: folder.id)
                 }
             }.listStyle(.sidebar).frame(minWidth: 145, idealWidth: 185, maxWidth: 210)
@@ -53,14 +81,14 @@ struct DesktopBookmarkLibrary: View {
                 } else {
                     List(selection: $selection) {
                         ForEach(rows) { item in
-                            bookmarkRow(item).tag(item.id).contextMenu { actions(item) }
+                            bookmarkRow(item).tag(item.id).contextMenu { actions(item, rows: rows, folders: folders) }
                         }.onMove(perform: arranging ? reorder : nil)
                     }.listStyle(.plain)
                 }
-                if let current {
+                if let current = rows.first(where: { $0.id == selection }) {
                     Divider()
                     HStack(spacing: 14) {
-                        actions(current)
+                        actions(current, rows: rows, folders: folders)
                         Spacer()
                     }.buttonStyle(.borderless).padding(.horizontal, 16).padding(.vertical, 12)
                 }
@@ -102,7 +130,7 @@ struct DesktopBookmarkLibrary: View {
         }.padding(.vertical, 8).accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private func actions(_ item: Item) -> some View {
+    @ViewBuilder private func actions(_ item: Item, rows: [Item], folders: DesktopBookmarkFolders) -> some View {
         if model.showDeleted {
             Button("恢复") {
                 if let revision = state.history(for: item.id).first { Task { await model.restore(revision) } }
@@ -115,9 +143,12 @@ struct DesktopBookmarkLibrary: View {
                 Button("编辑") { edit(item) }
                 Menu("移动到") {
                     Button("根目录") { place(item, in: nil) }
-                    ForEach(state.items.filter { $0.kind == .folder && $0.id != item.id }) { folder in
-                        Button(folderPath(folder)) { place(item, in: folder.id) }
-                            .disabled(isDescendant(folder, of: item.id))
+                    ForEach(folders.items) { folder in
+                        if folder.id != item.id {
+                            let target = folders.destination(folder, moving: item.id)
+                            Button(target.path) { place(item, in: folder.id) }
+                                .disabled(!target.enabled)
+                        }
                     }
                 }
                 if arranging, let index = rows.firstIndex(where: { $0.id == item.id }) {
@@ -132,25 +163,8 @@ struct DesktopBookmarkLibrary: View {
         }
     }
 
-    private func ancestors(of folder: Item) -> [Item] {
-        let live = state.current
-        var chain: [Item] = []
-        var seen: Set<UUID> = [folder.id]
-        var parent = folder.parentID
-        while let id = parent, seen.insert(id).inserted, let node = live[id], !node.deleted {
-            chain.append(node.item)
-            parent = node.item.parentID
-        }
-        return chain
-    }
-    private func folderPath(_ folder: Item) -> String {
-        (ancestors(of: folder).reversed().map(\.title) + [folder.title]).joined(separator: " / ")
-    }
-    private func isDescendant(_ folder: Item, of id: UUID) -> Bool {
-        ancestors(of: folder).contains { $0.id == id }
-    }
     private func reorder(from offsets: IndexSet, to destination: Int) {
-        let items = rows
+        let items = model.visibleItems
         guard offsets.count == 1, let index = offsets.first, items.indices.contains(index),
               destination != index, destination != index + 1, items[index].fields["browserRoot"] == nil else { return }
         place(items[index], in: model.selectedFolder, before: items.indices.contains(destination) ? items[destination].id : nil)
