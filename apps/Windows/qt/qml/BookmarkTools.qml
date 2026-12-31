@@ -39,7 +39,7 @@ BookmarkTaskDialog {
 
     function refreshPages() {
         pages = vault.bookmarkPages();
-        picker.selection = new Set(pages.filter(p => picker.selection.has(p.url)).map(p => p.url));
+        picker.retainSelection(pages);
     }
     function begin() {
         vault.clearError();
@@ -49,13 +49,17 @@ BookmarkTaskDialog {
         open();
     }
     function start() {
-        if (!runButton.enabled)
+        if (!runButton.visible || !runButton.enabled)
             return;
+        const selected = picker.selection;
+        const op = operation;
         const folder = exporting ? systemUi.chooseFolder("") : "";
-        if (exporting && !folder)
+        // 原生对话框等待期间可能锁库或刷新收藏。只提交用户打开对话框时确认的那份选择。
+        if ((op !== "check" && !folder) || !visible || !runButton.visible || !runButton.enabled
+                || op !== operation || selected !== picker.selection)
             return;
         stopping = false;
-        vault.exportBookmarks(folder, operation, Array.from(picker.selection));
+        vault.exportBookmarks(folder, op, Array.from(selected));
     }
     onClosed: {
         single = null
@@ -193,7 +197,7 @@ BookmarkTaskDialog {
                 actionIcon: tools.exporting ? ActionButton.ExportIcon : ActionButton.StartIcon
                 text: tools.exporting ? qsTr("导出 %1").arg(mode.currentItem.text) : qsTr("开始检测")
                 highlighted: true
-                enabled: !vault.busy && picker.selection.size > 0
+                enabled: vault.opened && !vault.busy && picker.selection.size > 0
                 onClicked: tools.start()
             }
         }

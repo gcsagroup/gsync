@@ -2,19 +2,27 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "BookmarkPageFilter.js" as PageFilter
 
 ColumnLayout {
     id: picker
     required property var pages
     property var selection: new Set()
     readonly property string query: filter.text.trim().toLowerCase()
-    readonly property var matches: query ? pages.filter(p => p.title.toLowerCase().includes(query) || p.url.toLowerCase().includes(query)) : pages
-    readonly property int matchedSelection: matches.reduce((count, page) => count + (selection.has(page.url) ? 1 : 0), 0)
+    readonly property var search: PageFilter.createSearch(pages)
+    readonly property var matches: search(query)
+    // 网页工具按网址去重，未过滤时勾选数就是全表选中数。
+    readonly property int matchedSelection: !query || !selection.size ? selection.size
+        : matches.reduce((count, page) => count + (selection.has(page.url) ? 1 : 0), 0)
     spacing: 8
 
     function reset() {
         filter.clear();
         selection = new Set();
+    }
+    // 数据刷新才清除失效网址，输入筛选词不会改变选择。
+    function retainSelection(rows) {
+        selection = PageFilter.retained(rows, selection);
     }
     function selectRows(rows, checked) {
         const next = new Set(selection);

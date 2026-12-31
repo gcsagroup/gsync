@@ -33,6 +33,7 @@
     <file>qml/AIAssistant.qml</file><file>qml/AIConversation.qml</file><file>qml/AIReviewDialog.qml</file>
     <file>qml/AIReview.qml</file><file>qml/AIDigest.qml</file><file>qml/BookmarkAnalysis.qml</file>
     <file>qml/BookmarkPicker.qml</file><file>qml/WebTaskResults.qml</file>
+    <file>qml/BookmarkPageFilter.js</file>
     <file>qml/UiGlyph.qml</file><file>qml/TrashNavigation.qml</file>
     <file>qml/UiSymbolImage.qml</file>
     <file>qml/Surface.qml</file><file>qml/GlyphButton.qml</file><file>qml/PasswordField.qml</file>

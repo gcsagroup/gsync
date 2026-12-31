@@ -76,6 +76,10 @@ if(PBSYNC_QT_TESTS)
     target_include_directories(ImageThumbnailCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ImageThumbnailCheck PRIVATE Qt6::Gui)
     add_test(NAME Windows-ImageThumbnail COMMAND ImageThumbnailCheck)
+    # 使用合成网址核对筛选缓存及刷新后的勾选范围，不访问真实收藏。
+    add_executable(BookmarkPickerCheck ../tests/bookmark_picker_check.cpp)
+    target_link_libraries(BookmarkPickerCheck PRIVATE Qt6::Qml)
+    add_test(NAME Windows-BookmarkPicker COMMAND BookmarkPickerCheck "${CMAKE_CURRENT_SOURCE_DIR}/qml/BookmarkPageFilter.js")
     # 在 Qt 自带的脚本引擎中检查阅读摘要与请求文本，全程使用内存样本。
     add_executable(AITextCheck ../tests/ai_text_check.cpp)
     target_include_directories(AITextCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
