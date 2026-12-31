@@ -13,18 +13,27 @@ AISuggestField {
     readonly property string cloudAddress: ollama ? "https://ollama.com/api" : ""
     readonly property bool usingCloud: ollama && /^https:\/\/ollama\.com(?::443)?([/?]|$)/i.test(text.trim())
     placeholderText: ollama ? defaultAddress : "https://example.com/v1"
-    signal addressSelected()
+    // 仅在实际提交的地址变化时撤销旧表单的关联。加载已保存配置不属于用户切换。
+    property string previousAddress: ""
+    signal endpointEdited()
+    onTextChanged: {
+        const next = text.trim()
+        if (next === previousAddress) return
+        previousAddress = next
+        endpointEdited()
+    }
 
     function load(profile) {
         menu.close()
+        filterText = ""
         ollama = profile.provider === "ollama"
         defaultAddress = profile.defaultEndpoint || ""
         savedAddress = profile.endpoint || ""
+        previousAddress = savedAddress.trim()
         text = savedAddress
     }
     function selectAddress(option) {
         menu.close()
-        if (text.trim() !== option.address) addressSelected()
         text = option.address
         forceActiveFocus()
         selectAll()

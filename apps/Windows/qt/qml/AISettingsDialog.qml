@@ -40,6 +40,7 @@ FluentDialog {
     }
 
     function loadProfile(id) {
+        choices.close()
         const profile = vault.aiProfile(id)
         providerId = profile.provider || "openai"
         provider.currentIndex = provider.model.findIndex(name => name.toLowerCase() === providerId)
@@ -110,9 +111,14 @@ FluentDialog {
                     id: endpoint
                     Layout.fillWidth: true
                     enabled: !vault.busy
-                    // 切到其他地址时不沿用当前密钥。手动改地址仍须通过服务端点的同源校验。
-                    onAddressSelected: { token.clear(); model.clear() }
-                    onTextChanged: choices.close()
+                    // 手输、粘贴和选择预设走同一清理路径，未保存的密钥也不能随地址带到另一服务。
+                    // 后端在拉取模型和保存配置时仍独立核对来源。
+                    onEndpointEdited: {
+                        choices.close()
+                        token.clear()
+                        token.revealed = false
+                        model.clear()
+                    }
                 }
                 FieldLabel { text: qsTr("API 密钥") }
                 PasswordField {
