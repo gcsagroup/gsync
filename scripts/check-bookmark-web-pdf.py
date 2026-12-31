@@ -1,42 +1,51 @@
 #!/usr/bin/env python3
-"""回读网页工具从 Tests/bookmark_web_fixture.py 导出的多页 PDF。需要 pdftoppm 和 Pillow。"""
+"""回读固定长文样本的多页 PDF。渲染使用 pdftoppm 和 Pillow，可选的文字核对使用 pypdfium2。"""
 import argparse
 import subprocess
 import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from PIL import Image
 
-
-def check_text(path):
-    """以 PDF 阅读器读取原始字符，形近字、重复文字层或旧版图片 PDF 都应失败。"""
+def check_text(path, rendered_pages=None):
+    """逐页核对选区与渲染页数，不保留整篇正文。只适用于 bookmark_web_fixture 的长文样本。"""
     import pypdfium2
 
     with pypdfium2.PdfDocument(path) as document:
-        pages = []
-        for index in range(len(document)):
+        count = len(document)
+        if count < 2 or (rendered_pages is not None and count != rendered_pages):
+            raise ValueError(f'{path.name} 文字页数与多页渲染结果不符')
+        paragraphs = titles = 0
+        for index in range(count):
             with closing(document[index]) as page, closing(page.get_textpage()) as text:
-                pages.append(text.get_text_bounded())
-    if not all(text.strip() for text in pages):
-        raise ValueError(f'{path.name} 存在无法选取文字的页')
-    for expected in ('海上日记', '中文正文', 'def tide():', '日月山水', '⽇⽉⼭⽔', '𠮷野', '跨样式 保留 原文'):
-        if expected not in pages[0]:
-            raise ValueError(f'{path.name} 首页未能原样复制「{expected}」')
-    text = '\n'.join(pages)
-    if text.count('Offline page content.') != 85 or text.count('海上日记') != 1:
+                content = text.get_text_bounded()
+            if not content.strip():
+                raise ValueError(f'{path.name} 第 {index + 1} 页无法选取文字')
+            if index == 0:
+                for expected in ('海上日记', '中文正文', 'def tide():', '日月山水', '⽇⽉⼭⽔', '𠮷野', '跨样式 保留 原文'):
+                    if expected not in content:
+                        raise ValueError(f'{path.name} 首页未能原样复制「{expected}」')
+            # 末行只允许在最后一页出现一次，防止分页时重复绘制尾部选区。
+            if '隐藏选区标记' in content or content.count('最后一行 END') != int(index == count - 1):
+                raise ValueError(f'{path.name} 第 {index + 1} 页可选文字与可见内容不符')
+            paragraphs += content.count('Offline page content.')
+            titles += content.count('海上日记')
+    if paragraphs != 85 or titles != 1:
         raise ValueError(f'{path.name} 跨页文字有重复或遗漏')
-    if '最后一行 END' not in pages[-1] or '隐藏选区标记' in text:
-        raise ValueError(f'{path.name} 可选文字与页面可见内容不符')
 
 
 def check(path):
+    """检查渲染页的内容、样式与末尾链接，返回实际读到的连续页数。"""
+    from PIL import Image
+
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(['pdftoppm', '-scale-to', '760', '-png', str(path), str(Path(folder) / 'page')], check=True)
         pages = sorted(Path(folder).glob('page-*.png'), key=lambda f: int(f.stem.split('-')[-1]))
         if len(pages) < 2:
             raise ValueError(f'{path.name} 未生成多页')
         for index, page in enumerate(pages):
+            if int(page.stem.split('-')[-1]) != index + 1:
+                raise ValueError(f'{path.name} 渲染页码不连续')
             with Image.open(page) as image:
                 rgb = image.convert('RGB')
                 colors = rgb.getcolors(rgb.width * rgb.height)
@@ -66,5 +75,5 @@ if __name__ == '__main__':
     for file in args.pdf:
         count = check(file)
         if args.searchable:
-            check_text(file)
+            check_text(file, count)
         print(f'{file.name} 通过，共 {count} 页')
