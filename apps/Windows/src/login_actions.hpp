@@ -5,6 +5,7 @@
 #include <winhttp.h>
 #include <algorithm>
 #include <array>
+#include <string_view>
 
 namespace pb::ui {
 // 临时明文在正常返回和异常退出时都擦除，控件中的草稿由编辑页单独清理。
@@ -48,16 +49,50 @@ inline std::wstring generateLoginPassword(int length,unsigned groups) {
     }
 }
 
+// 在系统解析器将端口转换为 16 位数之前检查原文。方括号内的 IPv6 冒号不分隔端口，
+// 即使账号为空也不接受用户信息，避免图标来源与浏览器实际打开的站点不一致。
+inline bool validWebAuthority(std::wstring_view authority) {
+    if (authority.empty() || authority.find(L'@') != authority.npos) return false;
+    if (authority.front() == L'[') {
+        const auto close = authority.find(L']');
+        if (close == authority.npos || close == 1) return false;
+        authority.remove_prefix(close + 1);
+        if (authority.empty()) return true;
+        if (authority.front() != L':') return false;
+    } else {
+        const auto colon = authority.find(L':');
+        if (colon == authority.npos) return true;
+        if (!colon) return false;
+        authority.remove_prefix(colon);
+    }
+    unsigned port = 0;
+    for (wchar_t digit : authority.substr(1)) {
+        if (digit < L'0' || digit > L'9') return false;
+        port = port * 10 + (digit - L'0');
+        if (port > 65535) return false;
+    }
+    return port != 0;
+}
+
 // 没有协议的域名默认使用 HTTPS。拒绝文件路径、其他协议及内嵌账号，避免系统外壳执行任意目标。
 inline std::wstring loginWebsite(std::string_view value) {
     auto url=wide(value);
     if (url.empty() || url.find_first_of(L"\\\"<>")!=url.npos ||
         std::ranges::any_of(url,[](wchar_t c){return c<=L' ' || c==0x7f;})) return {};
-    if (url.find(L"://")==url.npos) {
-        auto host=url.substr(0,url.find_first_of(L"/?#:"));
-        if (host!=L"localhost" && (host.empty() || host.front()==L'.' || host.back()==L'.' || host.find(L'.')==host.npos)) return {};
-        url=L"https://"+url;
+    // 只识别开头的协议，路径、查询和片段中的完整跳转网址不能改变外层地址的解析。
+    const auto first = url.find_first_of(L"/?#:");
+    size_t start;
+    if (first != url.npos && url.compare(first, 3, L"://") == 0) {
+        start = first + 3;
+    } else {
+        const auto host = std::wstring_view(url).substr(0, first);
+        if (host != L"localhost" && (host.empty() || host.front() == L'.' || host.back() == L'.' || host.find(L'.') == host.npos)) return {};
+        constexpr std::wstring_view defaultScheme = L"https://";
+        url.insert(0, defaultScheme);
+        start = defaultScheme.size();
     }
+    const auto rest = std::wstring_view(url).substr(start);
+    if (!validWebAuthority(rest.substr(0, rest.find_first_of(L"/?#")))) return {};
     URL_COMPONENTS parts{};
     parts.dwStructSize=sizeof(parts);
     parts.dwHostNameLength=parts.dwUserNameLength=parts.dwPasswordLength=DWORD(-1);
