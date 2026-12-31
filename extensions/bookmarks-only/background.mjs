@@ -1,4 +1,6 @@
+// 仅书签包的后台入口。手动合并只接受本扩展弹窗，书签事件不能代替首次确认。
 import {NativeWrites} from './native-writes.mjs';
+import {bookmarkJobs} from './bookmark-jobs.mjs';
 import {encrypt,decrypt} from './crypto.mjs';
 import {BookmarkSync} from './bookmarks.mjs';
 const api = globalThis.browser ?? chrome;
@@ -13,30 +15,13 @@ async function native(payload) {
   return result.payload;
 }
 const sync = new BookmarkSync(api,native,api.runtime.getBrowserInfo ? null : new NativeWrites(api));
-let timer;
-function schedule() {
-  if (timer) return;
-  timer=setTimeout(async () => {
-    timer=null;
-    try {
-      if ((await api.storage.local.get('bookmarkConnected')).bookmarkConnected) {
-        await sync.sync();
-        await api.action.setBadgeText({text:''});
-      }
-    } catch { await api.action.setBadgeText({text:'!'}); }
-  }, 1000);
-}
+const {schedule, removed, manual} = bookmarkJobs(api, sync);
 for (const name of ['onCreated','onChanged','onMoved','onChildrenReordered','onImportEnded']) api.bookmarks[name]?.addListener(schedule);
-api.bookmarks.onRemoved.addListener((id,info)=>sync.recordRemoval(id,info).then(schedule));
+api.bookmarks.onRemoved.addListener(removed);
 api.alarms.create('pbsync-bookmarks',{periodInMinutes:1});
 api.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='pbsync-bookmarks') schedule();});
 api.runtime.onMessage.addListener((message,sender,respond)=>{
   if(sender.id!==api.runtime.id || sender.url!==api.runtime.getURL('popup.html')) return false;
-  const run=async()=>{
-    if(message.action==='preview') return sync.preview();
-    if(message.action==='merge') return sync.sync({firstConfirmed:true});
-    throw new Error('不支持的操作');
-  };
-  run().then(payload=>respond({payload})).catch(error=>respond({error:error.message}));
+  manual(message.action).then(payload=>respond({payload})).catch(error=>respond({error:error.message}));
   return true;
 });
