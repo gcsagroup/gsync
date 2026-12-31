@@ -2,21 +2,21 @@ package org.gcsa.pbsync.android;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.fonts.Font;
+import android.graphics.fonts.FontFamily;
+import android.os.Build;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 
 /** 为文字层的每个 Unicode 字符分配独立字形，避免系统字体把「日」回写成「⽇」。 */
 final class PdfSelectionFont {
-    private final byte[] template;
+    private final PdfFontTemplate template;
     private final File cache;
-    private final int cmapEntry, head, group;
     private final Map<Integer, Typeface> fonts = new HashMap<>();
 
     PdfSelectionFont(Context owner) throws IOException {
@@ -26,50 +26,33 @@ final class PdfSelectionFont {
             byte[] buffer = new byte[4096];
             int count;
             while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
-            template = bytes.toByteArray();
+            template = new PdfFontTemplate(bytes.toByteArray());
         }
-        ByteBuffer data = ByteBuffer.wrap(template).order(ByteOrder.BIG_ENDIAN);
-        cmapEntry = table(data, 0x636d6170); // cmap
-        head = data.getInt(table(data, 0x68656164) + 8); // head
-        int cmap = data.getInt(cmapEntry + 8);
-        int format12 = cmap + data.getInt(cmap + 8);
-        if (data.getShort(format12) != 12 || data.getInt(format12 + 12) != 1)
-            throw new IOException("PDF 选区字体映射无效");
-        group = format12 + 16;
     }
 
+    /** 每 256 个码位共用一个字形映射。Android 10 起直接交给字体引擎，避免绘制时反复写入缓存目录。 */
     Typeface forCodePoint(int codePoint) throws IOException {
         int first = codePoint & ~255;
         Typeface font = fonts.get(first);
         if (font != null) return font;
-        ByteBuffer data = ByteBuffer.wrap(template.clone()).order(ByteOrder.BIG_ENDIAN);
-        data.putInt(group, first);
-        data.putInt(group + 4, first + 255);
-        data.putInt(cmapEntry + 4, checksum(data, data.getInt(cmapEntry + 8), data.getInt(cmapEntry + 12)));
-        data.putInt(head + 8, 0);
-        data.putInt(head + 8, 0xb1b0afba - checksum(data, 0, data.capacity()));
+        if (Build.VERSION.SDK_INT >= 29) {
+            Font mapped = new Font.Builder(template.map(first, true)).build();
+            font = new Typeface.CustomFallbackBuilder(new FontFamily.Builder(mapped).build()).build();
+        } else {
+            font = fromFile(template.map(first, false).array());
+        }
+        fonts.put(first, font);
+        return font;
+    }
+
+    // Android 9 没有公开的内存字体构建接口，文件仅在应用私有缓存中短暂存在。
+    private Typeface fromFile(byte[] data) throws IOException {
         File temp = File.createTempFile("pdf-selection-", ".ttf", cache);
         try {
-            Files.write(temp.toPath(), data.array());
-            font = Typeface.createFromFile(temp);
-            fonts.put(first, font);
-            return font;
+            Files.write(temp.toPath(), data);
+            return Typeface.createFromFile(temp);
         } finally {
             Files.deleteIfExists(temp.toPath());
         }
-    }
-
-    private static int table(ByteBuffer data, int tag) throws IOException {
-        for (int i = 0; i < data.getShort(4); i++) {
-            int entry = 12 + 16 * i;
-            if (data.getInt(entry) == tag) return entry;
-        }
-        throw new IOException("PDF 选区字体表不完整");
-    }
-
-    private static int checksum(ByteBuffer data, int offset, int length) {
-        int sum = 0;
-        for (int i = offset; i < offset + length; i += 4) sum += data.getInt(i);
-        return sum;
     }
 }
