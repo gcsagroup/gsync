@@ -11,42 +11,67 @@ public struct AssistantArticle: Equatable, Sendable {
     public init(text: String = "", reason: String = "") { self.text = text; self.reason = reason }
 }
 
-/// 同一次解锁内按 URL 复用成功正文，最多并行四篇。锁定后释放整个读取器。
+/// 同一次解锁内复用最近使用的 48 篇成功正文，每批最多并行四篇。锁定后释放整个读取器。
 public actor AssistantPageReader {
-    private var cache = [String: AssistantArticle]()
-    private var order = [String]()
-    public init() {}
+    private var cache = [Data: AssistantArticle]()
+    private var order = [Data]()
+    private let load: @Sendable (String) async -> AssistantArticle
 
-    /// 同批重复地址只请求一次，返回顺序严格对应传入的收藏。
+    /// 正常请求逐跳核验目标后才发出网络请求。
+    public init() { load = { address in await Self.fetch(address) } }
+
+    // 供模块内测试注入内存响应，外部调用方只能使用受限的公开网页读取器。
+    init(load: @escaping @Sendable (String) async -> AssistantArticle) { self.load = load }
+
+    // 命中和新写入都更新使用顺序。等待网络期间其他批次也可能已缓存同一地址。
+    private func touch(_ key: Data) {
+        if let index = order.firstIndex(of: key) { order.remove(at: index) }
+        order.append(key)
+        if order.count > 48 { cache.removeValue(forKey: order.removeFirst()) }
+    }
+
+    /// 同批指向同一静态网页的锚点只请求一次，返回顺序严格对应传入的收藏。
     public func read(_ urls: [String]) async throws -> [AssistantArticle] {
         guard (1...12).contains(urls.count) else { throw PBError.invalid("请选择 1 至 12 篇收藏。") }
-        var results = [String: AssistantArticle]()
-        var seen = Set<String>()
-        let pending = urls.filter { seen.insert($0).inserted && cache[$0] == nil }
-        for url in urls { results[url] = cache[url] }
-        try await withThrowingTaskGroup(of: (String, AssistantArticle).self) { group in
+        try Task.checkCancellation()
+        // HTTP 不发送片段。按 UTF-8 字节比较路径及查询，保留 %23，也不合并 Unicode 等价但编码不同的路径。
+        let keys = urls.map { address in Data(address.utf8.prefix { $0 != 0x23 }) }
+        var results = [Data: AssistantArticle]()
+        var seen = Set<Data>()
+        var pending = [Data]()
+        for key in keys where seen.insert(key).inserted {
+            if let hit = cache[key] {
+                results[key] = hit
+                touch(key)
+            } else {
+                pending.append(key)
+            }
+        }
+        let load = self.load
+        try await withThrowingTaskGroup(of: (Data, AssistantArticle).self) { group in
             var index = 0
             func next() {
                 guard index < pending.count else { return }
-                let url = pending[index]
+                let key = pending[index]
                 index += 1
-                group.addTask { (url, await Self.fetch(url)) }
+                group.addTask {
+                    try Task.checkCancellation()
+                    return (key, await load(String(decoding: key, as: UTF8.self)))
+                }
             }
             for _ in 0..<4 { next() }
-            while let (url, article) = try await group.next() {
+            while let (key, article) = try await group.next() {
                 try Task.checkCancellation()
-                results[url] = article
+                results[key] = article
                 if !article.text.isEmpty {
-                    cache[url] = article
-                    order.removeAll { $0 == url }
-                    order.append(url)
-                    if order.count > 48 { cache.removeValue(forKey: order.removeFirst()) }
+                    cache[key] = article
+                    touch(key)
                 }
                 next()
             }
         }
         try Task.checkCancellation()
-        return urls.map { results[$0] ?? AssistantArticle(reason: "读取失败") }
+        return keys.map { results[$0] ?? AssistantArticle(reason: "读取失败") }
     }
 
     private static func fetch(_ address: String) async -> AssistantArticle {
