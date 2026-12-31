@@ -284,7 +284,7 @@ public final class RemoteVault implements RevisionBackend {
     }
     public List<SpaceSession.Entry> folders() throws Exception { return group("folders"); }
     public List<SpaceSession.Entry> site(String origin) throws Exception {
-        return !origin.isEmpty() && RemoteLookup.origin(origin).equals(origin)?group("s/"+origin):List.of();
+        return CredentialOrigin.isCanonical(origin) ? group("s/" + origin) : List.of();
     }
     private List<SpaceSession.Entry> group(String group) throws Exception {
         refresh();

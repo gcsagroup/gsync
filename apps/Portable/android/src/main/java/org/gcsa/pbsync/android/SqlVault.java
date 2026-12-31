@@ -8,6 +8,7 @@ import android.system.OsConstants;
 import net.zetetic.database.sqlcipher.SQLiteDatabase;
 import net.zetetic.database.sqlcipher.SQLiteNotADatabaseException;
 import org.gcsa.pbsync.RevisionBackend;
+import org.gcsa.pbsync.CredentialOrigin;
 import org.gcsa.pbsync.RecoveryKey;
 import org.gcsa.pbsync.SpaceSession;
 import org.gcsa.pbsync.VaultException;
@@ -20,7 +21,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,7 +28,6 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -268,7 +267,8 @@ final class SqlVault implements VaultExchange.Local {
         return queryRows("bookmarks=1 AND deleted=0 AND kind='folder' ORDER BY position,id",new String[]{});
     }
     public List<SpaceSession.Entry> site(String origin) {
-        if(origin.isEmpty() || !origin(origin).equals(origin)) return List.of();
+        // 即使旧库已有无效端口的索引键，也不能通过它查询登录项。
+        if (!CredentialOrigin.isCanonical(origin)) return List.of();
         return queryRows("bookmarks=0 AND deleted=0 AND kind='login' AND origin=? ORDER BY id",new String[]{origin});
     }
     private List<SpaceSession.Entry> queryRows(String filter,String[] args) {
@@ -279,17 +279,9 @@ final class SqlVault implements VaultExchange.Local {
         }
         return rows;
     }
-    private static String origin(String address) {
-        try {
-            URI uri=new URI(address);
-            if(!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null || uri.getRawUserInfo()!=null) return "";
-            int port=uri.getPort();
-            return "https://"+uri.getHost().toLowerCase(Locale.ROOT)+(port<0 || port==443?"":":"+port);
-        } catch(Exception e) { return ""; }
-    }
     private static void append(SQLiteDatabase db,boolean books,JSONObject row) throws Exception {
         JSONObject item=row.getJSONObject("item"); String id=item.getString("id"), revision=row.getString("id");
-        JSONArray parents=row.getJSONArray("parents"), urls=item.getJSONArray("urls");
+        JSONArray parents=row.getJSONArray("parents");
         try(Cursor prior=db.rawQuery("SELECT revision,bookmarks FROM items WHERE id=?",new String[]{id})) {
             if(prior.moveToFirst() ? parents.length()!=1 || !prior.getString(0).equals(parents.getString(0)) || (prior.getInt(1)!=0)!=books
                                   : parents.length()!=0) throw new VaultException("内容已更改，请重新打开后再保存。");
@@ -306,7 +298,8 @@ final class SqlVault implements VaultExchange.Local {
             "ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,parent=excluded.parent,position=excluded.position,deleted=excluded.deleted,"+
             "title=excluded.title,url=excluded.url,username=excluded.username,origin=excluded.origin",
             new Object[]{id,revision,books?1:0,item.getString("kind"),item.optString("parentID",""),item.getLong("order"),
-                row.getBoolean("deleted")?1:0,item.getString("title"),url,item.getJSONObject("fields").optString("username",""),books?"":origin(url)});
+                row.getBoolean("deleted")?1:0,item.getString("title"),url,item.getJSONObject("fields").optString("username",""),
+                books || !item.getString("kind").equals("login") ? "" : CredentialOrigin.of(url)});
     }
     // 两条连接共用同一加密工作文件。编辑、导入与回写串行，避免复制事务中间状态。
     private VaultDocument document;

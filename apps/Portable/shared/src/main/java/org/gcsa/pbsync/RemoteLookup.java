@@ -2,7 +2,6 @@ package org.gcsa.pbsync;
 
 // 远端目录、文件夹树和站点索引共享相同分片与有序叶页格式。所有缓存仅属于本次读或写事务。
 import org.json.JSONObject;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
@@ -24,23 +23,15 @@ final class RemoteLookup {
         this.load = load;
         this.save = save;
     }
-    static String origin(String address) {
-        try {
-            URI uri=new URI(address);
-            if(!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null || uri.getRawUserInfo()!=null) return "";
-            int port=uri.getPort();
-            if(port==0 || port>65535) return "";
-            return "https://"+uri.getHost().toLowerCase(Locale.ROOT)+(port<0 || port==443?"":":"+port);
-        } catch(Exception invalid) { return ""; }
-    }
     private static List<String> scopes(boolean books,JSONObject row) throws Exception {
         if(row==null || row.getBoolean("deleted")) return List.of();
         if(books) {
             String scope="d/"+row.getString("parent");
             return row.getString("kind").equals("folder")?List.of(scope,"folders"):List.of(scope);
         }
-        String origin=origin(row.getString("url"));
-        return row.getString("kind").equals("login") && !origin.isEmpty()?List.of("s/"+origin):List.of();
+        if (!row.getString("kind").equals("login")) return List.of();
+        String origin = CredentialOrigin.of(row.getString("url"));
+        return origin.isEmpty() ? List.of() : List.of("s/" + origin);
     }
     // 与 C++ 端共享按有符号序号、身份排序的固定宽度键，避免每行构造 Formatter。
     static String key(long order,String id) {
