@@ -18,29 +18,55 @@ TARGET = BUILD / 'windows'
 SOURCE = ROOT / 'apps' / 'Windows'
 UNIFIED = ROOT / 'Sources' / 'UnifiedVault'
 
-def select_mingw(prefix: str) -> str:
-    """在本机候选目录中选取版本最高且包含 x64 C/C++ 和二进制工具的 MinGW；不改系统 PATH。"""
-    if os.name == 'nt':
-        candidates = [Path(p) for p in os.get_exec_path() if p]
-        candidates += list(Path('C:/Qt/Tools').glob('mingw*_64/bin'))
-        candidates += [Path('C:/msys64') / name / 'bin' for name in ('ucrt64', 'mingw64')]
-        available = []
-        for directory in dict.fromkeys(candidates):
-            cc = directory / (prefix + 'gcc.exe')
-            cxx = directory / (prefix + 'g++.exe')
-            if not cc.is_file() or not cxx.is_file():
-                continue
-            if not all(any((directory / (p + tool + '.exe')).is_file() for p in (prefix,''))
-                       for tool in ('windres','objdump')):
-                continue
-            version = subprocess.check_output([str(cxx), '-dumpfullversion'], text=True).strip()
-            if re.fullmatch(r'\d+(?:\.\d+)*', version):
-                available.append((tuple(map(int, version.split('.'))), directory))
-        if not available:
-            raise SystemExit('未找到完整的本机 MinGW-w64 x64 工具链')
-        directory = max(available, key=lambda entry: entry[0])[1]
-        os.environ['PATH'] = str(directory) + os.pathsep + os.environ.get('PATH','')
-    return subprocess.check_output([prefix + 'g++','--version'],text=True).splitlines()[0]
+def _probe(compiler: Path, option: str) -> str:
+    """损坏或无法启动的编译器只淘汰当前安装，不阻塞其余候选。"""
+    try:
+        return subprocess.check_output([str(compiler), option], text=True, stderr=subprocess.DEVNULL,
+                                       timeout=15).strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ''
+
+
+def _native_mingw(prefix, candidates):
+    """先按数字版本排序，再从高到低核对目标架构。同版本沿用 PATH 顺序。"""
+    available = []
+    for directory in dict.fromkeys(path.absolute() for path in candidates):
+        cc = directory / (prefix + 'gcc.exe')
+        cxx = directory / (prefix + 'g++.exe')
+        if not cc.is_file() or not cxx.is_file():
+            continue
+        # Qt 自带的 windres 和 objdump 可能没有前缀，不能误取其他安装中的同名工具。
+        tools = []
+        for name in ('windres.exe', 'objdump.exe'):
+            tool = directory / (prefix + name)
+            tools.append(tool if tool.is_file() else directory / name)
+        if not all(tool.is_file() for tool in tools):
+            continue
+        version = _probe(cxx, '-dumpfullversion')
+        if re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', version):
+            available.append((tuple(map(int, version.split('.'))), cc, cxx, tools))
+    for _, cc, cxx, tools in sorted(available, key=lambda entry: entry[0], reverse=True):
+        if any(_probe(compiler, '-dumpmachine') != prefix.rstrip('-') for compiler in (cc, cxx)):
+            continue
+        version = _probe(cxx, '--version')
+        if version:
+            return cxx.parent, version.splitlines()[0], str(tools[0]), str(tools[1])
+    raise SystemExit('未找到完整的本机 MinGW-w64 x64 工具链')
+
+
+def select_mingw(prefix: str) -> tuple[str, str, str]:
+    """为旧版 Win32 构建选择编译器及配套工具，只调整本次构建进程的 PATH。"""
+    if os.name != 'nt':
+        tools = [shutil.which(prefix + tool) for tool in ('gcc', 'g++', 'windres', 'objdump')]
+        if not all(tools):
+            raise SystemExit('缺少 Windows x64 MinGW-w64 编译器或二进制工具')
+        return subprocess.check_output([tools[1], '--version'], text=True).splitlines()[0], tools[2], tools[3]
+    candidates = [Path(p) for p in os.get_exec_path() if p]
+    candidates.extend(Path('C:/Qt/Tools').glob('mingw*_64/bin'))
+    candidates.extend(Path('C:/msys64') / name / 'bin' for name in ('ucrt64', 'mingw64'))
+    directory, version, windres, objdump = _native_mingw(prefix, candidates)
+    os.environ['PATH'] = str(directory) + os.pathsep + os.environ.get('PATH', '')
+    return version, windres, objdump
 
 
 def rc_path(path: Path) -> str:
@@ -147,12 +173,7 @@ def build(target: Path, staging: Path, with_tests: bool) -> None:
     """在同卷临时目录链接客户端和服务；完成导入检查与可选测试工具编译后发布。"""
     exe_name = 'Gsync.exe'
     prefix = 'x86_64-w64-mingw32-'
-    compiler_version = select_mingw(prefix)
-    # 原生 MinGW 的二进制工具常用无前缀文件名；交叉编译仍只用目标工具链。
-    windres = shutil.which(prefix + 'windres') or (os.name == 'nt' and shutil.which('windres'))
-    objdump = shutil.which(prefix + 'objdump') or (os.name == 'nt' and shutil.which('objdump'))
-    if not all((shutil.which(prefix + 'gcc'), shutil.which(prefix + 'g++'), windres, objdump)):
-        raise SystemExit('缺少 Windows x64 MinGW-w64 编译器或二进制工具')
+    compiler_version, windres, objdump = select_mingw(prefix)
     version, number = bump('windows-x64')
     parts = version.split('.')
     if len(parts) != 2 or any(not part.isdigit() for part in parts) or not 1 <= number <= 65535:
