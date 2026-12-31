@@ -11,6 +11,7 @@ import org.gcsa.pbsync.SpaceSession.Attachment;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.IntFunction;
 
 import static org.gcsa.pbsync.android.LibraryUi.*;
 
@@ -67,6 +68,7 @@ final class AttachmentPreview extends LinearLayout {
 
     /** 关闭排在当前渲染之后，避免在原生解码器仍使用文件描述符时释放它。 */
     void close() {
+        if (renderer.isShutdown()) return;
         content.removeAllViews();
         renderer.execute(() -> { if (document != null) document.close(); });
         renderer.shutdown();
@@ -84,49 +86,72 @@ final class AttachmentPreview extends LinearLayout {
             }
             try {
                 document = PreviewDocument.open(app, file.name(), data);
+                render(0);
             } catch (Exception | OutOfMemoryError error) {
                 failed("无法预览此文件，请检查格式或下载后查看。");
             }
         });
-        load(0);
     }
 
     private void load(int page) {
+        if (renderer.isShutdown()) return;
         previous.setEnabled(false);
         next.setEnabled(false);
         content.removeAllViews();
         content.addView(new ProgressBar(app), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        renderer.execute(() -> {
-            if (renderer.isShutdown() || document == null) return;
+        renderer.execute(() -> render(page));
+    }
+
+    // 文档已打开时，单页损坏只影响这一页。保留请求页的位置，允许继续翻页或返回上一页。
+    record Rendered(int index, int count, PreviewDocument.Page content) {
+        static Rendered read(int index, int count, IntFunction<PreviewDocument.Page> decode) {
+            if (index < 0 || index >= count) throw new IndexOutOfBoundsException();
             try {
-                int count = document.count();
-                PreviewDocument.Page result = document.page(page);
-                app.runOnUiThread(() -> {
-                    if (renderer.isShutdown()) return;
-                    index = page;
-                    content.removeAllViews();
-                    if (result.bitmap() != null) {
-                        content.setBackgroundColor(CANVAS);
-                        content.addView(new PreviewImage(app, result.bitmap(), file.name() + "，双击或双指缩放"));
-                    } else {
-                        TextView text = ui.text(result.text().isEmpty() ? "空文本文件" : result.text(), ui.bodySize(), INK, false);
-                        text.setSaveEnabled(false);
-                        text.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
-                        text.setLineSpacing(0, 1.3f);
-                        text.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
-                        content.addView(app.scroll(text));
-                    }
-                    navigation.setVisibility(count > 1 ? View.VISIBLE : View.GONE);
-                    counter.setText((page + 1) + " / " + count);
-                    previous.setEnabled(page > 0);
-                    next.setEnabled(page + 1 < count);
-                    previous.setAlpha(previous.isEnabled() ? 1 : .35f);
-                    next.setAlpha(next.isEnabled() ? 1 : .35f);
-                });
-            } catch (Exception | OutOfMemoryError error) {
-                failed("无法显示此页，请下载后查看。");
+                return new Rendered(index, count, decode.apply(index));
+            } catch (RuntimeException | OutOfMemoryError error) {
+                return new Rendered(index, count, null);
             }
-        });
+        }
+
+        boolean hasPrevious() { return index > 0; }
+        boolean hasNext() { return index + 1 < count; }
+    }
+
+    // 仅渲染队列访问文档。结果排入主线程后，锁库或关闭页面仍可撤销展示。
+    private void render(int page) {
+        if (renderer.isShutdown() || document == null) return;
+        try {
+            Rendered result = Rendered.read(page, document.count(), document::page);
+            app.runOnUiThread(() -> showPage(result));
+        } catch (RuntimeException | OutOfMemoryError error) {
+            failed("无法读取附件页数，请重新打开。");
+        }
+    }
+
+    private void showPage(Rendered page) {
+        if (renderer.isShutdown()) return;
+        index = page.index();
+        content.removeAllViews();
+        PreviewDocument.Page result = page.content();
+        if (result == null) {
+            showError(page.count() > 1 ? "无法显示此页，可切换到其他页。" : "无法显示此页，请检查文件格式。");
+        } else if (result.bitmap() != null) {
+            content.setBackgroundColor(CANVAS);
+            content.addView(new PreviewImage(app, result.bitmap(), file.name() + "，双击或双指缩放"));
+        } else {
+            TextView text = ui.text(result.text().isEmpty() ? "空文本文件" : result.text(), ui.bodySize(), INK, false);
+            text.setSaveEnabled(false);
+            text.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+            text.setLineSpacing(0, 1.3f);
+            text.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+            content.addView(app.scroll(text));
+        }
+        navigation.setVisibility(page.count() > 1 ? View.VISIBLE : View.GONE);
+        counter.setText((index + 1) + " / " + page.count());
+        previous.setEnabled(page.hasPrevious());
+        next.setEnabled(page.hasNext());
+        previous.setAlpha(page.hasPrevious() ? 1 : .35f);
+        next.setAlpha(page.hasNext() ? 1 : .35f);
     }
 
     private void failed(String message) {
@@ -134,10 +159,14 @@ final class AttachmentPreview extends LinearLayout {
             if (renderer.isShutdown()) return;
             navigation.setVisibility(View.GONE);
             content.removeAllViews();
-            TextView error = ui.text(message, ui.bodySize(), MUTED, false);
-            error.setGravity(Gravity.CENTER);
-            error.setPadding(ui.dp(20), 0, ui.dp(20), 0);
-            content.addView(error);
+            showError(message);
         });
+    }
+
+    private void showError(String message) {
+        TextView error = ui.text(message, ui.bodySize(), MUTED, false);
+        error.setGravity(Gravity.CENTER);
+        error.setPadding(ui.dp(20), 0, ui.dp(20), 0);
+        content.addView(error);
     }
 }
