@@ -2,6 +2,7 @@
 #include "remote_lookup.hpp"
 #include "vault_wire.hpp"
 #include "vault_sync.hpp"
+#include "web_body.hpp"
 #include "bookmark_reader.h"
 #include <iostream>
 #include <memory>
@@ -12,6 +13,37 @@ using Output = std::unique_ptr<char, decltype(&pb_free_page)>;
 
 void check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
+}
+
+// 模拟分段到达的 WinHTTP 正文。短读、超额和异常退出均不能将额度退回后续资源。
+void checkWebBody() {
+    size_t remaining = 9, consumed = 0;
+    const WebBodyLimit budget{6, "单文件超限", &remaining};
+    auto fetch = [&](std::wstring_view length, std::string_view body) {
+        return readWebBody(budget, length, [&](char* dest, size_t size) {
+            const auto count = std::min({body.size(), size, size_t{2}});
+            body.copy(dest, count);
+            body.remove_prefix(count);
+            consumed += count;
+            return count;
+        });
+    };
+    auto reject = [&](std::wstring_view length, std::string_view body) {
+        try { fetch(length, body); } catch (const Fault&) { return; }
+        throw std::runtime_error("接受了无效的响应长度");
+    };
+    reject(L"999999999999999999999999", "x");
+    reject(L"4x", "1234");
+    check(consumed == 0, "长度无效仍读取正文");
+    check(fetch(L"004", "1234") == "1234" && remaining == 5, "有效的十进制长度被拒绝");
+    reject(L"6", "123456");
+    check(consumed == 4, "剩余额度不足仍读取正文");
+    reject(L"4", "12");
+    check(remaining == 3, "短读未计入总量");
+    reject(L"", "123456");
+    check(remaining == 0 && consumed == 10, "未知长度读取超过一个探测字节");
+    remaining = 3;
+    check(fetch(L"", "abc") == "abc" && !remaining, "恰好用完预算时丢失内容");
 }
 
 // 本地与远端都允许乱序分支，但不得在条目不一致、父链损坏或时钟溢出时开始传输。
@@ -183,6 +215,7 @@ int main(int argc, char** argv) {
     try {
         const std::string_view contract(argv[1]);
         if (contract=="lookup") checkLookup();
+        else if (contract=="webbody") checkWebBody();
         else if (contract=="sync") checkSync();
         else if (contract=="wire") checkWire();
         else if (contract=="reading") checkReading();

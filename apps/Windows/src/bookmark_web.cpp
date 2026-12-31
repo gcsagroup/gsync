@@ -1,5 +1,6 @@
 // 网页任务与模型请求共用受限网络通道。对话可请求用户选择资料，整理结果另做结构和原文核验。
 #include "bookmark_web.hpp"
+#include "web_body.hpp"
 #include "bookmark_reader.h"
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@
 
 namespace pb {
 namespace {
-constexpr size_t maxPage = 2 * 1024 * 1024;
+constexpr WebBodyLimit maxPage{2 * 1024 * 1024, "网页超过 2 MB"};
 void networkError() {
     auto error = GetLastError();
     switch (error) {
@@ -264,7 +265,7 @@ std::wstring siteOrigin(const std::wstring& url) {
     return (parts.nScheme == INTERNET_SCHEME_HTTPS ? L"https://" : L"http://") + host + L":" +
            std::to_wstring(parts.nPort);
 }
-Response fetch(std::wstring url, bool check, size_t limit, const std::atomic_bool& cancelled,
+Response fetch(std::wstring url, bool check, WebBodyLimit limit, const std::atomic_bool& cancelled,
                const std::string& origin = {}, const ModelRequest* request = nullptr,
                const std::wstring& requiredOrigin = {}) {
     bool head = check, secureBefore = false;
@@ -330,22 +331,13 @@ Response fetch(std::wstring url, bool check, size_t limit, const std::atomic_boo
         if (check || code < 200 || code >= 300) return {url, {}, code, {}};
         auto type = header(req.handle, WINHTTP_QUERY_CONTENT_TYPE);
         CharLowerBuffW(type.data(), static_cast<DWORD>(type.size()));
-        std::string bytes;
-        std::array<char, 16384> buffer{};
-        for (;;) {
+        auto bytes = readWebBody(limit, header(req.handle, WINHTTP_QUERY_CONTENT_LENGTH), [&](char* data, size_t size) {
             checkCancel(cancelled);
             if (std::chrono::steady_clock::now() >= deadline) throw Fault("请求超时");
             DWORD count{};
-            if (!WinHttpReadData(req.handle, buffer.data(), buffer.size(), &count)) networkError();
-            if (!count) break;
-            if (bytes.size() + count > limit)
-                throw Fault(request          ? "模型服务响应超过上限"
-                            : origin.empty() ? "网页超过 2 MB"
-                                             : "资源超过 6 MB 限制");
-            bytes.append(buffer.data(), count);
-        }
-        auto length = header(req.handle, WINHTTP_QUERY_CONTENT_LENGTH);
-        if (!length.empty() && std::to_wstring(bytes.size()) != length) throw Fault("响应正文未接收完整");
+            if (!WinHttpReadData(req.handle, data, static_cast<DWORD>(size), &count)) networkError();
+            return count;
+        });
         return {url, type, code, std::move(bytes)};
     }
     throw Fault("重定向过多");
@@ -387,16 +379,16 @@ WebPageResult page(const BookmarkURL &entry, size_t index, const std::string &fo
             if (!archive)
                 throw Fault("没有可保存的静态正文");
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-            size_t total = 0, i = 0;
-            for (; i < pb_archive_count(archive.get()) && total < 32 * 1024 * 1024 &&
+            size_t remaining = 32 * 1024 * 1024, i = 0;
+            const WebBodyLimit assetLimit{6 * 1024 * 1024, "资源超过 6 MB 限制", &remaining};
+            for (; i < pb_archive_count(archive.get()) && remaining &&
                                std::chrono::steady_clock::now() < deadline;
                  i++) {
                 checkCancel(cancelled);
                 try {
                     auto asset =
-                        fetch(wide(pb_archive_url(archive.get(), i)), false, 6 * 1024 * 1024, cancelled, source);
+                        fetch(wide(pb_archive_url(archive.get(), i)), false, assetLimit, cancelled, source);
                     if (asset.code >= 200 && asset.code < 300) {
-                        total += asset.bytes.size();
                         pb_archive_supply(archive.get(), i, utf8(asset.url).c_str(), utf8(asset.type).c_str(),
                                           asset.bytes.data(), asset.bytes.size());
                     } else {
@@ -408,8 +400,7 @@ WebPageResult page(const BookmarkURL &entry, size_t index, const std::string &fo
                 }
             }
             for (; i < pb_archive_count(archive.get()); ++i)
-                pb_archive_fail(archive.get(), i, total >= 32 * 1024 * 1024 ?
-                                "网页资源总量达到 32 MB 限制" : "网页资源下载时间已用完");
+                pb_archive_fail(archive.get(), i, !remaining ? archiveTotalLimit : "网页资源下载时间已用完");
             std::unique_ptr<char, decltype(&pb_free_page)> rendered(
                 pb_archive_finish(archive.get(), utf8(folder.wstring()).c_str(), utf8(imageName).c_str()),
                 pb_free_page);
@@ -597,7 +588,8 @@ Json protocolResponse(const AISettings& config, const std::string& target, Model
     checkCancel(cancelled);
     // 请求路径与认证头始终绑定于配置的源，含认证头的 GET 和 POST 均禁止重定向。
     auto result =
-        fetch(wide(target), false, 2 * 1024 * 1024, cancelled, {}, &request, siteOrigin(wide(config.endpoint)));
+        fetch(wide(target), false, {2 * 1024 * 1024, "模型服务响应超过上限"},
+              cancelled, {}, &request, siteOrigin(wide(config.endpoint)));
     checkCancel(cancelled);
     if (result.code != 200) throw ModelHTTPError(result.code);
     auto json = Json::parse(result.bytes, nullptr, false);
